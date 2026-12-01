@@ -1,0 +1,40 @@
+# Python artefacts
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+/.venv/
+.venv/
+**/.venv/
+
+# Editors / tooling
+.DS_Store
+
+# Logs
+*.log
+*.log.*
+*.out
+*.err
+logs/
+
+# Cache directories
+hf_cache/
+.cache/
+
+# Local datasets and generated outputs
+/data/
+/outputs/
+
+# Python cache and environments
+__pycache__/
+*.pyc
+.venv/
+
+# Local credentials and settings
+.env
+.env.*
+!.env.example
+application_default_credentials.json
+.DS_Store
