@@ -1,2 +1,62 @@
-\section{Introduction}
-Draft pending.
+\section{Introduction}\label{sec:intro}
+
+A clinical prediction study starts with a task definition. It names the \emph{cohort}, the patients and time
+points that receive a label; the \emph{prediction time}, the moment at which a prediction is made, which bounds
+the data a model may use; and the outcome. Consider the request ``predict 30-day readmission among patients with
+heart failure''. It does not say how heart failure is identified, whether every admission is a sample or only
+the first, whether a readmission on exactly day 30 counts, or what happens to a patient whose record ends before
+day 30. Figure~\ref{fig:patients} shows two patients whose labels depend on such choices. Both choices are
+reasonable, and the request makes neither. Research teams that implement the same study design make different
+choices of this kind and end up with different cohorts~\cite{ostropolets2023reproducible}.
+
+Shared formats have made task definitions executable. The Medical Event Data Standard (MEDS) stores each
+patient's record as a sequence of timestamped, coded events~\cite{arnrich2024meds}. ACES, the Automatic Cohort
+Extraction System, reads a YAML configuration of predicates and time windows and returns one labelled row per
+patient and prediction time~\cite{xu2025aces}. Writing the configuration is still left to a person, and that is
+where errors happen: a configuration can run without errors and still describe a different task. Running it on
+real data does not always reveal the difference. In the public MIMIC-IV demo that we use, no patient is
+readmitted on day 30 (Section~\ref{sec:data}), so the day-30 choice never shows in the demo rows.
+
+Large language models (LLMs) can draft such configurations from a request. They can also choose silently when
+the request is ambiguous, and they seldom check their output against what the user meant. ClinForma uses LLM
+agents for drafting and surrounds them with rules that code enforces. It rests on three ideas. All agents write
+into one shared task specification in which every decision point has an owner and a record of who decided it.
+The user is asked only about decisions that change some patient's label, and each question must carry a
+concrete synthetic patient whose label differs between the two alternatives. An independent auditor writes
+synthetic patients and their expected labels from the specification before it sees the configuration, and code
+routes each failure to the agent that can fix it. Language models propose; code decides routing, budgets, pass
+or fail, and retries.
+
+Our research question, from the project proposal, is whether selectively involving the relevant specialty
+agents makes the translation of clinical research requests into executable EHR tasks more correct and more
+efficient. We wrote three hypotheses before any held-out run:
+\begin{itemize}
+\item[H1] An independent auditor lowers the rate of configurations that run but are wrong.
+\item[H2] Both multi-agent systems ask about more of the decisions that matter (higher clarification recall)
+than a single agent does.
+\item[H3] The adaptive system is about as correct as a fixed workflow that consults every specialist, and it
+uses fewer tokens.
+\end{itemize}
+
+This report makes four contributions:
+\begin{itemize}
+\item ClinForma, a system in which field ownership, the question rule, the audit and all routing are code
+(Section~\ref{sec:system}).
+\item An evaluation kit: task folders with reference configurations, hidden boundary patients, a mutation check
+that finds details the patients do not test, and a deterministic simulated user (Section~\ref{sec:setup}).
+\item A comparison of ClinForma with a single agent that repairs its own work and with a fixed workflow, all
+three with the same model, tools, token cap and question cap, on \ph{N} held-out tasks written in an isolated
+session and frozen before any system ran on them (Section~\ref{sec:results}).
+\item Open code, with the tools served over the Model Context Protocol (MCP)~\cite{mcp2024announce}, a live
+demo, and scripts for a downstream experiment on full MIMIC-IV~\cite{johnson2023mimiciv}.
+\end{itemize}
+Throughout, we keep measured results apart from features that we built but did not evaluate.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{day30_patients}
+\caption{Two patients under the heart-failure readmission request. Patient A is readmitted exactly 30 days
+after discharge; patient B dies at home on day 10 without a readmission. Each gets a different outcome under
+two reasonable definitions, and the request does not choose between them.}
+\label{fig:patients}
+\end{figure*}

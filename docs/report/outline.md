@@ -322,9 +322,9 @@ iterations, the downstream design.
     6/8).
   - Prompts are versioned files; their hashes are recorded per run. The system was frozen after the last
     batch; later changes touched only reporting, documentation, the demo UI and tests.
-  - One dev task (hyponatremia) stayed unsolved in every batch that included it (recount from `dev-m8d` to
-    `dev-m8f` before citing): it leaves more label-changing decisions open than the question cap of 4 allows
-    (recount them from the task folder). It was not edited to fit the system.
+  - One dev task (hyponatremia) stayed unsolved in every batch that included it (`dev-m8d` to `dev-m8f`, 0/18):
+    its runs spent questions on decisions whose usual default matched the task (window boundary, sampling), and
+    no run asked about all three must-ask decisions (recall at most 67%). It was not edited to fit the system.
 - 5.8 Downstream experiment
   - For [1–2] held-out tasks, a person ran ACES on full MIMIC-IV (MEDS, same ETL version) with the reference and
     each system's final config; train and tuning labels from each definition, held-out labels always from the
@@ -378,8 +378,10 @@ limits plainly.
 
 - 7.1 When the adaptive graph helps: by task type and by underspecified vs fully specified tasks; what triage
   chose; where cost and correctness traded off. (The proposal promised this analysis.)
-- 7.2 The question budget: tasks with more open decisions than questions (the hyponatremia dev task) cannot be
-  solved by asking alone; a cap tied to the number of open decisions is one option.
+- 7.2 The question budget: an agent cannot tell which open decisions the user would answer differently from
+  the usual default, so with more open decisions than questions it must guess which to ask about (the
+  hyponatremia dev task: questions spent on decisions whose default was right). A cap tied to the number of open
+  decisions, or one question that settles several decisions with one patient, are untested remedies.
 - 7.3 Use, cost and scale: dollars and minutes per task; adding a specialist means adding a profile file
   (built, not evaluated); another MEDS dataset needs its own vocabulary and data guide (not tested).
 - 7.4 Limitations
@@ -451,7 +453,7 @@ measured (M), built but not evaluated (B), or cited (C).
 | E20 | The simulated user answers by key; 20 answers checked by hand | 5.4 | `src/clinforma/eval/simulated_user.py`, its tests; a spot-check table of 20 logged answers | M | spot-check not done yet: dev runs now, held-out after Dec 6 |
 | E21 | Model, effort and versions | 5.6, A3 | `results/eval/<batch>/config.resolved.yaml`; run records; `requirements*.txt` | M | ready |
 | E22 | Dev iterations and their effects | 5.7, Table A1 | `results/eval/dev*/table.md`; Decisions in `docs/PROGRESS.md` | M | ready |
-| E23 | Hyponatremia dev task unsolved (0/12): five open decisions, cap 4 | 5.7, 7.2 | `results/eval/dev-m8d`, `dev-m8e`; `eval/tasks/dev/meds_dev_hyponatremia/must_ask.yaml` | M | ready (recount the open decisions before citing) |
+| E23 | Hyponatremia dev task unsolved (0/18 in `dev-m8d` to `dev-m8f`); questions spent on decisions whose default was right (boundary, sampling); recall at most 67% | 5.7, 7.2 | `results/eval/dev-m8d`, `dev-m8e`, `dev-m8f` (`scores.jsonl`: `asked`, `recall`); `eval/tasks/dev/meds_dev_hyponatremia/must_ask.yaml` | M | ready (checked Dec 3) |
 | E24 | Held-out correctness, sign tests | 6.1 | `results/eval/heldout/summary.json`, `table.md`; 3-run batch | M | Dec 6 (1 run), Dec 13 (3 runs) |
 | E25 | Clarification recall and precision; rejected questions | 6.2 | same; `RunState.rejected_questions` in the run states | M | Dec 6 / Dec 13 |
 | E26 | Auditor effect: before/after, repaired, regressed, audit agreement | 6.3 | `summary.json` (`pre_audit_*`, `repaired`, `regressed`) | M | Dec 6 / Dec 13 |

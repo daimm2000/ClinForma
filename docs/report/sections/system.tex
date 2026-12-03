@@ -1,1 +1,103 @@
-% system: see outline.md, section 4.
+\section{ClinForma}\label{sec:system}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{architecture}
+\caption{The adaptive system. LLM agents (blue) propose; deterministic code (grey) owns the task specification,
+the question desk and the audit run. Red arrows are the repair routes that code picks from the failure review.
+The tools are served over MCP.}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{Overview}
+Figure~\ref{fig:architecture} shows the adaptive system. A triage agent reads the request, marks which fixed
+decision points it settles, names the clinical concepts involved, and picks the specialists to consult. The
+planner and the chosen specialists propose spec fields and questions, and questions reach the user through a
+question desk. The implementer turns the spec into an ACES configuration, which must run on the demo data.
+Meanwhile the auditor writes synthetic patients with expected rows from the request and the spec alone. Code
+runs the configuration on these patients, and a review of the failures decides who repairs what. A run stops
+when every audit patient passes, after three repair rounds, or at the token cap, and it returns the best
+configuration so far.
+
+Every agent call returns a typed object validated against a pydantic schema. There is no free-form
+conversation between agents. Code decides everything else: routing, budgets, who may write which field, which
+questions reach the user, pass or fail, and retries. The run state is saved after each step, so a run can pause
+for a question and resume, both in the demo and in the evaluation.
+
+\subsection{The Shared Task Specification}
+The spec has one field per decision point. A field records its value, its source (the request, the user, a
+usual default, or an agent), its owner, who decided it, and why. Ownership is enforced in code. The planner owns
+the fixed keys. A family key belongs to the specialist to which triage assigned its concept, or else to the first
+agent that proposed it. A write to a field the agent does not own is ignored and logged. The user's answers are
+never overwritten, and only fields the user was asked about carry the source \emph{user}, so the decision log
+shows which choices were the user's.
+
+\subsection{Agents}
+The planner owns the cohort structure, the timing fields and non-clinical criteria such as age and in-hospital
+death. Five specialists (cardiology, critical care, laboratory medicine, nephrology and pharmacy) propose code
+sets, thresholds and the criteria that use them. A specialist is one shared prompt plus a profile file. Each
+specialist searches the demo vocabulary with \key{lookup\_codes} in a tool loop of at most six steps and cites
+code descriptions and counts as evidence. The implementer writes the configuration and gets up to three attempts
+to make it run, each with the ACES error message. The auditor writes 6 to 10 patients at the decision
+boundaries, each tagged with the decision point it tests and with its expected rows or ``excluded''. It works
+from the request and the spec and never sees the configuration. All agents read the same guide to ACES and the
+data. The guide lists the decisions that requests usually leave open and their usual defaults, so the three
+systems start from the same domain knowledge.
+
+\subsection{Questions That Carry a Patient}
+Agents do not write to the user. They propose questions, ranked by their own priority, and the question desk
+applies the validity rule of Section~\ref{sec:problem}. A rejected question does not count against the cap, and
+the reason goes back to the agent. Code asks the valid questions round-robin by rank across proposers until the
+shared cap of four is used. A coverage rule keeps agents from settling decisions silently: every open decision
+point, and every point settled with a usual default, needs either a question or a written reason for not asking.
+``No questions left'' counts as a reason only after the agent has used its own allowance. The single agent is
+bound by the same rule.
+
+\subsection{Audit and Routed Repair}
+The auditor's patients are written to a MEDS file, and ACES runs the configuration on it. A patient passes only
+if its rows equal the expected rows exactly. A review step then labels each failing patient as a configuration
+bug, a spec ambiguity or an expectation error. Code sends a configuration bug to the implementer and a spec
+ambiguity to the field's owner, who may ask the user. An expectation error goes back to the auditor, which may
+correct each patient's expectation once; a second error on the same patient goes to the field's owner. After
+every repair, all patients run again, so a repair that breaks a passing patient shows up. Because the auditor
+commits to its expectations before it sees any configuration, its tests cannot be fitted to the configuration.
+
+\subsection{Tools and the Model Layer}
+The three tools are plain Python functions. \key{lookup\_codes} searches the demo vocabulary and returns codes
+with counts, units and value ranges, never patient rows. \key{run\_aces} runs a configuration on the demo data
+or on given patients and returns either the ACES error verbatim or the number of rows, the number of positives
+and a few rows. \key{build\_timeline} turns synthetic events into a MEDS file and rejects unknown codes. One MCP
+server exposes all three over standard input and output~\cite{mcp2025spec}. Agents reach the tools through a
+client with an in-process fallback; the formal runs used MCP.
+
+The model layer validates every structured output and retries up to twice with the validation error. Tool use
+is a loop in which each step is one structured call naming an action and its arguments, so the same loop works
+with any model provider. The layer meters tokens per role, enforces the token cap, and caches replies under a
+key of model, prompt, schema, run index and system, so a crashed run can resume without new model calls.
+
+\subsection{Baselines}
+Table~\ref{tab:systems} compares the three systems. The \emph{single agent} has every tool and the same spec
+schema in one tool loop of at most 24 steps. It must run its own test patients before it may finish, and it
+repairs its own configuration within the same repair cap. The \emph{fixed workflow} consults the planner and all
+five specialists in a fixed order, each seeing the spec so far. After a failed audit, the implementer revises the
+configuration, every specialist reviews it, and the implementer revises again if they found problems.
+
+\begin{table}[t]
+\caption{The three systems. All use the same model, tools, token cap (600k), question cap (4) and repair cap
+(3).}
+\label{tab:systems}
+\small
+\begin{tabular}{@{}p{0.17\linewidth}p{0.23\linewidth}p{0.25\linewidth}p{0.27\linewidth}@{}}
+\toprule
+& Single & Fixed & Adaptive \\
+\midrule
+Proposes & one agent & planner, then all five specialists in order & planner and the specialists triage
+chose, in parallel \\
+Asks & \key{ask\_user}, same desk and cap & question desk & question desk \\
+Tests & its own test patients & independent auditor & independent auditor \\
+After a failed audit & repairs its own config & implementer revises; every specialist reviews & review labels
+each failure; code routes it \\
+Stops & finish, step cap or token cap & all pass, 3 rounds or token cap & as fixed \\
+\bottomrule
+\end{tabular}
+\end{table}

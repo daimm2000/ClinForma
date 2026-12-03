@@ -1,1 +1,77 @@
-% results: see outline.md, section 4.
+\section{Results}\label{sec:results}
+
+All numbers in this section come from the held-out tasks: \ph{N} tasks, three runs per system and task
+(\ph{3N} runs per system). Development results appear only in Table~\ref{tab:iterations}.
+
+\begin{table*}[t]
+\caption{Held-out results, three runs per system and task. Correct: whole-task correct runs with a Wilson 95\%
+interval; \ph{per-task means with a bootstrap interval over tasks}. Repaired: wrong before the audit and right
+after, out of runs wrong before the audit. Regressed: right before and wrong after, out of runs right before.
+Tokens: median per run with the interquartile range. Dollars: list-price equivalent per run.}
+\label{tab:results}
+\small
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+System & Correct (95\% CI) & Runs but wrong & Failed & Recall & Precision & Repaired & Regressed & Tokens &
+\$ / run \\
+\midrule
+Single & \ph{k/n (lo--hi)} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{x/y} & \ph{x/y} & \ph{k [q1--q3]} &
+\ph{\$} \\
+Fixed & \ph{k/n (lo--hi)} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{x/y} & \ph{x/y} & \ph{k [q1--q3]} &
+\ph{\$} \\
+Adaptive & \ph{k/n (lo--hi)} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{x/y} & \ph{x/y} & \ph{k [q1--q3]} &
+\ph{\$} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Whole-Task Correctness}
+\ph{Correct runs per system with intervals (Table~\ref{tab:results}, Figure~\ref{fig:correctness}); runs-but-wrong
+and failure rates; paired sign tests (single vs.\ fixed, single vs.\ adaptive, fixed vs.\ adaptive) with $p$;
+agreement across runs: tasks solved in 3, 2, 1 and 0 of 3 runs. H3, correctness part: adaptive vs.\ fixed,
+reported as a tie if it is one.}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{figures/fig_correctness.pdf}{%
+\includegraphics[width=\columnwidth]{fig_correctness}}{%
+\fbox{\parbox[c][3.5cm][c]{0.9\columnwidth}{\centering\ph{Figure: correctness per system with Wilson 95\%
+intervals}}}}
+\caption{Whole-task correctness on the held-out tasks, with Wilson 95\% intervals.}
+\label{fig:correctness}
+\end{figure}
+
+\subsection{Clarification (H2)}
+\ph{Recall and precision per system; questions per run; questions the desk rejected, per system, and why. H2
+holds if both multi-agent systems have higher recall than the single agent; per-task paired comparison.}
+
+\subsection{The Auditor (H1)}
+\ph{Fixed and adaptive runs together: correct before the audit k/2n, after it k/2n; repaired x/y; regressed x/y;
+audit agreement. Runs-but-wrong of the single agent (self-tests) next to the two systems with the independent
+auditor. This is also the no-auditor ablation. H1 verdict.}
+
+\subsection{Cost (H3)}
+\ph{Median tokens with IQR, calls, p50 and p90 seconds, list-price dollars per run (Figure~\ref{fig:cost}). H3,
+token part. The dollars are list-price equivalents reported by the command-line interface; the runs were not
+billed per call.}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{figures/fig_questions_cost.pdf}{%
+\includegraphics[width=\columnwidth]{fig_questions_cost}}{%
+\fbox{\parbox[c][3.5cm][c]{0.9\columnwidth}{\centering\ph{Figure: clarification recall and median tokens with
+IQR}}}}
+\caption{Clarification recall and tokens per run (median and interquartile range) on the held-out tasks.}
+\label{fig:cost}
+\end{figure}
+
+\subsection{Ablation: No Questions}
+\ph{Adaptive with a question cap of 0 against adaptive, on underspecified and fully specified tasks.}
+
+\subsection{Downstream Models}
+\ph{Table: per definition, rows, positives, prevalence, Jaccard and label agreement with the reference, tuning and
+test AUC. If the full-data run did not happen, one sentence saying so.}
+
+\subsection{Errors and Cases}
+\ph{Each wrong held-out run with one category and the counts (Table); two or three short cases: a success, a
+failure, and a configuration that ran but was wrong and that the auditor caught.}

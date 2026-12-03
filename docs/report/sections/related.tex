@@ -1,1 +1,49 @@
-% related: see outline.md, section 4.
+\section{Background and Related Work}\label{sec:related}
+
+\paragraph{Event data and task definitions.}
+MEDS represents a dataset as rows of subject, time, code and value, with codes such as
+\key{LAB//RESULT//50912//mg/dL}~\cite{arnrich2024meds}. An ACES configuration defines predicates over codes, a
+trigger event that starts a sample, and windows placed relative to the trigger. Each window has inclusive or
+exclusive bounds and may require a number of predicate events; one window carries the label~\cite{xu2025aces}.
+MEDS-DEV collects such configurations as benchmark tasks~\cite{medsdev}, and MEDS-Tab trains tabular baselines
+on the labels they produce~\cite{oufattole2024medstab}. In observational research, cohort definitions are
+usually written by hand in tools such as OHDSI ATLAS and reviewed by experts~\cite{ohdsi2019book}. ClinForma
+writes ACES configurations, so its output can be run, read and reused with these tools.
+
+\paragraph{From natural language to cohorts and queries.}
+Criteria2Query turns eligibility criteria into queries over the OMOP common data
+model~\cite{yuan2019criteria2query}, and a later version uses generative LLMs for this
+step~\cite{park2024criteria2query3}. LLMs can also draft phenotyping algorithms that experts then
+refine~\cite{yan2024phenotyping}. ClinQueryAgent answers population-health questions through a conversational
+agent that writes database queries~\cite{boyle2026clinqueryagent}. In text-to-SQL for EHRs, EHRSQL includes
+questions that the data cannot answer~\cite{lee2022ehrsql}, and SCARE tests whether a system detects ambiguous
+or unanswerable questions and corrects its SQL~\cite{lee2025scare}. These systems produce a query or a
+definition. They do not show which open decisions would change a label, and they do not test the result against
+labels written independently of the query.
+
+\paragraph{Testing generated programs.}
+Judging a generated SQL query by its result needs test databases on which near-miss queries give different
+answers~\cite{zhong2020semantic}. Our hidden boundary patients play this role for ACES configurations, and the
+mutation check tests whether they do. CodeT generates tests together with code and selects code by their
+agreement~\cite{chen2023codet}. AgentCoder gives test writing to a separate agent so that the tests are not
+shaped by the code~\cite{huang2023agentcoder}; this is the closest analogue of our auditor. Self-refinement lets
+a model improve its output from its own feedback~\cite{madaan2023selfrefine}, but the gains of self-repair are
+limited by the quality of a model's feedback on its own code~\cite{olausson2024selfrepair}. Our single-agent
+baseline tests and repairs its own configuration in this way.
+
+\paragraph{Asking clarifying questions.}
+Clarifying questions help when a request is ambiguous~\cite{aliannejadi2019asking}, but each question costs the
+user time. CLAM asks only when the ambiguity matters for the answer~\cite{kuhn2022clam}. ClinForma makes this
+test concrete: a question is allowed only if it comes with a patient whose label differs between the two
+answers.
+
+\paragraph{Multiple agents in medicine.}
+MedAgents casts LLMs as experts from different disciplines who discuss a medical
+question~\cite{tang2024medagents}, and knowledge-aware co-reasoning models collaboration among
+departments~\cite{li2025knowledge}. MDAgents chooses between a single agent and a team according to the
+complexity of the case~\cite{kim2024mdagents}, much as our triage step chooses specialists. Choi et al.\ found
+that majority voting accounts for most of the gains attributed to multi-agent debate~\cite{choi2025debate}. We
+therefore avoid free-form debate: agents exchange typed proposals, and code decides. We know of no system that
+combines owned decision points, questions limited to label-changing decisions, and an auditor that commits to
+expected labels before it sees the configuration, evaluated on whole-task correctness with hidden boundary
+patients.

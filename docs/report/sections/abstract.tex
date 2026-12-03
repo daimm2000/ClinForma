@@ -1,3 +1,15 @@
 \begin{abstract}
-Abstract (outline.md, section 4).
+Defining a prediction task on electronic health records (EHRs) means choosing which patients and time points
+get a label, when the prediction is made, and what counts as the outcome. A request such as ``predict 30-day
+readmission among patients with heart failure'' leaves several of these choices open, and a task configuration
+can run without errors while encoding the wrong choice. We present ClinForma, a multi-agent system that turns
+such a request into a structured task specification and an executable ACES configuration over MEDS data.
+Specialty agents propose the fields they own. The user is asked only about decisions that change some
+patient's label, and every question must carry such a patient. An auditing agent writes synthetic patients and
+their expected labels from the specification before it sees the configuration, and code routes each failure to
+the agent that can fix it. We compare ClinForma with a single agent that repairs its own work and with a fixed
+workflow that consults every specialist, all with the same model, tools and budgets, on \ph{N} held-out tasks
+that were written in an isolated session and frozen before any system ran on them. \ph{Results: whole-task
+correctness per system with 95\% intervals; clarification recall; median tokens.} \ph{One sentence on what the
+results mean, including the auditor's effect.}
 \end{abstract}

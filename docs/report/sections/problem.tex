@@ -1,1 +1,33 @@
-% problem: see outline.md, section 4.
+\section{Problem Definition}\label{sec:problem}
+
+A MEDS dataset $D$ is a set of events $(s, t, c, v)$: a subject, a time, a code and an optional value. An ACES
+configuration $q$ maps $D$ to a multiset $R(q, D)$ of rows, each a subject, a prediction time and a label. A
+subject can have several rows or none.
+
+A request $r$ comes with a hidden specification $h$ that gives the intended value of every decision point.
+Decision points are named by keys (Table~\ref{tab:keys} in the appendix): nine fixed keys, such as
+\key{cohort.sampling} and \key{outcome.boundary}, and four families for task-specific choices, such as
+\key{codes.<concept>} and \key{cohort.exclusion.<name>}. The key list was frozen before any held-out task was
+written. Agents exchange decisions through the keys, the simulated user answers by key, and the scorer matches
+questions to decisions by key. The set $M(r)$ holds the decision points that $r$ leaves open and whose answer
+changes some label. A fully specified request has $M(r) = \emptyset$.
+
+Let $q^*$ be the reference configuration, written from $h$; let $D_{\mathrm{demo}}$ be the demo data; and let
+$P$ be the task's hidden patients, each with expected rows $E(p)$. A configuration $q$ is \emph{whole-task
+correct} if
+\[
+R(q, D_{\mathrm{demo}}) = R(q^*, D_{\mathrm{demo}})
+\quad\text{and}\quad
+R(q, \{p\}) = E(p) \text{ for every } p \in P.
+\]
+Both conditions are needed. The demo data checks the common cases, and the hidden patients check boundaries
+that the demo data does not contain.
+
+A \emph{label-changing question} consists of a key, two alternatives, a synthetic patient $p$, and the outcome
+of $p$ under each alternative, where an outcome is a set of rows or exclusion from the cohort. A question is
+valid only if the two outcomes differ, every code in $p$ exists in the data's vocabulary, and its key has not
+been asked before. Code checks the outcomes that the asking agent states; it does not run $p$ under both
+alternatives.
+
+All systems work under one budget: the same model and tools, at most 600,000 tokens per run, at most four
+questions, and at most three repair rounds.
