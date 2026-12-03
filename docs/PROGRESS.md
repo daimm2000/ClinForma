@@ -10,8 +10,8 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M1 Start-up | done: repo inspected, §12 questions sent to Howie (Dec 3, 11:20) |
 | M2 Scaffold | done |
 | M3 Demo data | done: `scripts/build_demo_data.sh`, `data/meds/demo_all.parquet`, `vocab.parquet`, `docs/demo_vocab.md` |
-| M4 Tools | in progress |
-| M5 Evaluation kit | not started |
+| M4 Tools | done: `lookup_codes`, `run_aces`, `build_timeline`, MCP server (stdio) and `ToolClient` (mcp/local), 26 tests |
+| M5 Evaluation kit | in progress |
 | M6 Held-out hand-off | not started |
 | M7 Single-agent baseline | not started |
 | M8 ClinForma (fixed + adaptive) | not started |
@@ -21,7 +21,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
 ## Next
 
-M4: `lookup_codes`, `run_aces`, `build_timeline`, MCP server, `ToolClient`.
+M5: `spec.py` (keys + task-folder models), `check_task` with mutation, two dev tasks, `docs/task_authoring.md`.
 
 ## Blockers / waiting on Howie
 
@@ -54,6 +54,10 @@ Answers to the M1 questions (sent Dec 3):
 - The `claude` CLI alias `sonnet` resolves to `claude-sonnet-5`, not 5.5; pin full model IDs. Each CLI call also makes a small `claude-haiku-4-5` side call (included in `total_cost_usd`).
 - The demo has no readmission at exactly day 30 (53 live discharges are readmitted within 30 days, all strictly before day 30), so the day-30 boundary is only testable with synthetic patients.
 - The Nov 18 `starter/` scripts were not in the repo. `starter/aces_boundary_demo.py` was rewritten and re-verified Dec 3 (es-aces 0.8.2): day-30 readmission label 1 with `end_inclusive: True`, 0 with `False`; a follow-up window (`_ANY_EVENT: (1, None)` after the target) cuts 7 rows to 4. Note it also drops a positive whose record ends before day 30 + follow-up.
+
+- Synthetic subject ids must be 9,000,001–9,999,999: MIMIC-IV ids are 10,000,000–19,999,999, so "9,000,001+" alone would allow collisions. `build_timeline` enforces the range.
+- `clinforma.tools/__init__.py` must not re-export `lookup_codes`: the function would shadow the submodule and break `from clinforma.tools import lookup_codes as lc`.
+- mcp 2.3.0: `mcp.Client(server)` connects in-process to an `MCPServer` (used in tests); `Client(StdioServerParameters(...))` spawns the stdio server. `CallToolResult` fields are snake_case (`structured_content`, `is_error`).
 
 ## Spend (API-list-price equivalent)
 
