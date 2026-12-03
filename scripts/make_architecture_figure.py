@@ -40,7 +40,7 @@ def box(ax, x, y, w, h, title, sub="", kind="agent", fs=11):
     ty = y + h - 0.27 if sub else y + h / 2
     ax.text(x + w / 2, ty, title, ha="center", va="center", fontsize=fs, color=INK, fontweight="bold")
     if sub:
-        ax.text(x + w / 2, ty - 0.24, sub, ha="center", va="top", fontsize=fs - 2.5, color=INK2, linespacing=1.3)
+        ax.text(x + w / 2, ty - 0.25, sub, ha="center", va="top", fontsize=fs - 1.2, color=INK2, linespacing=1.25)
     return (x, y, w, h)
 
 
@@ -49,7 +49,7 @@ def anchor(b, side, f=0.5):
     return {"l": (x, y + h * f), "r": (x + w, y + h * f), "t": (x + w * f, y + h), "b": (x + w * f, y)}[side]
 
 
-def arrow(ax, p, q, label="", color=INK2, rad=0.0, lpos=0.5, loff=(0, 0.14), ls="-", fs=8.5, both=False,
+def arrow(ax, p, q, label="", color=INK2, rad=0.0, lpos=0.5, loff=(0, 0.14), ls="-", fs=9.8, both=False,
           path=None):
     kw = dict(arrowstyle="<|-|>" if both else "-|>", mutation_scale=12, color=color, linewidth=1.3, linestyle=ls,
               shrinkA=2, shrinkB=2)
@@ -71,62 +71,62 @@ def main() -> FsPath:
     red = "#c0392b"
 
     # Row A: request -> triage -> proposers -> spec <-> ask_user <-> user
-    req = box(ax, 0.2, 7.05, 2.1, 1.35, "Request", "plain language, e.g.\n30-day readmission\nin heart failure",
+    req = box(ax, 0.2, 6.85, 2.1, 1.55, "Request", "plain language, e.g.\n30-day readmission\nin heart failure",
               "person", fs=10.5)
-    tri = box(ax, 2.8, 7.1, 2.1, 1.25, "Triage", "open decisions;\nspecialists to call")
-    pla = box(ax, 5.5, 7.65, 2.5, 0.85, "Planner", "cohort, timing, outcome", fs=10.5)
-    spc = box(ax, 5.5, 6.35, 2.5, 1.1, "Specialists", "only those needed:\ncodes and criteria", fs=10.5)
-    spec = box(ax, 8.7, 6.6, 2.5, 1.8, "Task spec", "one field per decision\npoint, with who decided;\ncode owns all writes",
+    tri = box(ax, 2.75, 7.1, 2.0, 1.25, "Triage", "open decisions;\nspecialists to call")
+    pla = box(ax, 5.3, 7.65, 2.5, 0.85, "Planner", "cohort, timing, outcome", fs=10.5)
+    spc = box(ax, 5.3, 6.25, 2.5, 1.2, "Specialists", "only those needed:\ncodes and criteria", fs=10.5)
+    spec = box(ax, 8.8, 6.5, 2.35, 1.9, "Task spec", "one field per\ndecision point, with\nwho decided; code\nowns all writes",
                "code")
-    qd = box(ax, 11.8, 7.25, 2.1, 1.15, "ask_user", "two options + a patient\nwhose label differs (cap 4)",
+    qd = box(ax, 12.15, 6.95, 2.0, 1.45, "ask_user", "two options and a\npatient whose label\ndiffers (cap 4)",
              "code", fs=10.5)
-    usr = box(ax, 14.35, 7.25, 1.45, 1.15, "User", "simulated in\nevaluation", "person", fs=10.5)
+    usr = box(ax, 14.6, 7.1, 1.25, 1.15, "User", "simulated in\nevaluation", "person", fs=10.5)
     arrow(ax, anchor(req, "r"), anchor(tri, "l"))
     arrow(ax, anchor(tri, "r", 0.7), anchor(pla, "l"), rad=-0.15)
     arrow(ax, anchor(tri, "r", 0.3), anchor(spc, "l", 0.7), rad=0.15)
     arrow(ax, anchor(pla, "r"), anchor(spec, "l", 0.8), "propose", lpos=0.5, loff=(0, 0.2))
     arrow(ax, anchor(spc, "r"), anchor(spec, "l", 0.3), "propose", lpos=0.5, loff=(0, -0.2))
-    arrow(ax, anchor(spec, "r", 0.72), anchor(qd, "l"), "questions", both=True, loff=(0, 0.22))
+    arrow(ax, anchor(spec, "r", 0.62), anchor(qd, "l"), "questions", both=True, loff=(0, 0.24))
     arrow(ax, anchor(qd, "r"), anchor(usr, "l"), both=True)
 
     # Row B: implementer and auditor build from the spec, in parallel; the audit run compares
-    imp = box(ax, 5.5, 3.95, 2.5, 1.25, "Implementer", "spec -> ACES config;\nmust run on the demo data")
-    run = box(ax, 8.7, 3.95, 2.5, 1.25, "Audit run", "config on every patient;\ncompare rows", "code", fs=10.5)
-    aud = box(ax, 12.2, 3.9, 2.9, 1.4, "Auditor", "boundary patients with\nexpected labels; never\nsees the config")
+    imp = box(ax, 5.3, 3.75, 2.5, 1.45, "Implementer", "spec -> ACES config;\nmust run on the\ndemo data")
+    run = box(ax, 8.8, 3.95, 2.35, 1.25, "Audit run", "config on every patient;\ncompare rows", "code", fs=10.5)
+    aud = box(ax, 12.2, 3.75, 2.9, 1.55, "Auditor", "boundary patients with\nexpected labels; never\nsees the config")
     arrow(ax, anchor(spec, "b", 0.25), anchor(imp, "t", 0.75), "spec", rad=0.1, lpos=0.5, loff=(-0.2, 0.1))
     arrow(ax, anchor(spec, "b", 0.8), anchor(aud, "t", 0.35), "spec", rad=-0.12, lpos=0.5, loff=(0.25, 0.1))
-    arrow(ax, anchor(imp, "r"), anchor(run, "l"), "config", loff=(0, 0.16))
-    arrow(ax, anchor(aud, "l"), anchor(run, "r"), "patients", loff=(0, 0.16))
+    arrow(ax, anchor(imp, "r", 0.6), anchor(run, "l", 0.5), "config", loff=(0, 0.3))
+    arrow(ax, anchor(aud, "l", 0.45), anchor(run, "r", 0.5), "patients", loff=(0, 0.3))
 
     # Row C: failure review and the repair routes code picks from its label
-    rev = box(ax, 8.7, 1.55, 2.5, 1.3, "Failure review", "config bug | spec ambiguity\n| expectation error",
+    rev = box(ax, 8.8, 1.4, 2.35, 1.45, "Failure review", "config bug |\nspec ambiguity |\nexpectation error",
               fs=10.5)
     arrow(ax, anchor(run, "b"), anchor(rev, "t"), "failures", loff=(0.45, 0))
     arrow(ax, anchor(rev, "l", 0.75), anchor(imp, "b", 0.6), "config bug", color=red, rad=-0.2, lpos=0.5,
           loff=(-0.35, -0.12))
-    route = [anchor(rev, "l", 0.25), (4.75, anchor(rev, "l", 0.25)[1]), (4.75, 6.75), (5.5, 6.75)]
+    route = [anchor(rev, "l", 0.25), (4.6, anchor(rev, "l", 0.25)[1]), (4.6, 6.75), (5.3, 6.75)]
     arrow(ax, route[0], route[-1], color=red, path=route)
-    ax.text(4.95, 3.05, "spec ambiguity:\nthe field's owner\nrevises it (may\nask the user)", fontsize=8.5,
+    ax.text(4.8, 3.05, "spec ambiguity:\nthe field's owner\nrevises it (may\nask the user)", fontsize=9.8,
             color=red, va="center", ha="left", linespacing=1.2)
     arrow(ax, anchor(rev, "r", 0.6), anchor(aud, "b", 0.3), "expectation error:\nauditor fixes it\n(once per patient)",
           color=red, rad=0.25, lpos=0.55, loff=(0.95, -0.2))
     ax.text(9.95, 1.2, "After each repair every audit patient runs again. Stop when all pass, after 3 repair\n"
-            "rounds, or at the token cap; the best config so far is the result.", fontsize=8.5, color=INK2,
+            "rounds, or at the token cap; the best config so far is the result.", fontsize=9.8, color=INK2,
             ha="center", va="top", linespacing=1.3)
 
     # Tools, legend, principle
-    box(ax, 0.2, 0.25, 4.2, 1.35, "MCP tools", "lookup_codes · run_aces · build_timeline\nover the MIMIC-IV demo (MEDS)\n"
+    box(ax, 0.2, 0.2, 4.2, 1.5, "MCP tools", "lookup_codes · run_aces · build_timeline\nover the MIMIC-IV demo (MEDS)\n"
         "and synthetic timelines", "tool", fs=10.5)
     ly = 5.9
     for i, (k, name) in enumerate([("agent", "LLM agent"), ("code", "deterministic code"), ("tool", "tools and data")]):
         fill, edge = KIND[k]
         ax.add_patch(FancyBboxPatch((0.3, ly - i * 0.45), 0.35, 0.28, boxstyle="round,pad=0.01,rounding_size=0.06",
                                     facecolor=fill, edgecolor=edge, linewidth=1.2))
-        ax.text(0.8, ly - i * 0.45 + 0.14, name, va="center", fontsize=9.5, color=INK)
+        ax.text(0.8, ly - i * 0.45 + 0.14, name, va="center", fontsize=10.5, color=INK)
     ax.add_patch(FancyArrowPatch((0.3, ly - 1.2), (0.65, ly - 1.2), arrowstyle="-|>", mutation_scale=12, color=red,
                                  linewidth=1.3))
-    ax.text(0.8, ly - 1.2, "repair route (code picks it)", va="center", fontsize=9.5, color=INK)
-    ax.text(0.3, 3.75, "LLM agents propose;\ncode decides routing,\nbudgets, pass/fail\nand retries.", fontsize=10,
+    ax.text(0.8, ly - 1.2, "repair route (code picks it)", va="center", fontsize=10.5, color=INK)
+    ax.text(0.3, 3.75, "LLM agents propose;\ncode decides routing,\nbudgets, pass/fail\nand retries.", fontsize=11,
             color=INK2, va="top", linespacing=1.3)
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
