@@ -11,7 +11,12 @@ speaker notes. Fill them from `results/eval/heldout/` after the formal run:
 ```
 python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout
 python experiments/evaluate.py --table results/eval/heldout     # rebuilds table.md and the figures
+python -m clinforma.eval.slides results/eval/heldout --into docs/slides/project/slides
 ```
+
+The last command prints the fill sheet (the value of every placeholder) and writes the native charts and the
+filled tables into the `correctness` and `questions-cost` slides. Fill the other placeholders by hand from the
+sheet, then publish the changed files.
 
 Never show dev numbers as the result, because the dev tasks were used to tune the system. The two dev
 case studies on slides 14 and 15 are labelled as dev examples.
@@ -103,7 +108,7 @@ of held-out tasks; each task gets one run per system.
 | `[s]` | use (adaptive) | "Time p50" |
 | repaired, regressed `[x/y]` | auditor, takeaways | "Repaired", "Regressed": add the fixed and adaptive rows |
 | correct before / after the audit `[k/2N]` | auditor | before: the denominator of "Regressed"; after: the "Correct" count; add fixed and adaptive |
-| charts | correctness, questions-cost | `fig_correctness.png` (and `fig_outcomes.png`), `fig_questions_cost.png`: upload them, or redraw natively |
+| charts and both tables | correctness, questions-cost | written by `python -m clinforma.eval.slides … --into` (native SVG; the PNG figures are for the report) |
 | held-out case studies | auditor, cases | `python -m clinforma.eval.case_study <run_dir>` on the held-out runs |
 | failures by category `[n]` | cases | the error analysis of the held-out failures |
 
