@@ -22,11 +22,10 @@ third_party/
 .cache/
 results/tmp/
 results/runs/
+results/eval/*/logs/
 
 # Personal Claude Code settings (held-out workspace deny rules live here)
 .claude/settings.local.json
 
 # OS
 .DS_Store
-results/tmp/
-results/eval/*/logs/
