@@ -11,7 +11,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M2 Scaffold | done |
 | M3 Demo data | done: `scripts/build_demo_data.sh`, `data/meds/demo_all.parquet`, `vocab.parquet`, `docs/demo_vocab.md` |
 | M4 Tools | done: `lookup_codes`, `run_aces`, `build_timeline`, MCP server (stdio) and `ToolClient` (mcp/local), 26 tests |
-| M5 Evaluation kit | in progress |
+| M5 Evaluation kit | done: TaskSpec v1.0 + frozen keys (`docs/decision_point_keys.md`), `check_task` with mutation check, dev tasks `hf_readmission_30d` and `meds_dev_mortality_in_icu` (both PASS), `docs/task_authoring.md`, 67 tests |
 | M6 Held-out hand-off | not started |
 | M7 Single-agent baseline | not started |
 | M8 ClinForma (fixed + adaptive) | not started |
@@ -21,7 +21,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
 ## Next
 
-M5: `spec.py` (keys + task-folder models), `check_task` with mutation, two dev tasks, `docs/task_authoring.md`.
+M6: create `../ClinForma-heldout/` (CLAUDE.md, demo_vocab.md, task_authoring.md, decision_point_keys.md) and its deny rules; tell Howie to open a session there. Then M7 (LLM wrapper with `claude_code` and `gemini` backends, trace, scorer, simulated user, run CLI, single agent; a third dev task).
 
 ## Blockers / waiting on Howie
 
@@ -48,6 +48,12 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | Second model: Gemini 3.8 Flash (`gemini-3.8-flash`, location `global`) on GCP project `clinforma-0a4553` (billing: "Billing Account for Education"), via `google-genai` 3.7.0 with `enterprise=True` and application-default credentials. No API key exists. All three systems can run on it (`LLM_PROVIDER=gemini`); Claude via the CLI stays the default. | Howie's Dec 3 message: extra baseline/comparison on the course credit. Newest GA text Flash model listed for the project. |
 | 12-03 | `MAX_USD=50` caps **billed** spend (Gemini). Metering uses conservative prices $1.50 / $7.50 per 1M input / output tokens (thinking tokens bill as output); intro list price through 2026-12-31 is $0.75 / $3.75 (third-party sources; Google's page did not show 3.8 Flash). Claude CLI calls are logged at list-price equivalent but are not billed. | Overestimating cost keeps us under the cap; Howie also sets a console spend cap. |
 | 12-03 | Gemini thinking level `low` for every call (recorded per run). | Matches the fixed Claude `--effort low`; `minimal` is rejected by 3.8 Flash. |
+| 12-03 | **Decision-point keys frozen** (TaskSpec v1.0): 9 fixed keys + 4 parametric families (`docs/decision_point_keys.md`, generated from `spec.py`; a test keeps it in sync). Howie may still object. | Both dev tasks express every decision with them (brief §4.1, M5). |
+| 12-03 | Aliases are allowed only on parametric keys; fixed keys always match exactly (validation error otherwise). | Aliases on fixed keys did nothing in `match_key` and would mislead authors. |
+| 12-03 | The simulated user replies to a question about key K with `hidden_spec.fields[K].note` (one plain sentence); unknown keys get "No preference; use the usual definition." `must_ask.yaml` answers are for review tables. | One source of truth for answers; documented in `docs/task_authoring.md` before held-out authoring starts. |
+| 12-03 | Mutation check compares each mutant with the **reference's own output** on the hidden patients (not with the expected rows). Row comparison is multiset-aware: duplicate rows count as a difference. | With a failing reference every mutant trivially "differed" from the expected rows (hid surviving mutants); ACES can emit duplicate rows. |
+| 12-03 | HF task: dropped the same-minute transfer patient and the "transfer is not a readmission" clause; added a newborn patient (birth at the admission minute) for the age window; 2 equivalent mutants waived with reasons. ICU task: 10 patients, 3 equivalent mutants waived (each verified to leave all demo rows unchanged). | ACES emits two identical rows for same-minute transfers, so the expected rows could not be written down. |
+| 12-03 | Added CLI `python -m clinforma.tools.aces_runner <config> [--data demo\|<parquet>]`. | Lets the authoring session run a config without reading `src/`. |
 
 ## Gotchas
 
@@ -60,6 +66,10 @@ Answers to the M1 questions (sent Dec 3):
 
 - Synthetic subject ids must be 9,000,001–9,999,999: MIMIC-IV ids are 10,000,000–19,999,999, so "9,000,001+" alone would allow collisions. `build_timeline` enforces the range.
 - `clinforma.tools/__init__.py` must not re-export `lookup_codes`: the function would shadow the submodule and break `from clinforma.tools import lookup_codes as lc`.
+- ACES 0.8.2: events at the same minute merge into one row. `start -> discharge` can resolve to a discharge at the trigger's own minute even with `start_inclusive: False`; two same-minute admissions resolving to one discharge produce two identical rows (verified with a synthetic transfer patient; contradicts the docs).
+- YAML: `has: {death: (None, 0)}` (flow style) is split at the comma and ACES rejects it ("Invalid constraint format"). Use block style or quote the tuple. Tested in `tests/test_docs.py`.
+- Demo death times: in-hospital deaths have `MEDS_DEATH` at the same minute as `HOSPITAL_DISCHARGE//DIED` in 11/15 and 21-23 h after it in 4/15; in-ICU deaths are recorded before the ICU discharge (12, none at the same minute); out-of-hospital deaths (16) are date-only 00:00. A `->` window with no closing event drops the sample.
+- `lookup_codes "heart failure"` ranks `MEDICATION//...Furosemide-Heart Failure...` first, because codes that contain the words rank first. `--prefix DIAGNOSIS` gives the right codes. Revisit the ranking in M7 if agents stumble.
 - google-genai 3.7.0 (installed source): `genai.Client(enterprise=True, project=..., location=...)`; `vertexai=` is the legacy alias. Env vars: `GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`. If `GOOGLE_API_KEY`/`GEMINI_API_KEY` is set in the environment, explicit project/location still take precedence. Structured output: `response_mime_type="application/json"` + `response_json_schema=<pydantic schema>`. `ThinkingConfig(thinking_level="LOW")`.
 - gcloud: the Homebrew cask failed on this Mac; installed the official tarball to `~/google-cloud-sdk` (`CLOUDSDK_PYTHON=/opt/miniconda3/bin/python3.13`). The Vertex AI API keeps the service name `aiplatform.googleapis.com` (title "Agent Platform API").
 - mcp 2.3.0: `mcp.Client(server)` connects in-process to an `MCPServer` (used in tests); `Client(StdioServerParameters(...))` spawns the stdio server. `CallToolResult` fields are snake_case (`structured_content`, `is_error`).

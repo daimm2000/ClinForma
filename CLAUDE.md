@@ -117,6 +117,8 @@ These are targets: create them, then keep this list accurate.
 - Tests: `pytest -q`
 - Build the demo data: `bash scripts/build_demo_data.sh`
 - Look up a code: `python -m clinforma.tools.lookup_codes "creatinine"`
+- Run an ACES config: `python -m clinforma.tools.aces_runner <config.yaml> [--data demo|<parquet>]`
+- Regenerate the key list: `python -m clinforma.spec --markdown > docs/decision_point_keys.md`
 - Check a task folder: `python -m clinforma.eval.check_task eval/tasks/dev/<id>`
 - Run one task: `python -m clinforma.run --system {single,fixed,adaptive} --task eval/tasks/dev/<id>`
 - Evaluate: `python experiments/evaluate.py --config experiments/config.yaml`

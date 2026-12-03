@@ -107,3 +107,18 @@ def test_demo_dataset_runs_and_counts():
     assert res["ok"], res["error"]
     assert res["n_rows"] > 200 and 0 < res["n_positive"] < res["n_rows"]
     assert len(res["rows"]) == 5
+
+
+@pytest.mark.demo_data
+def test_cli(tmp_path, capsys):
+    from clinforma.paths import REPO_ROOT
+    from clinforma.tools.aces_runner import main
+
+    cfg = REPO_ROOT / "eval" / "tasks" / "dev" / "meds_dev_mortality_in_icu" / "reference.yaml"
+    assert main([str(cfg), "--rows", "2"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("74 rows, 9 positive") and len(out.strip().splitlines()) == 3
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("predicates: {}\ntrigger: nope\nwindows: {}\n")
+    assert main([str(bad)]) == 1
+    assert capsys.readouterr().out.startswith("ERROR:")

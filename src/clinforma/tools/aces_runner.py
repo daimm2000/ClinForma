@@ -124,3 +124,32 @@ def run_aces(config_yaml: str, dataset: str = "demo", max_rows: int = 20) -> dic
         )
     out["seconds"] = round(time.perf_counter() - t0, 3)
     return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI: python -m clinforma.tools.aces_runner config.yaml [--data demo|<parquet>] [--rows N] [--json]"""
+    import argparse
+    import json
+
+    ap = argparse.ArgumentParser(description="Run an ACES config on the demo data or a MEDS parquet file.")
+    ap.add_argument("config", help="path to an ACES task config (YAML)")
+    ap.add_argument("--data", default="demo", help='"demo" (default) or a MEDS parquet file, e.g. from build_timeline')
+    ap.add_argument("--rows", type=int, default=20, help="rows to show (default 20)")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    res = run_aces(Path(args.config).read_text(), args.data, max_rows=args.rows)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    elif not res["ok"]:
+        print(f"ERROR: {res['error']}")
+    else:
+        print(f"{res['n_rows']} rows, {res['n_positive']} positive, {res['n_subjects']} patients ({res['seconds']} s)")
+        for r in res["rows"]:
+            print(f"  {r['subject_id']}  {r['prediction_time']}  {r['label']}")
+    return 0 if res["ok"] else 1
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())
