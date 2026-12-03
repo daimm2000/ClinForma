@@ -1,0 +1,82 @@
+{
+ "labels": [
+  "adaptive-no-answers",
+  "adaptive-no-questions"
+ ],
+ "systems": {
+  "adaptive-no-answers": {
+   "n_runs": 1,
+   "n_tasks": 1,
+   "correct": 0,
+   "accuracy": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.7934506882081973,
+   "runs_but_wrong": 1.0,
+   "failed": 0.0,
+   "recall": 1.0,
+   "precision": 0.75,
+   "questions": 4.0,
+   "rejected": 0,
+   "audit_agree": 0.8889,
+   "pre_audit_wrong": 1,
+   "repaired": 0,
+   "pre_audit_right": 0,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 85952.0,
+   "tokens_q1": 85952.0,
+   "tokens_q3": 85952.0,
+   "calls_median": 7.0,
+   "seconds_p50": 22.17,
+   "seconds_p90": 22.17,
+   "usd_list_mean": 0.202954,
+   "usd_list_total": 0.202954,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 1
+   }
+  },
+  "adaptive-no-questions": {
+   "n_runs": 1,
+   "n_tasks": 1,
+   "correct": 0,
+   "accuracy": 0.0,
+   "ci_low": 0.0,
+   "ci_high": 0.7934506882081973,
+   "runs_but_wrong": 0.0,
+   "failed": 1.0,
+   "recall": 0.0,
+   "precision": NaN,
+   "questions": 0.0,
+   "rejected": 0,
+   "audit_agree": NaN,
+   "pre_audit_wrong": 0,
+   "repaired": 0,
+   "pre_audit_right": 0,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 46426.0,
+   "tokens_q1": 46426.0,
+   "tokens_q3": 46426.0,
+   "calls_median": 4.0,
+   "seconds_p50": 37.4,
+   "seconds_p90": 37.4,
+   "usd_list_mean": 0.091682,
+   "usd_list_total": 0.091682,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "error": 1
+   }
+  }
+ },
+ "paired": [
+  {
+   "a": "adaptive-no-answers",
+   "b": "adaptive-no-questions",
+   "tasks": 0,
+   "only_a": 0,
+   "only_b": 0,
+   "p": 1.0
+  }
+ ]
+}

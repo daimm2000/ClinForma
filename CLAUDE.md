@@ -122,6 +122,7 @@ These are targets: create them, then keep this list accurate.
 - Check a task folder: `python -m clinforma.eval.check_task eval/tasks/dev/<id>`
 - Run one task: `python -m clinforma.run --system {single,fixed,adaptive} --task eval/tasks/dev/<id>`
 - Evaluate: `python experiments/evaluate.py --config experiments/config.yaml` (held-out: add `--name heldout --task-set heldout`; rebuild the table and figures: `--table results/eval/<name>`)
+- Ablation of the adaptive system (no answers; only after the formal held-out batch): `python experiments/evaluate.py --config experiments/ablation.yaml`
 - Simulated-user spot-check sample (brief §5.5): `python scripts/sample_questions.py results/eval/<name>`
 - Error analysis (one category per wrong run, from the decision points of its failing hidden patients): `python -m clinforma.eval.errors results/eval/<name>` (held-out batches print counts only)
 - Slide values, charts and tables (after the formal run): `python -m clinforma.eval.slides results/eval/heldout --into docs/slides/project/slides`

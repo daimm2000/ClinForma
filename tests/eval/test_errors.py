@@ -17,6 +17,9 @@ def test_key_causes():
     assert causes == {"outcome.boundary": "missed_question", "cohort.sampling": "answer_not_applied",
                       "codes.x": "answer_not_applied"}
     assert errors.key_causes({"outcome.window"}, must_ask=set(), asked=set()) == {"outcome.window": "settled_wrong"}
+    # In the no-answers ablation an asked key got no answer, so its failure is not the system ignoring one.
+    assert errors.key_causes({"outcome.boundary"}, must_ask={"outcome.boundary"}, asked={"outcome.boundary"},
+                             answered=False) == {"outcome.boundary": "answer_withheld"}
 
 
 def test_implicated_keys_prefers_single_probe_patients():
@@ -52,6 +55,8 @@ def test_analyse_run_on_a_day30_bug():
     assert rec["causes"]["outcome.boundary"] == "missed_question" and rec["category"] == "missed_question"
     asked = errors.analyse_run(_row({"outcome.boundary": "outcome.boundary"}), task, day30_counts)
     assert asked["causes"]["outcome.boundary"] == "answer_not_applied" and asked["category"] == "answer_not_applied"
+    withheld = errors.analyse_run(_row({"outcome.boundary": "outcome.boundary"}, user="no-answers"), task, day30_counts)
+    assert withheld["causes"]["outcome.boundary"] == "answer_withheld" and withheld["category"] == "answer_withheld"
     assert errors.analyse_run(_row(), task, None)["category"] == "failed"
     assert errors.analyse_run(_row(), task, "not: [an aces config")["category"] == "failed"
 

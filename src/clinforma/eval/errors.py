@@ -7,6 +7,8 @@ failing patient points at decision points. Each failing key gets one cause:
   so the config uses a value the user did not choose;
 - ``answer_not_applied``: the system asked about it (the simulated user answers every key from the hidden spec)
   and the config still gets it wrong;
+- ``answer_withheld``: the system asked, but the run's simulated user withheld every answer (the no-answers
+  ablation, ``user: no-answers`` in the score row), so the config could only use the usual definition;
 - ``settled_wrong``: the system did not ask, and the request settled the decision or the usual definition was
   intended, yet the config gets it wrong.
 
@@ -15,7 +17,7 @@ by a failing patient that probes it alone; otherwise that key explains the patie
 such shared patients are listed as ``shared``.
 
 A wrong run's category is the first that applies: ``failed`` (no config, or one that does not run),
-``missed_question``, ``answer_not_applied``, ``settled_wrong``, ``demo_only`` (every hidden patient passes but
+``missed_question``, ``answer_not_applied``, ``answer_withheld``, ``settled_wrong``, ``demo_only`` (every hidden patient passes but
 the demo rows differ from the reference's: a code set or criterion the hidden patients do not probe), ``other``.
 
     python -m clinforma.eval.errors results/eval/<name> [--per-run]
@@ -35,25 +37,30 @@ from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.scorer import evaluate_config, prepare
 from clinforma.paths import REPO_ROOT, runs_dir
 
-CATEGORIES = ("failed", "missed_question", "answer_not_applied", "settled_wrong", "demo_only", "other")
-CAUSES = ("missed_question", "answer_not_applied", "settled_wrong")
+CATEGORIES = ("failed", "missed_question", "answer_not_applied", "answer_withheld", "settled_wrong", "demo_only",
+              "other")
+CAUSES = ("missed_question", "answer_not_applied", "answer_withheld", "settled_wrong")
 
 DESCRIPTIONS = {
     "failed": "no config, or a config that does not run",
     "missed_question": "a decision the request left open was not asked about",
     "answer_not_applied": "the system asked, but the config does not follow the answer",
+    "answer_withheld": "the system asked, but the simulated user gave no answer (no-answers ablation)",
     "settled_wrong": "a decision the request settled (or the usual one) is wrong in the config",
     "demo_only": "every hidden patient passes, but the demo rows differ (code sets or criteria)",
     "other": "hidden rows differ outside the tagged patients",
 }
 
 
-def key_causes(failing_keys: set[str], must_ask: set[str], asked: set[str]) -> dict[str, str]:
-    """The cause of each failing key; ``asked`` holds hidden-spec keys (the scorer's matches)."""
+def key_causes(failing_keys: set[str], must_ask: set[str], asked: set[str], answered: bool = True) -> dict[str, str]:
+    """The cause of each failing key; ``asked`` holds hidden-spec keys (the scorer's matches).
+
+    ``answered`` is False for a run whose simulated user withheld every answer (the no-answers ablation).
+    """
     out = {}
     for k in sorted(failing_keys):
         if k in asked:
-            out[k] = "answer_not_applied"
+            out[k] = "answer_not_applied" if answered else "answer_withheld"
         elif k in must_ask:
             out[k] = "missed_question"
         else:
@@ -90,7 +97,8 @@ def analyse_run(row: dict, task: TaskFolder, final_config: str | None) -> dict:
     probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
     failing, shared = implicated_keys([int(sid) for sid in ev.hidden_diffs], probes) if ev.runs else (set(), set())
     asked = {v for v in (row.get("asked_matched") or {}).values() if v}
-    causes = key_causes(failing, {m.key for m in task.must_ask}, asked) if ev.runs else {}
+    answered = row.get("user", "hidden-spec") == "hidden-spec"
+    causes = key_causes(failing, {m.key for m in task.must_ask}, asked, answered) if ev.runs else {}
     return {
         "run_id": row["run_id"], "system": row.get("label") or row["system"], "task_id": row["task_id"],
         "task_set": row.get("task_set"), "run_index": row.get("run_index", 0), "status": row["status"],

@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from clinforma.eval.report import load_rows, markdown, write_report  # noqa: E402
+from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
 from clinforma.state import SYSTEMS  # noqa: E402
 
 TASK_SETS = {"dev": ROOT / "eval" / "tasks" / "dev", "heldout": ROOT / "eval" / "tasks" / "heldout"}
@@ -40,6 +41,7 @@ class SystemEntry:
     system: str
     llm: dict = field(default_factory=dict)
     caps: dict = field(default_factory=dict)
+    user: str | None = None          # None: the run's default (hidden-spec); "no-answers" for the ablation
 
 
 @dataclass
@@ -54,14 +56,29 @@ def parse_systems(items: list) -> list[SystemEntry]:
     out = []
     for it in items:
         e = SystemEntry(label=it, system=it) if isinstance(it, str) else SystemEntry(
-            label=it.get("label") or it["system"], system=it["system"], llm=it.get("llm") or {}, caps=it.get("caps") or {})
+            label=it.get("label") or it["system"], system=it["system"], llm=it.get("llm") or {}, caps=it.get("caps") or {},
+            user=it.get("user"))
         if e.system not in SYSTEMS:
             raise SystemExit(f"unknown system {e.system!r}; use one of {SYSTEMS}")
+        if e.user is not None and e.user not in USER_MODES:
+            raise SystemExit(f"unknown user mode {e.user!r}; use one of {USER_MODES}")
         out.append(e)
     labels = [e.label for e in out]
     if len(labels) != len(set(labels)):
         raise SystemExit(f"system labels must be unique: {labels}")
     return out
+
+
+def split_after(jobs: list[Job], paired_rows: list[dict]) -> tuple[list[Job], list[Job]]:
+    """Jobs whose paired run (same system, task and run index) is already scored, and the rest.
+
+    An ablation entry runs the same system as a formal batch, so its response-cache keys match that batch's
+    until the first difference. Running it only after the paired run makes it replay the formal run, never
+    the other way round (config key ``after``).
+    """
+    scored = {(r["system"], r["task_id"], r.get("run_index", 0)) for r in paired_rows}
+    ready = [j for j in jobs if (j.entry.system, j.task_id, j.run_index) in scored]
+    return ready, [j for j in jobs if j not in ready]
 
 
 def task_dirs(task_set: str) -> list[Path]:
@@ -91,6 +108,8 @@ def command(job: Job, cfg: dict, score_out: Path) -> list[str]:
         cmd += ["--max-questions", str(caps["max_questions"])]
     if caps.get("max_repair_rounds") is not None:
         cmd += ["--max-repair-rounds", str(caps["max_repair_rounds"])]
+    if job.entry.user:
+        cmd += ["--user", job.entry.user]
     return cmd
 
 
@@ -122,6 +141,8 @@ class Runner:
             if score_out.exists():
                 row = json.loads(score_out.read_text())
                 row.update(label=job.entry.label, task_set=self.cfg["task_set"], returncode=rc)
+                if job.entry.user:
+                    row["user"] = job.entry.user
                 with open(self.out / "scores.jsonl", "a") as f:
                     f.write(json.dumps(row) + "\n")
                 if self.heldout:
@@ -190,6 +211,11 @@ def main(argv: list[str] | None = None) -> int:
         done = {(r.get("label") or r["system"], r["task_id"], r.get("run_index", 0)) for r in load_rows(out)}
     jobs = [Job(e, t, t.name, i) for i in range(int(cfg.get("runs", 1))) for t in tasks for e in entries
             if (e.label, t.name, i) not in done]
+    if cfg.get("after"):
+        jobs, waiting = split_after(jobs, load_rows(ROOT / "results" / "eval" / cfg["after"]))
+        if waiting:
+            print(f"{len(waiting)} runs wait: their paired run is not yet scored in results/eval/{cfg['after']} "
+                  "(config key 'after'); run that batch first", flush=True)
     print(f"{len(jobs)} runs to do ({len(done)} already scored) -> {out.relative_to(ROOT)}", flush=True)
     if a.dry_run:
         if not heldout:

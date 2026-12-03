@@ -72,3 +72,28 @@ def test_evaluate_builds_one_command_per_run_with_shared_caps():
     with pytest.raises(SystemExit):
         ev.parse_systems(["single", "single"])
     assert [p.name for p in ev.task_dirs("dev")] == sorted(p.name for p in ev.task_dirs("dev"))
+
+
+def test_evaluate_passes_the_user_mode_only_when_set():
+    ev = load_evaluate()
+    entries = ev.parse_systems(["adaptive", {"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}])
+    task = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
+    cmds = [ev.command(ev.Job(e, task, task.name, 0), {"caps": {"max_questions": 4}}, Path("/tmp/s.json")) for e in entries]
+    assert "--user" not in cmds[0]
+    assert cmds[1][cmds[1].index("--user") + 1] == "no-answers"
+    assert cmds[0][cmds[0].index("--max-questions") + 1] == cmds[1][cmds[1].index("--max-questions") + 1] == "4"
+    with pytest.raises(SystemExit):
+        ev.parse_systems([{"system": "adaptive", "user": "silent"}])
+
+
+def test_after_runs_only_jobs_whose_paired_run_is_scored():
+    # An ablation run replays its paired formal run from the response cache, so it must never run first.
+    ev = load_evaluate()
+    [e] = ev.parse_systems([{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}])
+    jobs = [ev.Job(e, Path(t), t, i) for t in ("a", "b") for i in (0, 1)]
+    rows = [{"system": "adaptive", "label": "adaptive", "task_id": "a", "run_index": 0},
+            {"system": "fixed", "label": "fixed", "task_id": "b", "run_index": 0}]
+    ready, waiting = ev.split_after(jobs, rows)
+    assert [(j.task_id, j.run_index) for j in ready] == [("a", 0)]
+    assert sorted((j.task_id, j.run_index) for j in waiting) == [("a", 1), ("b", 0), ("b", 1)]
+    assert ev.split_after(jobs, []) == ([], jobs)

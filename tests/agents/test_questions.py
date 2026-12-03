@@ -66,6 +66,16 @@ def test_simulated_user_uses_hidden_notes():
     assert [e["matched_key"] for e in user.log] == ["outcome.boundary", None]
 
 
+def test_uninformative_user_gives_no_preference_but_logs_the_match():
+    # The "no answers" ablation: every question is answered, but no answer carries information.
+    task = load_task(HF)
+    user = SimulatedUser(task.hidden_spec, informative=False)
+    assert user.ask(q()) == NO_PREFERENCE
+    assert user.ask(q(key="cohort.exclusion.dialysis")) == NO_PREFERENCE
+    assert [e["matched_key"] for e in user.log] == ["outcome.boundary", None]
+    assert SimulatedUser(task.hidden_spec).informative is True
+
+
 def test_audit_patient_and_field_value_validation():
     p = AuditPatient(probes=["outcome.boundary"], note="n",
                      events=[{"time": "2170-03-04 08:00", "code": "MEDS_BIRTH"}],

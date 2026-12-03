@@ -311,8 +311,10 @@ iterations, the downstream design.
     medians and IQR for cost; no strong claims. With 3 runs, a task's runs are not independent: report the
     per-task mean and a bootstrap interval over tasks next to the run-level Wilson interval (an analysis
     addition; logged in `docs/PROGRESS.md`).
-  - Ablations of the adaptive system: no questions (question cap 0, one run per task); no auditor (the config
-    as it stood before the audit, scored from the same runs).
+  - Ablations of the adaptive system: no answers (the simulated user answers every question "no preference";
+    one run per task, paired with the formal adaptive run through the response cache; replaces the planned
+    question cap of 0, which does not run, see PROGRESS Decisions); no auditor (the config as it stood before the
+    audit, scored from the same runs).
   - Optional second model (Gemini 3.8 Flash): reported only if it was run; otherwise listed as not done.
 - 5.7 Development process and iterations
   - Six development batches (`dev` to `dev-m8f`: 3 dev tasks in the first three, 4 once the hyponatremia task
@@ -355,8 +357,9 @@ errors. Only held-out numbers count as results; dev numbers appear only in §5.7
 - 6.4 Cost (Fig. 4)
   - Median tokens (IQR), calls, p50/p90 seconds and list-price dollars per task; H3, token part. Dollars are
     list-price equivalents reported by the CLI; the subscription was not billed per call.
-- 6.5 Ablation: no questions
-  - Adaptive with a question cap of 0 against adaptive: correctness on underspecified vs fully specified tasks.
+- 6.5 Ablation: no answers
+  - Adaptive with every answer replaced by "no preference" against the paired adaptive runs: correctness on
+    underspecified vs fully specified tasks.
 - 6.6 Downstream (Table 3)
   - Per definition: rows, positives, prevalence, Jaccard and label agreement with the reference, tuning and test
     AUC. If the full-data run did not happen, say so here in one sentence and keep the protocol in §5.8.
@@ -458,7 +461,7 @@ measured (M), built but not evaluated (B), or cited (C).
 | E25 | Clarification recall and precision; rejected questions | 6.2 | same; `RunState.rejected_questions` in the run states | M | Dec 6 / Dec 13 |
 | E26 | Auditor effect: before/after, repaired, regressed, audit agreement | 6.3 | `summary.json` (`pre_audit_*`, `repaired`, `regressed`) | M | Dec 6 / Dec 13 |
 | E27 | Cost per task | 6.4 | `summary.json` (`tokens_*`, `seconds_p50`, `usd_list_mean`) | M | Dec 6 / Dec 13 |
-| E28 | No-question ablation | 6.5 | batch with `{label: adaptive-no-questions, system: adaptive, caps: {max_questions: 0}}` | M | Dec 13 |
+| E28 | No-answers ablation | 6.5 | `experiments/ablation.yaml` (`{label: adaptive-no-answers, system: adaptive, user: no-answers}`, after the formal batch) | M | Dec 13 |
 | E29 | Downstream AUC and overlap | 6.6 | `results/downstream/<id>/downstream.md` | M | Howie (full MIMIC-IV MEDS; M1 question 3) |
 | E30 | Error categories with counts; case studies | 6.7 | `python -m clinforma.eval.errors <batch>` (`errors.md`: one category per wrong run, from the decision points its failing hidden patients probe; checked on `dev-m8f`: all 8 wrong runs were open decisions not asked about); `python -m clinforma.eval.case_study <run_dir>` | M | tool ready; numbers Dec 6 / Dec 13 |
 | E31 | Adding a specialist means adding a profile file | 7.3 | `src/clinforma/prompts/profiles/` | B | ready (say "not evaluated") |
@@ -477,7 +480,7 @@ measured (M), built but not evaluated (B), or cited (C).
 | recall, precision, questions, rejections | 6.2 | same |
 | before/after, repaired, regressed, agreement | 6.3 | same (`pre_audit_*`) |
 | tokens, seconds, dollars | 6.4 | same |
-| no-question ablation | 6.5 | the ablation batch |
+| no-answers ablation | 6.5 | the ablation batch (`results/eval/heldout-ablation`) |
 | downstream table | 6.6 | `results/downstream/<id>/` |
 | error categories | 6.7 | the error analysis |
 
@@ -487,7 +490,7 @@ measured (M), built but not evaluated (B), or cited (C).
 |---|---|
 | Dec 3–5 | LaTeX skeleton; references (verified); sections 1–5 and 7.3–7.4 in full; Fig. 1–2 and Tables 1, A1, A2; the simulated-user spot-check on dev runs |
 | Dec 6 | Formal run; first results into the slides (the report waits for 3 runs) |
-| Dec 8–12 | 3-run batch; no-question ablation; error analysis and cases; downstream if Howie's data is ready; Fig. 3–4 and Tables 2–4; sections 6, 7.1–7.2, 8 and the abstract |
+| Dec 8–12 | 3-run batch; no-answers ablation; error analysis and cases; downstream if Howie's data is ready; Fig. 3–4 and Tables 2–4; sections 6, 7.1–7.2, 8 and the abstract |
 | Dec 13 | Full draft; a review pass (writing checklist, every number against its source, citations against `refs.bib`); build the PDF |
 | Dec 14 | Submit the report and the repository |
 

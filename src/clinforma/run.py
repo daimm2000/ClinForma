@@ -17,6 +17,7 @@ from pathlib import Path
 from clinforma.agents.questions import NO_PREFERENCE
 from clinforma.agents.schemas import QuestionDraft
 from clinforma.llm import LLMConfig
+from clinforma.eval.simulated_user import USER_MODES
 from clinforma.state import SYSTEMS, Caps
 
 
@@ -67,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-questions", type=int, default=4)
     ap.add_argument("--max-repair-rounds", type=int, default=None)
     ap.add_argument("--tools", choices=["mcp", "local"], default=None, help="tool transport (default: TOOLS_BACKEND or mcp)")
+    ap.add_argument("--user", choices=USER_MODES, default="hidden-spec",
+                    help="with --task: the simulated user answers from the hidden spec (default), or answers every "
+                         "question with 'no preference' (the no-answers ablation)")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--json", action="store_true", help="print the score as JSON")
@@ -89,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
 
         task = load_task(a.task)
         heldout = "heldout" in Path(a.task).resolve().parts
-        user = SimulatedUser(task.hidden_spec)
+        user = SimulatedUser(task.hidden_spec, informative=a.user == "hidden-spec")
         state = run_system(a.system, task.request, user=user, llm_cfg=cfg, caps=caps, task_id=task.task_id,
                            run_index=a.run_index, use_cache=not a.no_cache, tools_backend=tools_backend,
                            listeners=listeners)

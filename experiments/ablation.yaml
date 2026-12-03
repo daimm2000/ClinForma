@@ -1,0 +1,38 @@
+# Ablation of the adaptive system (brief §5.6): the questions stay, the answers go. One run per held-out task.
+#   python experiments/evaluate.py --config experiments/ablation.yaml      # after the formal batch (see `after`)
+#
+# Why not a question cap of 0: the planner must cover every open key it owns with a question or a stated
+# default, and with no questions allowed it failed that check on all three attempts on a dev task
+# (2026-12-03, results/eval/dev-ablation, label adaptive-no-questions), so the run ended without a config.
+# That measures a broken contract, not the value of clarification. Here the system runs unchanged and the
+# simulated user answers every question "No preference; use the usual definition." (user: no-answers), which
+# takes away only what the answers say.
+#
+# Pairing: the response-cache key holds the model, prompt, schema, system and run index, so each ablation run
+# replays the formal adaptive run of the same task and run index up to the first answer, and differs only from
+# there. `after: heldout` starts a run only once results/eval/heldout has scored the adaptive run it pairs with,
+# so the ablation never writes cache entries that a formal run could replay. Tokens and time of replayed calls
+# are not comparable with the formal runs.
+#
+# "No auditor" needs no extra runs: every run also scores its config as it stood before the audit
+# (`pre_audit_correct`; "correct before the audit" in table.md), so the formal batch already contains it.
+# Same model, tools and caps as experiments/config.yaml.
+
+name: heldout-ablation
+task_set: heldout
+runs: 1
+workers: 2
+after: heldout
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - {label: adaptive-no-answers, system: adaptive, user: no-answers}

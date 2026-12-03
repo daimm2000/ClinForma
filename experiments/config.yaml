@@ -1,6 +1,7 @@
 # Batch evaluation (brief §5.6): every entry of `systems` x every task in `task_set` x `runs` run indices.
 #   python experiments/evaluate.py --config experiments/config.yaml
 # Re-running resumes: runs already in results/eval/<name>/scores.jsonl are skipped (use --force to redo them).
+# Optional `after: <name>`: start a run only once results/eval/<name> has scored the same system, task and run index.
 # Held-out tasks: stdout shows aggregate scores only.
 
 name: dev                     # results go to results/eval/<name>/
@@ -20,7 +21,7 @@ caps:
 tools: mcp                    # the agents call lookup_codes / run_aces / build_timeline through the MCP server
 
 # A system is a name, or a mapping with a label and overrides (for ablations or a second model), e.g.
-#   - {label: adaptive-no-questions, system: adaptive, caps: {max_questions: 0}}
+#   - {label: adaptive-no-answers, system: adaptive, user: no-answers}   (see experiments/ablation.yaml)
 #   - {label: adaptive@gemini, system: adaptive, llm: {provider: gemini}}
 systems:
   - single

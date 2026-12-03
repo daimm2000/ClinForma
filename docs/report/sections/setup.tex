@@ -71,8 +71,13 @@ this report, never reusing cached model replies. We report accuracy with Wilson 
 intervals~\cite{wilson1927}. We compare two systems with an exact sign test on the tasks where exactly one of
 them is correct, and we report cost as medians with interquartile ranges. Because the three runs of one task are
 not independent, we also give per-task means with a bootstrap interval over tasks. Two ablations of the adaptive
-system test its parts: no questions (a question cap of 0), and no auditor (each run's configuration as it stood
-before the audit, scored from the same runs). \ph{Second model (Gemini 3.8 Flash): results, or a sentence saying
+system test its parts. In the first, the simulated user answers every question with ``No preference; use the
+usual definition'', so the system runs unchanged but learns nothing from its questions. We had planned a question
+cap of 0 instead, but that variant does not run: the planner must cover every open key it owns with a question or
+a stated default, and with no questions allowed it failed that check on all three attempts on a development task.
+Each no-answers run replays the first formal adaptive run of the same task from the response cache up to its first
+answer, so the two runs differ only in what the user said. The second ablation removes the auditor: we score each
+run's configuration as it stood before the audit, from the same runs. \ph{Second model (Gemini 3.8 Flash): results, or a sentence saying
 it was not run.}
 
 \subsection{Development and Iterations}

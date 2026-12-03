@@ -1,0 +1,19 @@
+name: dev-ablation
+task_set: dev
+runs: 1
+workers: 2
+after: dev-scope
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- label: adaptive-no-answers
+  system: adaptive
+  user: no-answers
+started: '2026-12-03T15:21:08.375551'
