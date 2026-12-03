@@ -26,9 +26,9 @@ repository. Only the aggregate table from step 4 comes back.
 python -m clinforma.downstream export --batch results/eval/heldout --task <id> --out results/downstream/<id>
 #    Commit results/downstream/<id>/ (configs and manifest only), then pull it on the credentialed machine.
 
-# 2. Labels: ACES runs shard by shard for every definition (the main environment).
+# 2. Labels: ACES runs shard by shard for every definition (the main environment); --workers shards at a time.
 python -m clinforma.downstream labels --meds-root <FULL_MEDS_ROOT> \
-    --task-dir results/downstream/<id> --work <WORK>/<id>
+    --task-dir results/downstream/<id> --work <WORK>/<id> --workers 4
 
 # 3. MEDS-Tab: code frequencies, tabularization and an XGBoost sweep (10 trials) per definition.
 bash scripts/downstream/run_meds_tab.sh <FULL_MEDS_ROOT> <WORK>/<id> 10
@@ -54,6 +54,15 @@ them is below 10. Never paste logs, label files or anything else from `<WORK>` i
 
 Overlap is computed on unique (subject, prediction time) keys, because ACES can emit duplicate rows. A
 key counts as positive if any of its rows is.
+
+## Memory and time
+
+- MIMIC_IV_MEDS 0.5.0 writes shards of 1,000 subjects (`n_subjects_per_shard: 1000` in its installed
+  `event_configs.yaml`), so a full build has a few hundred shards.
+- The ACES paper (Table 2) reports 3–6 minutes and 30–109 GB of RAM per task on a MIMIC-IV shard of about
+  48k patients. A 1,000-subject shard needs a small fraction of that.
+- Each worker loads one shard at a time, so start with `--workers 4` and watch the memory. The MEDS-Tab
+  runtime on full MIMIC-IV is unknown (brief §10).
 
 ## Notes (meds-tab 0.4.3, checked against the installed source)
 

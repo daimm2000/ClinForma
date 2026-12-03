@@ -24,6 +24,7 @@ import json
 import re
 import sys
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import polars as pl
@@ -95,26 +96,57 @@ def _run_aces(config_yaml: str, shard: Path) -> pl.DataFrame:
     return run_aces_df(config_yaml, shard)
 
 
+def _label_job(job: tuple) -> tuple[str, str, str | None]:
+    """Label one shard with one definition; return (name, shard, error type or None). Never returns data."""
+    name, cfg, fp, out, run = job
+    try:
+        _as_labels(run(cfg, fp)).write_parquet(out)
+        return name, str(fp), None
+    except Exception as e:  # an ACES error on full data: report the type only, never data
+        return name, str(fp), type(e).__name__
+
+
+class _Inline:
+    """A stand-in for a process pool: runs jobs one by one in this process."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @staticmethod
+    def map(fn, jobs):
+        return (fn(j) for j in jobs)
+
+
 def make_labels(meds_root: str | Path, task_dir: str | Path, work: str | Path,
-                run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> pl.DataFrame:
-    """Run every definition on every shard; write raw labels and the MEDS-Tab label folders; return counts."""
+                run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print, workers: int = 1) -> pl.DataFrame:
+    """Run every definition on every shard (``workers`` shards at a time); write raw labels and the MEDS-Tab
+    label folders; return the aggregate counts."""
     work = Path(work)
     configs = {fp.stem: fp.read_text() for fp in sorted((Path(task_dir) / "configs").glob("*.yaml"))}
     if REFERENCE not in configs:
         raise SystemExit(f"{task_dir}/configs/{REFERENCE}.yaml is missing")
     shards = data_shards(meds_root)
-    errors: dict[str, str] = {}
+    jobs = []
     for name, cfg in configs.items():
         for split, shard, fp in shards:
-            try:
-                labels = _as_labels(run(cfg, fp))
-            except Exception as e:  # an ACES error on full data: report the type only, never data
-                errors[name] = type(e).__name__
-                log(f"{name}: ACES failed on {split}/{shard} ({type(e).__name__}); definition skipped")
-                break
             out = work / "raw" / name / split / f"{shard}.parquet"
             out.parent.mkdir(parents=True, exist_ok=True)
-            labels.write_parquet(out)
+            jobs.append((name, cfg, fp, out, run))
+    errors: dict[str, str] = {}
+    results = []
+    with ProcessPoolExecutor(max_workers=workers) if workers > 1 else _Inline() as pool:
+        for res in pool.map(_label_job, jobs):
+            results.append(res)
+            if len(results) % 25 == 0 or len(results) == len(jobs):
+                log(f"labelled {len(results)}/{len(jobs)} shard-definition pairs")
+    for name, shard, err in results:
+        if err and name not in errors:
+            errors[name] = err
+            log(f"{name}: ACES failed on {Path(shard).parent.name}/{Path(shard).stem} ({err}); definition skipped")
+    for name in configs:
         if name not in errors:
             log(f"{name}: labels written for {len(shards)} shards")
     if REFERENCE in errors:
@@ -222,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--meds-root", required=True, help="MEDS dataset root (holds data/<split>/*.parquet)")
     lab.add_argument("--task-dir", required=True, help="the export folder (holds configs/)")
     lab.add_argument("--work", required=True, help="output folder for labels and models, outside the repo")
+    lab.add_argument("--workers", type=int, default=1, help="shards labelled in parallel (each loads one shard)")
     s = sub.add_parser("summarize", help="aggregate counts and test AUC per definition")
     s.add_argument("--work", required=True)
     s.add_argument("--out", help="write downstream.md and downstream.csv here (aggregates only)")
@@ -234,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         work = Path(args.work).resolve()
         if REPO_ROOT.resolve() in (work, *work.parents):
             ap.error("--work must be outside the repository: label files are patient-level")
-        summary = make_labels(args.meds_root, args.task_dir, work)
+        summary = make_labels(args.meds_root, args.task_dir, work, workers=args.workers)
         with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
             print(summary)
     else:

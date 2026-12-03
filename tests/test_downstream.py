@@ -151,7 +151,7 @@ def test_make_labels_on_the_demo_with_aces(tmp_path):
     (task / "configs").mkdir(parents=True)
     ref = REPO_ROOT / "eval" / "tasks" / "dev" / "readmission_30d_plain" / "reference.yaml"
     (task / "configs" / "reference.yaml").write_text(ref.read_text())
-    summary = ds.make_labels(meds_dataset_dir(), task, tmp_path / "work", log=lambda *_: None)
+    summary = ds.make_labels(meds_dataset_dir(), task, tmp_path / "work", log=lambda *_: None, workers=2)
     row = summary.row(0, named=True)
     assert (row["definition"], row["rows"], row["positives"]) == ("reference", 95, 15)
     for split in ds.SPLITS:
