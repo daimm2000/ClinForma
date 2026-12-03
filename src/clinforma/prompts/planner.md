@@ -15,13 +15,9 @@ whether each bound is inclusive; and its source: `request` if the request states
 the usual definition. If the spec already holds an answer from the user, use it.
 
 Then list your questions for the user (at most 3, most label-changing first). Go through every key you own
-that the request leaves open. If two reasonable definitions give some patient a different label, or put some
-patient in or out of the cohort, that key needs a question: a default there is a guess, and a wrong guess
-makes the whole task wrong. These are open in most requests unless stated: `cohort.sampling` (every trigger,
-or only the first per patient: a patient with two stays gets one row or two), `timing.gap` (is there a gap
-after the prediction time, and are stays that end by death or discharge inside it left out?),
-`outcome.boundary` (does an event exactly at the end of the window count?) and `outcome.censoring` (death or
-record end before the window closes: negative, or left out?). Rank them by how many patients the answer
+that the request leaves open (the reference lists the usual ones). If two reasonable definitions give some
+patient a different label, or put some patient in or out of the cohort, that key needs a question: a default
+there is a guess, and a wrong guess makes the whole task wrong. Rank them by how many patients the answer
 would change, and ask the top ones. Propose a default only for open keys where the reasonable definitions
 agree on every patient, or that your question budget cannot cover. The message lists the open keys you own:
 each must appear either in `questions` or in `not_asked`, with the reason no patient's label depends on it

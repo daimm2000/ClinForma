@@ -1,0 +1,227 @@
+# Hidden boundary patients for meds_dev_hyponatremia. Admission at 2170-05-01 08:00 unless noted:
+# prediction time 2170-05-02 08:00 (+24 h), end of the outcome window 2170-05-03 08:00 (+48 h).
+patients:
+- subject_id: 9000401
+  probes: [outcome.event, codes.sodium]
+  note: 'serum sodium 130 at 30 h: hyponatremia in the outcome window'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9000402
+  probes: [codes.sodium.threshold]
+  note: 'serum sodium exactly 135 at 30 h: the cut-off itself is normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 139.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 135.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9000403
+  probes: [codes.sodium]
+  note: ICU chart sodium 132 at 36 h counts as a low sodium
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//220645//mEq/L, value: 141.0}
+  - {time: '2170-05-02 20:00', code: ICU_CHART//220645//mEq/L, value: 132.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9000404
+  probes: [codes.sodium]
+  note: blood-gas (whole blood) sodium 128 at 30 h does not count; serum sodium 137 is normal
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 138.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50824//mEq/L, value: 128.0}
+  - {time: '2170-05-02 16:00', code: LAB//RESULT//50983//mEq/L, value: 137.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9000405
+  probes: [cohort.inclusion.sodium_measured]
+  note: 'no sodium measured in the outcome window: the stay is left out'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000406
+  probes: [cohort.exclusion.prior_hyponatremia]
+  note: 'low sodium 131 four hours after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 12:00', code: LAB//RESULT//50983//mEq/L, value: 131.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000407
+  probes: [cohort.exclusion.prior_hyponatremia, cohort.sampling]
+  note: 'low sodium on an earlier admission: both admissions are excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-11-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-11-01 12:00', code: LAB//RESULT//50983//mEq/L, value: 129.0}
+  - {time: '2169-11-05 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 139.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 138.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000408
+  probes: [outcome.boundary, outcome.window]
+  note: low sodium exactly 48 h after admission counts
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-03 08:00', code: LAB//RESULT//50983//mEq/L, value: 132.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9000409
+  probes: [outcome.window]
+  note: low sodium one minute after the outcome window closes does not count
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 139.0}
+  - {time: '2170-05-03 08:01', code: LAB//RESULT//50983//mEq/L, value: 131.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9000410
+  probes: [timing.input_window, cohort.exclusion.prior_hyponatremia]
+  note: 'low sodium exactly at the prediction time is in the input window: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-02 08:00', code: LAB//RESULT//50983//mEq/L, value: 133.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 138.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000411
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged home 36 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-02 20:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000412
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged exactly 48 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-03 08:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000413
+  probes: [cohort.inclusion.adult]
+  note: 'born exactly 6570 days before the admission: not yet 18 under the task''s rule'
+  events:
+  - {time: '2152-05-05 08:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000414
+  probes: [cohort.sampling]
+  note: 'two admissions: a normal sodium on the first, a low sodium on the second'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-06-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-06-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2169-06-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 138.0}
+  - {time: '2169-06-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 141.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 131.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2169-06-02 08:00', label: false}
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9000415
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'dies in the hospital 36 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-02 20:00', code: MEDS_DEATH}
+  - {time: '2170-05-02 20:00', code: HOSPITAL_DISCHARGE//DIED}
+  expected: []
+- subject_id: 9000416
+  probes: [outcome.window, cohort.inclusion.sodium_measured]
+  note: 'the only later sodium is exactly at the prediction time, so none is in the outcome window: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 141.0}
+  - {time: '2170-05-02 08:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000417
+  probes: [cohort.inclusion.adult]
+  note: 'a newborn: born at the admission minute'
+  events:
+  - {time: '2170-05-01 08:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9000418
+  probes: [codes.sodium.threshold]
+  note: 'ICU chart sodium exactly 135 at 30 h: normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//220645//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: ICU_CHART//220645//mEq/L, value: 135.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9000419
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged 48 h 30 min after admission: the stay lasted long enough'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-03 08:30', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9000420
+  probes: [cohort.inclusion.adult]
+  note: 'born 6571 days before the admission: 18 under the task''s rule'
+  events:
+  - {time: '2152-05-04 08:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50983//mEq/L, value: 140.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50983//mEq/L, value: 130.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}

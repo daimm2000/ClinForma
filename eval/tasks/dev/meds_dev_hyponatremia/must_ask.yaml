@@ -1,0 +1,8 @@
+- key: cohort.exclusion.prior_hyponatremia
+  answer: >-
+    Leave out patients who already had a low sodium (below 135) at any time up to the prediction time,
+    including on earlier admissions.
+- key: cohort.inclusion.sodium_measured
+  answer: Leave out stays with no sodium measured in the 24 hours after the prediction time.
+- key: codes.sodium
+  answer: Serum or plasma sodium and ICU chart sodium only; blood-gas (whole blood) and urine sodium do not count.

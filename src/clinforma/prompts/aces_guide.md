@@ -96,3 +96,20 @@ admission year. Include `MEDS_BIRTH` (time `YYYY-01-01 00:00`) so age criteria c
 and keep patients independent. The expected rows are one `(prediction_time, label)` pair per sample the config
 must produce for that patient, or `[]` if the patient must be excluded. Prediction times must be exact to the
 minute (for example the discharge time, or ICU admission + 24 h).
+
+## 5. Decisions requests usually leave open, and the usual defaults
+
+A request rarely settles these; each changes some patient's label or cohort membership:
+
+- `cohort.sampling`: every trigger, or only the first per patient (a patient with two stays gives two rows or one).
+- `timing.gap`: a gap after the prediction time, and whether stays that end (death, discharge) inside it are left out.
+- `outcome.boundary`: whether an event exactly at the end of the outcome window counts.
+- `outcome.censoring`: a death or record end before the window closes: a negative, or left out.
+- For a lab outcome: whether a sample needs a measurement in the outcome window, which specimen types count
+  (serum, whole blood, ICU chart), and whether the cut-off value itself is abnormal.
+- Each concept's code set: narrow or broad.
+
+Usual defaults when nothing settles a decision: every trigger is a sample; no gap; the outcome window ends
+inclusively; a death or record end before the window closes leaves a negative label; a prediction at hospital
+discharge leaves out stays that end in death in the hospital (`cohort.exclusion.in_hospital_death`); adults
+only when the request says adults.

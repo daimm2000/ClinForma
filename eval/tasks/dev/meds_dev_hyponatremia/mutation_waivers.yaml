@@ -1,0 +1,11 @@
+# Mutants that no realistic hidden patient can separate from the reference (brief §5.1, step 6).
+- mutant: drop_has:windows.no_discharge.has.hospital_admission
+  reason: >-
+    A new hospital admission within 48 h of an admission always follows a discharge of the first stay, which
+    `discharge_or_death: (None, 0)` already excludes. Kept from MEDS-DEV as written. The mutant leaves all
+    77 demo rows unchanged.
+- mutant: flip_inclusive:predicates.abnormally_low_sodium_3.value_max_inclusive
+  reason: >-
+    `LAB//RESULT//52623//mEq/L` does not occur in the demo vocabulary, so no synthetic patient can carry it
+    (build_timeline rejects unknown codes). Kept from the MEDS-DEV MIMIC-IV predicates as written. The mutant
+    leaves all 77 demo rows unchanged.

@@ -10,3 +10,8 @@ Notes for this data:
 - Results are stamped when they are reported, usually after the specimen was collected.
 - Thresholds: value, unit, and whether the cut-off itself counts (`value_min_inclusive`, `value_max_inclusive`).
   "Above 5.5" and "5.5 or above" differ for a value of exactly 5.5; ask when it matters.
+- An abnormal-lab task usually leaves open: which specimen types count (serum or plasma, whole blood from a blood
+  gas, ICU chart values); whether a sample needs at least one measurement in the outcome window (otherwise it is
+  left out rather than negative); and whether an abnormal value at or before the prediction time excludes the
+  patient. Each changes some patient's label: propose the criterion (`cohort.inclusion.<name>` or
+  `cohort.exclusion.<name>`) and ask when the request is silent.

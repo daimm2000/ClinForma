@@ -1,0 +1,64 @@
+task_id: meds_dev_hyponatremia
+fields:
+  cohort.trigger:
+    value: each hospital admission (any HOSPITAL_ADMISSION//* code)
+    note: Every hospital admission starts a sample.
+  cohort.sampling:
+    value: every qualifying admission, not only the first per patient
+    note: Use every hospital admission, not just the patient's first one.
+  timing.prediction_time:
+    value: 24 hours after the hospital admission
+    note: The prediction is made 24 hours after the patient is admitted.
+  timing.input_window:
+    value: everything from the start of the record up to and including admission + 24 h
+    note: The model may use the whole history up to 24 hours after admission.
+  timing.gap:
+    value: none; the outcome window starts right after the prediction time
+    note: There is no gap; the outcome window starts at the prediction time.
+  outcome.event:
+    value: a sodium result below 135 mEq/L (codes.sodium with codes.sodium.threshold)
+    note: The outcome is a sodium value below 135 mEq/L.
+  outcome.window:
+    value: from admission + 24 h (exclusive) to admission + 48 h (inclusive)
+    note: The low sodium has to be measured in the 24 hours after the prediction time.
+  outcome.boundary:
+    value: inclusive; a low sodium measured exactly 48 hours after admission counts
+    note: A low sodium measured exactly 48 hours after admission still counts.
+  outcome.censoring:
+    value: >-
+      a stay that ends (discharge or death) or is followed by a new admission within 48 h of admission is
+      excluded (cohort.inclusion.minimum_stay); no other censoring
+    note: If the patient leaves the hospital or dies within 48 hours of admission, the stay is left out.
+  cohort.inclusion.adult:
+    value: age >= 18 at admission, i.e. no MEDS_BIRTH in the 6570 days (inclusive) up to and including the admission time
+    note: Only patients aged 18 or older at the admission are included.
+    aliases: [age, adults, age_18, age_at_admission]
+  cohort.inclusion.minimum_stay:
+    value: no hospital discharge, death or new hospital admission in (admission, admission + 48 h], end inclusive
+    note: The patient must still be in the hospital and alive 48 hours after admission.
+    aliases: [length_of_stay, los, stay_48h, no_early_discharge, in_hospital_48h, alive_48h, still_admitted, min_stay]
+  cohort.inclusion.sodium_measured:
+    value: >-
+      at least one sodium result (codes.sodium, any value) in the outcome window (admission + 24 h, admission + 48 h];
+      otherwise the sample is excluded
+    note: Leave out stays with no sodium measured in the 24 hours after the prediction time; do not count them as normal.
+    aliases: [sodium_measurement, measured_sodium, sodium_measured_in_window, sodium_available, has_sodium,
+              lab_measured, outcome_measured, measurement_required, sodium_test]
+  cohort.exclusion.prior_hyponatremia:
+    value: >-
+      exclude the sample if any sodium result (codes.sodium) below 135 mEq/L occurs from the start of the record up
+      to and including admission + 24 h, earlier admissions included
+    note: Leave out patients who already had a low sodium at any time up to the prediction time, including on earlier admissions.
+    aliases: [prior_low_sodium, baseline_hyponatremia, previous_hyponatremia, low_sodium_before, existing_hyponatremia,
+              hyponatremia_at_baseline, prior_hyponatremia_any, early_hyponatremia]
+  codes.sodium:
+    value: >-
+      serum or plasma sodium LAB//RESULT//50983//mEq/L (and 52623, absent from the demo) and ICU chart sodium
+      ICU_CHART//220645//mEq/L; whole-blood sodium from blood gases (LAB//RESULT//50824//mEq/L) and urine sodium do
+      NOT count
+    note: Use serum or plasma sodium and the ICU chart sodium; blood-gas (whole blood) and urine sodium do not count.
+    aliases: [sodium_codes, serum_sodium, na, sodium_lab, hyponatremia, low_sodium]
+  codes.sodium.threshold:
+    value: below 135 mEq/L; exactly 135 is normal (value_max 135, value_max_inclusive False)
+    note: Low means below 135 mEq/L; a value of exactly 135 is normal.
+    aliases: [hyponatremia, low_sodium, na]
