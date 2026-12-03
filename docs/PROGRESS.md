@@ -9,8 +9,8 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 |---|---|
 | M1 Start-up | done: repo inspected, §12 questions sent to Howie (Dec 3, 11:20) |
 | M2 Scaffold | done |
-| M3 Demo data | in progress |
-| M4 Tools | not started |
+| M3 Demo data | done: `scripts/build_demo_data.sh`, `data/meds/demo_all.parquet`, `vocab.parquet`, `docs/demo_vocab.md` |
+| M4 Tools | in progress |
 | M5 Evaluation kit | not started |
 | M6 Held-out hand-off | not started |
 | M7 Single-agent baseline | not started |
@@ -21,7 +21,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
 ## Next
 
-M3: `scripts/build_demo_data.sh`, the vocabulary table and `docs/demo_vocab.md`.
+M4: `lookup_codes`, `run_aces`, `build_timeline`, MCP server, `ToolClient`.
 
 ## Blockers / waiting on Howie
 
@@ -52,6 +52,7 @@ Answers to the M1 questions (sent Dec 3):
 - ACES Python API: `label` is the **count** of label-predicate events in the label window, not a boolean (e.g. MEDS-DEV anemia: 15 rows, label sum 50). The CLI casts it to bool; our `run_aces` does `label > 0`.
 - MIMIC_IV_MEDS 0.5.0: all `DIAGNOSIS//ICD//…`, `PROCEDURE//ICD//…` and `DRG//…` events carry the admission's **discharge** time (4506/4506 diagnoses). A current-stay diagnosis is not available before discharge; using it at admission time leaks future data.
 - The `claude` CLI alias `sonnet` resolves to `claude-sonnet-5`, not 5.5; pin full model IDs. Each CLI call also makes a small `claude-haiku-4-5` side call (included in `total_cost_usd`).
+- The demo has no readmission at exactly day 30 (53 live discharges are readmitted within 30 days, all strictly before day 30), so the day-30 boundary is only testable with synthetic patients.
 - The Nov 18 `starter/` scripts were not in the repo. `starter/aces_boundary_demo.py` was rewritten and re-verified Dec 3 (es-aces 0.8.2): day-30 readmission label 1 with `end_inclusive: True`, 0 with `False`; a follow-up window (`_ANY_EVENT: (1, None)` after the target) cuts 7 rows to 4. Note it also drops a positive whose record ends before day 30 + follow-up.
 
 ## Spend (API-list-price equivalent)
