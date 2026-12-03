@@ -361,9 +361,9 @@ errors. Only held-out numbers count as results; dev numbers appear only in §5.7
   - Per definition: rows, positives, prevalence, Jaccard and label agreement with the reference, tuning and test
     AUC. If the full-data run did not happen, say so here in one sentence and keep the protocol in §5.8.
 - 6.7 Error analysis and cases (Table 4)
-  - Every wrong held-out run gets one category ([categories with counts], e.g. a decision left to a wrong
-    default, a question budget too small for the open decisions, a code set that differs from the reference, a
-    boundary or inclusivity error, an expectation error the review missed, an ACES quirk).
+  - Every wrong held-out run gets one category from `clinforma.eval.errors`: failed; an open decision not asked
+    about; asked but not applied; a settled decision implemented wrong; demo rows differ only. The failing
+    hidden patients' `probes` tags name the decision points; counts per system and per decision point.
   - Two or three short cases from `clinforma.eval.case_study`: a success, a failure, and a runs-but-wrong config
     the auditor caught.
 
@@ -460,7 +460,7 @@ measured (M), built but not evaluated (B), or cited (C).
 | E27 | Cost per task | 6.4 | `summary.json` (`tokens_*`, `seconds_p50`, `usd_list_mean`) | M | Dec 6 / Dec 13 |
 | E28 | No-question ablation | 6.5 | batch with `{label: adaptive-no-questions, system: adaptive, caps: {max_questions: 0}}` | M | Dec 13 |
 | E29 | Downstream AUC and overlap | 6.6 | `results/downstream/<id>/downstream.md` | M | Howie (full MIMIC-IV MEDS; M1 question 3) |
-| E30 | Error categories with counts; case studies | 6.7 | `python -m clinforma.eval.case_study <run_dir>`; a per-key comparison of each wrong run's final spec with the hidden spec (to write) | M | Dec 13 |
+| E30 | Error categories with counts; case studies | 6.7 | `python -m clinforma.eval.errors <batch>` (`errors.md`: one category per wrong run, from the decision points its failing hidden patients probe; checked on `dev-m8f`: all 8 wrong runs were open decisions not asked about); `python -m clinforma.eval.case_study <run_dir>` | M | tool ready; numbers Dec 6 / Dec 13 |
 | E31 | Adding a specialist means adding a profile file | 7.3 | `src/clinforma/prompts/profiles/` | B | ready (say "not evaluated") |
 | E32 | Commits made with Claude Code keep co-author lines | back matter | `git log` (count the co-authored commits before citing) | M | ready |
 | E33 | Full data never reached a model; only aggregates left the machine | back matter, 5.8 | `scripts/downstream/README.md`; `downstream.py` guards (work folder outside the repo) | B | ready |

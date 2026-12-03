@@ -110,7 +110,7 @@ of held-out tasks; each task gets one run per system.
 | correct before / after the audit `[k/2N]` | auditor | before: the denominator of "Regressed"; after: the "Correct" count; add fixed and adaptive |
 | charts and both tables | correctness, questions-cost | written by `python -m clinforma.eval.slides … --into` (native SVG; the PNG figures are for the report) |
 | held-out case studies | auditor, cases | `python -m clinforma.eval.case_study <run_dir>` on the held-out runs |
-| failures by category `[n]` | cases | the error analysis of the held-out failures |
+| failures by category `[n]` | cases | `python -m clinforma.eval.errors results/eval/heldout` (counts per system and category in `errors.md`) |
 
 ## Before the slot
 
