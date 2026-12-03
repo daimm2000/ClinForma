@@ -21,7 +21,9 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
 ## Next
 
-M10: when `heldout-freeze` exists: 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`), fill the `[...]` placeholders in `docs/slides/project/` (sources: `docs/slides_outline.md`) and republish the deck, held-out case studies, tag `demo-dec7`.
+M10: when `heldout-freeze` exists, in this order: (1) record `claude --version`; (2) 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`); (3) `python -m clinforma.eval.errors results/eval/heldout` (counts only); (4) fill the `[...]` placeholders in `docs/slides/project/` (`python -m clinforma.eval.slides results/eval/heldout --into docs/slides/project/slides`; sources: `docs/slides_outline.md`) and republish the deck; held-out case studies; tag `demo-dec7`. The no-answers ablation (`experiments/ablation.yaml`) runs only after step 2 (its `after: heldout` enforces this).
+
+M11 (Dec 8–13): 3-run batch (`--runs 3` resumes), the ablation, fill the report's `\ph{}` placeholders, held-out simulated-user spot-check, downstream once Howie's full-data run is done. Report polish: the architecture figure is drawn at slide size, so at full page width its grey sub-labels print at about 5.5 pt; redraw it at print size.
 
 ## Blockers / waiting on Howie
 
