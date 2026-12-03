@@ -14,14 +14,14 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M5 Evaluation kit | done: TaskSpec v1.0 + frozen keys (`docs/decision_point_keys.md`), `check_task` with mutation check, dev tasks `hf_readmission_30d` and `meds_dev_mortality_in_icu` (both PASS), `docs/task_authoring.md`, 67 tests |
 | M6 Held-out hand-off | done: `/Users/gin/Desktop/COMSE6998/ClinForma-heldout/` (CLAUDE.md = brief §5.8 text with paths adjusted, demo_vocab.md, task_authoring.md, decision_point_keys.md); deny rules active (verified: Read refused). Waiting for Howie to open the authoring session |
 | M7 Single-agent baseline | done: `llm.py` (claude CLI / Gemini / fake backends, validation retries, JSON-action tool loop, cache, per-role metering, token cap, spend ledger), `trace.py`, question desk + simulated user, `audit.py`, `RunState`, scorer, single agent, `python -m clinforma.run`; third dev task `readmission_30d_plain` (PASS). Live dev runs (single, claude-sonnet-5-5, effort low): HF correct, ICU and plain readmission runs-but-wrong; 94k-134k tokens, 5-9 calls, 36-61 s per run. Token cap set to 600k. 103 tests |
-| M8 ClinForma (fixed + adaptive) | not started |
-| M9 Demo | not started |
+| M8 ClinForma (fixed + adaptive) | done: triage, planner, 5 specialist profiles, implementer, auditor (`agents/workflow.py`); fixed and adaptive routing, question queue, repair loop; `experiments/evaluate.py` + `config.yaml` + results table and figures (`eval/report.py`, `eval/figures.py`). All three systems finish every dev task without crashing (batches `dev`, `dev-m8b`, `dev-m8c`, `dev-m8d` in `results/eval/`). Fourth dev task `meds_dev_hyponatremia` (abnormal lab) |
+| M9 Demo | done: `demo/app.py` (one screen; live with Run/Stop/Retry; `--replay` labelled REPLAY), `clinforma/live.py`, `demo/sample_inputs.json`, `scripts/preflight.py` (8/8 offline), smoke tests; the heart-failure example ran end to end live through the UI (76 s, 4 questions, 2 audit rounds), saved as `demo/replays/hf_adaptive` |
 | M10 Formal run + slides material | not started |
 | M11 After Dec 7 | not started |
 
 ## Next
 
-M8: triage, planner, specialists (5 profiles), implementer, auditor; fixed and adaptive routing with the repair loop; `experiments/evaluate.py` + `experiments/config.yaml` + results-table script; all three systems finish every dev task.
+M10: needs the frozen held-out set (`heldout-freeze`). Until then: final dev batch with the current prompts, then tag `system-freeze` and tell Howie; slides outline, architecture diagram, case-study candidates from dev runs. Then 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`).
 
 ## Blockers / waiting on Howie
 
@@ -66,6 +66,17 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | **Shared token cap: 600,000 tokens per run** (input incl. cache reads + output, main model only), all systems. | Single-agent dev runs used 94k-134k (median 116k); the multi-agent systems make more calls. Revisit only before `system-freeze` if fixed/adaptive dev runs hit it routinely. |
 | 12-03 | The agents' key list adds one line on where exclusions go (gap vs `cohort.exclusion.<name>` vs `outcome.censoring`), consistent with `docs/decision_point_keys.md`. | A dev run keyed a gap exclusion as `cohort.exclusion.early_exit`, which the simulated user cannot match. |
 | 12-03 | Bulk run traces (`results/runs/`) are gitignored; selected traces are copied for the demo replay and case studies. | They are large and regenerable. |
+| 12-03 | Five specialist profiles (cardiology, critical care, lab, nephrology, pharmacy), each a prompt file with general domain notes for this data; nothing task-specific. | Brief §4.2; the cut order allows 3 if needed. |
+| 12-03 | Spec ownership is code: fixed keys only by the planner; a parametric key by its owner (the specialist triage assigned, else the first proposer); the user's answers are never overwritten. | Brief §4.3 (LLMs propose, code decides). |
+| 12-03 | Adaptive: triage picks specialists (selected + concept owners); proposals run in parallel (4 threads) and are applied in a fixed order. Fixed: planner + all five specialists in file order, each sees the spec so far; on a failed audit the implementer revises, all five specialists review, the implementer revises again if they found issues. | Brief §4.4. |
+| 12-03 | Questions: proposals rank their own questions; code asks them round-robin by rank across proposers until the shared cap (4); the planner proposes at most 3 and each specialist at most 2. The planner must put every open fixed key it owns (triage) either in a question or in `not_asked` with a reason (validation check). | In dev runs the planner sometimes defaulted every open key without asking (0 questions on the ICU task). |
+| 12-03 | Auditor: 6-10 patients asked, 4-16 accepted (schema); written from the request and spec in a thread alongside the implementer, never sees the config. Failures go to one review call that labels each config_bug / spec_ambiguity / expectation_error; an expectation is corrected at most once per patient, a repeated one goes to the key's owner. All patients rerun after every repair; at most 3 repair rounds. | Brief §4.4. |
+| 12-03 | Static audit-patient events with unknown codes (a bare `GENDER`) are dropped in code; timed events with unknown codes still fail validation. | The model kept writing `GENDER` after two validation retries (~13k tokens each). |
+| 12-03 | The decisions requests usually leave open and the usual defaults live in the shared ACES guide (read by the single agent, planner, implementer, auditor and reviewers); the planner prompt keeps only its procedure. The planner owns non-clinical criteria (age, in-hospital death, length of stay). | Equal domain knowledge for all three systems; an age criterion went missing from the spec in two runs. |
+| 12-03 | Fourth dev task `meds_dev_hyponatremia` from MEDS-DEV (MIMIC-IV predicates inlined): request states the threshold, windows, adults and the 48-h stay; must_ask = earlier low sodium, measurement required in the outcome window, which sodium codes count. | No dev task covered labs; abnormal lab is a held-out task type (brief §5.3). |
+| 12-03 | Batch runner: each run is its own process (`python -m clinforma.run --score-out`); `results/eval/<name>/scores.jsonl` makes re-runs resume; held-out progress prints counts only; table + figures from `python experiments/evaluate.py --table <dir>`. Per-task matrix only for dev tasks unless `--per-task`. | Brief §5.6; crash isolation; hard rule 2. |
+| 12-03 | Demo live runs bypass cached replies by default (a fresh run index per click; replies are still written, so Retry resumes from the cache); a sidebar box turns reuse on for rehearsal; the UI shows how many calls were cached. Replays are saved with demo-data rows removed (counts kept). | Honest live demo with a quick retry (brief §8). |
+| 12-03 | Results figures: correctness with Wilson 95% intervals, outcome breakdown, clarification recall/precision and tokens (median, IQR); fixed colour per system; PNG next to `table.md`. matplotlib 3.11.2 added to requirements. | M10 needs figures from one command. |
 
 ## Gotchas
 
@@ -88,6 +99,11 @@ Answers to the M1 questions (sent Dec 3):
 - mcp 2.3.0: `mcp.Client(server)` connects in-process to an `MCPServer` (used in tests); `Client(StdioServerParameters(...))` spawns the stdio server. `CallToolResult` fields are snake_case (`structured_content`, `is_error`).
 
 - claude CLI: `--bare` would skip CLAUDE.md, hooks and plugins, but it only accepts `ANTHROPIC_API_KEY` (no subscription login), so we use `--safe-mode` + `--tools ""` + an empty working directory outside the repo. In structured-output mode the model sees one tool, StructuredOutput, and tries to call any action names from the prompt as tools unless told not to.
+- Streamlit 1.68: `st.fragment(run_every=...)` polls a background run; `AppTest` drives the app in tests (buttons by label). `use_container_width` is deprecated: use `width="stretch"`.
+- Loading `experiments/evaluate.py` with importlib needs `sys.modules[name] = module` before `exec_module` (dataclasses with postponed annotations).
+- The main venv has no pip: install with `uv pip install --python .venv <pkg>`, then regenerate `requirements.txt` with `uv pip freeze`.
+- Cached runs replay in about 1 s, so the time columns of a dev table are meaningless for runs replayed from the cache (formal held-out runs are never cached).
+- LLM day arithmetic is unreliable: a live auditor wrote a patient "born exactly 6570 days" before admission who was 6571 days old; the review correctly labelled it an expectation error.
 - claude CLI token usage: `modelUsage[<model>]` holds the main model's tokens (`inputTokens` excludes cache reads/creation, which we add); a small `claude-haiku-4-5` side call per CLI call is in `total_cost_usd` but not in our token counts.
 
 ## Spend (API-list-price equivalent)
@@ -97,3 +113,4 @@ Answers to the M1 questions (sent Dec 3):
 | M1 | 0.02 | CLI smoke tests |
 | M5 (Gemini setup) | <0.01 billed | 3 tiny Gemini 3.8 Flash calls (~250 tokens) |
 | M7 | 1.22 (CLI, not billed) | 6 live single-agent runs on dev tasks; Gemini 2 tiny live tests (<0.01 billed) |
+| M8-M9 | 6.89 so far (CLI, not billed) | 251 uncached calls: workflow development, dev batches, the live demo run |

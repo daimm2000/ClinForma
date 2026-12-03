@@ -1,0 +1,51 @@
+{
+ "task_id": "meds_dev_mortality_in_icu",
+ "system": "fixed",
+ "run_id": "20261203-125326-fixed-meds_dev_mortality_in_icu-r1-9734",
+ "run_index": 1,
+ "status": "correct",
+ "correct": true,
+ "runs": true,
+ "demo_equal": true,
+ "hidden_equal": true,
+ "jaccard": 1.0,
+ "demo_rows": 74,
+ "demo_positive": 9,
+ "ref_rows": 74,
+ "ref_positive": 9,
+ "hidden_failed": 0,
+ "error": null,
+ "must_ask": [
+  "timing.gap",
+  "cohort.sampling"
+ ],
+ "asked": [
+  "timing.gap",
+  "cohort.sampling",
+  "outcome.boundary"
+ ],
+ "asked_matched": {
+  "timing.gap": "timing.gap",
+  "cohort.sampling": "cohort.sampling",
+  "outcome.boundary": "outcome.boundary"
+ },
+ "n_questions": 3,
+ "n_rejected": 0,
+ "recall": 1.0,
+ "precision": 0.6666666666666666,
+ "audit_n": 9,
+ "audit_agree": 1.0,
+ "pre_audit_correct": true,
+ "repaired": false,
+ "regressed": false,
+ "repair_rounds": 0,
+ "tokens_in": 67639,
+ "tokens_out": 9588,
+ "tokens": 77227,
+ "calls": 9,
+ "usd_list": 0.156362,
+ "usd_billed": 0.0,
+ "seconds": 62.08,
+ "llm_seconds": 70.29,
+ "stopped": "audit_pass"
+}

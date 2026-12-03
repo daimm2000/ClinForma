@@ -1,0 +1,131 @@
+{
+ "labels": [
+  "adaptive",
+  "fixed",
+  "single"
+ ],
+ "systems": {
+  "adaptive": {
+   "n_runs": 3,
+   "n_tasks": 3,
+   "correct": 2,
+   "accuracy": 0.6666666666666666,
+   "ci_low": 0.2076595988078242,
+   "ci_high": 0.9385080559790691,
+   "runs_but_wrong": 0.3333333333333333,
+   "failed": 0.0,
+   "recall": 0.7777777777777778,
+   "precision": 0.8888888888888888,
+   "questions": 2.0,
+   "rejected": 0,
+   "audit_agree": 0.9027666666666666,
+   "pre_audit_wrong": 1,
+   "repaired": 0,
+   "pre_audit_right": 2,
+   "regressed": 0,
+   "repair_rounds": 0.3333333333333333,
+   "tokens_median": 85779.0,
+   "tokens_q1": 79692.5,
+   "tokens_q3": 102181.5,
+   "calls_median": 8.0,
+   "seconds_p50": 76.38,
+   "seconds_p90": 77.172,
+   "usd_list_mean": 0.2866166666666667,
+   "usd_list_total": 0.85985,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 3
+   }
+  },
+  "fixed": {
+   "n_runs": 3,
+   "n_tasks": 3,
+   "correct": 3,
+   "accuracy": 1.0,
+   "ci_low": 0.43850296436068037,
+   "ci_high": 1.0,
+   "runs_but_wrong": 0.0,
+   "failed": 0.0,
+   "recall": 1.0,
+   "precision": 0.8055555555555555,
+   "questions": 3.0,
+   "rejected": 0,
+   "audit_agree": 0.9249999999999999,
+   "pre_audit_wrong": 0,
+   "repaired": 0,
+   "pre_audit_right": 3,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 109226.0,
+   "tokens_q1": 106197.0,
+   "tokens_q3": 116668.0,
+   "calls_median": 11.0,
+   "seconds_p50": 85.97,
+   "seconds_p90": 86.882,
+   "usd_list_mean": 0.286976,
+   "usd_list_total": 0.860928,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 3
+   }
+  },
+  "single": {
+   "n_runs": 3,
+   "n_tasks": 3,
+   "correct": 1,
+   "accuracy": 0.3333333333333333,
+   "ci_low": 0.06149194402093078,
+   "ci_high": 0.7923404011921757,
+   "runs_but_wrong": 0.6666666666666666,
+   "failed": 0.0,
+   "recall": 0.38888888888888884,
+   "precision": 0.4444444444444444,
+   "questions": 2.0,
+   "rejected": 0,
+   "audit_agree": 0.9166666666666666,
+   "pre_audit_wrong": 2,
+   "repaired": 0,
+   "pre_audit_right": 1,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 103103.0,
+   "tokens_q1": 102302.5,
+   "tokens_q3": 121503.5,
+   "calls_median": 6.0,
+   "seconds_p50": 0.45,
+   "seconds_p90": 0.538,
+   "usd_list_mean": 0.22181666666666666,
+   "usd_list_total": 0.66545,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "finish": 3
+   }
+  }
+ },
+ "paired": [
+  {
+   "a": "adaptive",
+   "b": "fixed",
+   "tasks": 3,
+   "only_a": 0,
+   "only_b": 1,
+   "p": 1.0
+  },
+  {
+   "a": "adaptive",
+   "b": "single",
+   "tasks": 3,
+   "only_a": 2,
+   "only_b": 1,
+   "p": 1.0
+  },
+  {
+   "a": "fixed",
+   "b": "single",
+   "tasks": 3,
+   "only_a": 2,
+   "only_b": 0,
+   "p": 0.5
+  }
+ ]
+}

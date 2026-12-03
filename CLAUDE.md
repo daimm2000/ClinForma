@@ -121,10 +121,10 @@ These are targets: create them, then keep this list accurate.
 - Regenerate the key list: `python -m clinforma.spec --markdown > docs/decision_point_keys.md`
 - Check a task folder: `python -m clinforma.eval.check_task eval/tasks/dev/<id>`
 - Run one task: `python -m clinforma.run --system {single,fixed,adaptive} --task eval/tasks/dev/<id>`
-- Evaluate: `python experiments/evaluate.py --config experiments/config.yaml`
+- Evaluate: `python experiments/evaluate.py --config experiments/config.yaml` (held-out: add `--name heldout --task-set heldout`; rebuild the table and figures: `--table results/eval/<name>`)
 - MCP server: `python -m clinforma.mcp_server`
-- Demo: `streamlit run demo/app.py` (offline replay of a saved trace: `--replay <trace>`)
-- Before any demo: `python scripts/preflight.py`
+- Demo: `streamlit run demo/app.py` (offline replay of a saved run: `streamlit run demo/app.py -- --replay demo/replays/hf_adaptive`; save a run for replay: `python -m clinforma.live save results/runs/<run_id> demo/replays/<name>`)
+- Before any demo: `python scripts/preflight.py` (`--no-llm` skips the live model call)
 
 ## Gotchas (verified)
 
