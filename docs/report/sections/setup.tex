@@ -50,7 +50,7 @@ the system and reviewed the tasks, and the same model family drafted the tasks a
 \subsection{Simulated User}
 The simulated user is deterministic. It answers a question about key $k$ with the hidden spec's note for $k$,
 and it answers anything else with ``No preference; use the usual definition.'' It never volunteers information.
-Every question, its key and its answer are logged. We checked \ph{20} logged answers by hand: \ph{result}.
+Every question, its key and its answer are logged. We checked 20 sampled answers from development runs by hand, and all 20 settled the question asked; \ph{the same check on 20 held-out answers}.
 
 \subsection{Metrics}
 The primary metric is whole-task correctness (Section~\ref{sec:problem}). A run is \emph{runs-but-wrong} if its
