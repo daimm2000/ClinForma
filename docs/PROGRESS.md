@@ -12,7 +12,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M3 Demo data | done: `scripts/build_demo_data.sh`, `data/meds/demo_all.parquet`, `vocab.parquet`, `docs/demo_vocab.md` |
 | M4 Tools | done: `lookup_codes`, `run_aces`, `build_timeline`, MCP server (stdio) and `ToolClient` (mcp/local), 26 tests |
 | M5 Evaluation kit | done: TaskSpec v1.0 + frozen keys (`docs/decision_point_keys.md`), `check_task` with mutation check, dev tasks `hf_readmission_30d` and `meds_dev_mortality_in_icu` (both PASS), `docs/task_authoring.md`, 67 tests |
-| M6 Held-out hand-off | not started |
+| M6 Held-out hand-off | done: `/Users/gin/Desktop/COMSE6998/ClinForma-heldout/` (CLAUDE.md = brief §5.8 text with paths adjusted, demo_vocab.md, task_authoring.md, decision_point_keys.md); deny rules active (verified: Read refused). Waiting for Howie to open the authoring session |
 | M7 Single-agent baseline | not started |
 | M8 ClinForma (fixed + adaptive) | not started |
 | M9 Demo | not started |
@@ -21,9 +21,11 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
 ## Next
 
-M6: create `../ClinForma-heldout/` (CLAUDE.md, demo_vocab.md, task_authoring.md, decision_point_keys.md) and its deny rules; tell Howie to open a session there. Then M7 (LLM wrapper with `claude_code` and `gemini` backends, trace, scorer, simulated user, run CLI, single agent; a third dev task).
+M7: LLM wrapper (`claude_code` and `gemini` backends, cache, metering, token cap), trace, scorer, simulated user, `python -m clinforma.run`, single agent; a third dev task (plain 30-day readmission); measure cost per run, then set the shared token cap.
 
 ## Blockers / waiting on Howie
+
+- **Held-out set:** Howie opens a Claude Code session in `/Users/gin/Desktop/COMSE6998/ClinForma-heldout/` and types "开始"; the session stops at step 6 for his review of `review.md`, then freezes (`heldout-freeze`) when he says so. Needed by Sat Dec 5 for the Dec 6 formal run.
 
 Answers to the M1 questions (sent Dec 3):
 1. LLM model for all systems (`claude-sonnet-5-5` recommended vs `claude-haiku-5-5`) and `MAX_USD` (API-equivalent; default $200). Claude plan (Pro/Max)?
@@ -53,6 +55,8 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | The simulated user replies to a question about key K with `hidden_spec.fields[K].note` (one plain sentence); unknown keys get "No preference; use the usual definition." `must_ask.yaml` answers are for review tables. | One source of truth for answers; documented in `docs/task_authoring.md` before held-out authoring starts. |
 | 12-03 | Mutation check compares each mutant with the **reference's own output** on the hidden patients (not with the expected rows). Row comparison is multiset-aware: duplicate rows count as a difference. | With a failing reference every mutant trivially "differed" from the expected rows (hid surviving mutants); ACES can emit duplicate rows. |
 | 12-03 | HF task: dropped the same-minute transfer patient and the "transfer is not a readmission" clause; added a newborn patient (birth at the admission minute) for the age window; 2 equivalent mutants waived with reasons. ICU task: 10 patients, 3 equivalent mutants waived (each verified to leave all demo rows unchanged). | ACES emits two identical rows for same-minute transfers, so the expected rows could not be written down. |
+| 12-03 | Held-out workspace CLAUDE.md: brief §5.8 text with repo paths changed to `../ClinForma/ClinForma/...`, plus one line on where the git repo is and one deadline line (freeze by Sat Dec 5). | The repo is one level deeper than the brief assumed; the formal run is on Dec 6. |
+| 12-03 | Deny rules with absolute paths in `.claude/settings.local.json` of both the launch folder (`ClinForma/`, this session) and the repo: held-out workspace (Read/Edit), plus, in the launch folder, `eval/tasks/heldout/**` (Read/Edit) and `.env` (Read). | This session was launched in the parent folder, so the repo's `.claude/settings.json` (paths relative to the launch folder) does not bind it. |
 | 12-03 | Added CLI `python -m clinforma.tools.aces_runner <config> [--data demo\|<parquet>]`. | Lets the authoring session run a config without reading `src/`. |
 
 ## Gotchas
@@ -70,6 +74,7 @@ Answers to the M1 questions (sent Dec 3):
 - YAML: `has: {death: (None, 0)}` (flow style) is split at the comma and ACES rejects it ("Invalid constraint format"). Use block style or quote the tuple. Tested in `tests/test_docs.py`.
 - Demo death times: in-hospital deaths have `MEDS_DEATH` at the same minute as `HOSPITAL_DISCHARGE//DIED` in 11/15 and 21-23 h after it in 4/15; in-ICU deaths are recorded before the ICU discharge (12, none at the same minute); out-of-hospital deaths (16) are date-only 00:00. A `->` window with no closing event drops the sample.
 - `lookup_codes "heart failure"` ranks `MEDICATION//...Furosemide-Heart Failure...` first, because codes that contain the words rank first. `--prefix DIAGNOSIS` gives the right codes. Revisit the ranking in M7 if agents stumble.
+- Claude Code permission rules: paths starting with `/` resolve from the launch folder. This session was launched in `ClinForma/` (not the repo root), so the repo's `.claude/settings.json` rules point at the wrong place for it; use `//absolute/path` rules in the launch folder's `.claude/settings.local.json` (a new `.claude/` folder was picked up mid-session).
 - google-genai 3.7.0 (installed source): `genai.Client(enterprise=True, project=..., location=...)`; `vertexai=` is the legacy alias. Env vars: `GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`. If `GOOGLE_API_KEY`/`GEMINI_API_KEY` is set in the environment, explicit project/location still take precedence. Structured output: `response_mime_type="application/json"` + `response_json_schema=<pydantic schema>`. `ThinkingConfig(thinking_level="LOW")`.
 - gcloud: the Homebrew cask failed on this Mac; installed the official tarball to `~/google-cloud-sdk` (`CLOUDSDK_PYTHON=/opt/miniconda3/bin/python3.13`). The Vertex AI API keeps the service name `aiplatform.googleapis.com` (title "Agent Platform API").
 - mcp 2.3.0: `mcp.Client(server)` connects in-process to an `MCPServer` (used in tests); `Client(StdioServerParameters(...))` spawns the stdio server. `CallToolResult` fields are snake_case (`structured_content`, `is_error`).
