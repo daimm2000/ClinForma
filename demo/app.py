@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from clinforma.agents.questions import NO_PREFERENCE  # noqa: E402
 from clinforma.live import (LiveRun, Replay, audit_rows, cohort_summary, cost_summary, load_replay,  # noqa: E402
-                            progress, spec_rows, state_at, triage_rows)
+                            progress, review_rows, spec_rows, state_at, triage_rows)
 from clinforma.llm import LLMConfig  # noqa: E402
 from clinforma.state import SYSTEMS, Caps, RunState  # noqa: E402
 
@@ -69,6 +69,11 @@ def describe(e: dict) -> str:
         return f"audit round {e.get('round')}: {e.get('passed')}/{e.get('total')} patients pass"
     if k == "question":
         return f"question about {e.get('key')}"
+    if k == "review":
+        cats = [v.get("category", "").replace("_", " ") for v in e.get("verdicts") or []]
+        if e.get("issues") is not None:
+            return f"specialists reviewed the config: {len(e['issues'])} issue(s)"
+        return "failure review: " + (", ".join(f"{cats.count(c)} {c}" for c in dict.fromkeys(cats)) or "nothing to route")
     if k == "config":
         demo = e.get("demo") or {}
         return "config written: " + ("runs on the demo data" if demo.get("ok") else f"ACES error: {demo.get('error')}")
@@ -154,7 +159,7 @@ def show_config(state: RunState, n_configs: int | None = None) -> None:
     st.code(cv.yaml, language="yaml")
 
 
-def show_audit(state: RunState, n_rounds: int | None = None) -> None:
+def show_audit(state: RunState, n_rounds: int | None = None, events: list[dict] | None = None) -> None:
     n = len(state.audit_reports) if n_rounds is None else min(n_rounds, len(state.audit_reports))
     if n == 0:
         return
@@ -168,6 +173,10 @@ def show_audit(state: RunState, n_rounds: int | None = None) -> None:
         with st.expander(title, expanded=(i == n - 1)):
             if rep.ok:
                 st.dataframe(audit_rows(state, i), hide_index=True, width="stretch")
+            routed = review_rows(events or [], i + 1)
+            if routed:
+                st.markdown("**Failure review: what went wrong, and where code sent it**")
+                st.dataframe(routed, hide_index=True, width="stretch")
 
 
 def show_result(state: RunState, events: list[dict]) -> None:
@@ -199,7 +208,7 @@ def show_all(state: RunState | None, events: list[dict], system: str, run: LiveR
     if r.get("spec", True):
         show_spec(state)
     show_config(state, r.get("configs"))
-    show_audit(state, r.get("audits"))
+    show_audit(state, r.get("audits"), events)
     if r.get("done", state.status != "running"):
         show_result(state, events)
 

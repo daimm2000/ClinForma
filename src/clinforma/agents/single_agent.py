@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 
 from clinforma import prompts
-from clinforma.agents.questions import coverage_problems
+from clinforma.agents.questions import coverage_problems, user_source_problems
 from clinforma.agents.schemas import SingleAgentFinal
 from clinforma.agents.toolkit import Context, ask_tool, lookup_tool, run_config_tool, run_on_demo, test_config_tool
 from clinforma.spec import FieldSource, FieldStatus
@@ -34,8 +34,9 @@ def final_coverage(ctx: Context, final: SingleAgentFinal) -> list[str]:
     asked about or has a not_asked reason; 'question budget' holds only once the shared cap is used up."""
     asked = ctx.desk.asked_keys()
     must = [fv.key for fv in final.spec if fv.source == "default" and fv.key not in asked]
-    return coverage_problems(asked, final.not_asked, must, ctx.caps.max_questions,
-                             ask_hint=f"ask the user with ask_user ({ctx.desk.remaining} questions left)")
+    return user_source_problems(final.spec, set(asked)) + coverage_problems(
+        asked, final.not_asked, must, ctx.caps.max_questions,
+        ask_hint=f"ask the user with ask_user ({ctx.desk.remaining} questions left)")
 
 
 def run_single(ctx: Context) -> None:

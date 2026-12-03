@@ -28,8 +28,9 @@ Work in this order:
    the rows the spec implies, and run them with `test_config`. When a patient fails, decide from the spec
    whether the config or your expectation is wrong, and fix that. You must call `test_config` at least once
    and at most 4 times.
-6. Finish: the spec (every decision point that matters for this task, with its source), `not_asked`, the
-   config and a short summary. Your config must run on the demo data.
+6. Finish: the spec (every decision point that matters for this task, with its source; `user` only for keys
+   you asked the user about), `not_asked`, the config and a short summary. Your config must run on the demo
+   data.
 
 Be exact: the config is scored row by row (subject, prediction time, label) against a reference, on the demo
 data and on hidden boundary patients.

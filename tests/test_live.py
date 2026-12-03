@@ -75,3 +75,25 @@ def test_cancel_stops_a_run_waiting_for_an_answer(task, tmp_path):
     run.cancel()
     wait_for(lambda: not run.running)
     assert run.error and "stopped" in run.error
+
+
+def test_review_rows_show_each_verdict_and_its_route():
+    from clinforma.live import review_rows
+
+    events = [
+        {"kind": "review", "round": 1, "by": "auditor", "verdicts": [
+            {"patient": 4, "category": "expectation_error", "key": "cohort.inclusion.adult",
+             "explanation": "born 6571 days before", "sent_to": "auditor"},
+            {"patient": 5, "category": "spec_ambiguity", "key": "outcome.censoring", "explanation": "unclear",
+             "sent_to": "planner"}]},
+        {"kind": "review", "round": 2, "by": "specialists",
+         "issues": [{"by": "cardiology", "key": None, "problem": "I11.0 missing"}]},
+        {"kind": "audit", "round": 1},
+    ]
+    assert review_rows(events, 1) == [
+        {"#": 4, "verdict": "expectation error", "key": "cohort.inclusion.adult", "why": "born 6571 days before",
+         "sent to": "auditor"},
+        {"#": 5, "verdict": "spec ambiguity", "key": "outcome.censoring", "why": "unclear", "sent to": "planner"}]
+    assert review_rows(events, 2) == [{"#": None, "verdict": "review by cardiology", "key": "general",
+                                       "why": "I11.0 missing", "sent to": "implementer"}]
+    assert review_rows(events, 3) == []

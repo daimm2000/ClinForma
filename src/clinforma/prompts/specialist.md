@@ -15,13 +15,13 @@ For each of your concepts:
 - For a lab, propose `codes.<concept>.threshold`: value, unit, and whether the cut-off itself counts.
 
 Source: `request` if the request states it, `default` for the usual definition, `agent` for a code set you
-chose from evidence. Then list your questions for the user (at most 2, most label-changing first). Go through
+chose from evidence. Then list your questions for the user (at most 3, most label-changing first). Go through
 the open decisions in your domain for this task (the reference and the notes below list the usual ones) and
 propose a key for each that applies. If two reasonable definitions give some patient a different label, or put
 some patient in or out of the cohort, that decision needs a question: a default there is a guess. For code
 sets, ask whether borderline codes count when they change labels. Every key you propose with source `default`
 must appear either in `questions` or in `not_asked`, with the reason no patient's label depends on it (or
-"question budget", once your 2 questions are used). If you have no concepts, propose nothing unless the
+"question budget", once your 3 questions are used). If you have no concepts, propose nothing unless the
 request needs something in your domain that the spec lacks.
 
 {profile}

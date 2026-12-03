@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from clinforma import prompts
 from clinforma.agents.profiles import Profile, load_profiles, roster_text
-from clinforma.agents.questions import NO_PREFERENCE, coverage_problems, question_problems
+from clinforma.agents.questions import NO_PREFERENCE, coverage_problems, question_problems, user_source_problems
 from clinforma.agents.schemas import (
     AuditorOut,
     AuditPatient,
@@ -38,6 +38,7 @@ from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus
 from clinforma.tools.lookup_codes import known_codes
 
 PLANNER = "planner"
+MAX_PROPOSER_QUESTIONS = 3  # per proposer (planner or specialist); code asks round-robin up to the shared cap
 SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
 PROMPTS = ["team", "triage", "planner", "specialist", "implementer", "implementer_fix", "auditor",
@@ -125,7 +126,10 @@ def apply_proposal(ctx: Context, prop: ProposalOut, by: str) -> list[str]:
             f = spec.get(fv.key)
             if f is not None and f.source == FieldSource.USER:
                 continue  # never overwrite the user's answer
-            spec.set(fv.key, fv.value, status=FieldStatus.PROPOSED, source=FieldSource(fv.source), decided_by=by,
+            source = FieldSource(fv.source)
+            if source == FieldSource.USER:  # only answers carry the user's authority (see user_source_problems)
+                source = FieldSource.DEFAULT
+            spec.set(fv.key, fv.value, status=FieldStatus.PROPOSED, source=source, decided_by=by,
                      rationale=fv.rationale, evidence=fv.evidence,
                      owner=by if f is None or not _owned(f.owner) else None)
     if ignored:
@@ -190,8 +194,9 @@ def proposal_coverage(ctx: Context, p: ProposalOut, open_keys: list[str], max_qu
     budget' holds only once the proposer's questions (at most what the shared cap has left) are used."""
     asked_before = set(ctx.desk.asked_keys())
     must = [k for k in open_keys + [f.key for f in p.fields if f.source == "default"] if k not in asked_before]
-    return coverage_problems([q.key for q in p.questions], p.not_asked, must,
-                             min(max_questions, ctx.desk.remaining))
+    return (user_source_problems(p.fields, asked_before)
+            + coverage_problems([q.key for q in p.questions], p.not_asked, must,
+                                min(max_questions, ctx.desk.remaining)))
 
 
 def _trace_not_asked(ctx: Context, by: str, p: ProposalOut) -> None:
@@ -275,7 +280,8 @@ def node_planner(ctx: Context, feedback: str = "") -> ProposalOut:
     open_keys = open_planner_keys(ctx)
 
     def check(p: ProposalOut) -> None:
-        _raise(proposal_problems(p, 3) + proposal_coverage(ctx, p, open_keys, 3))
+        _raise(proposal_problems(p, MAX_PROPOSER_QUESTIONS)
+               + proposal_coverage(ctx, p, open_keys, MAX_PROPOSER_QUESTIONS))
 
     prompt = _proposal_prompt(ctx, None, feedback)
     if open_keys:
@@ -291,7 +297,7 @@ def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedba
     task = _proposal_prompt(ctx, concepts, feedback)
 
     def problems(p: ProposalOut) -> list[str]:
-        return proposal_problems(p, 2) + proposal_coverage(ctx, p, [], 2)
+        return proposal_problems(p, MAX_PROPOSER_QUESTIONS) + proposal_coverage(ctx, p, [], MAX_PROPOSER_QUESTIONS)
 
     if not concepts and not feedback:
         out = ctx.llm.structured(prof.role, system, task, ProposalOut, check=lambda p: _raise(problems(p)))
@@ -305,7 +311,7 @@ def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedba
     res = ctx.llm.tool_loop(prof.role, system, task, [lookup_tool(ctx)], ProposalOut, max_steps=SPECIALIST_STEPS,
                             accept=accept)
     final = res.final
-    if proposal_problems(final, 2):  # forced final after the step cap may still carry a bad question
+    if proposal_problems(final, MAX_PROPOSER_QUESTIONS):  # a forced final after the step cap may carry a bad question
         final = final.model_copy(update={"questions": []})
     _trace_not_asked(ctx, prof.role, final)
     return final
@@ -523,15 +529,21 @@ def run_adaptive(ctx: Context) -> None:
         config_bugs: dict[int, str] = {}
         ambiguous: dict[str, list[str]] = defaultdict(list)
         n_fixed_expect = 0
+        routes = []
         for v in review.verdicts:
             if v.category == "expectation_error" and v.patient not in revised:
                 patients[v.patient] = patients[v.patient].model_copy(update={"expected": v.corrected_expected})
                 revised.add(v.patient)
                 n_fixed_expect += 1
+                routes.append({**v.model_dump(), "sent_to": "auditor (expectation corrected)"})
             elif v.category in ("spec_ambiguity", "expectation_error"):
-                ambiguous[_owner(ctx, v.key)].append(f"- {v.key} (patient #{v.patient}): {v.explanation}")
+                owner = _owner(ctx, v.key)
+                ambiguous[owner].append(f"- {v.key} (patient #{v.patient}): {v.explanation}")
+                routes.append({**v.model_dump(), "sent_to": f"{owner} (owner of the field)"})
             else:
                 config_bugs[v.patient] = f"{v.key}: {v.explanation}"
+                routes.append({**v.model_dump(), "sent_to": "implementer"})
+        ctx.trace.event("review", by="auditor", round=rnd, verdicts=routes)
         changed_keys: list[str] = []
         if ambiguous:
             props = []
@@ -578,6 +590,8 @@ def run_fixed(ctx: Context) -> None:
         config = node_implement(ctx, problem, config)
         reviews = [(name, node_review(ctx, prof, config)) for name, prof in profiles.items()]
         issues = [f"- {name}: [{i.key or 'general'}] {i.problem}" for name, r in reviews for i in r.issues]
+        ctx.trace.event("review", by="specialists", round=rnd,
+                        issues=[{"by": name, "key": i.key, "problem": i.problem} for name, r in reviews for i in r.issues])
         if issues:
             config = node_implement(ctx, "Specialists reviewed your config against the spec and found:\n"
                                     + "\n".join(issues), config)

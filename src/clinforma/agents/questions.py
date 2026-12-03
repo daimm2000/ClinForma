@@ -49,6 +49,16 @@ def question_problems(q: QuestionDraft, known_codes: frozenset[str] | None = Non
     return out
 
 
+def user_source_problems(fields: list, answered: set[str]) -> list[str]:
+    """Source 'user' is only for keys the user was asked about; an agent may not claim the user's authority (it
+    would also hide a guess from the coverage rule, and stop the question about that key from being asked)."""
+    bad = [f.key for f in fields if f.source == "user" and f.key not in answered]
+    if not bad:
+        return []
+    return [f"source 'user' on {', '.join(bad)}, but the user was not asked about {'it' if len(bad) == 1 else 'them'}"
+            ": use request, default or agent (a value that follows from an answer to another key is 'agent')"]
+
+
 def coverage_problems(asked: list[str], not_asked: list[NotAsked], must_cover: list[str], allowance: int,
                       ask_hint: str = "ask a question") -> list[str]:
     """Every key in ``must_cover`` (open keys, and keys settled with a usual definition) needs a question or a

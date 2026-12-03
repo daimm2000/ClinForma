@@ -212,6 +212,26 @@ def audit_rows(state: RunState, round_index: int) -> list[dict]:
              "pass": "PASS" if r.passed else "FAIL"} for r in rep.results]
 
 
+VERDICT_LABEL = {"config_bug": "config bug", "spec_ambiguity": "spec ambiguity",
+                 "expectation_error": "expectation error"}
+
+
+def review_rows(events: list[dict], round_no: int) -> list[dict]:
+    """The failure review of audit round ``round_no``: each verdict and where code sent it (adaptive), or the
+    specialists' review issues (fixed)."""
+    out = []
+    for e in events:
+        if e.get("kind") != "review" or e.get("round") != round_no:
+            continue
+        for v in e.get("verdicts") or []:
+            out.append({"#": v.get("patient"), "verdict": VERDICT_LABEL.get(v.get("category"), v.get("category")),
+                        "key": v.get("key"), "why": v.get("explanation"), "sent to": v.get("sent_to")})
+        for i in e.get("issues") or []:
+            out.append({"#": None, "verdict": f"review by {i.get('by')}", "key": i.get("key") or "general",
+                        "why": i.get("problem"), "sent to": "implementer"})
+    return out
+
+
 def _rows_text(rows: list[tuple[str, bool]]) -> str:
     return "; ".join(f"{t} {'positive' if lab else 'negative'}" for t, lab in rows) or "excluded"
 

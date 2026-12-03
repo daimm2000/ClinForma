@@ -190,3 +190,41 @@ def test_single_agent_finish_needs_its_defaults_covered():
     for k in ("cohort.trigger", "outcome.censoring", "timing.gap"):
         c.desk.ask(q(k), "single")
     assert final_coverage(c, claimed) == []
+
+
+def test_only_answers_carry_the_users_authority():
+    from clinforma.agents.questions import user_source_problems
+    from clinforma.agents.schemas import FieldValue
+    from clinforma.agents.workflow import node_planner
+    from clinforma.llm import LLMValidationError
+
+    fields = [FieldValue(key="cohort.sampling", value="every stay", source="user"),
+              FieldValue(key="outcome.boundary", value="day 30 counts", source="user")]
+    assert user_source_problems(fields, {"outcome.boundary"}) == [
+        "source 'user' on cohort.sampling, but the user was not asked about it: use request, default or agent "
+        "(a value that follows from an answer to another key is 'agent')"]
+    assert user_source_problems(fields, {"outcome.boundary", "cohort.sampling"}) == []
+
+    c = ctx()
+    claimed = {"fields": [fv("cohort.sampling", "every stay", "user")], "questions": [q("cohort.sampling").model_dump()]}
+    _fake_llm(c, [claimed])
+    with pytest.raises(LLMValidationError, match="source 'user' on cohort.sampling"):
+        node_planner(c)
+    # a forced final that still claims it is written as a default, so the question is still asked
+    apply_proposal(c, ProposalOut.model_validate(claimed), PLANNER)
+    assert c.state.spec.get("cohort.sampling").source == FieldSource.DEFAULT
+    asked = []
+    c.desk = QuestionDesk(ScriptedUser({}), cap=4)
+    c.desk.user.ask = lambda qd: asked.append(qd.key) or "every stay"
+    ask_round(c, [(PLANNER, ProposalOut.model_validate(claimed))])
+    assert asked == ["cohort.sampling"]
+
+
+def test_single_agent_may_not_claim_an_unasked_answer():
+    from clinforma.agents.schemas import SingleAgentFinal
+    from clinforma.agents.single_agent import final_coverage
+
+    c = ctx()
+    final = SingleAgentFinal(spec=[fv("outcome.event", "sodium below 135 in the chosen codes", "user")],
+                             config_yaml="x", summary="s")
+    assert final_coverage(c, final)[0].startswith("source 'user' on outcome.event")

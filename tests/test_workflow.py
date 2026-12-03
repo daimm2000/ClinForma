@@ -10,6 +10,7 @@ from clinforma.llm import FakeBackend, LLMConfig
 from clinforma.orchestrator import run_system
 from clinforma.paths import REPO_ROOT
 from clinforma.spec import FIXED_KEYS
+from clinforma.trace import read_trace
 from clinforma.state import Caps
 from tests.test_audit import hidden_as_audit
 from tests.test_orchestrator import QUESTION
@@ -103,6 +104,10 @@ def test_adaptive_repairs_a_config_bug(task, wrong, tmp_path):
     assert s.status == "correct" and s.repaired is True and s.audit_agree == 1.0
     nodes = [n.node for n in state.nodes]
     assert nodes[:4] == ["triage", "proposals", "questions", "implement+audit"] and "repair 1" in nodes
+    reviews = [r for r in read_trace(tmp_path / "adaptive") if r["kind"] == "review"]
+    assert len(reviews) == 1 and reviews[0]["round"] == 1
+    assert {v["category"] for v in reviews[0]["verdicts"]} == {"config_bug"}
+    assert {v["sent_to"] for v in reviews[0]["verdicts"]} == {"implementer"}
 
 
 @pytest.mark.demo_data
@@ -114,6 +119,8 @@ def test_fixed_runs_every_specialist_and_reviews(task, wrong, tmp_path):
     assert len(reviews) == len(PROFILES)
     assert not any(t == "AuditReviewOut" for t, _ in script.seen)      # fixed does not classify failures
     assert score_run(task, state).status == "correct"
+    reviews = [r for r in read_trace(tmp_path / "fixed") if r["kind"] == "review"]
+    assert [(r["by"], r["round"], r["issues"]) for r in reviews] == [("specialists", 1, [])]
 
 
 class Variant(Scripted):
@@ -156,6 +163,8 @@ def test_adaptive_corrects_a_wrong_expectation_without_touching_the_config(task,
     assert state.audit_patients[0].expected == hidden_as_audit(task)[0].expected
     assert state.final_config == task.reference_yaml
     assert score_run(task, state).status == "correct"
+    review = next(r for r in read_trace(tmp_path) if r["kind"] == "review")
+    assert review["verdicts"][0]["sent_to"] == "auditor (expectation corrected)"
 
 
 @pytest.mark.demo_data
@@ -166,3 +175,5 @@ def test_adaptive_sends_a_spec_ambiguity_back_to_the_owner(task, tmp_path):
     assert len(script.feedback) == state.repair_rounds == Caps().max_repair_rounds
     assert all("outcome.boundary (patient #0)" in p for p in script.feedback)
     assert state.stopped == "repair_cap" and state.final_config == task.reference_yaml
+    sent = [r["verdicts"][0]["sent_to"] for r in read_trace(tmp_path) if r["kind"] == "review"]
+    assert sent == ["planner (owner of the field)"] * Caps().max_repair_rounds
