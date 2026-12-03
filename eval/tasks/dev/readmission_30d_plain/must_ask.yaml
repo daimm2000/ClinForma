@@ -1,0 +1,4 @@
+- key: cohort.sampling
+  answer: Only each patient's first hospital admission is a sample.
+- key: outcome.boundary
+  answer: An admission exactly 30 days after discharge does not count as a readmission.

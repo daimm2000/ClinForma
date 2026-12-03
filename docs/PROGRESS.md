@@ -3,7 +3,7 @@
 Read this at the start of every session; update it at the end of every milestone.
 Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-03)
+## Status (2026-12-03, evening)
 
 | Milestone | State |
 |---|---|
@@ -13,7 +13,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M4 Tools | done: `lookup_codes`, `run_aces`, `build_timeline`, MCP server (stdio) and `ToolClient` (mcp/local), 26 tests |
 | M5 Evaluation kit | done: TaskSpec v1.0 + frozen keys (`docs/decision_point_keys.md`), `check_task` with mutation check, dev tasks `hf_readmission_30d` and `meds_dev_mortality_in_icu` (both PASS), `docs/task_authoring.md`, 67 tests |
 | M6 Held-out hand-off | done: `/Users/gin/Desktop/COMSE6998/ClinForma-heldout/` (CLAUDE.md = brief §5.8 text with paths adjusted, demo_vocab.md, task_authoring.md, decision_point_keys.md); deny rules active (verified: Read refused). Waiting for Howie to open the authoring session |
-| M7 Single-agent baseline | not started |
+| M7 Single-agent baseline | done: `llm.py` (claude CLI / Gemini / fake backends, validation retries, JSON-action tool loop, cache, per-role metering, token cap, spend ledger), `trace.py`, question desk + simulated user, `audit.py`, `RunState`, scorer, single agent, `python -m clinforma.run`; third dev task `readmission_30d_plain` (PASS). Live dev runs (single, claude-sonnet-5-5, effort low): HF correct, ICU and plain readmission runs-but-wrong; 94k-134k tokens, 5-9 calls, 36-61 s per run. Token cap set to 600k. 103 tests |
 | M8 ClinForma (fixed + adaptive) | not started |
 | M9 Demo | not started |
 | M10 Formal run + slides material | not started |
@@ -21,7 +21,7 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
 ## Next
 
-M7: LLM wrapper (`claude_code` and `gemini` backends, cache, metering, token cap), trace, scorer, simulated user, `python -m clinforma.run`, single agent; a third dev task (plain 30-day readmission); measure cost per run, then set the shared token cap.
+M8: triage, planner, specialists (5 profiles), implementer, auditor; fixed and adaptive routing with the repair loop; `experiments/evaluate.py` + `experiments/config.yaml` + results-table script; all three systems finish every dev task.
 
 ## Blockers / waiting on Howie
 
@@ -58,6 +58,14 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | Held-out workspace CLAUDE.md: brief §5.8 text with repo paths changed to `../ClinForma/ClinForma/...`, plus one line on where the git repo is and one deadline line (freeze by Sat Dec 5). | The repo is one level deeper than the brief assumed; the formal run is on Dec 6. |
 | 12-03 | Deny rules with absolute paths in `.claude/settings.local.json` of both the launch folder (`ClinForma/`, this session) and the repo: held-out workspace (Read/Edit), plus, in the launch folder, `eval/tasks/heldout/**` (Read/Edit) and `.env` (Read). | This session was launched in the parent folder, so the repo's `.claude/settings.json` (paths relative to the launch folder) does not bind it. |
 | 12-03 | Added CLI `python -m clinforma.tools.aces_runner <config> [--data demo\|<parquet>]`. | Lets the authoring session run a config without reading `src/`. |
+| 12-03 | Tool use is a provider-agnostic JSON-action loop in `llm.py`: each step is one stateless structured call that returns `{thought, action, args, final}`; code runs the action and appends the result to the next prompt. The same loop and the same tool functions serve every system and provider. | Brief §4.6 asks for a tool loop with a call cap in the wrapper; native CLI tool use would put the loop outside our code and differ between providers. |
+| 12-03 | The claude backend appends a fixed "reply format" note to every system prompt (StructuredOutput is the only tool). | Without it the model first tries to call action names as tools (`No such tool available`), costing 1-2 extra turns per call (verified with stream-json). |
+| 12-03 | Single agent: step cap 24, `test_config` at most 1 + 3 calls (same repair cap as the other systems), and `finish` is rejected until it has run `test_config` once. | Brief §4.4: it writes its own test patients and repairs its own config. In early runs it skipped self-testing. |
+| 12-03 | Audit and self-test patients get subject ids 9,800,001+ (task authors use 9,0NN,NNN). The scorer's audit quality (a) runs the reference config on the system's final audit patients. | Keeps ids disjoint; brief §5.4. |
+| 12-03 | Third dev task `readmission_30d_plain`: first admission per patient, day 30 exclusive, in-hospital deaths excluded, deaths after discharge are negatives; must_ask = sampling, boundary (both differ from the HF task). | Brief §5.2 (plain readmission adapted from the starter). |
+| 12-03 | **Shared token cap: 600,000 tokens per run** (input incl. cache reads + output, main model only), all systems. | Single-agent dev runs used 94k-134k (median 116k); the multi-agent systems make more calls. Revisit only before `system-freeze` if fixed/adaptive dev runs hit it routinely. |
+| 12-03 | The agents' key list adds one line on where exclusions go (gap vs `cohort.exclusion.<name>` vs `outcome.censoring`), consistent with `docs/decision_point_keys.md`. | A dev run keyed a gap exclusion as `cohort.exclusion.early_exit`, which the simulated user cannot match. |
+| 12-03 | Bulk run traces (`results/runs/`) are gitignored; selected traces are copied for the demo replay and case studies. | They are large and regenerable. |
 
 ## Gotchas
 
@@ -79,9 +87,13 @@ Answers to the M1 questions (sent Dec 3):
 - gcloud: the Homebrew cask failed on this Mac; installed the official tarball to `~/google-cloud-sdk` (`CLOUDSDK_PYTHON=/opt/miniconda3/bin/python3.13`). The Vertex AI API keeps the service name `aiplatform.googleapis.com` (title "Agent Platform API").
 - mcp 2.3.0: `mcp.Client(server)` connects in-process to an `MCPServer` (used in tests); `Client(StdioServerParameters(...))` spawns the stdio server. `CallToolResult` fields are snake_case (`structured_content`, `is_error`).
 
+- claude CLI: `--bare` would skip CLAUDE.md, hooks and plugins, but it only accepts `ANTHROPIC_API_KEY` (no subscription login), so we use `--safe-mode` + `--tools ""` + an empty working directory outside the repo. In structured-output mode the model sees one tool, StructuredOutput, and tries to call any action names from the prompt as tools unless told not to.
+- claude CLI token usage: `modelUsage[<model>]` holds the main model's tokens (`inputTokens` excludes cache reads/creation, which we add); a small `claude-haiku-4-5` side call per CLI call is in `total_cost_usd` but not in our token counts.
+
 ## Spend (API-list-price equivalent)
 
 | Milestone | USD | Notes |
 |---|---|---|
 | M1 | 0.02 | CLI smoke tests |
 | M5 (Gemini setup) | <0.01 billed | 3 tiny Gemini 3.8 Flash calls (~250 tokens) |
+| M7 | 1.22 (CLI, not billed) | 6 live single-agent runs on dev tasks; Gemini 2 tiny live tests (<0.01 billed) |

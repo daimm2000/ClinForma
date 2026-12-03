@@ -18,9 +18,10 @@ data/*
 # Third-party clones used for dev configs (MEDS-DEV, ACES)
 third_party/
 
-# LLM response cache and scratch outputs
+# LLM response cache, run traces and scratch outputs (selected traces are copied to demo/ or results/ by hand)
 .cache/
 results/tmp/
+results/runs/
 
 # Personal Claude Code settings (held-out workspace deny rules live here)
 .claude/settings.local.json

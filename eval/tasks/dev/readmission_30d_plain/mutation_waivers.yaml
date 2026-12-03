@@ -1,0 +1,10 @@
+- mutant: "flip_inclusive:windows.index_stay.start_inclusive"
+  reason: >-
+    The index_stay window starts at the trigger admission. Whether that admission event itself is inside the
+    window changes nothing: the only constraint is on HOSPITAL_DISCHARGE//DIED and the end is the next discharge.
+    Verified: the mutant's demo rows equal the reference's (95 rows).
+- mutant: "flip_inclusive:windows.target.start_inclusive"
+  reason: >-
+    It would only matter for an admission at the exact minute of the index discharge (a same-minute transfer).
+    ACES merges same-minute events and emits duplicate rows for such patients (PROGRESS.md Gotchas), so no hidden
+    patient can pin it down; the demo has no such case (mutant demo rows equal the reference's, 95 rows).

@@ -1,0 +1,35 @@
+task_id: readmission_30d_plain
+fields:
+  cohort.trigger:
+    value: a hospital admission; the sample is that stay, predicted at its discharge
+    note: Each sample is a hospital stay, and the prediction is made when the patient is discharged.
+  cohort.sampling:
+    value: only the first hospital admission in each patient's record; later admissions are never samples
+    note: Use only each patient's first hospital admission; later admissions are not samples.
+  cohort.exclusion.in_hospital_death:
+    value: exclude the sample when the index admission ends with HOSPITAL_DISCHARGE//DIED
+    note: If the patient died during that admission, leave it out.
+    aliases: [died_in_hospital, inhospital_death, hospital_death, death_during_admission, in_hospital_mortality]
+  timing.prediction_time:
+    value: the index admission's hospital discharge time
+    note: The prediction is made at hospital discharge.
+  timing.input_window:
+    value: all data from the start of the record up to and including the discharge time
+    note: The model may use everything recorded up to and including discharge.
+  timing.gap:
+    value: none
+    note: There is no gap between discharge and the start of the outcome window.
+  outcome.event:
+    value: any new hospital admission (HOSPITAL_ADMISSION//*), of any type including elective
+    note: Any new hospital admission counts as a readmission, planned or not.
+  outcome.window:
+    value: starts strictly after the index discharge time and ends 30 days (720 hours) after it
+    note: The readmission has to happen after discharge and within 30 days of it.
+  outcome.boundary:
+    value: exclusive; an admission exactly 30 days (720 hours, to the minute) after discharge is NOT a readmission
+    note: An admission exactly 30 days after discharge is too late to count; it has to come earlier.
+  outcome.censoring:
+    value: >-
+      no exclusion; a patient who dies after discharge, or whose record ends, within 30 days without a new
+      admission is negative
+    note: If the patient dies or the record ends within 30 days without a new admission, count it as not readmitted.

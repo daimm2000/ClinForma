@@ -266,11 +266,24 @@ def _parse_json(text: str) -> Any:
 _LIMIT_WORDS = ("rate limit", "rate_limit", "overloaded", "usage limit", "limit reached", "429", "529", "503", "timeout")
 
 
+CLAUDE_REPLY_FORMAT = """
+
+# Reply format
+You have exactly one tool: StructuredOutput. Reply by calling StructuredOutput once with the complete reply
+object. Any other name mentioned in the conversation (for example an action name) is not a tool; never call it."""
+
+
 class ClaudeCodeBackend:
-    """``claude -p`` with structured output. Each call is a fresh, stateless session."""
+    """``claude -p`` with structured output. Each call is a fresh, stateless session.
+
+    The CLI exposes structured output as a tool named StructuredOutput. Without the reply-format note the model
+    first tries to call action names from the prompt as tools (``No such tool available``), which costs extra
+    turns; the note is appended to every system prompt (verified Dec 3: 2 turns instead of 3-4).
+    """
 
     name = "claude_code"
     billed = False
+    version = 2  # part of the cache key: bump when the command or system-prompt suffix changes
 
     def __init__(self, cfg: LLMConfig):
         self.cfg = cfg
@@ -289,7 +302,7 @@ class ClaudeCodeBackend:
     def command(self, system: str, schema: dict) -> list[str]:
         return [self.cli, "-p", "--model", self.cfg.model, "--effort", self.cfg.effort,
                 "--output-format", "json", "--tools", "", "--safe-mode", "--no-session-persistence",
-                "--system-prompt", system, "--json-schema", json.dumps(schema)]
+                "--system-prompt", system + CLAUDE_REPLY_FORMAT, "--json-schema", json.dumps(schema)]
 
     def call(self, system: str, prompt: str, schema: dict, max_output_tokens: int | None = None) -> RawReply:
         t0 = time.perf_counter()
@@ -489,6 +502,11 @@ class LoopResult(Generic[T]):
     stopped: str              # "finish" | "step_cap"
 
 
+LOOP_RULES = """You work in steps. In each step you return one structured reply: set `action` to one of the actions
+below and `args` to its arguments. The system runs the action and shows you its result in the next step. The
+actions are not tools you can call yourself: never try to call them directly; only name them in `action`. When
+you are done, set `action` to `finish`, leave `args` empty and fill `final`."""
+
 RETRY_TEMPLATE = """
 
 ## Your previous reply was rejected
@@ -582,7 +600,8 @@ class LLMClient:
     def call_raw(self, role: str, system: str, prompt: str, schema: dict, max_output_tokens: int | None = None) -> RawReply:
         self.budget.check()
         key = ResponseCache.key(provider=self.cfg.provider, model=self.cfg.model, effort=self.cfg.effort,
-                                system=system, prompt=prompt, schema=schema, run_index=self.run_index)
+                                system=system, prompt=prompt, schema=schema, run_index=self.run_index,
+                                backend_version=getattr(self.backend, "version", 1))
         reply = self.cache.get(key) if self.cache else None
         cached = reply is not None
         if reply is None:
@@ -639,13 +658,12 @@ class LLMClient:
         step_model = create_model(
             f"{final_schema.__name__}Step",
             thought=(str, Field(description="One or two sentences: what you learned and why you take this action.")),
-            action=(Literal[tuple(names + ["finish"])], Field(description="A tool name, or finish")),
-            args=(dict[str, Any], Field(default_factory=dict, description="The tool's arguments ({} for finish)")),
+            action=(Literal[tuple(names + ["finish"])], Field(description="The action to run in this step, or finish")),
+            args=(dict[str, Any], Field(default_factory=dict, description="The action's arguments ({} for finish)")),
             final=(Optional[final_schema], Field(default=None, description="Required when action is finish; null otherwise")),
         )
         tool_doc = "\n\n".join(f"### {t.name}\n{t.description.strip()}" for t in tools)
-        header = (f"{task.rstrip()}\n\n## Tools\nCall one tool per step (action = tool name, args = its arguments), "
-                  f"or set action = finish and fill `final`.\n\n{tool_doc}\n")
+        header = (f"{task.rstrip()}\n\n## Actions\n{LOOP_RULES}\n\n{tool_doc}\n")
         history: list[str] = []
         steps: list[dict] = []
         for i in range(max_steps):

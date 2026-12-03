@@ -20,9 +20,12 @@ from clinforma.spec import TaskSpec
 SYSTEMS = ("single", "fixed", "adaptive")
 
 
+DEFAULT_TOKEN_CAP = 600_000  # set after M7 (single agent: 94k-134k tokens per dev run); see PROGRESS.md Decisions
+
+
 class Caps(BaseModel):
     """Shared by all three systems (CLAUDE.md hard rule 4)."""
-    token_cap: int | None = None
+    token_cap: int | None = DEFAULT_TOKEN_CAP
     max_questions: int = 4
     max_repair_rounds: int = 3
     max_tool_steps: int = 24      # tool-loop steps per agent call (single agent, specialists)

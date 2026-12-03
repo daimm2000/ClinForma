@@ -1,0 +1,125 @@
+# Hidden boundary patients for readmission_30d_plain (written from hidden_spec.yaml).
+patients:
+  - subject_id: 9000301
+    probes: [outcome.window, cohort.sampling]
+    note: readmitted 10 days after the first discharge; the second stay is not a sample
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-01-10 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-01-15 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-01-25 09:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2150-01-28 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-06-01 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+    expected:
+      - {prediction_time: "2150-01-15 10:00", label: true}
+
+  - subject_id: 9000302
+    probes: [outcome.boundary]
+    note: readmitted exactly 30 days (720 hours) after discharge, which does not count
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2151-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2151-03-04 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2151-04-03 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2151-04-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2151-08-01 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+    expected:
+      - {prediction_time: "2151-03-04 08:00", label: false}
+
+  - subject_id: 9000303
+    probes: [outcome.boundary, outcome.window]
+    note: readmitted 1 minute before day 30 ends (30 days minus 1 minute after discharge)
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2152-05-06 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2152-05-10 14:00", code: "HOSPITAL_DISCHARGE//HOME HEALTH CARE"}
+      - {time: "2152-06-09 13:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2152-06-12 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2152-09-01 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+    expected:
+      - {prediction_time: "2152-05-10 14:00", label: true}
+
+  - subject_id: 9000304
+    probes: [cohort.sampling]
+    note: three admissions; only the first is a sample (the second is followed by a readmission on day 11)
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2153-02-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2153-02-05 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2153-03-27 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2153-03-30 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2153-04-10 08:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2153-04-12 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2153-08-01 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+    expected:
+      - {prediction_time: "2153-02-05 10:00", label: false}
+
+  - subject_id: 9000305
+    probes: [cohort.exclusion.in_hospital_death]
+    note: dies during the first admission, so there is no sample
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2154-07-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2154-07-03 09:00", code: MEDS_DEATH}
+      - {time: "2154-07-03 09:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+
+  - subject_id: 9000306
+    probes: [outcome.censoring]
+    note: dies 15 days after discharge without a new admission, which is a negative, not an exclusion
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2155-01-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2155-01-05 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2155-01-20 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2155-01-05 08:00", label: false}
+
+  - subject_id: 9000307
+    probes: [outcome.censoring]
+    note: the record ends at the discharge, which is a negative, not an exclusion
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2156-02-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2156-02-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2156-02-03 08:00", label: false}
+
+  - subject_id: 9000308
+    probes: [outcome.window]
+    note: readmitted 2 hours after discharge
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2157-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2157-03-02 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2157-03-02 12:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2157-03-05 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2157-07-01 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+    expected:
+      - {prediction_time: "2157-03-02 10:00", label: true}
+
+  - subject_id: 9000309
+    probes: [outcome.censoring, cohort.exclusion.in_hospital_death]
+    note: readmitted on day 17 and dies during that readmission; the first stay is still a positive sample
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2158-01-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2158-01-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2158-01-20 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2158-01-25 10:00", code: MEDS_DEATH}
+      - {time: "2158-01-25 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2158-01-03 08:00", label: true}
+
+  - subject_id: 9000310
+    probes: [outcome.event]
+    note: a planned (elective) readmission 16 days after discharge still counts
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2159-05-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2159-05-04 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2159-05-20 08:00", code: "HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL"}
+      - {time: "2159-05-22 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2159-09-01 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+    expected:
+      - {prediction_time: "2159-05-04 08:00", label: true}
