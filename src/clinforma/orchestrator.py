@@ -34,8 +34,8 @@ def _policies() -> dict[str, tuple[Callable[[Context], None], list[str]]]:
         from clinforma.agents import workflow
     except ImportError:  # M8
         return pol
-    pol["fixed"] = (workflow.run_fixed, workflow.PROMPTS)
-    pol["adaptive"] = (workflow.run_adaptive, workflow.PROMPTS)
+    pol["fixed"] = (workflow.run_fixed, workflow.all_prompt_names())
+    pol["adaptive"] = (workflow.run_adaptive, workflow.all_prompt_names())
     return pol
 
 

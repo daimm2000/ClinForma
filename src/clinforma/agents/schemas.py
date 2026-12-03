@@ -121,3 +121,89 @@ class SingleAgentFinal(BaseModel):
     spec: list[FieldValue] = Field(description="One entry per decision point that matters for this task")
     config_yaml: str = Field(description="The final ACES task config (YAML)")
     summary: str = Field(description="Two or three sentences: the cohort, prediction time and label")
+
+
+# ---------------------------------------------------------------------------
+# Multi-agent node outputs (fixed and adaptive systems)
+# ---------------------------------------------------------------------------
+
+NAME_RE = r"^[a-z][a-z0-9_]*$"
+
+
+class KeyStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(description="One of the nine fixed decision-point keys")
+    settled: bool = Field(description="True only if the request states this decision")
+    stated: str = Field(default="", description="If settled: what the request says, in a few words")
+
+
+class Concept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=NAME_RE, description="lower_snake_case; becomes codes.<name>")
+    description: str
+    role: Literal["trigger", "inclusion", "exclusion", "outcome"]
+    owner: str = Field(description="The specialist who owns it (a name from the roster)")
+
+
+class SpecialistChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    specialist: str
+    reason: str = Field(description="One line")
+
+
+class TriageOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keys: list[KeyStatus] = Field(description="Exactly one entry per fixed decision-point key (nine)")
+    concepts: list[Concept] = Field(default_factory=list)
+    selected: list[SpecialistChoice] = Field(description="Specialists to call, each with a reason")
+    skipped: list[SpecialistChoice] = Field(description="Every other specialist, each with a reason")
+
+
+class ProposalOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fields: list[FieldValue] = Field(default_factory=list, description="Your proposed value for each key you own")
+    questions: list[QuestionDraft] = Field(default_factory=list,
+                                           description="Questions for the user, most label-changing first")
+
+
+class ImplementerOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config_yaml: str = Field(description="The complete ACES task config (YAML)")
+    notes: str = Field(default="", description="How the non-obvious fields are implemented, or what changed")
+
+
+class AuditorOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patients: list[AuditPatient] = Field(min_length=4, max_length=16)
+
+
+class Verdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patient: int = Field(description="Index (#) of the failing patient")
+    category: Literal["config_bug", "spec_ambiguity", "expectation_error"]
+    key: str = Field(description="The decision-point key at fault")
+    explanation: str
+    corrected_expected: list[ExpectedLabel] | None = Field(
+        default=None, description="For expectation_error: the rows the spec actually implies ([] = excluded)")
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        parse_key(v)
+        return v
+
+
+class AuditReviewOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    verdicts: list[Verdict] = Field(description="One verdict per failing patient")
+
+
+class ReviewIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str | None = Field(default=None, description="The decision-point key the problem violates, if any")
+    problem: str
+
+
+class ReviewOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issues: list[ReviewIssue] = Field(default_factory=list, description="Concrete problems; [] if none")

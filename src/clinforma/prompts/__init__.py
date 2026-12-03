@@ -41,11 +41,15 @@ def keys_text() -> str:
     return "\n".join(lines)
 
 
-def system_prompt(role: str, *, guide: bool = True) -> str:
-    """Role prompt + the shared ACES guide + the decision-point keys."""
+FULL_GUIDE = ("data_guide", "aces_guide")
+
+
+def system_prompt(role: str, *, guides: tuple[str, ...] = FULL_GUIDE, extra: str = "") -> str:
+    """Role prompt (+ extra text) + the shared reference files + the decision-point keys."""
     parts = [load(role)]
-    if guide:
-        parts.append(load("aces_guide"))
+    if extra:
+        parts.append(extra.strip())
+    parts += [load(g) for g in guides]
     parts.append(keys_text())
     return "\n\n".join(parts)
 

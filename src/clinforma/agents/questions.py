@@ -33,6 +33,22 @@ class RejectedQuestion(BaseModel):
     reason: str
 
 
+def question_problems(q: QuestionDraft, known_codes: frozenset[str] | None = None) -> list[str]:
+    """Problems with the question itself (independent of what was asked before)."""
+    out = []
+    a1, a2 = (s.strip().lower() for s in q.alternatives)
+    if not a1 or not a2 or a1 == a2:
+        out.append("the two alternatives must be different and non-empty")
+    if q.outcomes[0] == q.outcomes[1]:
+        out.append(f"the example patient is {q.outcomes[0]} under both alternatives, so the answer would not "
+                   "change a label; pick a patient whose outcome differs, or do not ask")
+    if known_codes is not None:
+        unknown = sorted({e.code for e in q.patient.events if e.code not in known_codes})
+        if unknown:
+            out.append("example patient uses codes not in the demo vocabulary: " + ", ".join(unknown))
+    return out
+
+
 class QuestionDesk:
     def __init__(self, user: UserChannel, cap: int = 4, *, known_codes: frozenset[str] | None = None,
                  trace: Trace | None = None):
@@ -57,23 +73,7 @@ class QuestionDesk:
         prior = [a.draft.key for a in self.asked]
         if q.key in prior or match_key(q.key, prior):
             out.append(f"{q.key} was already asked; use the answer you have")
-        a1, a2 = (s.strip().lower() for s in q.alternatives)
-        if not a1 or not a2 or a1 == a2:
-            out.append("the two alternatives must be different and non-empty")
-        if q.outcomes[0] == q.outcomes[1]:
-            out.append(f"the example patient is {q.outcomes[0]} under both alternatives, so the answer would not "
-                       "change a label; pick a patient whose outcome differs, or do not ask")
-        if self.known_codes is not None:
-            unknown = sorted({e.code for e in q.patient.events if e.code not in self.known_codes})
-            if unknown:
-                out.append("example patient uses codes not in the demo vocabulary: " + ", ".join(unknown))
-        for e in q.patient.events:
-            if e.time is not None:
-                try:
-                    parse_dt(e.time)
-                except ValueError as err:
-                    out.append(str(err))
-        return out
+        return out + question_problems(q, self.known_codes)
 
     def ask(self, q: QuestionDraft, asked_by: str) -> tuple[str | None, str | None]:
         """Returns (answer, None) or (None, rejection reason)."""

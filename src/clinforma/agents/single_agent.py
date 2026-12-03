@@ -14,7 +14,7 @@ from clinforma.agents.toolkit import Context, ask_tool, lookup_tool, run_config_
 from clinforma.spec import FieldSource, FieldStatus
 
 ROLE = "single"
-PROMPTS = ["single_agent", "aces_guide"]
+PROMPTS = ["single_agent", "data_guide", "aces_guide"]
 
 
 def task_prompt(request: str) -> str:

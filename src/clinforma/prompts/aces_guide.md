@@ -1,34 +1,6 @@
-# Reference: the data and ACES task configs
+# Reference: ACES task configs (es-aces 0.8.2)
 
-## 1. The data (MIMIC-IV demo in MEDS format)
-
-One row per event: `subject_id`, `time`, `code`, `numeric_value`. 100 patients, 275 hospital admissions,
-140 ICU stays, 15 in-hospital deaths. Always check codes with `lookup_codes`; never guess a code.
-
-| Event | Code format | Timestamp |
-|---|---|---|
-| Birth | `MEDS_BIRTH` | Jan 1, 00:00 of the birth year (ages are approximate) |
-| Death | `MEDS_DEATH` | in-hospital: at or up to a day after the `HOSPITAL_DISCHARGE//DIED` time; after discharge: 00:00 of the date |
-| Sex | `GENDER//F`, `GENDER//M` | static (time null) |
-| Hospital admission | `HOSPITAL_ADMISSION//<type>//<location>` | admission time |
-| Hospital discharge | `HOSPITAL_DISCHARGE//<location>`; `HOSPITAL_DISCHARGE//DIED` = died in hospital | discharge time |
-| ICU stay | `ICU_ADMISSION//<care unit>`, `ICU_DISCHARGE//<care unit>` | ICU in / out time |
-| ED visit | `ED_REGISTRATION`, `ED_OUT` | arrival / departure |
-| Lab result | `LAB//RESULT//<itemid>//<unit>` with a numeric value | result time |
-| ICU chart / vitals | `ICU_CHART//<itemid>//<unit>` with a numeric value | chart time |
-| Medication order | `MEDICATION//START//<drug>//<NDC>`, `MEDICATION//END//...` | order start / stop |
-| Medication given | `MEDICATION//<drug>//Administered//<NDC>` | administration time |
-| Diagnosis | `DIAGNOSIS//ICD//9CM//<code>` or `DIAGNOSIS//ICD//10CM//<code>`, no dot (`I5023`, `4280`) | **the admission's discharge time** |
-| ICD procedure, DRG | `PROCEDURE//ICD//{9CM,10PCS}//<code>`, `DRG//...` | **the admission's discharge time** |
-
-- Diagnoses carry their admission's discharge time. A diagnosis from the current stay is not known before
-  discharge: a criterion checked at admission (or 24 h after) can only see diagnoses of earlier admissions.
-  A criterion checked at discharge sees the current stay's diagnoses only if the window includes its end.
-- Both ICD-9 and ICD-10 occur; a diagnosis concept normally needs both, e.g. heart failure
-  `^DIAGNOSIS//ICD//(9CM//428|10CM//I50)`.
-- Example event times in test patients must use real codes from the vocabulary (`lookup_codes`).
-
-## 2. ACES task configs (es-aces 0.8.2)
+## 1. Config format
 
 ```yaml
 predicates:
@@ -87,7 +59,7 @@ window) and exactly one has `index_timestamp: start` or `end` (the prediction ti
 any `has` constraint fails or a `->` bound never finds its event. Write `has` in block style, one predicate per
 line, exactly as above (flow style such as `has: {death: (None, 0)}` breaks).
 
-## 3. Common decisions and how to write them
+## 2. Common decisions and how to write them
 
 | Decision | ACES pattern |
 |---|---|
@@ -105,9 +77,9 @@ line, exactly as above (flow style such as `has: {death: (None, 0)}` breaks).
 | Record ends before the window closes | default: label false. To exclude such samples add `followup`: `start: target.end`, `end: null`, `start_inclusive: False`, `end_inclusive: True`, `has: _ANY_EVENT: (1, None)` (this also drops positives whose record ends before day N) |
 | Lab above / below a threshold | predicate with `value_min` / `value_max`; the inclusive flags decide whether the cut-off itself counts |
 
-## 4. Traps (verified on this data)
+## 3. Traps (verified on this data)
 
-1. Diagnoses, ICD procedures and DRGs carry the discharge time (section 1).
+1. Diagnoses, ICD procedures and DRGs carry the discharge time (see the data reference).
 2. Events at the same minute are merged. `start -> discharge` can pick up a discharge at the trigger's own minute.
 3. A record that ends before the outcome window closes gives label false unless a window requires later events.
 4. A `->` bound that never finds its event drops the sample.
@@ -116,7 +88,7 @@ line, exactly as above (flow style such as `has: {death: (None, 0)}` breaks).
 6. `MEDS_BIRTH` is Jan 1 00:00 of the birth year.
 7. Durations: `30d`, `24h`, `6570d`. `30d` is exactly 720 hours after the start, to the minute.
 
-## 5. Test patients
+## 4. Test patients
 
 A test patient is a short synthetic timeline (8-15 events) built to sit on one decision boundary, for example a
 readmission exactly 30 days after discharge, a death 1 minute inside the gap, or a patient who turns 18 in the

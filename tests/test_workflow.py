@@ -1,0 +1,167 @@
+import re
+
+import pytest
+
+from clinforma.eval.check_task import load_task
+from clinforma.eval.mutation import mutants
+from clinforma.eval.scorer import score_run
+from clinforma.eval.simulated_user import SimulatedUser
+from clinforma.llm import FakeBackend, LLMConfig
+from clinforma.orchestrator import run_system
+from clinforma.paths import REPO_ROOT
+from clinforma.spec import FIXED_KEYS
+from clinforma.state import Caps
+from tests.test_audit import hidden_as_audit
+from tests.test_orchestrator import QUESTION
+
+HF = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
+PROFILES = ["cardiology", "critical_care", "lab", "nephrology", "pharmacy"]
+
+
+class Scripted:
+    """Answers by node: the schema title and the role line of the system prompt."""
+
+    def __init__(self, task, wrong, right):
+        self.task, self.wrong, self.right = task, wrong, right
+        self.n = {"impl": 0, "spec_steps": 0}
+        self.seen = []
+
+    def __call__(self, system, prompt, schema):
+        title = schema.get("title")
+        role = next((line for line in system.splitlines() if line.startswith("# Your role")), "")
+        self.seen.append((title, role))
+        if title == "TriageOut":
+            return {"keys": [{"key": k, "settled": k != "outcome.boundary", "stated": "as in the request"}
+                             for k in FIXED_KEYS],
+                    "concepts": [{"name": "heart_failure", "description": "HF diagnosis", "role": "inclusion",
+                                  "owner": "cardiology"}],
+                    "selected": [{"specialist": "cardiology", "reason": "heart failure"}],
+                    "skipped": [{"specialist": p, "reason": "not needed"} for p in PROFILES if p != "cardiology"]}
+        if title == "ProposalOut":  # planner, or a specialist without concepts
+            if "planner" in role:
+                return {"fields": [{"key": "outcome.boundary", "value": "day 30 counts", "source": "default"},
+                                   {"key": "codes.heart_failure", "value": "stolen", "source": "default"}],
+                        "questions": [QUESTION]}
+            return {"fields": [], "questions": []}
+        if title == "ProposalOutStep":  # a specialist's tool loop
+            self.n["spec_steps"] += 1
+            if self.n["spec_steps"] % 2 == 1:
+                return {"thought": "look up", "action": "lookup_codes", "args": {"query": "heart failure"}}
+            return {"thought": "done", "action": "finish", "args": {},
+                    "final": {"fields": [{"key": "codes.heart_failure", "value": "^DIAGNOSIS//ICD//(9CM//428|10CM//I50)",
+                                          "source": "agent", "evidence": ["DIAGNOSIS//ICD//10CM//I5023"]}],
+                              "questions": []}}
+        if title == "ImplementerOut":
+            self.n["impl"] += 1
+            return {"config_yaml": self.wrong if self.n["impl"] == 1 else self.right, "notes": ""}
+        if title == "AuditorOut":
+            return {"patients": [p.model_dump() for p in hidden_as_audit(self.task)]}
+        if title == "AuditReviewOut":
+            idx = [int(i) for i in re.findall(r"^## Patient #(\d+)", prompt, re.M)]
+            return {"verdicts": [{"patient": i, "category": "config_bug", "key": "outcome.boundary",
+                                  "explanation": "day 30 should count"} for i in idx]}
+        if title == "ReviewOut":
+            return {"issues": []}
+        raise AssertionError(f"unexpected call {title} {role}")
+
+
+@pytest.fixture(scope="module")
+def task():
+    return load_task(HF)
+
+
+@pytest.fixture(scope="module")
+def wrong(task):
+    return next(m for m in mutants(task.reference_yaml) if m.id.startswith("flip_inclusive:windows.target.end_inclusive")).yaml
+
+
+def run(system, task, wrong, tmp_path):
+    script = Scripted(task, wrong, task.reference_yaml)
+    state = run_system(system, task.request, user=SimulatedUser(task.hidden_spec),
+                       llm_cfg=LLMConfig(provider="fake", model="fake"), caps=Caps(), task_id=task.task_id,
+                       use_cache=False, tools_backend="local", run_dir=tmp_path / system, backend=FakeBackend(script))
+    return state, script
+
+
+@pytest.mark.demo_data
+def test_adaptive_repairs_a_config_bug(task, wrong, tmp_path):
+    state, script = run("adaptive", task, wrong, tmp_path)
+    assert state.status == "done" and state.stopped == "audit_pass", state.error
+    assert state.triage["called"] == ["cardiology"]
+    roles = {r for _, r in script.seen}
+    assert not any("critical-care" in r for r in roles)                  # skipped specialists never run
+    spec = state.spec.fields
+    assert spec["codes.heart_failure"].value.startswith("^DIAGNOSIS")    # the planner may not write it
+    assert spec["codes.heart_failure"].owner == "cardiology"
+    assert spec["outcome.boundary"].source.value == "user"
+    assert [q.draft.key for q in state.questions] == ["outcome.boundary"]
+    assert state.repair_rounds == 1 and len(state.audit_reports) == 2
+    assert not state.audit_reports[0].all_passed and state.audit_reports[1].all_passed
+    assert state.final_config == task.reference_yaml and state.pre_audit_config == wrong
+    s = score_run(task, state)
+    assert s.status == "correct" and s.repaired is True and s.audit_agree == 1.0
+    nodes = [n.node for n in state.nodes]
+    assert nodes[:4] == ["triage", "proposals", "questions", "implement+audit"] and "repair 1" in nodes
+
+
+@pytest.mark.demo_data
+def test_fixed_runs_every_specialist_and_reviews(task, wrong, tmp_path):
+    state, script = run("fixed", task, wrong, tmp_path)
+    assert state.stopped == "audit_pass", state.error
+    assert state.triage["called"] == PROFILES
+    reviews = [r for t, r in script.seen if t == "ReviewOut"]
+    assert len(reviews) == len(PROFILES)
+    assert not any(t == "AuditReviewOut" for t, _ in script.seen)      # fixed does not classify failures
+    assert score_run(task, state).status == "correct"
+
+
+class Variant(Scripted):
+    """The implementer gets it right at once; the auditor gets patient #0 wrong; the review blames ``category``."""
+
+    def __init__(self, task, category):
+        super().__init__(task, task.reference_yaml, task.reference_yaml)
+        self.category = category
+        self.feedback = []
+
+    def __call__(self, system, prompt, schema):
+        title = schema.get("title")
+        if title == "AuditorOut":
+            ps = [p.model_dump() for p in hidden_as_audit(self.task)]
+            ps[0]["expected"][0]["label"] = not ps[0]["expected"][0]["label"]
+            return {"patients": ps}
+        if title == "AuditReviewOut":
+            v = {"patient": 0, "category": self.category, "key": "outcome.boundary", "explanation": "x"}
+            if self.category == "expectation_error":
+                v["corrected_expected"] = [e.model_dump() for e in hidden_as_audit(self.task)[0].expected]
+            return {"verdicts": [v]}
+        if title == "ProposalOut" and "# Audit finding for your fields" in prompt:
+            self.feedback.append(prompt)
+        return super().__call__(system, prompt, schema)
+
+
+def run_variant(task, category, tmp_path):
+    script = Variant(task, category)
+    state = run_system("adaptive", task.request, user=SimulatedUser(task.hidden_spec),
+                       llm_cfg=LLMConfig(provider="fake", model="fake"), caps=Caps(), task_id=task.task_id,
+                       use_cache=False, tools_backend="local", run_dir=tmp_path, backend=FakeBackend(script))
+    return state, script
+
+
+@pytest.mark.demo_data
+def test_adaptive_corrects_a_wrong_expectation_without_touching_the_config(task, tmp_path):
+    state, script = run_variant(task, "expectation_error", tmp_path)
+    assert state.stopped == "audit_pass", state.error
+    assert script.n["impl"] == 1                     # no config repair
+    assert state.audit_patients[0].expected == hidden_as_audit(task)[0].expected
+    assert state.final_config == task.reference_yaml
+    assert score_run(task, state).status == "correct"
+
+
+@pytest.mark.demo_data
+def test_adaptive_sends_a_spec_ambiguity_back_to_the_owner(task, tmp_path):
+    state, script = run_variant(task, "spec_ambiguity", tmp_path)
+    # outcome.boundary is a fixed key, so the planner gets the feedback; the expectation stays wrong,
+    # so the loop runs to the repair cap with a config that is still right.
+    assert len(script.feedback) == state.repair_rounds == Caps().max_repair_rounds
+    assert all("outcome.boundary (patient #0)" in p for p in script.feedback)
+    assert state.stopped == "repair_cap" and state.final_config == task.reference_yaml

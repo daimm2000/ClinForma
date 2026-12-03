@@ -5,7 +5,8 @@ All three systems use these same tool functions, so they get the same tools (CLA
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -30,14 +31,16 @@ class Context:
     caps: Caps
     state: RunState
     run_dir: Path | None = None
+    lock: threading.RLock = field(default_factory=threading.RLock)
 
     def sync(self) -> None:
         """Copy live counters into the state and checkpoint it."""
-        self.state.questions = list(self.desk.asked)
-        self.state.rejected_questions = list(self.desk.rejected)
-        self.state.usage = self.llm.budget.to_dict()
-        if self.run_dir is not None:
-            self.state.save(self.run_dir)
+        with self.lock:
+            self.state.questions = list(self.desk.asked)
+            self.state.rejected_questions = list(self.desk.rejected)
+            self.state.usage = self.llm.budget.to_dict()
+            if self.run_dir is not None:
+                self.state.save(self.run_dir)
 
     def node(self, name: str, summary: str = "", status: str = "done", seconds: float = 0.0) -> None:
         from clinforma.state import NodeRecord
@@ -79,7 +82,8 @@ def demo_summary(res: dict, n_rows: int = 5) -> dict:
 def run_on_demo(ctx: Context, config_yaml: str, by: str, reason: str) -> dict:
     res = ctx.tools.call("run_aces", {"config_yaml": config_yaml, "dataset": "demo", "max_rows": 5})
     summary = demo_summary(res)
-    ctx.state.add_config(config_yaml, by, reason, demo=summary)
+    with ctx.lock:
+        ctx.state.add_config(config_yaml, by, reason, demo=summary)
     return summary
 
 

@@ -1,0 +1,27 @@
+# Reference: the data (MIMIC-IV demo in MEDS format)
+
+One row per event: `subject_id`, `time`, `code`, `numeric_value`. 100 patients, 275 hospital admissions,
+140 ICU stays, 15 in-hospital deaths. Always check codes with `lookup_codes`; never guess a code.
+
+| Event | Code format | Timestamp |
+|---|---|---|
+| Birth | `MEDS_BIRTH` | Jan 1, 00:00 of the birth year (ages are approximate) |
+| Death | `MEDS_DEATH` | in-hospital: at or up to a day after the `HOSPITAL_DISCHARGE//DIED` time; after discharge: 00:00 of the date |
+| Sex | `GENDER//F`, `GENDER//M` | static (time null) |
+| Hospital admission | `HOSPITAL_ADMISSION//<type>//<location>` | admission time |
+| Hospital discharge | `HOSPITAL_DISCHARGE//<location>`; `HOSPITAL_DISCHARGE//DIED` = died in hospital | discharge time |
+| ICU stay | `ICU_ADMISSION//<care unit>`, `ICU_DISCHARGE//<care unit>` | ICU in / out time |
+| ED visit | `ED_REGISTRATION`, `ED_OUT` | arrival / departure |
+| Lab result | `LAB//RESULT//<itemid>//<unit>` with a numeric value | result time |
+| ICU chart / vitals | `ICU_CHART//<itemid>//<unit>` with a numeric value | chart time |
+| Medication order | `MEDICATION//START//<drug>//<NDC>`, `MEDICATION//END//...` | order start / stop |
+| Medication given | `MEDICATION//<drug>//Administered//<NDC>` | administration time |
+| Diagnosis | `DIAGNOSIS//ICD//9CM//<code>` or `DIAGNOSIS//ICD//10CM//<code>`, no dot (`I5023`, `4280`) | **the admission's discharge time** |
+| ICD procedure, DRG | `PROCEDURE//ICD//{9CM,10PCS}//<code>`, `DRG//...` | **the admission's discharge time** |
+
+- Diagnoses carry their admission's discharge time. A diagnosis from the current stay is not known before
+  discharge: a criterion checked at admission (or 24 h after) can only see diagnoses of earlier admissions.
+  A criterion checked at discharge sees the current stay's diagnoses only if the window includes its end.
+- Both ICD-9 and ICD-10 occur; a diagnosis concept normally needs both, e.g. heart failure
+  `^DIAGNOSIS//ICD//(9CM//428|10CM//I50)`.
+- Example event times in test patients must use real codes from the vocabulary (`lookup_codes`).

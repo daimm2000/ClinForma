@@ -90,6 +90,7 @@ class ToolClient:
             raise ValueError(f"unknown tool backend {backend!r}; use 'mcp' or 'local'")
         self.backend = backend
         self.on_call = on_call
+        self._lock = threading.Lock()  # agents may run in parallel threads; tool calls are serialised
         self._conn = _McpConnection(timeout_s) if backend == "mcp" else None
 
     def list_tools(self) -> list[str]:
@@ -101,7 +102,8 @@ class ToolClient:
         t0 = time.perf_counter()
         error = None
         try:
-            result = self._conn.call(name, args) if self._conn else LOCAL_TOOLS[name](**args)
+            with self._lock:
+                result = self._conn.call(name, args) if self._conn else LOCAL_TOOLS[name](**args)
         except Exception as e:
             error = f"{type(e).__name__}: {e}"
             result = {"ok": False, "error": error}

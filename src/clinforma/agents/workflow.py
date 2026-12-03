@@ -1,0 +1,535 @@
+"""ClinForma's multi-agent systems (brief §4.4): the fixed workflow and the adaptive graph.
+
+Both use the same node functions; only the routing differs (LLMs propose, code decides):
+
+- adaptive: triage picks specialists -> planner + selected specialists propose (in parallel) -> questions
+  (shared cap) -> implementer and auditor in parallel -> audit -> the auditor classifies each failure and code
+  routes it: config_bug -> implementer, spec_ambiguity -> field owner (may ask the user),
+  expectation_error -> the auditor's corrected rows (once per patient) -> rerun all audit patients.
+- fixed: triage -> planner and all specialists in a fixed order -> questions -> implementer and auditor ->
+  audit -> on failure the implementer revises and every specialist reviews the config -> rerun all patients.
+
+Both stop when all audit patients pass, after ``max_repair_rounds`` rounds, or at the token cap.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+
+from clinforma import prompts
+from clinforma.agents.profiles import Profile, load_profiles, roster_text
+from clinforma.agents.questions import NO_PREFERENCE, question_problems
+from clinforma.agents.schemas import (
+    AuditorOut,
+    AuditPatient,
+    AuditReviewOut,
+    Concept,
+    ImplementerOut,
+    ProposalOut,
+    ReviewOut,
+    TriageOut,
+)
+from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
+from clinforma.audit import AuditReport, run_audit
+from clinforma.llm import LLMValidationError
+from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus
+from clinforma.tools.lookup_codes import known_codes
+
+PLANNER = "planner"
+SPECIALIST_STEPS = 6
+IMPLEMENT_ATTEMPTS = 3
+PROMPTS = ["team", "triage", "planner", "specialist", "implementer", "implementer_fix", "auditor",
+           "auditor_review", "reviewer", "data_guide", "aces_guide"]
+
+
+def all_prompt_names() -> list[str]:
+    return PROMPTS + [f"profiles/{n}" for n in load_profiles()]
+
+
+# ---------------------------------------------------------------------------
+# Prompt helpers
+# ---------------------------------------------------------------------------
+
+def sys_prompt(role_file: str, *, guides: tuple[str, ...] = prompts.FULL_GUIDE, repl: dict[str, str] | None = None) -> str:
+    role = prompts.load(role_file)
+    for k, v in (repl or {}).items():
+        role = role.replace(k, v)
+    return "\n\n".join([prompts.load("team"), role] + [prompts.load(g) for g in guides] + [prompts.keys_text()])
+
+
+def _key_order(key: str) -> tuple:
+    return (0, FIXED_KEYS.index(key), "") if key in FIXED_KEYS else (1, 0, key)
+
+
+def render_spec(ctx: Context) -> str:
+    spec = ctx.state.spec
+    lines = []
+    for k in sorted(spec.fields, key=_key_order):
+        f = spec.fields[k]
+        src = f.source.value if f.source else "-"
+        lines.append(f"- {k} [{f.status.value}; source: {src}; owner: {f.owner}]: {f.value or '(open)'}")
+        if f.evidence:
+            lines.append(f"    evidence: {', '.join(f.evidence[:15])}")
+    out = "\n".join(lines) if lines else "(empty)"
+    if ctx.desk.asked:
+        qa = [f"- [{q.draft.key}] {q.draft.question}\n  user: {q.answer}" for q in ctx.desk.asked]
+        out += "\n\nQuestions asked so far and the user's answers:\n" + "\n".join(qa)
+    return out
+
+
+def base_prompt(ctx: Context, spec_title: str = "Spec so far") -> str:
+    return f"# Request\n{ctx.state.request.strip()}\n\n# {spec_title}\n{render_spec(ctx)}"
+
+
+def patient_text(i: int, p: AuditPatient, produced: list | None = None) -> str:
+    ev = "\n".join(f"    {e.time or '(static)':16} {e.code}" + (f" = {e.value}" if e.value is not None else "")
+                   for e in p.events)
+    exp = ", ".join(f"{e.prediction_time} {'positive' if e.label else 'negative'}" for e in p.expected) or "excluded (no rows)"
+    s = f"## Patient #{i} (tests: {', '.join(p.probes) or '-'}): {p.note}\n  events:\n{ev}\n  expected: {exp}"
+    if produced is not None:
+        got = ", ".join(f"{t} {'positive' if lab else 'negative'}" for t, lab in produced) or "no rows (excluded)"
+        s += f"\n  the config produced: {got}"
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Spec writes (code decides who may write what)
+# ---------------------------------------------------------------------------
+
+def may_write(ctx: Context, key: str, by: str) -> bool:
+    """Fixed keys belong to the planner. A parametric key belongs to whoever owns it (the specialist triage
+    assigned it to, or the first proposer); a field with no owner yet can be written by anyone."""
+    if key in FIXED_KEYS:
+        return by == PLANNER
+    f = ctx.state.spec.get(key)
+    if f is None or not _owned(f.owner):
+        return True
+    return f.owner == by
+
+
+def _owned(owner: str | None) -> bool:
+    return owner == PLANNER or owner in load_profiles()
+
+
+def apply_proposal(ctx: Context, prop: ProposalOut, by: str) -> list[str]:
+    """Write the proposer's fields into the spec; returns keys it may not write (ignored)."""
+    ignored = []
+    with ctx.lock:
+        spec = ctx.state.spec
+        for fv in prop.fields:
+            if not may_write(ctx, fv.key, by):
+                ignored.append(fv.key)
+                continue
+            f = spec.get(fv.key)
+            if f is not None and f.source == FieldSource.USER:
+                continue  # never overwrite the user's answer
+            spec.set(fv.key, fv.value, status=FieldStatus.PROPOSED, source=FieldSource(fv.source), decided_by=by,
+                     rationale=fv.rationale, evidence=fv.evidence,
+                     owner=by if f is None or not _owned(f.owner) else None)
+    if ignored:
+        ctx.trace.event("ignored_fields", by=by, keys=ignored)
+    return ignored
+
+
+def apply_answer(ctx: Context, key: str, question: str, answer: str, by: str) -> None:
+    with ctx.lock:
+        spec = ctx.state.spec
+        if answer.strip() == NO_PREFERENCE:
+            f = spec.ensure(key, owner=by)
+            f.status = FieldStatus.CONFIRMED
+            f.rationale = (f.rationale + " " if f.rationale else "") + "(asked; the user has no preference)"
+        else:
+            spec.set(key, answer, status=FieldStatus.CONFIRMED, source=FieldSource.USER, decided_by="user",
+                     rationale=f"answer to: {question}")
+
+
+def confirm_all(ctx: Context) -> None:
+    with ctx.lock:
+        for f in ctx.state.spec.fields.values():
+            if f.status == FieldStatus.PROPOSED:
+                f.status = FieldStatus.CONFIRMED
+
+
+def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
+    """Ask queued questions round-robin by each proposer's ranking, until the shared cap is used up."""
+    queue = []
+    depth = max((len(p.questions) for _, p in proposals), default=0)
+    for rank in range(depth):
+        for by, p in proposals:
+            if rank < len(p.questions):
+                queue.append((by, p.questions[rank]))
+    n = 0
+    for by, q in queue:
+        if ctx.desk.remaining <= 0:
+            break
+        f = ctx.state.spec.get(q.key)
+        if f is not None and f.source == FieldSource.USER:
+            continue
+        answer, _err = ctx.desk.ask(q, by)
+        if answer is None:
+            continue
+        apply_answer(ctx, q.key, q.question, answer, by)
+        n += 1
+    ctx.sync()
+    return n
+
+
+def proposal_problems(p: ProposalOut, max_questions: int) -> list[str]:
+    kc = known_codes()
+    errs = [f"questions[{i}] ({q.key}): {prob}" for i, q in enumerate(p.questions) for prob in question_problems(q, kc)]
+    if len(p.questions) > max_questions:
+        errs.append(f"ask at most {max_questions} questions")
+    return errs
+
+
+def _raise(errs: list[str]) -> None:
+    if errs:
+        raise ValueError("; ".join(errs))
+
+
+# ---------------------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------------------
+
+def node_triage(ctx: Context, profiles: dict[str, Profile]) -> TriageOut:
+    system = sys_prompt("triage", guides=("data_guide",)) + "\n\n# Specialists\n" + roster_text(profiles)
+
+    def check(o: TriageOut) -> None:
+        errs = []
+        keys = [k.key for k in o.keys]
+        missing = [k for k in FIXED_KEYS if k not in keys]
+        extra = [k for k in keys if k not in FIXED_KEYS]
+        if missing:
+            errs.append(f"keys is missing {', '.join(missing)}")
+        if extra:
+            errs.append(f"keys must hold only the nine fixed keys, not {', '.join(extra)}")
+        if len(keys) != len(set(keys)):
+            errs.append("each fixed key once")
+        for c in o.concepts:
+            if c.owner not in profiles:
+                errs.append(f"concept {c.name}: owner must be one of {', '.join(profiles)}")
+        listed = [s.specialist for s in o.selected + o.skipped]
+        unknown = [s for s in listed if s not in profiles]
+        if unknown:
+            errs.append(f"unknown specialists {unknown}; use {', '.join(profiles)}")
+        absent = [n for n in profiles if n not in listed]
+        if absent:
+            errs.append(f"list every specialist in selected or skipped; missing {', '.join(absent)}")
+        if len(listed) != len(set(listed)):
+            errs.append("each specialist once, in selected or skipped")
+        _raise(errs)
+
+    out = ctx.llm.structured("triage", system, f"# Request\n{ctx.state.request.strip()}", TriageOut, check=check)
+    with ctx.lock:
+        spec = ctx.state.spec
+        for ks in out.keys:
+            if ks.settled and ks.stated.strip():
+                spec.set(ks.key, ks.stated.strip(), status=FieldStatus.PROPOSED, source=FieldSource.REQUEST,
+                         decided_by="triage", owner=PLANNER)
+            else:
+                spec.ensure(ks.key, owner=PLANNER)
+        for c in out.concepts:
+            spec.ensure(f"codes.{c.name}", owner=c.owner)
+    return out
+
+
+def _proposal_prompt(ctx: Context, concepts: list[Concept] | None, feedback: str) -> str:
+    s = base_prompt(ctx)
+    if concepts is not None:
+        s += "\n\n# Your concepts\n" + ("\n".join(f"- {c.name} ({c.role}): {c.description}" for c in concepts)
+                                        or "(none assigned)")
+    if feedback:
+        s += f"\n\n# Audit finding for your fields\n{feedback}"
+    return s
+
+
+def node_planner(ctx: Context, feedback: str = "") -> ProposalOut:
+    return ctx.llm.structured(PLANNER, sys_prompt("planner"), _proposal_prompt(ctx, None, feedback), ProposalOut,
+                              check=lambda p: _raise(proposal_problems(p, 3)))
+
+
+def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedback: str = "") -> ProposalOut:
+    system = sys_prompt("specialist", guides=("data_guide",),
+                        repl={"{title}": prof.title, "{domain}": prof.domain, "{profile}": prof.notes})
+    task = _proposal_prompt(ctx, concepts, feedback)
+    if not concepts and not feedback:
+        return ctx.llm.structured(prof.role, system, task, ProposalOut, check=lambda p: _raise(proposal_problems(p, 2)))
+
+    def accept(p: ProposalOut) -> str | None:
+        errs = proposal_problems(p, 2)
+        return "; ".join(errs) if errs else None
+
+    res = ctx.llm.tool_loop(prof.role, system, task, [lookup_tool(ctx)], ProposalOut, max_steps=SPECIALIST_STEPS,
+                            accept=accept)
+    final = res.final
+    if proposal_problems(final, 2):  # forced final after the step cap may still carry a bad question
+        final = final.model_copy(update={"questions": []})
+    return final
+
+
+def node_implement(ctx: Context, problem: str | None = None, prev: str | None = None) -> str | None:
+    """Write (or repair) the config; retry until it runs on the demo data (at most IMPLEMENT_ATTEMPTS calls)."""
+    config = prev
+    for attempt in range(IMPLEMENT_ATTEMPTS):
+        repairing = prev is not None
+        prompt = base_prompt(ctx, "Spec")
+        if repairing:
+            prompt += f"\n\n# Your current config\n```yaml\n{prev.strip()}\n```\n\n# Problem\n{problem}"
+        out = ctx.llm.structured("implementer", sys_prompt("implementer_fix" if repairing else "implementer"),
+                                 prompt, ImplementerOut)
+        demo = run_on_demo(ctx, out.config_yaml, "implementer", "repair" if repairing else "draft")
+        ctx.trace.event("config", by="implementer", version=len(ctx.state.configs), demo=demo, notes=out.notes)
+        ctx.sync()
+        config = out.config_yaml
+        if demo.get("ok"):
+            return config
+        prev, problem = config, f"ACES error on the demo data:\n{demo.get('error')}"
+    return config
+
+
+def node_audit_write(ctx: Context) -> list[AuditPatient]:
+    kc = known_codes()
+
+    def bad(p: AuditPatient) -> list[str]:
+        return sorted({e.code for e in p.events if e.code not in kc})
+
+    def check(o: AuditorOut) -> None:
+        errs = [f"patients[{i}]: codes not in the demo vocabulary: {', '.join(bad(p))}"
+                for i, p in enumerate(o.patients) if bad(p)]
+        if errs:
+            raise ValueError("; ".join(errs) + ". Use exact codes from the spec's evidence or the data reference.")
+
+    system, prompt = sys_prompt("auditor"), base_prompt(ctx, "Spec")
+    try:
+        out = ctx.llm.structured("auditor", system, prompt, AuditorOut, check=check)
+        return out.patients
+    except LLMValidationError:
+        out = ctx.llm.structured("auditor", system, prompt, AuditorOut)
+        kept = [p for p in out.patients if not bad(p)]
+        ctx.trace.event("audit_patients_dropped", n=len(out.patients) - len(kept))
+        return kept
+
+
+def audit_round(ctx: Context, config: str, patients: list[AuditPatient]) -> AuditReport:
+    rep = run_audit(config, patients, ctx.tools)
+    with ctx.lock:
+        st = ctx.state
+        st.audit_reports.append(rep)
+        st.audit_patients = [p.model_copy(deep=True) for p in patients]
+        if st.pre_audit_config is None and rep.ok:
+            st.pre_audit_config = config
+        for cv in reversed(st.configs):
+            if cv.yaml == config:
+                cv.audit = rep
+                break
+    ctx.trace.event("audit", by="auditor", round=len(ctx.state.audit_reports), passed=rep.n_passed,
+                    total=rep.n_patients, report=rep)
+    ctx.sync()
+    return rep
+
+
+def node_audit_review(ctx: Context, rep: AuditReport, patients: list[AuditPatient]) -> AuditReviewOut:
+    failing = {r.index: r for r in rep.failures()}
+    text = "\n\n".join(patient_text(i, patients[i], failing[i].actual) for i in sorted(failing))
+
+    def check(o: AuditReviewOut) -> None:
+        errs = []
+        seen = [v.patient for v in o.verdicts]
+        if sorted(seen) != sorted(failing):
+            errs.append(f"give exactly one verdict for each failing patient: {sorted(failing)}")
+        for v in o.verdicts:
+            if v.category == "expectation_error" and v.corrected_expected is None:
+                errs.append(f"patient #{v.patient}: expectation_error needs corrected_expected ([] = excluded)")
+        _raise(errs)
+
+    prompt = base_prompt(ctx, "Spec") + f"\n\n# Failing test patients\n{text}"
+    return ctx.llm.structured("auditor", sys_prompt("auditor_review"), prompt, AuditReviewOut, check=check)
+
+
+def node_review(ctx: Context, prof: Profile, config: str) -> ReviewOut:
+    system = sys_prompt("reviewer", repl={"{title}": prof.title, "{domain}": prof.domain})
+    prompt = base_prompt(ctx, "Spec") + f"\n\n# The team's config\n```yaml\n{config.strip()}\n```"
+    return ctx.llm.structured(prof.role, system, prompt, ReviewOut)
+
+
+# ---------------------------------------------------------------------------
+# Routing
+# ---------------------------------------------------------------------------
+
+def _owner(ctx: Context, key: str) -> str:
+    if key in FIXED_KEYS:
+        return PLANNER
+    f = ctx.state.spec.get(key)
+    return f.owner if f is not None and f.owner in load_profiles() else PLANNER
+
+
+def _failures_text(rep: AuditReport, patients: list[AuditPatient], only: set[int] | None = None,
+                   notes: dict[int, str] | None = None) -> str:
+    parts = []
+    for r in rep.failures():
+        if only is not None and r.index not in only:
+            continue
+        s = patient_text(r.index, patients[r.index], r.actual)
+        if notes and r.index in notes:
+            s += f"\n  auditor: {notes[r.index]}"
+        parts.append(s)
+    return "\n\n".join(parts)
+
+
+def _propose(ctx: Context, by: str, profiles: dict[str, Profile], concepts: dict[str, list[Concept]],
+             feedback: str = "") -> ProposalOut:
+    if by == PLANNER:
+        return node_planner(ctx, feedback)
+    return node_specialist(ctx, profiles[by], concepts.get(by, []), feedback)
+
+
+def _initial(ctx: Context, adaptive: bool) -> tuple[dict, dict, list[str]]:
+    profiles = load_profiles()
+    t0 = time.perf_counter()
+    tri = node_triage(ctx, profiles)
+    concepts: dict[str, list[Concept]] = defaultdict(list)
+    for c in tri.concepts:
+        concepts[c.owner].append(c)
+    if adaptive:
+        wanted = {s.specialist for s in tri.selected} | set(concepts)
+        chosen = [n for n in profiles if n in wanted]
+    else:
+        chosen = list(profiles)
+    ctx.state.triage = {
+        "selected": [s.model_dump() for s in tri.selected], "skipped": [s.model_dump() for s in tri.skipped],
+        "concepts": [c.model_dump() for c in tri.concepts], "keys": [k.model_dump() for k in tri.keys],
+        "called": chosen, "policy": "adaptive" if adaptive else "fixed",
+    }
+    open_keys = [k.key for k in tri.keys if not k.settled]
+    ctx.node("triage", f"open: {', '.join(open_keys) or 'none'}; specialists called: {', '.join(chosen) or 'none'}",
+             seconds=time.perf_counter() - t0)
+
+    t0 = time.perf_counter()
+    order = [PLANNER] + chosen
+    proposals: list[tuple[str, ProposalOut]] = []
+    if adaptive:  # independent proposals in parallel; applied in a fixed order
+        with ThreadPoolExecutor(max_workers=min(4, len(order))) as ex:
+            futs = [(by, ex.submit(_propose, ctx, by, profiles, concepts)) for by in order]
+            proposals = [(by, f.result()) for by, f in futs]
+        for by, p in proposals:
+            apply_proposal(ctx, p, by)
+    else:  # fixed order, each sees the spec so far
+        for by in order:
+            p = _propose(ctx, by, profiles, concepts)
+            apply_proposal(ctx, p, by)
+            proposals.append((by, p))
+    ctx.node("proposals", f"{len(proposals)} proposers, {sum(len(p.fields) for _, p in proposals)} fields, "
+             f"{sum(len(p.questions) for _, p in proposals)} candidate questions", seconds=time.perf_counter() - t0)
+
+    t0 = time.perf_counter()
+    n = ask_round(ctx, proposals)
+    confirm_all(ctx)
+    ctx.node("questions", f"{n} asked ({ctx.desk.remaining} left)", seconds=time.perf_counter() - t0)
+    return profiles, concepts, chosen
+
+
+def _implement_and_audit(ctx: Context) -> tuple[str | None, list[AuditPatient]]:
+    t0 = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=2) as ex:  # the auditor never sees the config
+        f_cfg = ex.submit(node_implement, ctx)
+        f_pat = ex.submit(node_audit_write, ctx)
+        config, patients = f_cfg.result(), f_pat.result()
+    runs = bool(ctx.state.configs and ctx.state.configs[-1].demo and ctx.state.configs[-1].demo.get("ok"))
+    ctx.node("implement+audit", f"config {'runs' if runs else 'does not run'} on the demo data; "
+             f"{len(patients)} audit patients", seconds=time.perf_counter() - t0)
+    return config, patients
+
+
+def _finish(ctx: Context, config: str | None, stopped: str) -> None:
+    ctx.state.final_config = config
+    ctx.state.stopped = stopped
+    ctx.sync()
+
+
+def run_adaptive(ctx: Context) -> None:
+    profiles, concepts, _ = _initial(ctx, adaptive=True)
+    config, patients = _implement_and_audit(ctx)
+    if not config or not patients:
+        return _finish(ctx, config, "no_audit")
+    rep = audit_round(ctx, config, patients)
+    revised: set[int] = set()
+    for rnd in range(1, ctx.caps.max_repair_rounds + 1):
+        if rep.all_passed:
+            return _finish(ctx, config, "audit_pass")
+        if not rep.ok:  # the config broke on the patients: treat as a config bug
+            config = node_implement(ctx, f"The config fails on the test patients: {rep.error}", config)
+            ctx.state.repair_rounds = rnd
+            rep = audit_round(ctx, config, patients)
+            continue
+        t0 = time.perf_counter()
+        review = node_audit_review(ctx, rep, patients)
+        config_bugs: dict[int, str] = {}
+        ambiguous: dict[str, list[str]] = defaultdict(list)
+        n_fixed_expect = 0
+        for v in review.verdicts:
+            if v.category == "expectation_error" and v.patient not in revised:
+                patients[v.patient] = patients[v.patient].model_copy(update={"expected": v.corrected_expected})
+                revised.add(v.patient)
+                n_fixed_expect += 1
+            elif v.category in ("spec_ambiguity", "expectation_error"):
+                ambiguous[_owner(ctx, v.key)].append(f"- {v.key} (patient #{v.patient}): {v.explanation}")
+            else:
+                config_bugs[v.patient] = f"{v.key}: {v.explanation}"
+        changed_keys: list[str] = []
+        if ambiguous:
+            props = []
+            for by, items in ambiguous.items():
+                before = {k: f.value for k, f in ctx.state.spec.fields.items()}
+                p = _propose(ctx, by, profiles, concepts, feedback="\n".join(items))
+                apply_proposal(ctx, p, by)
+                props.append((by, p))
+                changed_keys += [k for k, f in ctx.state.spec.fields.items() if before.get(k) != f.value]
+            ask_round(ctx, props)
+            confirm_all(ctx)
+        if config_bugs or ambiguous:
+            problem = ""
+            if config_bugs:
+                problem += ("The auditor ran test patients on your config. For these patients the expected rows follow "
+                            "from the spec, so the config must change:\n\n"
+                            + _failures_text(rep, patients, set(config_bugs), config_bugs))
+            if ambiguous:
+                problem += ("\n\nThe spec was revised after the audit" + (f" ({', '.join(sorted(set(changed_keys)))})"
+                            if changed_keys else "") + "; implement the current spec.")
+            config = node_implement(ctx, problem.strip(), config)
+        ctx.state.repair_rounds = rnd
+        ctx.node(f"repair {rnd}", f"{len(config_bugs)} config bugs, {sum(len(v) for v in ambiguous.values())} spec "
+                 f"ambiguities, {n_fixed_expect} expectations corrected", seconds=time.perf_counter() - t0)
+        rep = audit_round(ctx, config, patients)
+    _finish(ctx, config, "audit_pass" if rep.all_passed else "repair_cap")
+
+
+def run_fixed(ctx: Context) -> None:
+    profiles, _, _ = _initial(ctx, adaptive=False)
+    config, patients = _implement_and_audit(ctx)
+    if not config or not patients:
+        return _finish(ctx, config, "no_audit")
+    rep = audit_round(ctx, config, patients)
+    for rnd in range(1, ctx.caps.max_repair_rounds + 1):
+        if rep.all_passed:
+            return _finish(ctx, config, "audit_pass")
+        t0 = time.perf_counter()
+        if rep.ok:
+            problem = ("The auditor ran test patients on your config and these did not get the expected rows:\n\n"
+                       + _failures_text(rep, patients))
+        else:
+            problem = f"The config fails on the test patients: {rep.error}"
+        config = node_implement(ctx, problem, config)
+        reviews = [(name, node_review(ctx, prof, config)) for name, prof in profiles.items()]
+        issues = [f"- {name}: [{i.key or 'general'}] {i.problem}" for name, r in reviews for i in r.issues]
+        if issues:
+            config = node_implement(ctx, "Specialists reviewed your config against the spec and found:\n"
+                                    + "\n".join(issues), config)
+        ctx.state.repair_rounds = rnd
+        ctx.node(f"repair {rnd}", f"implementer revised; {len(issues)} review issues", seconds=time.perf_counter() - t0)
+        rep = audit_round(ctx, config, patients)
+    _finish(ctx, config, "audit_pass" if rep.all_passed else "repair_cap")
+
+
+__all__ = ["run_adaptive", "run_fixed", "PROMPTS", "all_prompt_names"]

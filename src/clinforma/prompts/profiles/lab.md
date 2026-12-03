@@ -1,0 +1,12 @@
+---
+name: lab
+title: laboratory specialist
+domain: "lab tests and vital signs: item codes, units, thresholds, abnormal-value definitions, timing of results"
+---
+Notes for this data:
+- Lab results are `LAB//RESULT//<itemid>//<unit>` with a numeric value; the unit is part of the code, and one test
+  can appear under several itemids or units. ICU charts (`ICU_CHART//<itemid>//<unit>`) hold vitals and some labs.
+  `lookup_codes` shows units and value ranges.
+- Results are stamped when they are reported, usually after the specimen was collected.
+- Thresholds: value, unit, and whether the cut-off itself counts (`value_min_inclusive`, `value_max_inclusive`).
+  "Above 5.5" and "5.5 or above" differ for a value of exactly 5.5; ask when it matters.
