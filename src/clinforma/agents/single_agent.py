@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 
 from clinforma import prompts
+from clinforma.agents.questions import coverage_problems
 from clinforma.agents.schemas import SingleAgentFinal
 from clinforma.agents.toolkit import Context, ask_tool, lookup_tool, run_config_tool, run_on_demo, test_config_tool
 from clinforma.spec import FieldSource, FieldStatus
@@ -28,6 +29,15 @@ def apply_spec(ctx: Context, final: SingleAgentFinal, decided_by: str) -> None:
                            rationale=fv.rationale, evidence=fv.evidence)
 
 
+def final_coverage(ctx: Context, final: SingleAgentFinal) -> list[str]:
+    """The planner's and specialists' rule, for the single agent: every key settled with a usual definition was
+    asked about or has a not_asked reason; 'question budget' holds only once the shared cap is used up."""
+    asked = ctx.desk.asked_keys()
+    must = [fv.key for fv in final.spec if fv.source == "default" and fv.key not in asked]
+    return coverage_problems(asked, final.not_asked, must, ctx.caps.max_questions,
+                             ask_hint=f"ask the user with ask_user ({ctx.desk.remaining} questions left)")
+
+
 def run_single(ctx: Context) -> None:
     t0 = time.perf_counter()
     tools = [
@@ -41,6 +51,9 @@ def run_single(ctx: Context) -> None:
         if not ctx.state.audit_reports:
             return ("run test_config on your test patients at least once before you finish (step 5); "
                     "the config was not recorded")
+        errs = final_coverage(ctx, final)
+        if errs:
+            return "; ".join(errs)
         demo = run_on_demo(ctx, final.config_yaml, ROLE, "finish")
         ctx.sync()
         if not demo.get("ok"):
@@ -50,6 +63,8 @@ def run_single(ctx: Context) -> None:
     res = ctx.llm.tool_loop(ROLE, prompts.system_prompt("single_agent"), task_prompt(ctx.state.request), tools,
                             SingleAgentFinal, max_steps=ctx.caps.max_tool_steps, accept=accept)
     final = res.final
+    if final.not_asked:
+        ctx.trace.event("not_asked", by=ROLE, items=[n.model_dump() for n in final.not_asked])
     apply_spec(ctx, final, ROLE)
     ctx.state.final_config = final.config_yaml
     ctx.state.stopped = res.stopped

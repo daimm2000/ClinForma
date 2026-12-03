@@ -41,7 +41,8 @@ class Scripted:
             if "planner" in role:
                 return {"fields": [{"key": "outcome.boundary", "value": "day 30 counts", "source": "default"},
                                    {"key": "codes.heart_failure", "value": "stolen", "source": "default"}],
-                        "questions": [QUESTION]}
+                        "questions": [QUESTION],
+                        "not_asked": [{"key": "codes.heart_failure", "reason": "the cardiologist decides it"}]}
             return {"fields": [], "questions": []}
         if title == "ProposalOutStep":  # a specialist's tool loop
             self.n["spec_steps"] += 1

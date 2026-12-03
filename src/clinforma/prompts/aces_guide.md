@@ -105,8 +105,10 @@ A request rarely settles these; each changes some patient's label or cohort memb
 - `timing.gap`: a gap after the prediction time, and whether stays that end (death, discharge) inside it are left out.
 - `outcome.boundary`: whether an event exactly at the end of the outcome window counts.
 - `outcome.censoring`: a death or record end before the window closes: a negative, or left out.
-- For a lab outcome: whether a sample needs a measurement in the outcome window, which specimen types count
-  (serum, whole blood, ICU chart), and whether the cut-off value itself is abnormal.
+- For an abnormal-lab outcome: whether a sample needs at least one measurement of the test in the outcome window
+  (without one it is left out rather than negative); whether an abnormal value at or before the prediction time
+  (in this stay or an earlier one) leaves the sample out; which specimen types count (serum or plasma, whole blood
+  from a blood gas, ICU chart); and whether the cut-off value itself is abnormal.
 - Each concept's code set: narrow or broad.
 
 Usual defaults when nothing settles a decision: every trigger is a sample; no gap; the outcome window ends

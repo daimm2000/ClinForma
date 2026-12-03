@@ -10,7 +10,7 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from clinforma.agents.schemas import QuestionDraft
+from clinforma.agents.schemas import NotAsked, QuestionDraft
 from clinforma.spec import match_key, parse_dt
 from clinforma.trace import Trace
 
@@ -46,6 +46,25 @@ def question_problems(q: QuestionDraft, known_codes: frozenset[str] | None = Non
         unknown = sorted({e.code for e in q.patient.events if e.code not in known_codes})
         if unknown:
             out.append("example patient uses codes not in the demo vocabulary: " + ", ".join(unknown))
+    return out
+
+
+def coverage_problems(asked: list[str], not_asked: list[NotAsked], must_cover: list[str], allowance: int,
+                      ask_hint: str = "ask a question") -> list[str]:
+    """Every key in ``must_cover`` (open keys, and keys settled with a usual definition) needs a question or a
+    ``not_asked`` reason. 'Question budget' is a reason only once ``allowance`` questions are asked: code checks
+    the claim instead of trusting it."""
+    out = []
+    covered = set(asked) | {n.key for n in not_asked}
+    missing = [k for k in dict.fromkeys(must_cover) if k not in covered]
+    if missing:
+        out.append(f"open keys {', '.join(missing)}: for each, {ask_hint} or list it in not_asked with the reason "
+                   "no patient's label depends on it (or 'question budget')")
+    budget = [n.key for n in not_asked if "budget" in n.reason.lower()]
+    if budget and len(asked) < allowance:
+        out.append(f"not_asked gives 'question budget' for {', '.join(budget)}, but only {len(asked)} of "
+                   f"{allowance} questions are used: ask about the most label-changing of these keys, or give "
+                   "for each the reason no patient's label depends on it")
     return out
 
 

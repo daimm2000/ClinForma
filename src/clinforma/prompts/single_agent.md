@@ -18,7 +18,9 @@ Work in this order:
    label, or whether the patient is in the cohort, ask the user with `ask_user`, most label-changing first, up
    to 4 questions in the whole task. Only the user knows which definition they mean; guessing a usual
    definition for such a decision is a mistake unless your questions are used up. Do not ask about what the
-   request states or about choices that cannot change a label. Every question needs a concrete example patient
+   request states or about choices that cannot change a label. Every key you settle with source `default`
+   must either be asked about or appear in `not_asked` when you finish, with the reason no patient's label
+   depends on it (or "question budget", once all 4 questions are used). Every question needs a concrete example patient
    and that patient's outcome under each of the two alternatives; the two outcomes must differ. When the user
    has no preference, use the usual definition.
 4. Write the config and run it on the demo data with `run_config`. Fix every error.
@@ -26,8 +28,8 @@ Work in this order:
    the rows the spec implies, and run them with `test_config`. When a patient fails, decide from the spec
    whether the config or your expectation is wrong, and fix that. You must call `test_config` at least once
    and at most 4 times.
-6. Finish: the spec (every decision point that matters for this task, with its source), the config and a short
-   summary. Your config must run on the demo data.
+6. Finish: the spec (every decision point that matters for this task, with its source), `not_asked`, the
+   config and a short summary. Your config must run on the demo data.
 
 Be exact: the config is scored row by row (subject, prediction time, label) against a reference, on the demo
 data and on hidden boundary patients.

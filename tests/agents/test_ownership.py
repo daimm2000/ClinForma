@@ -97,7 +97,7 @@ def test_planner_must_ask_or_explain_every_open_key():
     apply_answer(c, "cohort.sampling", "?", "first stay only", PLANNER)      # answered: no longer open
     assert open_planner_keys(c) == ["outcome.boundary"]
     silent = {"fields": [{"key": "outcome.boundary", "value": "day 30 counts", "source": "default"}], "questions": []}
-    explained = {**silent, "not_asked": [{"key": "outcome.boundary", "reason": "question budget"}]}
+    explained = {**silent, "not_asked": [{"key": "outcome.boundary", "reason": "no demo stay ends on day 30"}]}
     seen = []
     replies = [silent, silent, silent, explained]
 
@@ -111,3 +111,82 @@ def test_planner_must_ask_or_explain_every_open_key():
         node_planner(c)
     assert "# Open keys you own" in seen[0] and "- outcome.boundary" in seen[0]
     assert node_planner(c).not_asked[0].key == "outcome.boundary"
+
+
+def _fake_llm(c, replies):
+    from clinforma.llm import FakeBackend, LLMClient, LLMConfig
+
+    seen = []
+
+    def respond(system, prompt, schema):
+        seen.append(prompt)
+        return replies[min(len(seen), len(replies)) - 1]
+
+    c.llm = LLMClient(LLMConfig(provider="fake", model="fake"), budget=Budget(None), trace=c.trace, use_cache=False,
+                      backend=FakeBackend(respond))
+    return seen
+
+
+def test_question_budget_is_a_reason_only_once_the_questions_are_used():
+    from clinforma.agents.questions import coverage_problems
+    from clinforma.agents.schemas import NotAsked
+
+    budget = [NotAsked(key="timing.gap", reason="question budget")]
+    assert coverage_problems(["outcome.boundary"], budget, ["timing.gap"], 3) == [
+        "not_asked gives 'question budget' for timing.gap, but only 1 of 3 questions are used: ask about the most "
+        "label-changing of these keys, or give for each the reason no patient's label depends on it"]
+    assert coverage_problems(["a", "b", "c"], budget, ["timing.gap"], 3) == []
+    assert coverage_problems([], [NotAsked(key="timing.gap", reason="no stay ends inside a gap")], ["timing.gap"], 3) == []
+    assert coverage_problems([], [], ["timing.gap", "timing.gap"], 3)[0].startswith("open keys timing.gap: for each")
+
+
+def test_planner_budget_claim_counts_what_the_shared_cap_has_left():
+    from clinforma.agents.workflow import node_planner
+    from clinforma.llm import LLMValidationError
+
+    c = ctx(cap=4)
+    c.state.triage = {"keys": [{"key": "timing.gap", "settled": False}]}
+    claim = {"fields": [fv("timing.gap", "no gap", "default")], "questions": [],
+             "not_asked": [{"key": "timing.gap", "reason": "question budget"}]}
+    _fake_llm(c, [claim])
+    with pytest.raises(LLMValidationError, match="only 0 of 3 questions are used"):
+        node_planner(c)
+    c.desk.cap = 0                                    # the shared cap is used up: the claim holds
+    assert node_planner(c).not_asked[0].reason == "question budget"
+
+
+def test_specialist_must_ask_or_explain_its_defaults():
+    from clinforma.agents.profiles import load_profiles
+    from clinforma.agents.workflow import node_specialist
+    from clinforma.llm import LLMValidationError
+
+    c = ctx()
+    measured = fv("cohort.inclusion.sodium_measured", "not required", "default")
+    silent = {"fields": [measured], "questions": []}
+    _fake_llm(c, [silent])
+    with pytest.raises(LLMValidationError, match="open keys cohort.inclusion.sodium_measured"):
+        node_specialist(c, load_profiles()["lab"], [])
+    asked = {"fields": [measured], "questions": [q("cohort.inclusion.sodium_measured").model_dump()]}
+    _fake_llm(c, [asked])
+    assert node_specialist(c, load_profiles()["lab"], []).questions[0].key == "cohort.inclusion.sodium_measured"
+
+
+def test_single_agent_finish_needs_its_defaults_covered():
+    from clinforma.agents.schemas import SingleAgentFinal
+    from clinforma.agents.single_agent import final_coverage
+
+    c = ctx(user=ScriptedUser({}), cap=4)
+    c.desk.ask(q("outcome.boundary"), "single")
+    final = SingleAgentFinal(spec=[fv("outcome.boundary", "day 30 counts", "default"),
+                                   fv("cohort.sampling", "every stay", "default"),
+                                   fv("outcome.window", "30 days", "request")],
+                             config_yaml="x", summary="s")
+    errs = final_coverage(c, final)
+    assert errs == ["open keys cohort.sampling: for each, ask the user with ask_user (3 questions left) or list it "
+                    "in not_asked with the reason no patient's label depends on it (or 'question budget')"]
+    claimed = SingleAgentFinal.model_validate({**final.model_dump(),
+                                               "not_asked": [{"key": "cohort.sampling", "reason": "question budget"}]})
+    assert "only 1 of 4 questions are used" in final_coverage(c, claimed)[0]
+    for k in ("cohort.trigger", "outcome.censoring", "timing.gap"):
+        c.desk.ask(q(k), "single")
+    assert final_coverage(c, claimed) == []

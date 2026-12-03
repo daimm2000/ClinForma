@@ -115,12 +115,21 @@ class FieldValue(BaseModel):
         return v
 
 
+class NotAsked(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(description="An open decision-point key (yours) that is not asked about")
+    reason: str = Field(description="Why no patient's label or cohort membership depends on it, or 'question budget'")
+
+
 class SingleAgentFinal(BaseModel):
     """What the single agent returns when it finishes."""
     model_config = ConfigDict(extra="forbid")
     spec: list[FieldValue] = Field(description="One entry per decision point that matters for this task")
     config_yaml: str = Field(description="The final ACES task config (YAML)")
     summary: str = Field(description="Two or three sentences: the cohort, prediction time and label")
+    not_asked: list[NotAsked] = Field(default_factory=list,
+                                      description="Every spec key with source default that you did not ask about, "
+                                                  "with the reason")
 
 
 # ---------------------------------------------------------------------------
@@ -157,12 +166,6 @@ class TriageOut(BaseModel):
     concepts: list[Concept] = Field(default_factory=list)
     selected: list[SpecialistChoice] = Field(description="Specialists to call, each with a reason")
     skipped: list[SpecialistChoice] = Field(description="Every other specialist, each with a reason")
-
-
-class NotAsked(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    key: str = Field(description="An open decision-point key you own and do not ask about")
-    reason: str = Field(description="Why no patient's label or cohort membership depends on it, or 'question budget'")
 
 
 class ProposalOut(BaseModel):
