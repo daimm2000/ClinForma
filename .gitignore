@@ -1,0 +1,29 @@
+# Secrets
+.env
+
+# Environments
+.venv/
+.venv-etl/
+.venv-tab/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Data: only data/README.md is tracked (CLAUDE.md hard rule 6)
+data/*
+!data/README.md
+
+# Third-party clones used for dev configs (MEDS-DEV, ACES)
+third_party/
+
+# LLM response cache and scratch outputs
+.cache/
+results/tmp/
+
+# Personal Claude Code settings (held-out workspace deny rules live here)
+.claude/settings.local.json
+
+# OS
+.DS_Store

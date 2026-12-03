@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clinforma"
+version = "0.1.0"
+description = "Multi-agent translation of clinical prediction-task requests into audited ACES configs over MEDS data"
+requires-python = ">=3.12,<3.14"
+readme = "README.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+clinforma = ["prompts/*.md", "prompts/**/*.md", "agents/profiles/*.yaml", "data/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "live: calls a real LLM (skipped unless CLINFORMA_LIVE=1)",
+    "demo_data: needs the built MIMIC-IV demo MEDS file",
+]

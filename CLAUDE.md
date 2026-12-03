@@ -1,0 +1,144 @@
+# CLAUDE.md for ClinForma
+
+ClinForma takes a natural-language request for an EHR prediction task, such as "predict 30-day readmission among patients with heart failure". It turns the request into a structured task spec and then into an executable ACES config over MEDS data:
+- Specialty agents propose the parts of the spec they own.
+- The user is asked only about details that change a patient's label.
+- An auditing agent tests the config on synthetic patient timelines before the config is accepted.
+
+This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on the proposal is Michelle Dai (md4667), Mingyang Li (ml5554) and Haoyu "Howie" Gong (hg2817). Howie does all of the work. Plan every task as his, and don't assign work to or wait on anyone else.
+
+**Key files**
+- Repo: https://github.com/daimm2000/ClinForma. Howie commits to main.
+- `docs/PROJECT_BRIEF.md`: the full design, evaluation plan, schedule and verified technical facts. Read all of it in the first session. After that, read the section for the part you are working on.
+- `docs/PROGRESS.md`: status. Read it at the start of every session and update it at the end.
+- `docs/proposal.pdf`: the Oct 26 proposal, which sets the scope.
+
+## Deadlines (late work gets zero)
+
+- **Mon Dec 7, 2026:** presentation (30%) and live demo (30%), in the same slot. Confirm the slot on the sign-up sheet: Chen Wang's slot is Dec 7, and Parijat Dube's is still TBD.
+- **Tue Dec 15, 2026:** report (15%) and GitHub repo (15%). Aim to submit on Mon Dec 14.
+- **Work order:** brief §7 lists milestones M1–M11. Work through them in one continuous run, without waiting for a new prompt between them. Howie checks in, asks questions or pauses you when he chooses.
+- **If you fall behind,** cut scope in the order given in brief §6. Never drop a proposal commitment without telling Howie.
+
+## Hard rules
+
+1. **Credentialed data never reaches an LLM.**
+   - Never open, print, sample or summarize full MIMIC-IV, or anything patient-level derived from it: cohorts, labels, features or logs. Never send any of it to an API.
+   - For full-data work, write the scripts. Howie runs them himself, outside Claude Code, and the scripts print aggregate numbers only.
+   - You and the agents may use only the public MIMIC-IV demo and synthetic timelines.
+2. **Held-out tasks stay unseen.**
+   - A separate Claude Code session writes them in `../ClinForma-heldout/` (brief §5.8). Never open that folder from this repo.
+   - Until Howie says the system is frozen (git tag `system-freeze`), do not read, list or summarize anything under `eval/tasks/heldout/`, and do not run commands that print it.
+   - Never tune prompts or code against held-out results. Develop only on `eval/tasks/dev/`.
+   - The batch runner may read the held-out tasks; by default it prints only aggregate scores.
+   - `.claude/settings.json` and `.claude/settings.local.json` enforce part of this rule (brief §9.3).
+3. **No secrets in git.** API keys live only in `.env`, which is gitignored. Keep `.env.example` current, with placeholders. Never echo a key.
+4. **Keep the proposal's commitments.**
+   - Three compared systems: a single agent with self-repair, a fixed workflow, and the adaptive graph. All three get the same model, tools, token cap and question cap.
+   - An independent auditor.
+   - Hidden boundary patients.
+   - A simulated user.
+   - MCP tools.
+   - No fine-tuning.
+
+   Log any change under "Decisions" in PROGRESS.md, with the reason.
+5. **Respect what is already in the repo.**
+   - Check existing files before adding anything, and keep them unless Howie says otherwise.
+   - Run `git pull --rebase` before you push.
+   - Never force-push or rewrite history.
+6. **Keep data and results clean.**
+   - `data/` is gitignored, except `data/README.md`.
+   - Commit synthetic timelines, configs, prompts and aggregate results.
+   - Never commit full-data outputs.
+
+## Design rules (brief §4)
+
+- LLMs propose and code decides. Routing, budgets, pass/fail and retries are deterministic code.
+- Agents exchange structured objects (pydantic) through the shared task spec. No free-form chat between agents.
+- The auditor writes its patients and expected labels from the spec before it sees the config. After every repair, rerun all audit patients.
+- `ask_user` must carry a concrete synthetic patient whose label differs between the two alternatives. Code rejects any other question.
+
+## How to work
+
+- Reply in the language the user writes in; Howie usually writes in Chinese. Write code, comments, docs, commit messages, and report and slide text in English.
+- **Howie's time is the bottleneck.** Decide reversible details yourself and log them under "Decisions" in PROGRESS.md. Batch your questions into one message.
+- **Verify by running.**
+  - Each tool and function gets a unit test.
+  - Run `pytest -q` before every commit.
+  - Don't report that something works until you have run it.
+- **When a library behaves differently from the brief,** read the installed package source, fix the code, and add a note under "Gotchas" in PROGRESS.md.
+- **Commit in small steps** with clear messages. Push when the tests pass.
+- **Stop and wait for Howie only when:**
+  - you need an answer from brief §12 and no remaining work can proceed without it;
+  - you are about to go over `MAX_USD` in `.env`;
+  - you are about to delete data or results, restructure the repo, or do anything else that is hard to undo;
+  - you want to change the task-spec schema or the decision-point keys after they are frozen;
+  - a milestone needs the frozen held-out set and it isn't frozen yet. Remind him, and work on something else meanwhile.
+
+  Otherwise, decide, log the decision, and keep going.
+- **If a step is stuck for about 30 minutes,** write down in PROGRESS.md what you tried. Move on to work that doesn't depend on it, and flag it in your next status line.
+- **During development,** use the LLM response cache and log the API spend for each milestone in PROGRESS.md.
+- **After each milestone:**
+  - run the tests and commit;
+  - update PROGRESS.md: done, next, blockers, decisions and gotchas;
+  - post a one-line status, and continue.
+- **After a context compaction,** re-read this file and PROGRESS.md before you continue.
+
+## Repository layout
+
+This is the target layout. Adapt it to whatever is already in the repo.
+```
+README.md  requirements*.txt  .env.example  .gitignore  .claude/settings.json
+src/clinforma/
+  spec.py            # TaskSpec + decision-point keys
+  llm.py             # provider wrapper: structured output, tool loop, metering, cache, token cap
+  tools/             # lookup_codes.py, aces_runner.py, timelines.py (plain functions)
+  mcp_server.py      # exposes the three tools (mcp 2.x MCPServer)
+  agents/            # triage, planner, specialist + profiles, implementer, auditor, single_agent
+  prompts/           # versioned prompt files
+  orchestrator.py    # resumable RunState + routing policies: single, fixed, adaptive
+  eval/              # check_task, scorer, simulated_user, mutation
+  run.py             # CLI: one system on one task
+demo/app.py  demo/sample_inputs.json        # Streamlit demo built on src/
+experiments/evaluate.py  experiments/config.yaml
+eval/tasks/dev/<id>/  eval/tasks/heldout/<id>/   # task folders (brief §5.1)
+results/             # tables, figures, run traces
+scripts/             # build_demo_data.sh, preflight.py, downstream/ (a credentialed human runs these)
+docs/                # PROJECT_BRIEF, PROGRESS, demo_vocab, task_authoring, architecture, ta_feedback
+tests/               # unit, integration, demo smoke test
+starter/             # verified Nov 18 examples (reference only)
+data/README.md       # how to get and build the data
+third_party/         # gitignored clones (MEDS-DEV, ACES) for dev configs
+```
+
+## Commands
+
+These are targets: create them, then keep this list accurate.
+- Tests: `pytest -q`
+- Build the demo data: `bash scripts/build_demo_data.sh`
+- Look up a code: `python -m clinforma.tools.lookup_codes "creatinine"`
+- Check a task folder: `python -m clinforma.eval.check_task eval/tasks/dev/<id>`
+- Run one task: `python -m clinforma.run --system {single,fixed,adaptive} --task eval/tasks/dev/<id>`
+- Evaluate: `python experiments/evaluate.py --config experiments/config.yaml`
+- MCP server: `python -m clinforma.mcp_server`
+- Demo: `streamlit run demo/app.py` (offline replay of a saved trace: `--replay <trace>`)
+- Before any demo: `python scripts/preflight.py`
+
+## Gotchas (verified)
+
+- **mcp 2.3.0**
+  - Server: `from mcp.server.mcpserver import MCPServer`. The module `mcp.server.fastmcp` no longer exists.
+  - Client: `mcp.client.stdio.stdio_client` and `mcp.ClientSession`.
+  - Most online tutorials still show 1.x code.
+- **ACES**
+  - `and()` and `or()` cannot be nested inside one `expr`. Define an intermediate derived predicate instead.
+  - `TaskExtractorConfig.load(config_path, predicates_path=...)` fills the `???` placeholders in MEDS-DEV task configs.
+  - The Python API returns `index_timestamp`; rename it to `prediction_time`.
+- **ACES boundaries**
+  - The target window's `end_inclusive` decides whether a readmission on day 30 is labelled 1 or 0.
+  - A patient whose record ends early is silently labelled 0, unless a window requires events after the target window.
+- **Version pins**
+  - `es-aces==0.8.2` and `mcp==2.3.0`.
+  - `meds-tab==0.4.3`; 0.6.0 is untested.
+  - Use one `MIMIC_IV_MEDS` version for both the demo data and the full data.
+  - Python must be below 3.14.

@@ -1,0 +1,3 @@
+# MEDS-Tab environment for the downstream experiment (brief 5.7). Python 3.12 or 3.13.
+# Install: uv venv --python 3.13 .venv-tab && uv pip install --python .venv-tab/bin/python -r requirements-tab.txt
+meds-tab==0.4.3
