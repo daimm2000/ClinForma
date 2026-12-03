@@ -15,11 +15,10 @@ changes some label. A fully specified request has $M(r) = \emptyset$.
 Let $q^*$ be the reference configuration, written from $h$; let $D_{\mathrm{demo}}$ be the demo data; and let
 $P$ be the task's hidden patients, each with expected rows $E(p)$. A configuration $q$ is \emph{whole-task
 correct} if
-\[
-R(q, D_{\mathrm{demo}}) = R(q^*, D_{\mathrm{demo}})
-\quad\text{and}\quad
+\begin{gather*}
+R(q, D_{\mathrm{demo}}) = R(q^*, D_{\mathrm{demo}}) \quad\text{and}\\
 R(q, \{p\}) = E(p) \text{ for every } p \in P.
-\]
+\end{gather*}
 Both conditions are needed. The demo data checks the common cases, and the hidden patients check boundaries
 that the demo data does not contain.
 

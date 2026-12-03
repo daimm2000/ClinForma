@@ -67,7 +67,8 @@ The three tools are plain Python functions. \key{lookup\_codes} searches the dem
 with counts, units and value ranges, never patient rows. \key{run\_aces} runs a configuration on the demo data
 or on given patients and returns either the ACES error verbatim or the number of rows, the number of positives
 and a few rows. \key{build\_timeline} turns synthetic events into a MEDS file and rejects unknown codes. One MCP
-server exposes all three over standard input and output~\cite{mcp2025spec}. Agents reach the tools through a
+server, built with the MCP Python SDK~\cite{mcp2026pythonsdk}, exposes all three over standard input and output;
+client and server negotiate protocol revision 2026-07-28~\cite{mcpspec2026}. Agents reach the tools through a
 client with an in-process fallback; the formal runs used MCP.
 
 The model layer validates every structured output and retries up to twice with the validation error. Tool use
@@ -87,7 +88,8 @@ configuration, every specialist reviews it, and the implementer revises again if
 (3).}
 \label{tab:systems}
 \small
-\begin{tabular}{@{}p{0.17\linewidth}p{0.23\linewidth}p{0.25\linewidth}p{0.27\linewidth}@{}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.16\linewidth}L{0.24\linewidth}L{0.26\linewidth}L{0.26\linewidth}@{}}
 \toprule
 & Single & Fixed & Adaptive \\
 \midrule

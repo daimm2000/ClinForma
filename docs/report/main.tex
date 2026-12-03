@@ -1,18 +1,24 @@
 % ClinForma final report (COMS E6998-007, Fall 2026). Build: `tectonic main.tex` in docs/report/.
 % Plan, word budgets and the evidence for every claim: outline.md. Placeholders use \ph{...}; before
 % submitting, `grep -n '\\ph{' main.tex sections/*.tex` must print nothing.
-\documentclass[sigconf,nonacm]{acmart}
+% balance=false: acmart's column balancing drops floats placed after the references (the appendix tables).
+\documentclass[sigconf,nonacm,balance=false]{acmart}
 
 \usepackage{booktabs}
 \usepackage{xcolor}
 \usepackage{graphicx}
+\usepackage{array}
 
 \graphicspath{{../figures/}{figures/}}
+% Lets TeX stretch a line a little more before it overflows into the margin.
+\setlength{\emergencystretch}{1.5em}
 
 % A value that does not exist yet (filled from the source named in outline.md, section 6).
 \newcommand{\ph}[1]{\textcolor{violet}{[#1]}}
 % Code identifiers and decision-point keys.
 \newcommand{\key}[1]{\texttt{#1}}
+% Ragged-right paragraph column for tables.
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 
 \settopmatter{printacmref=false}
 \setcopyright{none}

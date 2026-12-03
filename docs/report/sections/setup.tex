@@ -1,14 +1,14 @@
 \section{Evaluation Setup}\label{sec:setup}
 
 \subsection{Data}\label{sec:data}
-We use the public MIMIC-IV demo, version 2.2~\cite{johnson2023mimicivdemo}, converted to MEDS with the
+We use the public MIMIC-IV demo, version 2.2~\cite{johnson2023mimicivdemo}, from PhysioNet~\cite{goldberger2000physionet,pollard2026physionet}, converted to MEDS with the
 MIMIC\_IV\_MEDS pipeline, version 0.5.0~\cite{mimicivmeds}. It holds 100 patients, 275 hospital admissions, 140
 ICU stays, 1,025,796 events and 10,286 distinct codes. Two properties of these data shaped the tasks. Diagnosis
 codes carry the discharge time of their admission, so a diagnosis from the current stay is not known before
 discharge, and using it at admission would leak future data. And no patient is readmitted on day 30: of the 53
 discharges of living patients that are followed by a readmission within 30 days, the latest readmission comes
 27.3 days after discharge. The day-30 decision can therefore be tested only with synthetic patients. Full
-MIMIC-IV~\cite{johnson2023mimiciv,goldberger2000physionet} is used only in the downstream experiment
+MIMIC-IV~\cite{johnson2023mimiciv} is used only in the downstream experiment
 (Section~\ref{sec:downstream}), by a person, and never reaches a language model.
 
 \subsection{Tasks and the Task Kit}
@@ -63,7 +63,7 @@ cached input, plus output), model calls, wall time, and dollars at list price. A
 the Jaccard overlap between the system's demo rows and the reference rows.
 
 \subsection{Protocol and Statistics}
-All systems use \key{claude-sonnet-5-5}~\cite{claudesonnet55} through the Claude Code command-line
+All systems use \key{claude-sonnet-5-5}~\cite{claudesonnet55,claudesonnet55card} through the Claude Code command-line
 interface~\cite{claudecode}, with effort level \emph{low}. The interface cannot set a temperature, so one fixed
 effort level takes the place of the fixed temperature we planned. Each run records the model, the prompt hashes,
 the caps and the git commit. We ran each system once per held-out task on December 6 and three times per task for

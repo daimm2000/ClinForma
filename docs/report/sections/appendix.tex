@@ -1,11 +1,13 @@
 \section{Development Iterations}\label{app:iterations}
+Table~\ref{tab:iterations} lists every development batch in order, with the change made before it. All
+batches used the development tasks only.
 
-\begin{table}[h]
+\begin{table*}[t]
 \caption{Development batches on the development tasks (never the held-out tasks). Each cell gives correct runs
 out of runs. The change listed was made before the batch ran.}
 \label{tab:iterations}
 \small
-\begin{tabular}{@{}p{0.13\linewidth}p{0.09\linewidth}p{0.4\linewidth}ccc@{}}
+\begin{tabular}{@{}L{0.07\linewidth}L{0.1\linewidth}L{0.58\linewidth}ccc@{}}
 \toprule
 Batch & Tasks $\times$ runs & Change before the batch & Single & Fixed & Adaptive \\
 \midrule
@@ -25,15 +27,17 @@ scope & 1 $\times$ 1 & cache key includes the system; check with an empty cache 
 
 \smallskip
 \footnotesize $^a$ The single agent had not changed; its replies came from the cache.
-\end{table}
+\end{table*}
 
 \section{Decision-Point Keys}\label{app:keys}
+Table~\ref{tab:keys} lists the keys and the agent that owns each one. The list is generated from the code
+(\key{python -m clinforma.spec --markdown}).
 
-\begin{table}[h]
+\begin{table*}[t]
 \caption{Decision-point keys (task spec v1.0, frozen December 3, 2026).}
 \label{tab:keys}
 \small
-\begin{tabular}{@{}p{0.36\linewidth}p{0.45\linewidth}l@{}}
+\begin{tabular}{@{}L{0.28\linewidth}L{0.58\linewidth}l@{}}
 \toprule
 Key & Question it answers & Owner \\
 \midrule
@@ -52,11 +56,11 @@ Key & Question it answers & Owner \\
 \key{codes.<concept>.threshold} & a lab threshold, its unit, and whether it is inclusive & lab \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
 \section{Versions and Settings}\label{app:versions}
 Python 3.13.5; es-aces 0.8.2; mcp 2.3.0; meds 0.4.1; polars 1.44.2; pydantic 2.14.4; MIMIC\_IV\_MEDS 0.5.0 with
-MEDS-transforms 0.7.4; meds-tab 0.4.3. Model \key{claude-sonnet-5-5}, effort \emph{low}, through Claude Code
+MEDS-transforms 0.7.4; meds-tab 0.4.3; MEDS-DEV task configurations at commit dbc7365 (November 23, 2026). Model \key{claude-sonnet-5-5}, effort \emph{low}, through Claude Code
 \ph{version at the formal run}. Caps per run: 600,000 tokens, four questions, three repair rounds; tool loops of
 at most 6 steps (specialists) and 24 steps (single agent); two validation retries per structured call; three
 attempts for the implementer to produce a configuration that runs. The auditor is asked for 6 to 10 patients.
