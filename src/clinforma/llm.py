@@ -567,6 +567,7 @@ def to_text(obj: Any) -> str:
 class LLMClient:
     def __init__(self, cfg: LLMConfig, *, budget: Budget | None = None, trace: Trace | None = None,
                  use_cache: bool = True, cache_root: str | Path | None = None, run_index: int = 0,
+                 cache_scope: str = "",
                  backend: Any = None, ledger: SpendLedger | None = None,
                  retry_delays: tuple[float, ...] = (5.0, 20.0, 60.0)):
         self.cfg = cfg
@@ -575,11 +576,13 @@ class LLMClient:
         self.trace = trace
         self.cache = ResponseCache(cache_root or default_cache_dir()) if use_cache else None
         self.run_index = run_index
+        self.cache_scope = cache_scope  # the system: systems never share cached replies
         self.ledger = ledger or (SpendLedger() if getattr(self.backend, "billed", False) else None)
         self.retry_delays = retry_delays
 
     def describe(self) -> dict:
         return {**self.cfg.describe(), "run_index": self.run_index, "cache": self.cache is not None,
+                "cache_scope": self.cache_scope,
                 "token_cap": self.budget.token_cap}
 
     # -- one call ------------------------------------------------------------
@@ -601,6 +604,7 @@ class LLMClient:
         self.budget.check()
         key = ResponseCache.key(provider=self.cfg.provider, model=self.cfg.model, effort=self.cfg.effort,
                                 system=system, prompt=prompt, schema=schema, run_index=self.run_index,
+                                scope=self.cache_scope,
                                 backend_version=getattr(self.backend, "version", 1))
         reply = self.cache.get(key) if self.cache else None
         cached = reply is not None

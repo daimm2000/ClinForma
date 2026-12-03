@@ -80,7 +80,8 @@ def run_system(system: str, request: str, *, user: UserChannel, llm_cfg: LLMConf
     for listener in listeners or []:
         trace.listeners.append(listener)
     budget = Budget(caps.token_cap)
-    llm = LLMClient(llm_cfg, budget=budget, trace=trace, use_cache=use_cache, run_index=run_index, backend=backend)
+    llm = LLMClient(llm_cfg, budget=budget, trace=trace, use_cache=use_cache, run_index=run_index,
+                    cache_scope=system, backend=backend)
     meta = {"llm": llm.describe(), "caps": caps.model_dump(), "tools_backend": tools_backend,
             "prompts": prompts.hashes(prompt_names), "git_commit": git_commit(),
             "started": datetime.now().isoformat(timespec="seconds"), "run_dir": str(run_dir)}

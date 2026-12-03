@@ -83,6 +83,10 @@ def test_cache_hit_keeps_usage_and_respects_run_index(tmp_path):
     c3 = LLMClient(fake_cfg(), backend=backend, cache_root=tmp_path / "c", run_index=1)
     c3.structured("r", "s", "p", Answer)
     assert len(backend.calls) == 2                      # another run index misses
+    for _ in range(2):                                  # another system (scope) misses once, then hits
+        LLMClient(fake_cfg(), backend=backend, cache_root=tmp_path / "c", cache_scope="adaptive").structured(
+            "r", "s", "p", Answer)
+    assert len(backend.calls) == 3
 
 
 def test_token_cap(tmp_path):
