@@ -1,0 +1,108 @@
+"""ask_user: the one way any system asks the user something (brief §4.3 rule 4).
+
+Code validates every question before the user sees it and enforces the shared question cap.
+A rejected question costs nothing against the cap; the reason goes back to the agent.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from pydantic import BaseModel
+
+from clinforma.agents.schemas import QuestionDraft
+from clinforma.spec import match_key, parse_dt
+from clinforma.trace import Trace
+
+NO_PREFERENCE = "No preference; use the usual definition."
+
+
+class UserChannel(Protocol):
+    def ask(self, question: QuestionDraft) -> str: ...
+
+
+class AskedQuestion(BaseModel):
+    draft: QuestionDraft
+    asked_by: str
+    answer: str
+
+
+class RejectedQuestion(BaseModel):
+    draft: dict
+    asked_by: str
+    reason: str
+
+
+class QuestionDesk:
+    def __init__(self, user: UserChannel, cap: int = 4, *, known_codes: frozenset[str] | None = None,
+                 trace: Trace | None = None):
+        self.user = user
+        self.cap = cap
+        self.known_codes = known_codes
+        self.trace = trace
+        self.asked: list[AskedQuestion] = []
+        self.rejected: list[RejectedQuestion] = []
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.cap - len(self.asked))
+
+    def asked_keys(self) -> list[str]:
+        return [q.draft.key for q in self.asked]
+
+    def problems(self, q: QuestionDraft) -> list[str]:
+        out = []
+        if len(self.asked) >= self.cap:
+            out.append(f"the question cap ({self.cap}) is used up; decide with the usual definition")
+        prior = [a.draft.key for a in self.asked]
+        if q.key in prior or match_key(q.key, prior):
+            out.append(f"{q.key} was already asked; use the answer you have")
+        a1, a2 = (s.strip().lower() for s in q.alternatives)
+        if not a1 or not a2 or a1 == a2:
+            out.append("the two alternatives must be different and non-empty")
+        if q.outcomes[0] == q.outcomes[1]:
+            out.append(f"the example patient is {q.outcomes[0]} under both alternatives, so the answer would not "
+                       "change a label; pick a patient whose outcome differs, or do not ask")
+        if self.known_codes is not None:
+            unknown = sorted({e.code for e in q.patient.events if e.code not in self.known_codes})
+            if unknown:
+                out.append("example patient uses codes not in the demo vocabulary: " + ", ".join(unknown))
+        for e in q.patient.events:
+            if e.time is not None:
+                try:
+                    parse_dt(e.time)
+                except ValueError as err:
+                    out.append(str(err))
+        return out
+
+    def ask(self, q: QuestionDraft, asked_by: str) -> tuple[str | None, str | None]:
+        """Returns (answer, None) or (None, rejection reason)."""
+        problems = self.problems(q)
+        if problems:
+            reason = "; ".join(problems)
+            self.rejected.append(RejectedQuestion(draft=q.model_dump(), asked_by=asked_by, reason=reason))
+            if self.trace:
+                self.trace.event("question_rejected", asked_by=asked_by, key=q.key, question=q.question, reason=reason)
+            return None, reason
+        if self.trace:
+            self.trace.event("question", asked_by=asked_by, key=q.key, question=q.model_dump())
+        answer = self.user.ask(q)
+        self.asked.append(AskedQuestion(draft=q, asked_by=asked_by, answer=answer))
+        if self.trace:
+            self.trace.event("answer", asked_by=asked_by, key=q.key, answer=answer)
+        return answer, None
+
+
+class ScriptedUser:
+    """Answers from a fixed key -> answer map (tests, demo rehearsal)."""
+
+    def __init__(self, answers: dict[str, str] | None = None, default: str = NO_PREFERENCE):
+        self.answers = answers or {}
+        self.default = default
+        self.log: list[dict] = []
+
+    def ask(self, question: QuestionDraft) -> str:
+        k = match_key(question.key, list(self.answers)) if self.answers else None
+        ans = self.answers[k] if k else self.default
+        self.log.append({"key": question.key, "matched": k, "answer": ans})
+        return ans
