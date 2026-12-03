@@ -1,0 +1,51 @@
+{
+ "task_id": "readmission_30d_plain",
+ "system": "adaptive",
+ "run_id": "20261203-131843-adaptive-readmission_30d_plain-r1-1680",
+ "run_index": 1,
+ "status": "correct",
+ "correct": true,
+ "runs": true,
+ "demo_equal": true,
+ "hidden_equal": true,
+ "jaccard": 1.0,
+ "demo_rows": 95,
+ "demo_positive": 15,
+ "ref_rows": 95,
+ "ref_positive": 15,
+ "hidden_failed": 0,
+ "error": null,
+ "must_ask": [
+  "cohort.sampling",
+  "outcome.boundary"
+ ],
+ "asked": [
+  "outcome.boundary",
+  "outcome.censoring",
+  "cohort.sampling"
+ ],
+ "asked_matched": {
+  "outcome.boundary": "outcome.boundary",
+  "outcome.censoring": "outcome.censoring",
+  "cohort.sampling": "cohort.sampling"
+ },
+ "n_questions": 3,
+ "n_rejected": 0,
+ "recall": 1.0,
+ "precision": 0.6666666666666666,
+ "audit_n": 8,
+ "audit_agree": 1.0,
+ "pre_audit_correct": true,
+ "repaired": false,
+ "regressed": false,
+ "repair_rounds": 0,
+ "tokens_in": 41227,
+ "tokens_out": 9270,
+ "tokens": 50497,
+ "calls": 5,
+ "usd_list": 0.128719,
+ "usd_billed": 0.0,
+ "seconds": 48.49,
+ "llm_seconds": 60.16,
+ "stopped": "audit_pass"
+}

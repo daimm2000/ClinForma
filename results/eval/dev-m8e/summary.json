@@ -1,0 +1,131 @@
+{
+ "labels": [
+  "single",
+  "fixed",
+  "adaptive"
+ ],
+ "systems": {
+  "single": {
+   "n_runs": 8,
+   "n_tasks": 4,
+   "correct": 4,
+   "accuracy": 0.5,
+   "ci_low": 0.21521606069626764,
+   "ci_high": 0.7847839393037324,
+   "runs_but_wrong": 0.5,
+   "failed": 0.0,
+   "recall": 0.6666666666666666,
+   "precision": 0.59375,
+   "questions": 3.0,
+   "rejected": 1,
+   "audit_agree": 0.84375,
+   "pre_audit_wrong": 6,
+   "repaired": 2,
+   "pre_audit_right": 2,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 193371.0,
+   "tokens_q1": 148923.25,
+   "tokens_q3": 211760.0,
+   "calls_median": 10.0,
+   "seconds_p50": 71.16499999999999,
+   "seconds_p90": 103.948,
+   "usd_list_mean": 0.372187375,
+   "usd_list_total": 2.977499,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "finish": 8
+   }
+  },
+  "fixed": {
+   "n_runs": 8,
+   "n_tasks": 4,
+   "correct": 6,
+   "accuracy": 0.75,
+   "ci_low": 0.40927542792725174,
+   "ci_high": 0.9285207879020445,
+   "runs_but_wrong": 0.25,
+   "failed": 0.0,
+   "recall": 0.875,
+   "precision": 0.7604166666666666,
+   "questions": 3.0,
+   "rejected": 0,
+   "audit_agree": 0.9458375,
+   "pre_audit_wrong": 2,
+   "repaired": 0,
+   "pre_audit_right": 6,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 107540.5,
+   "tokens_q1": 85460.0,
+   "tokens_q3": 116866.0,
+   "calls_median": 10.0,
+   "seconds_p50": 63.349999999999994,
+   "seconds_p90": 81.661,
+   "usd_list_mean": 0.2282205,
+   "usd_list_total": 1.825764,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 8
+   }
+  },
+  "adaptive": {
+   "n_runs": 8,
+   "n_tasks": 4,
+   "correct": 6,
+   "accuracy": 0.75,
+   "ci_low": 0.40927542792725174,
+   "ci_high": 0.9285207879020445,
+   "runs_but_wrong": 0.25,
+   "failed": 0.0,
+   "recall": 0.9166666666666666,
+   "precision": 0.8125,
+   "questions": 2.875,
+   "rejected": 0,
+   "audit_agree": 0.9541625,
+   "pre_audit_wrong": 2,
+   "repaired": 0,
+   "pre_audit_right": 6,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 62656.0,
+   "tokens_q1": 51023.5,
+   "tokens_q3": 84522.25,
+   "calls_median": 5.5,
+   "seconds_p50": 43.325,
+   "seconds_p90": 54.796,
+   "usd_list_mean": 0.16953925,
+   "usd_list_total": 1.356314,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 8
+   }
+  }
+ },
+ "paired": [
+  {
+   "a": "single",
+   "b": "fixed",
+   "tasks": 4,
+   "only_a": 0,
+   "only_b": 1,
+   "p": 1.0
+  },
+  {
+   "a": "single",
+   "b": "adaptive",
+   "tasks": 4,
+   "only_a": 0,
+   "only_b": 1,
+   "p": 1.0
+  },
+  {
+   "a": "fixed",
+   "b": "adaptive",
+   "tasks": 4,
+   "only_a": 0,
+   "only_b": 0,
+   "p": 1.0
+  }
+ ]
+}

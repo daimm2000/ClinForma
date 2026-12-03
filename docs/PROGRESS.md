@@ -16,12 +16,12 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M7 Single-agent baseline | done: `llm.py` (claude CLI / Gemini / fake backends, validation retries, JSON-action tool loop, cache, per-role metering, token cap, spend ledger), `trace.py`, question desk + simulated user, `audit.py`, `RunState`, scorer, single agent, `python -m clinforma.run`; third dev task `readmission_30d_plain` (PASS). Live dev runs (single, claude-sonnet-5-5, effort low): HF correct, ICU and plain readmission runs-but-wrong; 94k-134k tokens, 5-9 calls, 36-61 s per run. Token cap set to 600k. 103 tests |
 | M8 ClinForma (fixed + adaptive) | done: triage, planner, 5 specialist profiles, implementer, auditor (`agents/workflow.py`); fixed and adaptive routing, question queue, repair loop; `experiments/evaluate.py` + `config.yaml` + results table and figures (`eval/report.py`, `eval/figures.py`). All three systems finish every dev task without crashing (batches `dev`, `dev-m8b`, `dev-m8c`, `dev-m8d` in `results/eval/`). Fourth dev task `meds_dev_hyponatremia` (abnormal lab) |
 | M9 Demo | done: `demo/app.py` (one screen; live with Run/Stop/Retry; `--replay` labelled REPLAY), `clinforma/live.py`, `demo/sample_inputs.json`, `scripts/preflight.py` (8/8 offline), smoke tests; the heart-failure example ran end to end live through the UI (76 s, 4 questions, 2 audit rounds), saved as `demo/replays/hf_adaptive` |
-| M10 Formal run + slides material | not started |
+| M10 Formal run + slides material | in progress: `docs/slides_outline.md` (15 slides, held-out numbers as placeholders), `docs/figures/architecture.png` and `day30_patients.png` (scripts in `scripts/`), `docs/demo_runbook.md`, README, case-study renderer (`python -m clinforma.eval.case_study <run_dir>`); dev candidates for the case studies chosen. Waiting for `heldout-freeze` |
 | M11 After Dec 7 | not started |
 
 ## Next
 
-M10: needs the frozen held-out set (`heldout-freeze`). Until then: final dev batch with the current prompts, then tag `system-freeze` and tell Howie; slides outline, architecture diagram, case-study candidates from dev runs. Then 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`).
+M10: confirm the last dev batch (`dev-m8f`), then tag `system-freeze` and tell Howie. When `heldout-freeze` exists: 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`), fill the `[[...]]` placeholders in `docs/slides_outline.md`, held-out case studies, tag `demo-dec7`.
 
 ## Blockers / waiting on Howie
 
@@ -77,6 +77,11 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | Batch runner: each run is its own process (`python -m clinforma.run --score-out`); `results/eval/<name>/scores.jsonl` makes re-runs resume; held-out progress prints counts only; table + figures from `python experiments/evaluate.py --table <dir>`. Per-task matrix only for dev tasks unless `--per-task`. | Brief §5.6; crash isolation; hard rule 2. |
 | 12-03 | Demo live runs bypass cached replies by default (a fresh run index per click; replies are still written, so Retry resumes from the cache); a sidebar box turns reuse on for rehearsal; the UI shows how many calls were cached. Replays are saved with demo-data rows removed (counts kept). | Honest live demo with a quick retry (brief §8). |
 | 12-03 | Results figures: correctness with Wilson 95% intervals, outcome breakdown, clarification recall/precision and tokens (median, IQR); fixed colour per system; PNG next to `table.md`. matplotlib 3.11.2 added to requirements. | M10 needs figures from one command. |
+| 12-03 | **Coverage rule for all three systems** (`coverage_problems`): the planner, every specialist and the single agent (at `finish`) must give each open key and each key settled with source `default` either a question or a `not_asked` reason; "question budget" is accepted only once the agent's own allowance (capped by what the shared cap has left) is used. The shared ACES guide adds the abnormal-lab decision it lacked (an abnormal value at or before the prediction time excludes the sample). | dev-m8d: the planner claimed "question budget" for three open keys after asking one of three questions (fixed, plain readmission: wrong); lab decisions were defaulted silently (hyponatremia 0/6). Giving the single agent the same rule keeps the comparison about architecture, not prompt tuning. dev-m8e: single 2/8 -> 4/8, fixed 5/8 -> 6/8, adaptive 6/8 -> 6/8. |
+| 12-03 | Source `user` only for keys the user was asked about (code check in all systems; `apply_proposal` writes any remaining claim as `default`). | dev-m8e: the planner marked two unasked keys `user`, so their questions were skipped and two of four slots went unused; the single agent did it in 5 of ~30 runs. |
+| 12-03 | Specialists may propose up to 3 questions, like the planner (was 2). Code still asks round-robin by rank up to the shared cap of 4. | The allowance only matters when other proposers leave slots unused (a lab task where the planner's keys are settled). |
+| 12-03 | The adaptive failure review and the fixed system's specialist review are traced (`review` events, with where code sent each verdict); the demo app shows them under each audit round; `clinforma.eval.case_study` renders a run as a case study. | Case studies and the M11 error analysis need the verdicts; the demo script narrates this routing. |
+| 12-03 | Dev task `meds_dev_hyponatremia` stays as written although no system solves it (0/12 over dev-m8d/e): five label-changing decisions are open and the question cap is 4. | Changing a task to fit the system would be wrong; it is a failure case study (question budget) and a limitation to report. |
 
 ## Gotchas
 
@@ -106,6 +111,9 @@ Answers to the M1 questions (sent Dec 3):
 - LLM day arithmetic is unreliable: a live auditor wrote a patient "born exactly 6570 days" before admission who was 6571 days old; the review correctly labelled it an expectation error.
 - claude CLI token usage: `modelUsage[<model>]` holds the main model's tokens (`inputTokens` excludes cache reads/creation, which we add); a small `claude-haiku-4-5` side call per CLI call is in `total_cost_usd` but not in our token counts.
 
+- `git stash -u` before `git pull --rebase` also moves untracked result folders away; never do it while a batch writes to `results/eval/<name>/` (it did no harm once: 9/9 rows intact). Use plain `git stash` (tracked files only) or `git pull --rebase --autostash`.
+- Do not edit `src/` while a batch runs: every run is a new process that imports the current code.
+
 ## Spend (API-list-price equivalent)
 
 | Milestone | USD | Notes |
@@ -113,4 +121,4 @@ Answers to the M1 questions (sent Dec 3):
 | M1 | 0.02 | CLI smoke tests |
 | M5 (Gemini setup) | <0.01 billed | 3 tiny Gemini 3.8 Flash calls (~250 tokens) |
 | M7 | 1.22 (CLI, not billed) | 6 live single-agent runs on dev tasks; Gemini 2 tiny live tests (<0.01 billed) |
-| M8-M9 | 6.89 so far (CLI, not billed) | 251 uncached calls: workflow development, dev batches, the live demo run |
+| M8-M9 | 6.89 (CLI, not billed) | 251 uncached calls: workflow development, dev batches, the live demo run |
