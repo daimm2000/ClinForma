@@ -1,0 +1,22 @@
+[
+  {
+    "label": "Heart failure: 30-day readmission (demo script)",
+    "request": "Predict 30-day readmission among adults with heart failure.",
+    "note": "The demo script (brief §8). Expect questions about the day-30 boundary, deaths after discharge and which heart-failure codes count."
+  },
+  {
+    "label": "ICU: in-hospital mortality after 24 hours",
+    "request": "Predict in-hospital mortality for ICU patients, using the first 24 hours of the ICU stay.",
+    "note": "Prediction 24 h after ICU admission; deaths or discharges inside the first 24 hours are the usual open decisions."
+  },
+  {
+    "label": "Readmission at discharge (no condition)",
+    "request": "Predict 30-day hospital readmission at the time of hospital discharge.",
+    "note": "A short request that leaves most boundaries open."
+  },
+  {
+    "label": "Kidney: acute kidney injury from creatinine",
+    "request": "Predict acute kidney injury within 48 hours of hospital admission, defined by a serum creatinine above 2.0 mg/dL, using data up to 24 hours after admission.",
+    "note": "Exercises the lab and nephrology specialists: creatinine codes and the threshold."
+  }
+]

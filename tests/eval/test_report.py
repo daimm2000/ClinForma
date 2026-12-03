@@ -1,0 +1,72 @@
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from clinforma.eval.report import markdown, summarize, write_report
+from clinforma.paths import REPO_ROOT
+
+
+def row(system, task, status, **kw):
+    r = {"system": system, "task_id": task, "run_index": 0, "status": status, "correct": status == "correct",
+         "runs": status != "failed", "must_ask": ["outcome.boundary"], "recall": 1.0, "precision": 0.5,
+         "n_questions": 2, "n_rejected": 0, "audit_agree": 0.9, "pre_audit_correct": False, "repaired": False,
+         "regressed": False, "repair_rounds": 1, "tokens": 100_000, "calls": 10, "seconds": 60.0, "usd_list": 0.4,
+         "usd_billed": 0.0, "stopped": "audit_pass"}
+    r.update(kw)
+    return r
+
+
+ROWS = [row("single", "a", "correct", pre_audit_correct=True), row("single", "b", "runs_but_wrong"),
+        row("single", "c", "failed", tokens=50_000),
+        row("adaptive", "a", "correct", repaired=True), row("adaptive", "b", "correct", repaired=True),
+        row("adaptive", "c", "runs_but_wrong")]
+
+
+def test_summary_counts_and_paired_test():
+    s = summarize(ROWS, order=["single", "adaptive"])
+    assert s["labels"] == ["single", "adaptive"]
+    single, adaptive = s["systems"]["single"], s["systems"]["adaptive"]
+    assert (single["correct"], single["n_runs"], adaptive["correct"]) == (1, 3, 2)
+    assert single["failed"] == pytest.approx(1 / 3) and adaptive["runs_but_wrong"] == pytest.approx(1 / 3)
+    assert adaptive["repaired"] == 2 and adaptive["pre_audit_wrong"] == 3 and single["pre_audit_right"] == 1
+    assert single["tokens_median"] == 100_000
+    (p,) = s["paired"]
+    assert (p["only_a"], p["only_b"], p["tasks"]) == (0, 1, 3) and p["p"] == 1.0
+    md = markdown(s, "dev")
+    assert "| single | 3 | 1/3 = 33%" in md and "| adaptive | 3 | 2/3 = 67%" in md
+
+
+def test_write_report_files(tmp_path):
+    (tmp_path / "scores.jsonl").write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
+    write_report(tmp_path, order=["single", "adaptive"], per_task=True)
+    md = (tmp_path / "table.md").read_text()
+    assert "### Per task" in md and "| b | wrong" in md
+    assert json.loads((tmp_path / "summary.json").read_text())["systems"]["adaptive"]["correct"] == 2
+
+
+def load_evaluate():
+    spec = importlib.util.spec_from_file_location("evaluate", REPO_ROOT / "experiments" / "evaluate.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["evaluate"] = mod          # dataclasses resolve annotations through sys.modules
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_evaluate_builds_one_command_per_run_with_shared_caps():
+    ev = load_evaluate()
+    entries = ev.parse_systems(["single", {"label": "adaptive-noq", "system": "adaptive", "caps": {"max_questions": 0}},
+                                {"label": "fixed@gemini", "system": "fixed", "llm": {"provider": "gemini"}}])
+    cfg = {"llm": {"provider": "claude_code", "effort": "low"}, "caps": {"token_cap": 600000, "max_questions": 4},
+           "tools": "mcp"}
+    task = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
+    cmds = [ev.command(ev.Job(e, task, task.name, 0), cfg, Path("/tmp/s.json")) for e in entries]
+    assert all(c[c.index("--token-cap") + 1] == "600000" for c in cmds)
+    assert cmds[0][cmds[0].index("--max-questions") + 1] == "4"
+    assert cmds[1][cmds[1].index("--max-questions") + 1] == "0" and cmds[1][cmds[1].index("--system") + 1] == "adaptive"
+    assert cmds[2][cmds[2].index("--provider") + 1] == "gemini" and cmds[2][cmds[2].index("--effort") + 1] == "low"
+    with pytest.raises(SystemExit):
+        ev.parse_systems(["single", "single"])
+    assert [p.name for p in ev.task_dirs("dev")] == sorted(p.name for p in ev.task_dirs("dev"))

@@ -1,0 +1,28 @@
+# Batch evaluation (brief §5.6): every entry of `systems` x every task in `task_set` x `runs` run indices.
+#   python experiments/evaluate.py --config experiments/config.yaml
+# Re-running resumes: runs already in results/eval/<name>/scores.jsonl are skipped (use --force to redo them).
+# Held-out tasks: stdout shows aggregate scores only.
+
+name: dev                     # results go to results/eval/<name>/
+task_set: dev                 # dev | heldout | a path to a folder of task folders
+runs: 1                       # run indices 0 .. runs-1 (the LLM response cache key includes the run index)
+workers: 2                    # runs in parallel; each run is its own process
+
+# Shared by every system (CLAUDE.md hard rule 4: same model, tools, token cap and question cap).
+llm:
+  provider: claude_code       # claude_code (subscription CLI) | gemini (billed, counts against MAX_USD)
+  model: null                 # null = the provider's default from .env
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp                    # the agents call lookup_codes / run_aces / build_timeline through the MCP server
+
+# A system is a name, or a mapping with a label and overrides (for ablations or a second model), e.g.
+#   - {label: adaptive-no-questions, system: adaptive, caps: {max_questions: 0}}
+#   - {label: adaptive@gemini, system: adaptive, llm: {provider: gemini}}
+systems:
+  - single
+  - fixed
+  - adaptive

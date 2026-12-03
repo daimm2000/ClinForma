@@ -65,10 +65,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run-index", type=int, default=0)
     ap.add_argument("--token-cap", type=int, default=None)
     ap.add_argument("--max-questions", type=int, default=4)
+    ap.add_argument("--max-repair-rounds", type=int, default=None)
     ap.add_argument("--tools", choices=["mcp", "local"], default=None, help="tool transport (default: TOOLS_BACKEND or mcp)")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--json", action="store_true", help="print the score as JSON")
+    ap.add_argument("--score-out", help="also write the score (without per-patient details) to this JSON file")
     a = ap.parse_args(argv)
 
     import os
@@ -76,7 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     from clinforma.orchestrator import run_system
 
     cfg = LLMConfig.from_env(provider=a.provider, model=a.model, effort=a.effort)
-    caps = Caps(max_questions=a.max_questions, **({"token_cap": a.token_cap} if a.token_cap else {}))
+    caps = Caps(max_questions=a.max_questions, **({"token_cap": a.token_cap} if a.token_cap else {}),
+                **({"max_repair_rounds": a.max_repair_rounds} if a.max_repair_rounds is not None else {}))
     tools_backend = a.tools or os.environ.get("TOOLS_BACKEND", "mcp")
     listeners = [] if a.quiet else [progress_printer]
     if a.task:
@@ -93,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
         score = score_run(task, state)
         out_dir = Path(state.meta["run_dir"])
         (out_dir / "score.json").write_text(score.model_dump_json(indent=1))
+        if a.score_out:
+            Path(a.score_out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.score_out).write_text(score.model_dump_json(indent=1, exclude={"details"}))
         if a.json:
             d = score.model_dump()
             if heldout:

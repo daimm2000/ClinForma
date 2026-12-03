@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from clinforma.spec import parse_dt, parse_key
+from clinforma.spec import FIXED_KEYS, parse_dt, parse_key
 
 Outcome = Literal["positive", "negative", "excluded"]
 Source = Literal["request", "user", "default", "agent"]
@@ -132,7 +132,7 @@ NAME_RE = r"^[a-z][a-z0-9_]*$"
 
 class KeyStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    key: str = Field(description="One of the nine fixed decision-point keys")
+    key: Literal[tuple(FIXED_KEYS)] = Field(description="One of the nine fixed decision-point keys")  # type: ignore[valid-type]
     settled: bool = Field(description="True only if the request states this decision")
     stated: str = Field(default="", description="If settled: what the request says, in a few words")
 

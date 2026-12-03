@@ -28,3 +28,5 @@ results/runs/
 
 # OS
 .DS_Store
+results/tmp/
+results/eval/*/logs/

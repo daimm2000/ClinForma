@@ -24,4 +24,9 @@ One row per event: `subject_id`, `time`, `code`, `numeric_value`. 100 patients, 
   A criterion checked at discharge sees the current stay's diagnoses only if the window includes its end.
 - Both ICD-9 and ICD-10 occur; a diagnosis concept normally needs both, e.g. heart failure
   `^DIAGNOSIS//ICD//(9CM//428|10CM//I50)`.
-- Example event times in test patients must use real codes from the vocabulary (`lookup_codes`).
+- Test patients and example patients use exact codes from the vocabulary. Common ones: admission
+  `HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM` or `HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL`;
+  discharge `HOSPITAL_DISCHARGE//HOME`, `HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY` or
+  `HOSPITAL_DISCHARGE//DIED`; ICU `ICU_ADMISSION//Medical Intensive Care Unit (MICU)` and
+  `ICU_DISCHARGE//Medical Intensive Care Unit (MICU)`; sex `GENDER//F` or `GENDER//M` (time null); `MEDS_BIRTH`;
+  `MEDS_DEATH`. Look up any other code with `lookup_codes` (or take it from the spec's evidence).

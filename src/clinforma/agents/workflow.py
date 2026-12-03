@@ -172,6 +172,7 @@ def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
             continue
         apply_answer(ctx, q.key, q.question, answer, by)
         n += 1
+        ctx.sync()  # checkpoint after every answer (the demo UI reads it)
     ctx.sync()
     return n
 
