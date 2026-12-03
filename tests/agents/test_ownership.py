@@ -2,6 +2,8 @@
 import copy
 from types import SimpleNamespace
 
+import pytest
+
 from clinforma.agents.questions import NO_PREFERENCE, QuestionDesk, ScriptedUser
 from clinforma.agents.schemas import ProposalOut, QuestionDraft
 from clinforma.agents.toolkit import Context
@@ -83,3 +85,29 @@ def test_ask_round_is_round_robin_skips_answered_keys_and_stops_at_the_cap():
     assert c.desk.remaining == 0 and len(c.state.questions) == 3
     confirm_all(c)
     assert all(f.status == FieldStatus.CONFIRMED for f in c.state.spec.fields.values())
+
+
+def test_planner_must_ask_or_explain_every_open_key():
+    from clinforma.agents.workflow import node_planner, open_planner_keys
+    from clinforma.llm import FakeBackend, LLMClient, LLMConfig, LLMValidationError
+
+    c = ctx()
+    c.state.triage = {"keys": [{"key": "outcome.boundary", "settled": False}, {"key": "cohort.sampling", "settled": False},
+                               {"key": "outcome.window", "settled": True}]}
+    apply_answer(c, "cohort.sampling", "?", "first stay only", PLANNER)      # answered: no longer open
+    assert open_planner_keys(c) == ["outcome.boundary"]
+    silent = {"fields": [{"key": "outcome.boundary", "value": "day 30 counts", "source": "default"}], "questions": []}
+    explained = {**silent, "not_asked": [{"key": "outcome.boundary", "reason": "question budget"}]}
+    seen = []
+    replies = [silent, silent, silent, explained]
+
+    def respond(system, prompt, schema):
+        seen.append(prompt)
+        return replies[len(seen) - 1]
+
+    c.llm = LLMClient(LLMConfig(provider="fake", model="fake"), budget=Budget(None), trace=c.trace, use_cache=False,
+                      backend=FakeBackend(respond))
+    with pytest.raises(LLMValidationError, match="open keys outcome.boundary"):
+        node_planner(c)
+    assert "# Open keys you own" in seen[0] and "- outcome.boundary" in seen[0]
+    assert node_planner(c).not_asked[0].key == "outcome.boundary"

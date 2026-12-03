@@ -246,9 +246,36 @@ def _proposal_prompt(ctx: Context, concepts: list[Concept] | None, feedback: str
     return s
 
 
+def open_planner_keys(ctx: Context) -> list[str]:
+    """Fixed keys that triage found open and that the user has not answered yet."""
+    keys = [k["key"] for k in (ctx.state.triage or {}).get("keys", []) if not k.get("settled")]
+    out = []
+    for k in keys:
+        f = ctx.state.spec.get(k)
+        if f is None or f.source != FieldSource.USER:
+            out.append(k)
+    return out
+
+
 def node_planner(ctx: Context, feedback: str = "") -> ProposalOut:
-    return ctx.llm.structured(PLANNER, sys_prompt("planner"), _proposal_prompt(ctx, None, feedback), ProposalOut,
-                              check=lambda p: _raise(proposal_problems(p, 3)))
+    open_keys = open_planner_keys(ctx)
+
+    def check(p: ProposalOut) -> None:
+        errs = proposal_problems(p, 3)
+        covered = {q.key for q in p.questions} | {n.key for n in p.not_asked}
+        missing = [k for k in open_keys if k not in covered]
+        if missing:
+            errs.append(f"open keys {', '.join(missing)}: for each, ask a question or list it in not_asked with the "
+                        "reason no patient's label depends on it (or 'question budget')")
+        _raise(errs)
+
+    prompt = _proposal_prompt(ctx, None, feedback)
+    if open_keys:
+        prompt += "\n\n# Open keys you own (the request does not settle them)\n" + "\n".join(f"- {k}" for k in open_keys)
+    out = ctx.llm.structured(PLANNER, sys_prompt("planner"), prompt, ProposalOut, check=check)
+    if out.not_asked:
+        ctx.trace.event("not_asked", by=PLANNER, items=[n.model_dump() for n in out.not_asked])
+    return out
 
 
 def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedback: str = "") -> ProposalOut:
@@ -290,11 +317,21 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
     return config
 
 
+def drop_unknown_static(patients: list[AuditPatient], kc: frozenset[str]) -> tuple[list[AuditPatient], list[str]]:
+    """Static events (time null) with an unknown code, such as a bare GENDER, carry no timing: drop them."""
+    out, dropped = [], []
+    for p in patients:
+        keep = [e for e in p.events if e.time is not None or e.code in kc]
+        dropped += [e.code for e in p.events if e.time is None and e.code not in kc]
+        out.append(p.model_copy(update={"events": keep}) if len(keep) != len(p.events) and keep else p)
+    return out, sorted(set(dropped))
+
+
 def node_audit_write(ctx: Context) -> list[AuditPatient]:
     kc = known_codes()
 
     def bad(p: AuditPatient) -> list[str]:
-        return sorted({e.code for e in p.events if e.code not in kc})
+        return sorted({e.code for e in p.events if e.code not in kc and e.time is not None})
 
     def check(o: AuditorOut) -> None:
         errs = [f"patients[{i}]: codes not in the demo vocabulary: {', '.join(bad(p))}"
@@ -305,12 +342,15 @@ def node_audit_write(ctx: Context) -> list[AuditPatient]:
     system, prompt = sys_prompt("auditor"), base_prompt(ctx, "Spec")
     try:
         out = ctx.llm.structured("auditor", system, prompt, AuditorOut, check=check)
-        return out.patients
+        patients = out.patients
     except LLMValidationError:
         out = ctx.llm.structured("auditor", system, prompt, AuditorOut)
-        kept = [p for p in out.patients if not bad(p)]
-        ctx.trace.event("audit_patients_dropped", n=len(out.patients) - len(kept))
-        return kept
+        patients = [p for p in out.patients if not bad(p)]
+        ctx.trace.event("audit_patients_dropped", n=len(out.patients) - len(patients))
+    patients, dropped = drop_unknown_static(patients, kc)
+    if dropped:
+        ctx.trace.event("audit_static_codes_dropped", codes=dropped)
+    return patients
 
 
 def audit_round(ctx: Context, config: str, patients: list[AuditPatient]) -> AuditReport:

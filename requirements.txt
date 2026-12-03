@@ -10,10 +10,13 @@ certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
+contourpy==1.4.0
 cryptography==51.0.0
+cycler==0.12.1
 distro==1.9.0
 es-aces==0.8.2
 flexible-schema==0.1.1
+fonttools==4.69.1
 google-auth==2.63.2
 google-genai==3.7.0
 h11==0.16.0
@@ -26,7 +29,9 @@ itsdangerous==2.2.0
 jinja2==3.1.6
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+kiwisolver==1.5.1
 markupsafe==3.0.4
+matplotlib==3.11.2
 mcp==2.3.0
 mcp-types==2.3.0
 meds==0.4.1
@@ -51,6 +56,7 @@ pydantic-core==2.50.5
 pydeck==0.9.3
 pygments==2.21.0
 pyjwt==2.15.1
+pyparsing==3.3.3
 pytest==9.2.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4

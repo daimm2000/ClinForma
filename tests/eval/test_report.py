@@ -45,6 +45,8 @@ def test_write_report_files(tmp_path):
     md = (tmp_path / "table.md").read_text()
     assert "### Per task" in md and "| b | wrong" in md
     assert json.loads((tmp_path / "summary.json").read_text())["systems"]["adaptive"]["correct"] == 2
+    for f in ("fig_correctness.png", "fig_outcomes.png", "fig_questions_cost.png"):
+        assert (tmp_path / f).stat().st_size > 10_000
 
 
 def load_evaluate():

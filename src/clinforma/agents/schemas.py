@@ -159,11 +159,19 @@ class TriageOut(BaseModel):
     skipped: list[SpecialistChoice] = Field(description="Every other specialist, each with a reason")
 
 
+class NotAsked(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(description="An open decision-point key you own and do not ask about")
+    reason: str = Field(description="Why no patient's label or cohort membership depends on it, or 'question budget'")
+
+
 class ProposalOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fields: list[FieldValue] = Field(default_factory=list, description="Your proposed value for each key you own")
     questions: list[QuestionDraft] = Field(default_factory=list,
                                            description="Questions for the user, most label-changing first")
+    not_asked: list[NotAsked] = Field(default_factory=list,
+                                      description="Every open key you own that you do not ask about, with the reason")
 
 
 class ImplementerOut(BaseModel):

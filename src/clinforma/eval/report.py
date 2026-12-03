@@ -160,8 +160,8 @@ def per_task_markdown(rows: list[dict], labels: list[str]) -> str:
 
 
 def write_report(eval_dir: str | Path, order: list[str] | None = None, per_task: bool = False,
-                 title: str = "") -> dict:
-    """Write summary.json and table.md next to scores.jsonl; returns the summary."""
+                 title: str = "", figures: bool = True) -> dict:
+    """Write summary.json, table.md and the figures next to scores.jsonl; returns the summary."""
     d = Path(eval_dir)
     rows = load_rows(d)
     summary = summarize(rows, order)
@@ -170,4 +170,8 @@ def write_report(eval_dir: str | Path, order: list[str] | None = None, per_task:
     if per_task and rows:
         md += "\n### Per task\n\n" + per_task_markdown(rows, summary["labels"])
     (d / "table.md").write_text(md)
+    if figures and rows:
+        from clinforma.eval.figures import write_figures
+
+        write_figures(d, summary)
     return summary

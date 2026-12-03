@@ -23,4 +23,6 @@ after the prediction time, and are stays that end by death or discharge inside i
 `outcome.boundary` (does an event exactly at the end of the window count?) and `outcome.censoring` (death or
 record end before the window closes: negative, or left out?). Rank them by how many patients the answer
 would change, and ask the top ones. Propose a default only for open keys where the reasonable definitions
-agree on every patient, or that your question budget cannot cover.
+agree on every patient, or that your question budget cannot cover. The message lists the open keys you own:
+each must appear either in `questions` or in `not_asked`, with the reason no patient's label depends on it
+(or "question budget").

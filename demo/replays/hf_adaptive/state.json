@@ -1,0 +1,1452 @@
+{
+ "run_id": "20261203-125108-adaptive-adhoc-r320268-985c",
+ "system": "adaptive",
+ "request": "Predict 30-day readmission among adults with heart failure.",
+ "task_id": null,
+ "run_index": 320268,
+ "status": "done",
+ "stopped": "audit_pass",
+ "error": null,
+ "spec": {
+  "version": "1.0",
+  "request": "Predict 30-day readmission among adults with heart failure.",
+  "fields": {
+   "cohort.trigger": {
+    "key": "cohort.trigger",
+    "value": "Hospital admission (^HOSPITAL_ADMISSION//.*); each admission is a candidate index stay",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Readmission is predicted per index hospital stay.",
+    "evidence": []
+   },
+   "cohort.sampling": {
+    "key": "cohort.sampling",
+    "value": "Every qualifying stay is a sample",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: If a patient has several qualifying heart-failure stays, should every stay be a sample, or only the patient's first?",
+    "evidence": []
+   },
+   "timing.prediction_time": {
+    "key": "timing.prediction_time",
+    "value": "At hospital discharge of the index stay (index_stay: start trigger, end start -> discharge, both inclusive, index_timestamp end)",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Readmission outcome starts at discharge.",
+    "evidence": []
+   },
+   "timing.input_window": {
+    "key": "timing.input_window",
+    "value": "From record start (null) up to and including the discharge time",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "All data up to prediction time is usable.",
+    "evidence": []
+   },
+   "timing.gap": {
+    "key": "timing.gap",
+    "value": "No gap: target window starts at discharge (start exclusive); no extra exclusions",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Request states no gap.",
+    "evidence": []
+   },
+   "outcome.event": {
+    "key": "outcome.event",
+    "value": "Any new hospital admission (^HOSPITAL_ADMISSION//.*) after index discharge",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Readmission stated.",
+    "evidence": []
+   },
+   "outcome.window": {
+    "key": "outcome.window",
+    "value": "30 days from index discharge (start exclusive), end = start + 30d",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Anchored at discharge.",
+    "evidence": []
+   },
+   "outcome.boundary": {
+    "key": "outcome.boundary",
+    "value": "Yes, day 30 counts",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Does a readmission exactly 30 days after discharge (to the minute) count as positive?",
+    "evidence": []
+   },
+   "outcome.censoring": {
+    "key": "outcome.censoring",
+    "value": "Label negative and keep the sample",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: If the patient dies (or the record ends) before the 30-day window closes without a readmission, should the sample be negative or left out?",
+    "evidence": []
+   },
+   "codes.heart_failure": {
+    "key": "codes.heart_failure",
+    "value": "Yes, include combination codes as heart failure",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "cardiology",
+    "decided_by": "user",
+    "rationale": "answer to: Should hypertensive heart disease with heart failure combination codes (ICD-10 I11.0, I13.0, I13.2; ICD-9 402.x1, 404.x1/404.x3) count as heart failure for the cohort?",
+    "evidence": [
+     "18 codes matched in demo (9CM 428x, 10CM I50x)",
+     "Borderline in demo: I110 (12 events, 4 patients), I130 (9, 4), I132 (1, 1), 40491 (1, 1)"
+    ]
+   },
+   "cohort.inclusion.adult": {
+    "key": "cohort.inclusion.adult",
+    "value": "No MEDS_BIRTH in the 6570 days up to and including the admission time",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Adults stated; anchored at admission.",
+    "evidence": []
+   },
+   "cohort.exclusion.in_hospital_death": {
+    "key": "cohort.exclusion.in_hospital_death",
+    "value": "Exclude index stays with HOSPITAL_DISCHARGE//DIED",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Cannot be readmitted after dying.",
+    "evidence": []
+   },
+   "cohort.inclusion.heart_failure": {
+    "key": "cohort.inclusion.heart_failure",
+    "value": "At least one codes.heart_failure diagnosis from record start up to and including index discharge",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Diagnoses carry discharge time.",
+    "evidence": []
+   }
+  }
+ },
+ "questions": [
+  {
+   "draft": {
+    "key": "cohort.sampling",
+    "question": "If a patient has several qualifying heart-failure stays, should every stay be a sample, or only the patient's first?",
+    "alternatives": [
+     "Every qualifying stay is a sample",
+     "Only the first qualifying stay per patient"
+    ],
+    "patient": {
+     "note": "Two stays; consider the sample for the second stay (discharged 2150-01-25, no later admission).",
+     "events": [
+      {
+       "time": "1950-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2150-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2150-01-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2150-01-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I5023",
+       "value": null
+      },
+      {
+       "time": "2150-01-20 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2150-01-25 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2150-03-30 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Every qualifying stay is a sample"
+  },
+  {
+   "draft": {
+    "key": "codes.heart_failure",
+    "question": "Should hypertensive heart disease with heart failure combination codes (ICD-10 I11.0, I13.0, I13.2; ICD-9 402.x1, 404.x1/404.x3) count as heart failure for the cohort?",
+    "alternatives": [
+     "Yes, include combination codes as heart failure",
+     "No, only ICD-9 428.x and ICD-10 I50.x count"
+    ],
+    "patient": {
+     "note": "Adult whose only heart-failure-related diagnosis is hypertensive heart disease with heart failure, followed by a readmission within 30 days.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//F",
+       "value": null
+      },
+      {
+       "time": "1950-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2150-03-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2150-03-06 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2150-03-06 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I110",
+       "value": null
+      },
+      {
+       "time": "2150-03-20 09:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "excluded"
+    ]
+   },
+   "asked_by": "cardiology",
+   "answer": "Yes, include combination codes as heart failure"
+  },
+  {
+   "draft": {
+    "key": "outcome.censoring",
+    "question": "If the patient dies (or the record ends) before the 30-day window closes without a readmission, should the sample be negative or left out?",
+    "alternatives": [
+     "Label negative and keep the sample",
+     "Leave the sample out"
+    ],
+    "patient": {
+     "note": "HF patient discharged home, dies 10 days later, no readmission.",
+     "events": [
+      {
+       "time": "1950-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2150-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2150-01-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2150-01-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I5023",
+       "value": null
+      },
+      {
+       "time": "2150-01-15 00:00",
+       "code": "MEDS_DEATH",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Label negative and keep the sample"
+  },
+  {
+   "draft": {
+    "key": "outcome.boundary",
+    "question": "Does a readmission exactly 30 days after discharge (to the minute) count as positive?",
+    "alternatives": [
+     "Yes, day 30 counts",
+     "No, only strictly before day 30"
+    ],
+    "patient": {
+     "note": "Readmitted exactly 30 days after discharge.",
+     "events": [
+      {
+       "time": "1950-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2150-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2150-01-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2150-01-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I5023",
+       "value": null
+      },
+      {
+       "time": "2150-02-04 12:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "negative"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Yes, day 30 counts"
+  }
+ ],
+ "rejected_questions": [],
+ "configs": [
+  {
+   "version": 1,
+   "yaml": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}\n  birth: {code: MEDS_BIRTH}\n  heart_failure: {code: {regex: \"^DIAGNOSIS//ICD//(9CM//(428|402.1|404.1|404.3)|10CM//(I50|I110|I130|I132))\"}}\ntrigger: admission\nwindows:\n  index_stay:\n    start: trigger\n    end: start -> discharge\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      died_in_hospital: (None, 0)\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  hf_history:\n    start: null\n    end: index_stay.end\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      heart_failure: (1, None)\n  target:\n    start: index_stay.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: True\n    label: admission\n",
+   "by": "implementer",
+   "reason": "draft",
+   "demo": {
+    "ok": true,
+    "rows": 85,
+    "positive": 22,
+    "patients": 23,
+    "first_rows": []
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 8,
+    "n_passed": 8,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.boundary",
+       "cohort.inclusion.heart_failure"
+      ],
+      "note": "Readmission exactly 30d after discharge counts; HF dx at discharge visible.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-01-05 12:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-01-05 12:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "outcome.boundary",
+       "outcome.window"
+      ],
+      "note": "Readmission 1 minute after day 30 is negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-01-05 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-01-05 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "cohort.exclusion.in_hospital_death"
+      ],
+      "note": "In-hospital death stay is excluded.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "cohort.inclusion.heart_failure"
+      ],
+      "note": "No heart failure diagnosis means excluded.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "cohort.inclusion.adult"
+      ],
+      "note": "Admission exactly 6570d after birth: birth inside inclusive window, excluded as minor.",
+      "passed": true,
+      "expected": [
+       [
+        "2018-01-02 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2018-01-02 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "cohort.inclusion.adult"
+      ],
+      "note": "Admission 1 minute after the 6570d boundary: adult, included, no readmission.",
+      "passed": true,
+      "expected": [
+       [
+        "2018-01-02 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2018-01-02 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "codes.heart_failure",
+       "outcome.censoring"
+      ],
+      "note": "Combination code I110 counts as HF; death after discharge inside window keeps sample negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-05-06 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-05-06 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 7,
+      "subject_id": 9800008,
+      "probes": [
+       "cohort.sampling",
+       "outcome.event"
+      ],
+      "note": "Multiple stays: first readmitted within 30d (true), second a separate sample (false).",
+      "passed": true,
+      "expected": [
+       [
+        "2150-01-05 12:00",
+        true
+       ],
+       [
+        "2150-01-25 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-01-05 12:00",
+        true
+       ],
+       [
+        "2150-01-25 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     }
+    ]
+   }
+  }
+ ],
+ "final_config": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}\n  birth: {code: MEDS_BIRTH}\n  heart_failure: {code: {regex: \"^DIAGNOSIS//ICD//(9CM//(428|402.1|404.1|404.3)|10CM//(I50|I110|I130|I132))\"}}\ntrigger: admission\nwindows:\n  index_stay:\n    start: trigger\n    end: start -> discharge\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      died_in_hospital: (None, 0)\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  hf_history:\n    start: null\n    end: index_stay.end\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      heart_failure: (1, None)\n  target:\n    start: index_stay.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: True\n    label: admission\n",
+ "pre_audit_config": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}\n  birth: {code: MEDS_BIRTH}\n  heart_failure: {code: {regex: \"^DIAGNOSIS//ICD//(9CM//(428|402.1|404.1|404.3)|10CM//(I50|I110|I130|I132))\"}}\ntrigger: admission\nwindows:\n  index_stay:\n    start: trigger\n    end: start -> discharge\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      died_in_hospital: (None, 0)\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  hf_history:\n    start: null\n    end: index_stay.end\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      heart_failure: (1, None)\n  target:\n    start: index_stay.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: True\n    label: admission\n",
+ "audit_patients": [
+  {
+   "probes": [
+    "outcome.boundary",
+    "cohort.inclusion.heart_failure"
+   ],
+   "note": "Readmission exactly 30d after discharge counts; HF dx at discharge visible.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I5023",
+     "value": null
+    },
+    {
+     "time": "2150-01-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-02-04 12:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-01-05 12:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary",
+    "outcome.window"
+   ],
+   "note": "Readmission 1 minute after day 30 is negative.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-05 12:00",
+     "code": "DIAGNOSIS//ICD//9CM//4280",
+     "value": null
+    },
+    {
+     "time": "2150-01-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-02-04 12:01",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-01-05 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.exclusion.in_hospital_death"
+   ],
+   "note": "In-hospital death stay is excluded.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "1940-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I5023",
+     "value": null
+    },
+    {
+     "time": "2150-03-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    },
+    {
+     "time": "2150-03-05 12:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "cohort.inclusion.heart_failure"
+   ],
+   "note": "No heart failure diagnosis means excluded.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-04 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 12:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-12 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "cohort.inclusion.adult"
+   ],
+   "note": "Admission exactly 6570d after birth: birth inside inclusive window, excluded as minor.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2000-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2017-12-28 00:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2018-01-02 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I5023",
+     "value": null
+    },
+    {
+     "time": "2018-01-02 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2018-01-02 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.inclusion.adult"
+   ],
+   "note": "Admission 1 minute after the 6570d boundary: adult, included, no readmission.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2000-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2017-12-28 00:01",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2018-01-02 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I5023",
+     "value": null
+    },
+    {
+     "time": "2018-01-02 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2018-01-02 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "codes.heart_failure",
+    "outcome.censoring"
+   ],
+   "note": "Combination code I110 counts as HF; death after discharge inside window keeps sample negative.",
+   "events": [
+    {
+     "time": "1945-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-05-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-05-06 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I110",
+     "value": null
+    },
+    {
+     "time": "2150-05-06 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-05-16 00:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-05-06 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.sampling",
+    "outcome.event"
+   ],
+   "note": "Multiple stays: first readmitted within 30d (true), second a separate sample (false).",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I5023",
+     "value": null
+    },
+    {
+     "time": "2150-01-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-01-20 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-25 12:00",
+     "code": "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-01-05 12:00",
+     "label": true
+    },
+    {
+     "prediction_time": "2150-01-25 12:00",
+     "label": false
+    }
+   ]
+  }
+ ],
+ "audit_reports": [
+  {
+   "ok": true,
+   "error": null,
+   "n_patients": 8,
+   "n_passed": 7,
+   "results": [
+    {
+     "index": 0,
+     "subject_id": 9800001,
+     "probes": [
+      "outcome.boundary",
+      "cohort.inclusion.heart_failure"
+     ],
+     "note": "Readmission exactly 30d after discharge counts; HF dx at discharge visible.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-01-05 12:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-01-05 12:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 1,
+     "subject_id": 9800002,
+     "probes": [
+      "outcome.boundary",
+      "outcome.window"
+     ],
+     "note": "Readmission 1 minute after day 30 is negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-01-05 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-01-05 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 2,
+     "subject_id": 9800003,
+     "probes": [
+      "cohort.exclusion.in_hospital_death"
+     ],
+     "note": "In-hospital death stay is excluded.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 3,
+     "subject_id": 9800004,
+     "probes": [
+      "cohort.inclusion.heart_failure"
+     ],
+     "note": "No heart failure diagnosis means excluded.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 4,
+     "subject_id": 9800005,
+     "probes": [
+      "cohort.inclusion.adult"
+     ],
+     "note": "Admission exactly 6570d after birth: birth inside inclusive window, excluded as minor.",
+     "passed": false,
+     "expected": [],
+     "actual": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "diff": "expected no rows (excluded); got 2018-01-02 12:00=negative"
+    },
+    {
+     "index": 5,
+     "subject_id": 9800006,
+     "probes": [
+      "cohort.inclusion.adult"
+     ],
+     "note": "Admission 1 minute after the 6570d boundary: adult, included, no readmission.",
+     "passed": true,
+     "expected": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 6,
+     "subject_id": 9800007,
+     "probes": [
+      "codes.heart_failure",
+      "outcome.censoring"
+     ],
+     "note": "Combination code I110 counts as HF; death after discharge inside window keeps sample negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-05-06 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-05-06 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 7,
+     "subject_id": 9800008,
+     "probes": [
+      "cohort.sampling",
+      "outcome.event"
+     ],
+     "note": "Multiple stays: first readmitted within 30d (true), second a separate sample (false).",
+     "passed": true,
+     "expected": [
+      [
+       "2150-01-05 12:00",
+       true
+      ],
+      [
+       "2150-01-25 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-01-05 12:00",
+       true
+      ],
+      [
+       "2150-01-25 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    }
+   ]
+  },
+  {
+   "ok": true,
+   "error": null,
+   "n_patients": 8,
+   "n_passed": 8,
+   "results": [
+    {
+     "index": 0,
+     "subject_id": 9800001,
+     "probes": [
+      "outcome.boundary",
+      "cohort.inclusion.heart_failure"
+     ],
+     "note": "Readmission exactly 30d after discharge counts; HF dx at discharge visible.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-01-05 12:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-01-05 12:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 1,
+     "subject_id": 9800002,
+     "probes": [
+      "outcome.boundary",
+      "outcome.window"
+     ],
+     "note": "Readmission 1 minute after day 30 is negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-01-05 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-01-05 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 2,
+     "subject_id": 9800003,
+     "probes": [
+      "cohort.exclusion.in_hospital_death"
+     ],
+     "note": "In-hospital death stay is excluded.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 3,
+     "subject_id": 9800004,
+     "probes": [
+      "cohort.inclusion.heart_failure"
+     ],
+     "note": "No heart failure diagnosis means excluded.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 4,
+     "subject_id": 9800005,
+     "probes": [
+      "cohort.inclusion.adult"
+     ],
+     "note": "Admission exactly 6570d after birth: birth inside inclusive window, excluded as minor.",
+     "passed": true,
+     "expected": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 5,
+     "subject_id": 9800006,
+     "probes": [
+      "cohort.inclusion.adult"
+     ],
+     "note": "Admission 1 minute after the 6570d boundary: adult, included, no readmission.",
+     "passed": true,
+     "expected": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2018-01-02 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 6,
+     "subject_id": 9800007,
+     "probes": [
+      "codes.heart_failure",
+      "outcome.censoring"
+     ],
+     "note": "Combination code I110 counts as HF; death after discharge inside window keeps sample negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-05-06 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-05-06 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 7,
+     "subject_id": 9800008,
+     "probes": [
+      "cohort.sampling",
+      "outcome.event"
+     ],
+     "note": "Multiple stays: first readmitted within 30d (true), second a separate sample (false).",
+     "passed": true,
+     "expected": [
+      [
+       "2150-01-05 12:00",
+       true
+      ],
+      [
+       "2150-01-25 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-01-05 12:00",
+       true
+      ],
+      [
+       "2150-01-25 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    }
+   ]
+  }
+ ],
+ "repair_rounds": 1,
+ "triage": {
+  "selected": [
+   {
+    "specialist": "cardiology",
+    "reason": "Owns the heart_failure concept and its ICD-9/ICD-10 code set."
+   }
+  ],
+  "skipped": [
+   {
+    "specialist": "critical_care",
+    "reason": "No ICU concept; in-hospital death is handled by the planner."
+   },
+   {
+    "specialist": "lab",
+    "reason": "No lab or vital-sign criteria in the request."
+   },
+   {
+    "specialist": "nephrology",
+    "reason": "No kidney-related concept in the request."
+   },
+   {
+    "specialist": "pharmacy",
+    "reason": "No medication criteria in the request."
+   }
+  ],
+  "concepts": [
+   {
+    "name": "heart_failure",
+    "description": "Heart failure diagnosis (ICD-9 428, ICD-10 I50, possibly broader) defining the cohort",
+    "role": "inclusion",
+    "owner": "cardiology"
+   }
+  ],
+  "keys": [
+   {
+    "key": "cohort.trigger",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "cohort.sampling",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.prediction_time",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.input_window",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.gap",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.event",
+    "settled": true,
+    "stated": "readmission (hospital)"
+   },
+   {
+    "key": "outcome.window",
+    "settled": true,
+    "stated": "30 days (anchor not stated)"
+   },
+   {
+    "key": "outcome.boundary",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.censoring",
+    "settled": false,
+    "stated": ""
+   }
+  ],
+  "called": [
+   "cardiology"
+  ],
+  "policy": "adaptive"
+ },
+ "nodes": [
+  {
+   "node": "triage",
+   "status": "done",
+   "summary": "open: cohort.trigger, cohort.sampling, timing.prediction_time, timing.input_window, timing.gap, outcome.boundary, outcome.censoring; specialists called: cardiology",
+   "seconds": 8.56
+  },
+  {
+   "node": "proposals",
+   "status": "done",
+   "summary": "2 proposers, 11 fields, 4 candidate questions",
+   "seconds": 28.83
+  },
+  {
+   "node": "questions",
+   "status": "done",
+   "summary": "4 asked (0 left)",
+   "seconds": 7.07
+  },
+  {
+   "node": "implement+audit",
+   "status": "done",
+   "summary": "config runs on the demo data; 8 audit patients",
+   "seconds": 22.7
+  },
+  {
+   "node": "repair 1",
+   "status": "done",
+   "summary": "0 config bugs, 0 spec ambiguities, 1 expectations corrected",
+   "seconds": 5.81
+  }
+ ],
+ "usage": {
+  "token_cap": 600000,
+  "total": {
+   "input_tokens": 94999,
+   "output_tokens": 13559,
+   "calls": 9,
+   "seconds": 97.329,
+   "usd_list": 0.233583,
+   "usd_billed": 0.0,
+   "tokens": 108558
+  },
+  "by_role": {
+   "auditor": {
+    "input_tokens": 16470,
+    "output_tokens": 4299,
+    "calls": 2,
+    "seconds": 28.501,
+    "usd_list": 0.062659,
+    "usd_billed": 0.0,
+    "tokens": 20769
+   },
+   "implementer": {
+    "input_tokens": 7444,
+    "output_tokens": 1008,
+    "calls": 1,
+    "seconds": 7.616,
+    "usd_list": 0.019247,
+    "usd_billed": 0.0,
+    "tokens": 8452
+   },
+   "planner": {
+    "input_tokens": 19000,
+    "output_tokens": 4658,
+    "calls": 2,
+    "seconds": 28.823,
+    "usd_list": 0.065348,
+    "usd_billed": 0.0,
+    "tokens": 23658
+   },
+   "specialist:cardiology": {
+    "input_tokens": 40649,
+    "output_tokens": 2373,
+    "calls": 3,
+    "seconds": 23.829,
+    "usd_list": 0.06551,
+    "usd_billed": 0.0,
+    "tokens": 43022
+   },
+   "triage": {
+    "input_tokens": 11436,
+    "output_tokens": 1221,
+    "calls": 1,
+    "seconds": 8.559,
+    "usd_list": 0.02082,
+    "usd_billed": 0.0,
+    "tokens": 12657
+   }
+  }
+ },
+ "meta": {
+  "llm": {
+   "provider": "claude_code",
+   "model": "claude-sonnet-5-5",
+   "effort": "low",
+   "max_validation_retries": 2,
+   "run_index": 320268,
+   "cache": true,
+   "token_cap": 600000
+  },
+  "caps": {
+   "token_cap": 600000,
+   "max_questions": 4,
+   "max_repair_rounds": 3,
+   "max_tool_steps": 24
+  },
+  "tools_backend": "mcp",
+  "prompts": {
+   "team": "e49e6abfbe4e",
+   "triage": "17244e5afd82",
+   "planner": "07a3b90bb351",
+   "specialist": "867043a10281",
+   "implementer": "7bdd622b1d67",
+   "implementer_fix": "07db4aac2743",
+   "auditor": "d3ccfba2b40d",
+   "auditor_review": "ba32c8f00689",
+   "reviewer": "e29706a445a6",
+   "data_guide": "4271bd4bc1b7",
+   "aces_guide": "af23c759194a",
+   "profiles/cardiology": "5aeaae0a3e4c",
+   "profiles/critical_care": "959b78532b68",
+   "profiles/lab": "681ff92a3e86",
+   "profiles/nephrology": "c517df8a3b62",
+   "profiles/pharmacy": "6f7ff8c7dd59"
+  },
+  "git_commit": "c0b6e5b-dirty",
+  "started": "2026-12-03T12:51:08",
+  "run_dir": "demo/replays/hf_adaptive"
+ },
+ "seconds": 73.03506958298385
+}
