@@ -45,6 +45,9 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | Orchestrator: plain-Python state machine, no LangGraph. | Brief §4.6: decide before M7. Fewer dependencies; resumable state is a pydantic object. |
 | 12-03 | Demo data built with `MIMIC_IV_MEDS 0.5.0` (dataset_version `2.2:0.5.0`, MEDS-transforms 0.7.4, meds 0.4.1) before Howie's answer on full data. | The demo build takes 35 s; it is rebuilt if the full data uses another version. |
 | 12-03 | Question cap 4 per run (brief default). | Brief §4.3. |
+| 12-03 | Second model: Gemini 3.8 Flash (`gemini-3.8-flash`, location `global`) on GCP project `clinforma-0a4553` (billing: "Billing Account for Education"), via `google-genai` 3.7.0 with `enterprise=True` and application-default credentials. No API key exists. All three systems can run on it (`LLM_PROVIDER=gemini`); Claude via the CLI stays the default. | Howie's Dec 3 message: extra baseline/comparison on the course credit. Newest GA text Flash model listed for the project. |
+| 12-03 | `MAX_USD=50` caps **billed** spend (Gemini). Metering uses conservative prices $1.50 / $7.50 per 1M input / output tokens (thinking tokens bill as output); intro list price through 2026-12-31 is $0.75 / $3.75 (third-party sources; Google's page did not show 3.8 Flash). Claude CLI calls are logged at list-price equivalent but are not billed. | Overestimating cost keeps us under the cap; Howie also sets a console spend cap. |
+| 12-03 | Gemini thinking level `low` for every call (recorded per run). | Matches the fixed Claude `--effort low`; `minimal` is rejected by 3.8 Flash. |
 
 ## Gotchas
 
@@ -57,6 +60,8 @@ Answers to the M1 questions (sent Dec 3):
 
 - Synthetic subject ids must be 9,000,001–9,999,999: MIMIC-IV ids are 10,000,000–19,999,999, so "9,000,001+" alone would allow collisions. `build_timeline` enforces the range.
 - `clinforma.tools/__init__.py` must not re-export `lookup_codes`: the function would shadow the submodule and break `from clinforma.tools import lookup_codes as lc`.
+- google-genai 3.7.0 (installed source): `genai.Client(enterprise=True, project=..., location=...)`; `vertexai=` is the legacy alias. Env vars: `GOOGLE_GENAI_USE_ENTERPRISE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`. If `GOOGLE_API_KEY`/`GEMINI_API_KEY` is set in the environment, explicit project/location still take precedence. Structured output: `response_mime_type="application/json"` + `response_json_schema=<pydantic schema>`. `ThinkingConfig(thinking_level="LOW")`.
+- gcloud: the Homebrew cask failed on this Mac; installed the official tarball to `~/google-cloud-sdk` (`CLOUDSDK_PYTHON=/opt/miniconda3/bin/python3.13`). The Vertex AI API keeps the service name `aiplatform.googleapis.com` (title "Agent Platform API").
 - mcp 2.3.0: `mcp.Client(server)` connects in-process to an `MCPServer` (used in tests); `Client(StdioServerParameters(...))` spawns the stdio server. `CallToolResult` fields are snake_case (`structured_content`, `is_error`).
 
 ## Spend (API-list-price equivalent)
@@ -64,3 +69,4 @@ Answers to the M1 questions (sent Dec 3):
 | Milestone | USD | Notes |
 |---|---|---|
 | M1 | 0.02 | CLI smoke tests |
+| M5 (Gemini setup) | <0.01 billed | 3 tiny Gemini 3.8 Flash calls (~250 tokens) |
