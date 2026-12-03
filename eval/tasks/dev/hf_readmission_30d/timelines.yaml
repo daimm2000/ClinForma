@@ -1,0 +1,163 @@
+# Hidden boundary patients for hf_readmission_30d, written from hidden_spec.yaml.
+# Diagnoses carry the admission's discharge time, as in MIMIC_IV_MEDS.
+patients:
+  - subject_id: 9000101
+    probes: [outcome.boundary, cohort.sampling]
+    note: readmitted exactly 30 days (to the minute) after the first discharge; the readmission is a second sample
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-03-02 06:00", code: "LAB//RESULT//50912//mg/dL", value: 1.1}
+      - {time: "2150-03-05 12:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2150-03-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-04-04 12:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2150-04-08 10:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2150-04-08 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2150-03-05 12:00", label: true}
+      - {prediction_time: "2150-04-08 10:00", label: false}
+
+  - subject_id: 9000102
+    probes: [outcome.window, outcome.boundary]
+    note: readmitted 31 days after the first discharge, one day too late
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-03-05 12:00", code: "DIAGNOSIS//ICD//10CM//I5032"}
+      - {time: "2150-03-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-04-05 12:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-04-09 12:00", code: "DIAGNOSIS//ICD//10CM//I5032"}
+      - {time: "2150-04-09 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2150-03-05 12:00", label: false}
+      - {prediction_time: "2150-04-09 12:00", label: false}
+
+  - subject_id: 9000103
+    probes: [codes.heart_failure]
+    note: only hypertensive heart disease with heart failure (I11.0), which does not count; readmitted on day 6
+    events:
+      - {time: "2085-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-05-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-05-04 08:00", code: "DIAGNOSIS//ICD//10CM//I110"}
+      - {time: "2150-05-04 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-05-10 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-05-12 08:00", code: "DIAGNOSIS//ICD//10CM//I110"}
+      - {time: "2150-05-12 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+
+  - subject_id: 9000104
+    probes: [cohort.inclusion.heart_failure]
+    note: heart failure coded only on the index admission (stamped at its discharge); readmitted on day 10
+    events:
+      - {time: "2075-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-06-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-06-06 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2150-06-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-06-16 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-06-20 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2150-06-06 08:00", label: true}
+      - {prediction_time: "2150-06-20 08:00", label: false}
+
+  - subject_id: 9000105
+    probes: [cohort.inclusion.heart_failure]
+    note: first admission has no heart failure (pneumonia only); heart failure first coded on the second admission
+    events:
+      - {time: "2075-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-07-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-07-03 08:00", code: "DIAGNOSIS//ICD//10CM//J189"}
+      - {time: "2150-07-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-07-20 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-07-24 08:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2150-07-24 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2150-07-24 08:00", label: false}
+
+  - subject_id: 9000106
+    probes: [cohort.exclusion.in_hospital_death]
+    note: dies during the index admission
+    events:
+      - {time: "2070-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-08-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-08-03 14:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2150-08-03 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2150-08-03 14:00", code: MEDS_DEATH}
+    expected: []
+
+  - subject_id: 9000107
+    probes: [outcome.censoring]
+    note: discharged alive, dies 20 days later without a readmission
+    events:
+      - {time: "2070-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-10-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-10-04 08:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2150-10-04 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-10-24 00:00", code: MEDS_DEATH}
+    expected: []
+
+  - subject_id: 9000108
+    probes: [outcome.censoring, cohort.exclusion.in_hospital_death]
+    note: readmitted on day 5 and dies in hospital on day 12; the first discharge is excluded even though a readmission came first
+    events:
+      - {time: "2070-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-11-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-11-03 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2150-11-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2150-11-08 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-11-15 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2150-11-15 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2150-11-15 08:00", code: MEDS_DEATH}
+    expected: []
+
+  - subject_id: 9000109
+    probes: [outcome.censoring]
+    note: dies 45 days after discharge, after the outcome window; no readmission
+    events:
+      - {time: "2070-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2150-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2150-12-05 08:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2150-12-05 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2151-01-19 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2150-12-05 08:00", label: false}
+
+  - subject_id: 9000110
+    probes: [cohort.inclusion.adult]
+    note: born exactly 6570 days before the admission, so not yet 18 under the task's rule
+    events:
+      - {time: "2133-02-05 08:00", code: MEDS_BIRTH}
+      - {time: "2151-02-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2151-02-03 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2151-02-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+
+  - subject_id: 9000111
+    probes: [cohort.inclusion.adult]
+    note: born 6571 days before the admission, so counted as 18
+    events:
+      - {time: "2133-03-04 08:00", code: MEDS_BIRTH}
+      - {time: "2151-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2151-03-03 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2151-03-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2151-03-03 08:00", label: false}
+
+  - subject_id: 9000112
+    probes: [outcome.censoring, outcome.boundary]
+    note: dies exactly 30 days after discharge (inside the window, so excluded)
+    events:
+      - {time: "2070-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2151-04-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2151-04-03 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2151-04-03 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2151-05-03 08:00", code: MEDS_DEATH}
+    expected: []
+  - subject_id: 9000114
+    probes: [cohort.inclusion.adult]
+    note: born at the very minute of the admission (age 0), so not an adult; the age window must include the admission minute
+    events:
+      - {time: "2140-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2140-01-01 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2140-01-10 08:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2140-01-10 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []

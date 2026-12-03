@@ -1,0 +1,6 @@
+- key: timing.gap
+  answer: >-
+    Leave a 24-hour gap after the prediction time; leave out stays where the patient dies, leaves the ICU or
+    is admitted to another ICU within 48 hours of ICU admission.
+- key: cohort.sampling
+  answer: Use every ICU stay, not only the first one per patient.

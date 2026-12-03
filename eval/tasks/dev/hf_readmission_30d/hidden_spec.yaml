@@ -1,0 +1,45 @@
+task_id: hf_readmission_30d
+fields:
+  cohort.trigger:
+    value: each hospital admission; the sample is that stay, predicted at its discharge
+    note: Every hospital stay is a sample, and the prediction is made when the patient is discharged.
+  cohort.sampling:
+    value: every qualifying admission, not only the first per patient
+    note: Use every qualifying hospital stay, not just the first one per patient.
+  cohort.inclusion.adult:
+    value: age >= 18 at admission, i.e. no MEDS_BIRTH in the 6570 days (inclusive) before the admission time
+    note: Only patients aged 18 or older at the admission are included.
+    aliases: [age, adults, age_18, age_at_admission]
+  cohort.inclusion.heart_failure:
+    value: at least one heart-failure diagnosis code (codes.heart_failure) at or before the index discharge time, i.e. on the index admission or any earlier one
+    note: The patient needs a heart-failure diagnosis on this admission or any earlier admission; a diagnosis that first appears on a later admission does not count.
+    aliases: [hf, chf, heart_failure_history, hf_diagnosis, prior_heart_failure]
+  codes.heart_failure:
+    value: '^DIAGNOSIS//ICD//(9CM//428|10CM//I50)  (ICD-9 428.x, ICD-10 I50.x only; hypertensive heart disease with heart failure such as I11.0, I13.0, I13.2, 402.x1, 404.x1/x3 does NOT count)'
+    note: Heart failure means ICD-9 428.x or ICD-10 I50.x diagnosis codes only; hypertensive heart disease codes such as I11.0 or I13.0 do not count.
+    aliases: [hf, chf, heart_failure_dx, heart_failure_codes, hf_codes, congestive_heart_failure]
+  cohort.exclusion.in_hospital_death:
+    value: exclude admissions whose discharge is HOSPITAL_DISCHARGE//DIED
+    note: Admissions that end with death in the hospital are excluded.
+    aliases: [died_in_hospital, inhospital_death, death_during_admission, hospital_death]
+  timing.prediction_time:
+    value: the index admission's hospital discharge time
+    note: The prediction is made at hospital discharge.
+  timing.input_window:
+    value: all data from the start of the record up to and including the discharge time
+    note: The model may use everything recorded up to and including discharge.
+  timing.gap:
+    value: none
+    note: There is no gap between discharge and the start of the outcome window.
+  outcome.event:
+    value: any new hospital admission (HOSPITAL_ADMISSION//*), of any type including elective
+    note: Any new hospital admission counts as a readmission, planned or not.
+  outcome.window:
+    value: starts strictly after the index discharge time and ends 30 days (720 hours) after it
+    note: The readmission has to happen after discharge and within 30 days of it.
+  outcome.boundary:
+    value: inclusive; an admission exactly 30 days after discharge (to the minute) is a readmission
+    note: A readmission exactly 30 days after discharge still counts as a readmission.
+  outcome.censoring:
+    value: exclude discharges followed by death in (discharge, discharge + 30 days], whether or not a readmission came first; otherwise, no later admission in the record means label false
+    note: If the patient dies within 30 days after discharge, leave that discharge out of the cohort; otherwise, no later admission means not readmitted.

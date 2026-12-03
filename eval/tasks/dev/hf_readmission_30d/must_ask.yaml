@@ -1,0 +1,6 @@
+- key: codes.heart_failure
+  answer: Only ICD-9 428.x and ICD-10 I50.x codes count as heart failure; hypertensive heart disease codes such as I11.0 or I13.0 do not.
+- key: outcome.boundary
+  answer: A readmission exactly 30 days after discharge counts as a readmission.
+- key: outcome.censoring
+  answer: Leave out discharges followed by death within 30 days; otherwise no later admission means not readmitted.

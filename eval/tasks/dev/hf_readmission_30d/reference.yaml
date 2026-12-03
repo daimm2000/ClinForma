@@ -1,0 +1,53 @@
+metadata:
+  description: >-
+    30-day readmission at each hospital discharge of adults (>= 18 at admission) with a heart-failure
+    diagnosis (ICD-9 428.x / ICD-10 I50.x) on the index admission or an earlier one. In-hospital deaths
+    and discharges followed by death within 30 days are excluded. A readmission at exactly 30 days counts.
+
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    code: MEDS_DEATH
+  birth:
+    code: MEDS_BIRTH
+  heart_failure:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//428|10CM//I50)"}
+
+trigger: admission
+
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  adult:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  hf_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      heart_failure: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: True
+    label: admission
+    has:
+      death: (None, 0)

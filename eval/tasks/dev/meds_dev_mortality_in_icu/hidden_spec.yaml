@@ -1,0 +1,38 @@
+task_id: meds_dev_mortality_in_icu
+fields:
+  cohort.trigger:
+    value: each ICU admission (any ICU_ADMISSION//<care unit> code)
+    note: A sample starts when the patient is admitted to an ICU.
+  cohort.sampling:
+    value: every ICU stay; a patient with several ICU stays contributes one sample per stay
+    note: Every ICU stay counts, not just the patient's first one.
+  timing.prediction_time:
+    value: 24 hours after the ICU admission
+    note: The prediction is made 24 hours after the patient enters the ICU.
+  timing.input_window:
+    value: everything recorded from the start of the record up to and including the prediction time (ICU admission + 24 h)
+    note: The model may use the whole history up to 24 hours after ICU admission.
+  timing.gap:
+    value: >-
+      24 hours after the prediction time, i.e. until ICU admission + 48 h (inclusive); stays with a death, an
+      ICU discharge or another ICU admission in (ICU admission, ICU admission + 48 h] are excluded
+    note: Stays that end by death or ICU discharge within 48 hours of ICU admission are left out, so the outcome is about the rest of the stay.
+  outcome.event:
+    value: death (MEDS_DEATH)
+    note: The outcome is death.
+  outcome.window:
+    value: >-
+      from the end of the gap (ICU admission + 48 h, exclusive) to the first ICU discharge or death after it
+      (inclusive); a death after the patient leaves this ICU stay is negative, even in the same hospital stay
+      or a later ICU stay
+    note: Only a death during this ICU stay counts; dying later on the ward or in another ICU stay does not.
+  outcome.boundary:
+    value: inclusive; a death recorded at the same minute as the ICU discharge counts as an ICU death
+    note: If death and ICU discharge are recorded at the same time, the patient died in the ICU.
+  outcome.censoring:
+    value: a stay whose record ends after the gap with neither an ICU discharge nor a death is excluded (no label)
+    note: If the record never shows the patient leaving the ICU or dying, the stay is left out rather than counted as survival.
+  codes.icu_stay:
+    value: ICU_ADMISSION//* and ICU_DISCHARGE//* for every ICU care unit
+    note: All ICU types count (medical, surgical, cardiac, trauma and so on).
+    aliases: [icu, icu_codes, icu_admission_codes, icu_units]

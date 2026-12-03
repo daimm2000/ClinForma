@@ -1,0 +1,15 @@
+# Mutants that no realistic hidden patient can separate from the reference (brief §5.1, step 6).
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: >-
+    The input window has no `has` constraints and its end is the prediction time under both settings, so the
+    flag cannot change any row. The mutant leaves all 74 demo rows unchanged.
+- mutant: drop_has:windows.gap.has.icu_admission
+  reason: >-
+    ICU stays do not overlap, so a second ICU admission inside the gap always comes after an ICU discharge
+    inside the gap, which `discharge_or_death: (None, 0)` already excludes. Kept from MEDS-DEV as written.
+    The mutant leaves all 74 demo rows unchanged.
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: >-
+    The target starts at the end of the gap, and the gap is end-inclusive and excludes any death or ICU
+    discharge at that minute, so an event exactly at the target start never reaches the target window.
+    The mutant leaves all 74 demo rows unchanged.

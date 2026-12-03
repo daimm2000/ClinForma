@@ -1,0 +1,119 @@
+# Hidden boundary patients for meds_dev_mortality_in_icu. ICU admission at 2160-03-01 10:00 unless noted:
+# prediction time 2160-03-02 10:00 (+24 h), end of the gap 2160-03-03 10:00 (+48 h).
+patients:
+  - subject_id: 9000201
+    probes: [outcome.event]
+    note: dies in the ICU on day 4; death is recorded before the ICU discharge, as in MIMIC-IV
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-01 12:00", code: "LAB//RESULT//50912//mg/dL", value: 1.1}
+      - {time: "2160-03-05 03:00", code: MEDS_DEATH}
+      - {time: "2160-03-05 03:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 03:30", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2160-03-02 10:00", label: true}
+  - subject_id: 9000202
+    probes: [outcome.window]
+    note: five-day ICU stay, survives and goes home
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-06 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-09 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-03-02 10:00", label: false}
+  - subject_id: 9000203
+    probes: [timing.gap]
+    note: dies 30 hours after ICU admission, inside the gap, so the stay is excluded
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-02 16:00", code: MEDS_DEATH}
+      - {time: "2160-03-02 16:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-02 16:30", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+  - subject_id: 9000204
+    probes: [timing.gap]
+    note: leaves the ICU alive 40 hours after admission, inside the gap, so the stay is excluded
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-03 02:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9000205
+    probes: [timing.gap]
+    note: dies exactly 48 hours after ICU admission, the last minute of the gap, so the stay is excluded
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-03 10:00", code: MEDS_DEATH}
+      - {time: "2160-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-03 10:30", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+  - subject_id: 9000206
+    probes: [timing.gap]
+    note: dies 48.5 hours after ICU admission, just after the gap, so the label is positive
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-03 10:30", code: MEDS_DEATH}
+      - {time: "2160-03-03 11:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-03 11:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2160-03-02 10:00", label: true}
+  - subject_id: 9000207
+    probes: [cohort.sampling, outcome.window]
+    note: two ICU stays in one hospital stay; survives the first, dies in the second; each stay is a sample
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-08 10:00", code: "ICU_ADMISSION//Coronary Care Unit (CCU)"}
+      - {time: "2160-03-12 10:00", code: MEDS_DEATH}
+      - {time: "2160-03-12 10:30", code: "ICU_DISCHARGE//Coronary Care Unit (CCU)"}
+      - {time: "2160-03-12 10:30", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2160-03-02 10:00", label: false}
+      - {prediction_time: "2160-03-09 10:00", label: true}
+  - subject_id: 9000208
+    probes: [outcome.boundary]
+    note: death and ICU discharge recorded at the same minute on day 4, which counts as an ICU death
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 03:00", code: MEDS_DEATH}
+      - {time: "2160-03-05 03:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 03:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2160-03-02 10:00", label: true}
+  - subject_id: 9000209
+    probes: [outcome.window]
+    note: leaves the ICU on day 4 and dies on the ward two days later, which is not an ICU death
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-07 08:00", code: MEDS_DEATH}
+      - {time: "2160-03-07 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2160-03-02 10:00", label: false}
+  - subject_id: 9000210
+    probes: [outcome.censoring]
+    note: the record ends on day 3 of the ICU stay with no ICU discharge and no death, so the stay is excluded
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-04 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.4}
+    expected: []

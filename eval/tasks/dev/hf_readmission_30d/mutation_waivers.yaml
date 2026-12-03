@@ -1,0 +1,11 @@
+# Mutants that no realistic hidden patient can separate from the reference (brief §5.1, step 6).
+- mutant: flip_inclusive:windows.index_stay.start_inclusive
+  reason: >-
+    Only matters for a discharge or in-hospital death at the admission's own minute (a zero-length stay).
+    ACES resolves `start -> discharge` to a discharge at the trigger minute under both settings
+    (docs/PROGRESS.md, Gotchas). The mutant leaves all 81 demo rows unchanged.
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: >-
+    Only observable with an admission or a death at the very minute of a live discharge. A same-minute
+    admission makes ACES emit two rows at that minute under both settings (Gotchas), and a death at the
+    minute of a live discharge is inconsistent data. The mutant leaves all 81 demo rows unchanged.
