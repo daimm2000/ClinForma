@@ -1,0 +1,25 @@
+<section id="question" data-transition="fade">
+<div class="head">
+<p class="eyebrow">01 · PROBLEM</p>
+<h2>Research question and hypotheses</h2>
+</div>
+<div class="stack">
+<p class="rq">Does selectively involving the relevant specialty agents make turning clinical requests into executable EHR tasks more correct and more efficient?</p>
+<div class="row3">
+<div class="card col"><p class="hyp-id">H1</p><p class="hyp-text">ClinForma is correct on more held-out tasks than a single agent with self-repair.</p></div>
+<div class="card col"><p class="hyp-id">H2</p><p class="hyp-text">The adaptive graph matches the fixed workflow (every specialist) at lower cost.</p></div>
+<div class="card col"><p class="hyp-id">H3</p><p class="hyp-text">The auditor repairs configs that run but are wrong, and rarely breaks correct ones.</p></div>
+</div>
+<div class="row3">
+<div class="fact col"><p class="label">USERS</p><p class="body">Researchers who build datasets for clinical prediction studies.</p></div>
+<div class="fact col"><p class="label">SCOPE</p><p class="body">MIMIC-IV demo in MEDS; ACES configs; one pretrained model, no fine-tuning.</p></div>
+<div class="fact col"><p class="label">FAIR COMPARISON</p><p class="body">Same model, tools, token cap and question cap; <span class="ph">[N]</span> held-out tasks frozen in advance.</p></div>
+</div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma · Problem</p><p class="foot-text pn"></p></div>
+<aside>Our users are researchers who build datasets for clinical prediction studies. The research question: does selectively involving the relevant specialty agents make this translation more correct and more efficient?
+
+Three hypotheses. H1: ClinForma is correct on more held-out tasks than a single agent that can repair itself. H2: the adaptive graph, which calls only the specialists a request needs, matches the fixed workflow that calls all of them, at lower cost. H3: the independent auditor repairs configs that run but are wrong, and rarely breaks correct ones.
+
+Scope: the public MIMIC-IV demo, 100 patients, in MEDS format; ACES configs; one pretrained model, no fine-tuning. Every system gets the same model, tools, token cap and question cap, so we test the structure, not a bigger budget. The held-out tasks were written and frozen before any system ran on them.</aside>
+</section>

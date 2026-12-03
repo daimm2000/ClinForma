@@ -16,16 +16,17 @@ Plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 | M7 Single-agent baseline | done: `llm.py` (claude CLI / Gemini / fake backends, validation retries, JSON-action tool loop, cache, per-role metering, token cap, spend ledger), `trace.py`, question desk + simulated user, `audit.py`, `RunState`, scorer, single agent, `python -m clinforma.run`; third dev task `readmission_30d_plain` (PASS). Live dev runs (single, claude-sonnet-5-5, effort low): HF correct, ICU and plain readmission runs-but-wrong; 94k-134k tokens, 5-9 calls, 36-61 s per run. Token cap set to 600k. 103 tests |
 | M8 ClinForma (fixed + adaptive) | done: triage, planner, 5 specialist profiles, implementer, auditor (`agents/workflow.py`); fixed and adaptive routing, question queue, repair loop; `experiments/evaluate.py` + `config.yaml` + results table and figures (`eval/report.py`, `eval/figures.py`). All three systems finish every dev task without crashing (batches `dev`, `dev-m8b`, `dev-m8c`, `dev-m8d` in `results/eval/`). Fourth dev task `meds_dev_hyponatremia` (abnormal lab) |
 | M9 Demo | done: `demo/app.py` (one screen; live with Run/Stop/Retry; `--replay` labelled REPLAY), `clinforma/live.py`, `demo/sample_inputs.json`, `scripts/preflight.py` (8/8 offline), smoke tests; the heart-failure example ran end to end live through the UI (76 s, 4 questions, 2 audit rounds), saved as `demo/replays/hf_adaptive` |
-| M10 Formal run + slides material | in progress. **System frozen** (tag `system-freeze`, Dec 3) after dev-m8f (single 4/8, fixed 6/8, adaptive 6/8) and a fresh-cache check (dev-scope: 3/3 correct, 0 cached calls); preflight 9/9. Done: `docs/slides_outline.md` (15 slides, held-out numbers as placeholders), `docs/figures/architecture.png` and `day30_patients.png` (scripts in `scripts/`), `docs/demo_runbook.md`, README, case-study renderer (`python -m clinforma.eval.case_study <run_dir>`); dev candidates for the case studies chosen. Waiting for `heldout-freeze` |
+| M10 Formal run + slides material | in progress. **System frozen** (tag `system-freeze`, Dec 3) after dev-m8f (single 4/8, fixed 6/8, adaptive 6/8) and a fresh-cache check (dev-scope: 3/3 correct, 0 cached calls); preflight 9/9. Done: the Dec 7 deck, 17 slides with the held-out numbers as placeholders: source in `docs/slides/project/`, published as a private claude.ai Slides artifact (https://claude.ai/artifact/WfGAChSv9eDkV8HWoz6hRn, slug `f030a051-e215-4c4a-9167-1c21ccd45995`); `docs/slides_outline.md` (order, timing, where each placeholder's number comes from); `docs/figures/architecture.png` and `day30_patients.png` for the report (scripts in `scripts/`); `docs/demo_runbook.md`, README, case-study renderer (`python -m clinforma.eval.case_study <run_dir>`); dev candidates for the case studies chosen. Waiting for `heldout-freeze` |
 | M11 After Dec 7 | not started |
 
 ## Next
 
-M10: when `heldout-freeze` exists: 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`), fill the `[[...]]` placeholders in `docs/slides_outline.md`, held-out case studies, tag `demo-dec7`.
+M10: when `heldout-freeze` exists: 3 systems x held-out x 1 run, table + figures (`python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`), fill the `[...]` placeholders in `docs/slides/project/` (sources: `docs/slides_outline.md`) and republish the deck, held-out case studies, tag `demo-dec7`.
 
 ## Blockers / waiting on Howie
 
 - **Held-out set:** Howie opens a Claude Code session in `/Users/gin/Desktop/COMSE6998/ClinForma-heldout/` and types "开始"; the session stops at step 6 for his review of `review.md`, then freezes (`heldout-freeze`) when he says so. Needed by Sat Dec 5 for the Dec 6 formal run.
+- **Deck draft (Dec 3) for review:** the cover's team line, the "One reviewer" limitation's wording, and whether 17 slides fit the talk length (two are marked optional in `docs/slides_outline.md`).
 
 Answers to the M1 questions (sent Dec 3):
 1. LLM model for all systems (`claude-sonnet-5-5` recommended vs `claude-haiku-5-5`) and `MAX_USD` (API-equivalent; default $200). Claude plan (Pro/Max)?
@@ -84,6 +85,8 @@ Answers to the M1 questions (sent Dec 3):
 | 12-03 | Dev task `meds_dev_hyponatremia` stays as written although no system solves it (0/12 over dev-m8d/e): five label-changing decisions are open and the question cap is 4. | Changing a task to fit the system would be wrong; it is a failure case study (question budget) and a limitation to report. |
 | 12-03 | The LLM response-cache key includes the system (`cache_scope`). | Fixed and adaptive send identical triage (and often planner) prompts: in dev-m8e every fixed and adaptive run replayed one from the cache, so the systems shared samples and one system's time was understated. Reruns of the same system, task and run index still resume from the cache. |
 | 12-03 | **`system-freeze` tagged** (Dec 3) on the commit after dev-m8f, the cache-scope change and a fresh-cache check. From here on: no prompt or code changes that could affect the systems' behaviour before the formal held-out run; fixes to reporting, docs and the demo UI only. | Brief §7 M10; the system is frozen before the held-out set, so no held-out information can reach it. |
+| 12-03 | The Dec 7 deck is a claude.ai Slides artifact (private to Howie; exports to PPTX/PDF) with its source in the repo (`docs/slides/project/`). 17 slides instead of the outline's 15: the day-30 patients and the three systems each get a slide. The "current tools" and "use, scale and cost" slides are no longer optional. Both figures are drawn natively on the slides, and the PNGs stay for the report. | Brief §3 grades the limits of current methods and real-world use, cost and gain over the baseline. Native diagrams stay legible on a projector. The repo copy keeps the deck under version control. |
+| 12-03 | On the slides, the held-out auditor numbers (repaired, regressed, correct before and after the audit) add the fixed and adaptive runs together, since both use the independent auditor. The cost and time tiles report the adaptive graph. The per-system values stay in `table.md` and the speaker notes. | The denominators are fixed before the numbers come in. |
 
 ## Gotchas
 
@@ -115,6 +118,7 @@ Answers to the M1 questions (sent Dec 3):
 
 - `git stash -u` before `git pull --rebase` also moves untracked result folders away; never do it while a batch writes to `results/eval/<name>/` (it did no harm once: 9/9 rows intact). Use plain `git stash` (tracked files only) or `git pull --rebase --autostash`.
 - Do not edit `src/` while a batch runs: every run is a new process that imports the current code.
+- Slides preview: rendering a slide's HTML with deck.css in local headless Chrome checks wrapping and overflow, but it draws no `x-connector` arrows and shows page number 1 on every slide. The Slides type's own preview has the same limits, so check the arrows in the real viewer.
 
 ## Spend (API-list-price equivalent)
 

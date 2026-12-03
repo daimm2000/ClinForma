@@ -1,0 +1,28 @@
+<section id="questions-cost" data-transition="fade">
+<div class="head">
+<p class="eyebrow">03 · EVALUATION</p>
+<h2>Questions asked and tokens spent</h2>
+</div>
+<div class="res">
+<div class="frame res-chart">
+<p class="label">CHART AFTER THE FORMAL RUN</p>
+<p class="body center">Clarification recall and precision, and median tokens with their interquartile range, per system</p>
+</div>
+<div class="res-side">
+<table class="tbl">
+<tr class="tbl-hd"><th style="width:30%">System</th><th style="width:17%">Recall</th><th style="width:19%">Precision</th><th style="width:19%">Median tokens</th><th style="width:15%">$ / task</th></tr>
+<tr><td class="rowh">Single agent</td><td class="cell-ph">[%]</td><td class="cell-ph">[%]</td><td class="cell-ph">[k]</td><td class="cell-ph">[$]</td></tr>
+<tr><td class="rowh">Fixed workflow</td><td class="cell-ph">[%]</td><td class="cell-ph">[%]</td><td class="cell-ph">[k]</td><td class="cell-ph">[$]</td></tr>
+<tr><td class="rowh">Adaptive graph</td><td class="cell-ph">[%]</td><td class="cell-ph">[%]</td><td class="cell-ph">[k]</td><td class="cell-ph">[$]</td></tr>
+</table>
+<p class="body">Recall: the share of the decisions a task needs that the system asked about.</p>
+<p class="claim">H2, adaptive vs fixed: correct <span class="ph">[k/N]</span> vs <span class="ph">[k/N]</span>; median tokens <span class="ph">[k]</span> vs <span class="ph">[k]</span>.</p>
+</div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
+<aside>Where does the difference come from? A correct task needs the right questions. Clarification recall is the share of the decisions a task needs that the system asked about; precision is the share of its questions that were about such decisions.
+
+[Check against the held-out numbers before saying, for example, that the single agent asks fewer of the right questions and guesses more.]
+
+For H2, compare adaptive and fixed: correctness [k of N] against [k of N], and median tokens [k] against [k]. The adaptive graph skips the specialists a request does not need, which is where the savings come from.</aside>
+</section>

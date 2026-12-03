@@ -1,0 +1,27 @@
+<section id="cases" data-transition="fade">
+<div class="head">
+<p class="eyebrow">03 · EVALUATION</p>
+<h2>A success and a failure</h2>
+</div>
+<div class="split">
+<div class="card col">
+<p class="label">SUCCESS</p>
+<h3><span class="ph">[held-out task]</span></h3>
+<p class="body"><span class="ph">[What the request left open, which questions were asked, and why the result matched.]</span></p>
+<p class="small" style="margin-top:auto"><b>Dev example.</b> Heart-failure readmission: 4 questions (sampling, codes, censoring, day 30). One audit patient was the auditor’s own error about age on the 18th birthday; the review sent it back to the auditor, and all 8 passed.</p>
+</div>
+<div class="card col">
+<p class="label">FAILURE</p>
+<h3><span class="ph">[held-out task]</span></h3>
+<p class="body"><span class="ph">[What went wrong, and which decision was guessed.]</span></p>
+<p class="small" style="margin-top:auto"><b>Dev example.</b> Hyponatremia, an abnormal-lab task: five label-changing decisions were open and the cap is 4 questions, so one was guessed. No system solved it in 18 dev runs.</p>
+</div>
+</div>
+<p class="body">Held-out failures by category: decision not asked <span class="ph">[n]</span> · code set differs <span class="ph">[n]</span> · window or boundary <span class="ph">[n]</span> · run failed <span class="ph">[n]</span></p>
+<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
+<aside>One success and one failure. [Held-out success: what the request left open, which questions were asked, and why the result matched the reference.]
+
+In development, the heart-failure task succeeded with four questions: sampling, codes, censoring and day 30. One audit patient turned out to be the auditor’s own arithmetic error about the 18th birthday, and the review sent it back to the auditor.
+
+The failure: an abnormal-lab task, hyponatremia, with five label-changing decisions open and a cap of four questions. The unasked decision was guessed, and no system solved it in 18 dev runs. We kept the task as it was written: changing a task to fit the system would be wrong. Across the held-out failures, [most fall in one category; name it].</aside>
+</section>

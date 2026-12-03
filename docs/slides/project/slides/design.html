@@ -1,0 +1,46 @@
+<section id="design" data-transition="fade">
+<div class="head">
+<p class="eyebrow">02 · CONTRIBUTIONS</p>
+<h2>Three design choices</h2>
+</div>
+<div class="cards3">
+<div class="card col">
+<p class="card-num">01</p>
+<h3>A shared task spec</h3>
+<ul class="card-items">
+<li>One field per decision, with who decided it and why</li>
+<li>Code enforces who may write each field</li>
+<li>The user’s answers are never overwritten</li>
+</ul>
+<p class="why">Why: every decision is visible and has an owner.</p>
+</div>
+<div class="card col">
+<p class="card-num">02</p>
+<h3>Questions carry a patient</h3>
+<ul class="card-items">
+<li>Two options and a patient whose label differs between them</li>
+<li>At most 4 per task; code rejects any other question</li>
+<li>An unasked default needs a stated reason</li>
+</ul>
+<p class="why">Why: the user only sees questions that change labels.</p>
+</div>
+<div class="card col">
+<p class="card-num">03</p>
+<h3>An independent auditor</h3>
+<ul class="card-items">
+<li>Writes test patients from the spec; never sees the config</li>
+<li>A review sorts each failure; code routes the repair</li>
+<li>All patients run again after each repair</li>
+</ul>
+<p class="why">Why: a config that runs but is wrong is caught before it is accepted.</p>
+</div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma · Contributions</p><p class="foot-text pn"></p></div>
+<aside>Three design choices make this work, and each has a reason.
+
+First, a shared task spec with frozen decision-point keys: nine fixed keys and four key families. Every decision is a field with a value, a source and an owner, and code enforces who may write it. The user’s answers are never overwritten.
+
+Second, every question must carry a patient: two options and a synthetic patient whose label differs between them, for example a patient readmitted exactly 30 days after discharge. Code rejects any other question, the cap is four per task, and an agent that leaves a usual default unasked must give a reason. That keeps the user’s time small: they only see a question when we can show them a patient whose label depends on the answer.
+
+Third, the auditor is independent. It writes its patients from the spec before it sees any config, a review sorts each failure, code routes the repair, and after every repair all patients run again.</aside>
+</section>

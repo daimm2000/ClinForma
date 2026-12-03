@@ -1,0 +1,56 @@
+{
+  "v": 5,
+  "createdOnFiles": {"v": 1, "at": "2026-12-03T19:03:14Z"},
+  "lists": "css",
+  "format": {"v": 1, "shared": ["project/deck.css"]},
+  "title": "ClinForma: Dec 7 presentation (draft)",
+  "cover": "cover",
+  "order": [
+    "cover",
+    "decisions",
+    "patients",
+    "gap",
+    "question",
+    "architecture",
+    "design",
+    "demo",
+    "use",
+    "evaluation",
+    "systems",
+    "correctness",
+    "questions-cost",
+    "auditor",
+    "cases",
+    "limitations",
+    "takeaways"
+  ],
+  "sections": {
+    "problem": {
+      "description": "Problem: one request leaves label-changing decisions open, and a config that runs can still encode the wrong task.",
+      "start": "cover"
+    },
+    "contributions": {
+      "description": "Contributions: how ClinForma proposes, asks and audits, the live demo, and what it costs.",
+      "start": "architecture"
+    },
+    "evaluation": {
+      "description": "Evaluation: held-out correctness, questions and cost, the auditor, case studies and limitations.",
+      "start": "evaluation"
+    }
+  },
+  "faces": {
+    "space-grotesk": {
+      "family": "Space Grotesk",
+      "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&display=swap"
+    },
+    "inter": {
+      "family": "Inter",
+      "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
+    },
+    "jetbrains-mono": {
+      "family": "JetBrains Mono",
+      "href": "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap"
+    }
+  },
+  "designSystems": []
+}

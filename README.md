@@ -148,7 +148,7 @@ eval/tasks/      dev/ and heldout/ task folders
 results/eval/    scores, tables and figures per batch
 scripts/         build_demo_data.sh, preflight.py, figure scripts, downstream/
 docs/            PROJECT_BRIEF.md, PROGRESS.md, decision_point_keys.md, demo_vocab.md, task_authoring.md,
-                 slides_outline.md, demo_runbook.md, figures/
+                 slides_outline.md, slides/ (the Dec 7 deck, one HTML file per slide), demo_runbook.md, figures/
 tests/           unit, integration and demo smoke tests
 ```
 

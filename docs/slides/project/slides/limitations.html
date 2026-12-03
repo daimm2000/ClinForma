@@ -1,0 +1,18 @@
+<section id="limitations" data-transition="fade">
+<div class="head">
+<p class="eyebrow">03 · EVALUATION</p>
+<h2>Limitations</h2>
+</div>
+<div class="grid3">
+<div class="card"><p class="lim-t">Few tasks</p><p class="lim-d"><span class="ph">[N]</span> held-out tasks, one run each for today (three in the report), so the intervals are wide.</p></div>
+<div class="card"><p class="lim-t">A simulated user</p><p class="lim-d">It answers from the reference spec, one sentence per decision; real users answer less consistently.</p></div>
+<div class="card"><p class="lim-t">One model</p><p class="lim-d">claude-sonnet-5-5 at one effort level; the command-line client cannot set the temperature.</p></div>
+<div class="card"><p class="lim-t">Unequal prompt effort</p><p class="lim-d">The multi-agent prompts had more development iterations than the single-agent prompt; all three share the domain notes and the question rule.</p></div>
+<div class="card"><p class="lim-t">One reviewer</p><p class="lim-d">One person reviewed the held-out tasks that an isolated session drafted; the proposal planned a second teammate’s check.</p></div>
+<div class="card"><p class="lim-t">Small demo data</p><p class="lim-d">100 patients, so some tasks have few positives; the hidden patients test the boundaries.</p></div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
+<aside>Limitations. The two that matter most come first: we have few tasks, so the intervals are wide; and the user is simulated from the reference spec, so real users will answer less consistently.
+
+We also used one model at one effort level, because the command-line client cannot set the temperature. The multi-agent prompts got more development iterations than the single-agent prompt; we limited this by giving all three systems the same domain notes and the same question rule. One person reviewed the held-out tasks that an isolated session drafted, where the proposal planned a second teammate’s check; the tasks were frozen and blocked from the development session. And the demo has 100 patients, so some tasks have few positives; the hidden patients test the boundaries.</aside>
+</section>

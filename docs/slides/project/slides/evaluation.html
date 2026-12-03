@@ -1,0 +1,26 @@
+<section id="evaluation" data-transition="fade">
+<div class="head">
+<p class="eyebrow">03 · EVALUATION</p>
+<h2>How we evaluate</h2>
+</div>
+<div class="split">
+<div class="stack">
+<div class="block"><p class="label">TASKS</p><p class="body">4 dev tasks to build the system. <span class="ph">[N]</span> held-out tasks, drafted in an isolated session and frozen before any system ran on them; the system was frozen first.</p></div>
+<div class="block"><p class="label">EACH TASK</p><p class="body">A request, a reference spec and ACES config, and hidden boundary patients, such as a readmission at exactly day 30. A mutation check shows the patients catch small config changes.</p></div>
+<div class="block"><p class="label">SIMULATED USER</p><p class="body">Answers each question from the reference spec, in one plain sentence.</p></div>
+</div>
+<div class="card" style="width:680px">
+<p class="label">PRIMARY METRIC</p>
+<h3>Whole-task correctness</h3>
+<p class="body ink">The same rows (patient, prediction time, label) as the reference, on the MIMIC-IV demo and on every hidden patient.</p>
+<p class="small" style="margin-top:auto">Also: clarification recall and precision, repaired and regressed configs, tokens, calls and time.</p>
+<p class="small">Uncertainty: Wilson 95% intervals; exact sign test on paired tasks.</p>
+</div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
+<aside>How we evaluate. We used four dev tasks to build the system. The [N] held-out tasks were drafted in a separate, isolated session, reviewed and frozen before any system ran on them, and the system itself was frozen before that.
+
+Each task has a request, a reference spec and ACES config, and hidden boundary patients, such as a readmission at exactly day 30. A mutation check shows that those patients catch small changes to the config. A simulated user answers questions from the reference spec, one plain sentence per decision.
+
+Correct means every row matches the reference: on the real demo data and on every hidden patient. A task that is right on the demo but wrong on day 30 counts as wrong. We also report clarification recall and precision, repaired and regressed configs, and cost, with Wilson intervals and a paired sign test.</aside>
+</section>

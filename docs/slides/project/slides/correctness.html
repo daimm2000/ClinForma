@@ -1,0 +1,28 @@
+<section id="correctness" data-transition="fade">
+<div class="head">
+<p class="eyebrow">03 · EVALUATION</p>
+<h2>Correctness on held-out tasks</h2>
+</div>
+<div class="res">
+<div class="frame res-chart">
+<p class="label">CHART AFTER THE FORMAL RUN</p>
+<p class="body center">Share of held-out tasks correct per system, with Wilson 95% intervals</p>
+</div>
+<div class="res-side">
+<table class="tbl">
+<tr class="tbl-hd"><th style="width:30%">System</th><th style="width:16%">Correct</th><th style="width:20%">95% CI</th><th style="width:20%">Runs but wrong</th><th style="width:14%">Failed</th></tr>
+<tr><td class="rowh">Single agent</td><td class="cell-ph">[k/N]</td><td class="cell-ph">[lo–hi]</td><td class="cell-ph">[n]</td><td class="cell-ph">[n]</td></tr>
+<tr><td class="rowh">Fixed workflow</td><td class="cell-ph">[k/N]</td><td class="cell-ph">[lo–hi]</td><td class="cell-ph">[n]</td><td class="cell-ph">[n]</td></tr>
+<tr><td class="rowh">Adaptive graph</td><td class="cell-ph">[k/N]</td><td class="cell-ph">[lo–hi]</td><td class="cell-ph">[n]</td><td class="cell-ph">[n]</td></tr>
+</table>
+<p class="body">Exact sign test, on tasks where exactly one system is correct: adaptive vs single <span class="ph">[p]</span>; fixed vs single <span class="ph">[p]</span>.</p>
+<p class="claim">H1: <span class="ph">[supported or not, in one sentence]</span></p>
+</div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
+<aside>The main result. [Say what the numbers mean, for example: the adaptive graph got k of N held-out tasks exactly right; the fixed workflow k; the single agent k.]
+
+With [N] tasks and one run each, the intervals are wide, so read the paired comparison: on the tasks where exactly one system is correct, the exact sign test gives [p] for adaptive against single. [Say whether that supports H1.]
+
+Fill this slide from results/eval/heldout after the formal run; never show dev numbers here.</aside>
+</section>
