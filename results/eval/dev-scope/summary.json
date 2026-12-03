@@ -1,0 +1,131 @@
+{
+ "labels": [
+  "single",
+  "fixed",
+  "adaptive"
+ ],
+ "systems": {
+  "single": {
+   "n_runs": 1,
+   "n_tasks": 1,
+   "correct": 1,
+   "accuracy": 1.0,
+   "ci_low": 0.2065493117918027,
+   "ci_high": 1.0,
+   "runs_but_wrong": 0.0,
+   "failed": 0.0,
+   "recall": 1.0,
+   "precision": 1.0,
+   "questions": 3.0,
+   "rejected": 0,
+   "audit_agree": 1.0,
+   "pre_audit_wrong": 0,
+   "repaired": 0,
+   "pre_audit_right": 1,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 154295.0,
+   "tokens_q1": 154295.0,
+   "tokens_q3": 154295.0,
+   "calls_median": 8.0,
+   "seconds_p50": 74.98,
+   "seconds_p90": 74.98,
+   "usd_list_mean": 0.312344,
+   "usd_list_total": 0.312344,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "finish": 1
+   }
+  },
+  "fixed": {
+   "n_runs": 1,
+   "n_tasks": 1,
+   "correct": 1,
+   "accuracy": 1.0,
+   "ci_low": 0.2065493117918027,
+   "ci_high": 1.0,
+   "runs_but_wrong": 0.0,
+   "failed": 0.0,
+   "recall": 1.0,
+   "precision": 1.0,
+   "questions": 3.0,
+   "rejected": 0,
+   "audit_agree": 1.0,
+   "pre_audit_wrong": 0,
+   "repaired": 0,
+   "pre_audit_right": 1,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 103897.0,
+   "tokens_q1": 103897.0,
+   "tokens_q3": 103897.0,
+   "calls_median": 10.0,
+   "seconds_p50": 78.66,
+   "seconds_p90": 78.66,
+   "usd_list_mean": 0.216613,
+   "usd_list_total": 0.216613,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 1
+   }
+  },
+  "adaptive": {
+   "n_runs": 1,
+   "n_tasks": 1,
+   "correct": 1,
+   "accuracy": 1.0,
+   "ci_low": 0.2065493117918027,
+   "ci_high": 1.0,
+   "runs_but_wrong": 0.0,
+   "failed": 0.0,
+   "recall": 1.0,
+   "precision": 0.75,
+   "questions": 4.0,
+   "rejected": 0,
+   "audit_agree": 1.0,
+   "pre_audit_wrong": 0,
+   "repaired": 0,
+   "pre_audit_right": 1,
+   "regressed": 0,
+   "repair_rounds": 0.0,
+   "tokens_median": 86485.0,
+   "tokens_q1": 86485.0,
+   "tokens_q3": 86485.0,
+   "calls_median": 7.0,
+   "seconds_p50": 60.65,
+   "seconds_p90": 60.65,
+   "usd_list_mean": 0.207175,
+   "usd_list_total": 0.207175,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "audit_pass": 1
+   }
+  }
+ },
+ "paired": [
+  {
+   "a": "single",
+   "b": "fixed",
+   "tasks": 1,
+   "only_a": 0,
+   "only_b": 0,
+   "p": 1.0
+  },
+  {
+   "a": "single",
+   "b": "adaptive",
+   "tasks": 1,
+   "only_a": 0,
+   "only_b": 0,
+   "p": 1.0
+  },
+  {
+   "a": "fixed",
+   "b": "adaptive",
+   "tasks": 1,
+   "only_a": 0,
+   "only_b": 0,
+   "p": 1.0
+  }
+ ]
+}
