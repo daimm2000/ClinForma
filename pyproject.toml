@@ -17,6 +17,7 @@ clinforma = ["prompts/*.md", "prompts/**/*.md", "agents/profiles/*.yaml", "data/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # tests import shared helpers as `tests.<module>`
 addopts = "-ra"
 markers = [
     "live: calls a real LLM (skipped unless CLINFORMA_LIVE=1)",
