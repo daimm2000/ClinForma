@@ -1,6 +1,6 @@
 """Draw the ClinForma architecture diagram (adaptive system) for the slides and the report.
 
-    python scripts/make_architecture_figure.py        # writes docs/figures/architecture.png
+    python scripts/make_architecture_figure.py        # writes docs/figures/architecture.png and .pdf
 
 Boxes: LLM agents (blue), deterministic code (gray), tools and data (green). Arrows: the adaptive flow.
 """
@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path as FsPath
 
 import matplotlib
+
+matplotlib.rcParams["pdf.fonttype"] = 42  # embed TrueType fonts in the PDF
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -129,6 +131,7 @@ def main() -> FsPath:
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT, dpi=200, bbox_inches="tight", facecolor="white")
+    fig.savefig(OUT.with_suffix(".pdf"), bbox_inches="tight", facecolor="white")  # the report
     plt.close(fig)
     return OUT
 

@@ -1,6 +1,6 @@
 """Draw the problem figure for the slides: two patients whose label depends on an unstated decision.
 
-    python scripts/make_concept_figure.py        # writes docs/figures/day30_patients.png
+    python scripts/make_concept_figure.py        # writes docs/figures/day30_patients.png and .pdf
 
 Patient A is readmitted exactly 30 days after discharge (does day 30 count?); patient B dies at home on day 10
 (negative, or left out?). Both definitions in each pair are reasonable; the request does not say which.
@@ -11,6 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import matplotlib
+
+matplotlib.rcParams["pdf.fonttype"] = 42  # embed TrueType fonts in the PDF
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -72,6 +74,7 @@ def main() -> Path:
             va="bottom")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT, dpi=200, bbox_inches="tight", facecolor="white")
+    fig.savefig(OUT.with_suffix(".pdf"), bbox_inches="tight", facecolor="white")  # the report
     plt.close(fig)
     return OUT
 

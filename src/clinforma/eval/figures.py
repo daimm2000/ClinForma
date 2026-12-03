@@ -27,7 +27,7 @@ plt.rcParams.update({
     "font.sans-serif": ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"],
     "font.size": 10, "text.color": INK, "axes.labelcolor": INK2, "axes.edgecolor": AXIS,
     "xtick.color": INK2, "ytick.color": INK, "axes.titlesize": 11, "axes.titleweight": "bold",
-    "axes.titlecolor": INK, "figure.dpi": 200, "savefig.bbox": "tight", "axes.spines.top": False,
+    "axes.titlecolor": INK, "figure.dpi": 200, "pdf.fonttype": 42, "savefig.bbox": "tight", "axes.spines.top": False,
     "axes.spines.right": False,
 })
 
@@ -52,6 +52,12 @@ def _clean(ax, xgrid: bool = True) -> None:
         ax.set_axisbelow(True)
 
 
+def _save(fig, path: Path) -> None:
+    """The PNG (slides, README) and a PDF copy with embedded fonts (the report)."""
+    fig.savefig(path)
+    fig.savefig(Path(path).with_suffix(".pdf"))
+
+
 def fig_accuracy(summary: dict, path: Path, title: str = "") -> Path:
     labels = summary["labels"]
     col = colors(labels)
@@ -72,7 +78,7 @@ def fig_accuracy(summary: dict, path: Path, title: str = "") -> Path:
     ax.set_xlabel("Whole-task correctness (dot) with 95% Wilson interval")
     ax.set_title(title or "Whole-task correctness", loc="left")
     _clean(ax)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
     return path
 
@@ -104,7 +110,7 @@ def fig_outcomes(summary: dict, path: Path, title: str = "") -> Path:
               frameon=False, labelcolor=INK2)
     ax.set_title(title or "Outcome of each run", loc="left")
     _clean(ax, xgrid=False)
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
     return path
 
@@ -149,7 +155,7 @@ def fig_questions_cost(summary: dict, path: Path, title: str = "") -> Path:
     if title:
         fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
     fig.tight_layout()
-    fig.savefig(path)
+    _save(fig, path)
     plt.close(fig)
     return path
 
