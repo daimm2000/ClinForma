@@ -1,0 +1,57 @@
+% ClinForma final report (COMS E6998-007, Fall 2026). Build: `tectonic main.tex` in docs/report/.
+% Plan, word budgets and the evidence for every claim: outline.md. Placeholders use \ph{...}; before
+% submitting, `grep -n '\\ph{' main.tex sections/*.tex` must print nothing.
+\documentclass[sigconf,nonacm]{acmart}
+
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{graphicx}
+
+\graphicspath{{../figures/}{figures/}}
+
+% A value that does not exist yet (filled from the source named in outline.md, section 6).
+\newcommand{\ph}[1]{\textcolor{violet}{[#1]}}
+% Code identifiers and decision-point keys.
+\newcommand{\key}[1]{\texttt{#1}}
+
+\settopmatter{printacmref=false}
+\setcopyright{none}
+
+\begin{document}
+
+\title{ClinForma: A Multi-Agent System for Defining and Validating EHR Research Tasks}
+
+% Author line: the proposal's (outline.md, question 1).
+\author{Michelle Dai}
+\affiliation{\institution{Columbia University}\city{New York}\country{USA}}
+\author{Mingyang Li}
+\affiliation{\institution{Columbia University}\city{New York}\country{USA}}
+\author{Haoyu Gong}
+\affiliation{\institution{Columbia University}\city{New York}\country{USA}}
+
+\renewcommand{\shortauthors}{Dai, Li and Gong}
+
+\input{sections/abstract}
+
+\keywords{electronic health records, cohort definition, LLM agents, clarifying questions, test generation,
+MEDS, ACES}
+
+\maketitle
+
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/problem}
+\input{sections/system}
+\input{sections/setup}
+\input{sections/results}
+\input{sections/discussion}
+\input{sections/conclusion}
+\input{sections/backmatter}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\appendix
+\input{sections/appendix}
+
+\end{document}

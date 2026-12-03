@@ -29,3 +29,6 @@ results/eval/*/logs/
 
 # OS
 .DS_Store
+
+# Report build output (the submitted PDF is committed as docs/report/ClinForma_report.pdf)
+docs/report/main.pdf
