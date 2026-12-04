@@ -66,8 +66,12 @@ batch folder's ``logs/`` (``error_analysis.jsonl`` and ``error_analysis.md`` the
 (``results/eval/*/logs/``); what it prints and that ``.md`` start with ``HELDOUT_LINE``: they are for Howie's
 eyes.
 
-The folder goes through ``fulldata.check`` first. A held-out folder that is not scored on the full data is refused
-(the message names the commands that score it), unless ``--demo-preview`` is given. A preview (that, or a
+The lock of the confirmatory data comes first (plan §2, ``eval/lock.py``), before anything is analysed: a held-out
+folder that holds run index 1 or 2 is refused until it has a ``lock.json`` that gives R (``lock.needs_lock``; the
+message says how to lock), and once it has one, the rows of run index R or more are left out
+(``lock.confirmatory_rows``). Then the folder goes through ``fulldata.check``. A held-out folder that is not scored
+on the full data is refused (the message names the commands that score it), unless ``--demo-preview`` is given. A
+preview (that, or a
 development batch on the demo data) starts what it prints and ``error_analysis.md`` with ``fulldata.PREVIEW_STAMP``
 (after ``HELDOUT_LINE`` where there is one), and ``error_counts.json`` and every record in
 ``error_analysis.jsonl`` start with ``preview``: the stamp, or None on the full data.
@@ -82,6 +86,7 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
+from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.fulldata import FULL_FIELD, PREVIEW_OPTION, DemoPreviewRefused, check
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
@@ -467,6 +472,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"no scores.jsonl in {batch}")
     rows = load_rows(batch)
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))   # as the rescoring saw it
+    if data_lock.needs_lock(batch, heldout, rows):           # plan §2: first, before any row is analysed
+        ap.error(data_lock.lock_first(batch))
+    rows, _ = data_lock.confirmatory_rows(batch, rows)        # once locked: the run indices below R
     try:
         stamp = check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
     except DemoPreviewRefused as e:

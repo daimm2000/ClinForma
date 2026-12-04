@@ -21,6 +21,10 @@ and ``demo_status``, which the line adds): plan §13 picks the repaired case by 
 comes from ``score.json`` and says that it is the demo data's. The line on the config's rows always comes from
 ``score.json`` and begins "Demo data".
 
+With ``--batch``, the lock of the confirmatory data comes first (plan §2, ``eval/lock.py``): a held-out folder that
+holds run index 1 or 2 is refused until it has a ``lock.json`` that gives R (``lock.needs_lock``), and once it has
+one, a run whose row has a run index of R or more is not used and is refused (``lock.confirmatory_rows``).
+
 A case study shows one run in full, its task included. For a held-out batch its first line says that it is for
 Howie's eyes (CLAUDE.md hard rule 2); the cases shown in the talk and the report are chosen by the rule of plan §13.
 """
@@ -31,8 +35,9 @@ import argparse
 import json
 from pathlib import Path
 
+from clinforma.eval import lock as data_lock
 from clinforma.eval.fulldata import FULL_FIELD, PREVIEW_OPTION, PREVIEW_STAMP, DemoPreviewRefused, check
-from clinforma.eval.rows import is_heldout, load_rows
+from clinforma.eval.rows import is_heldout, load_rows, rescore_info
 from clinforma.live import VERDICT_LABEL, _rows_text
 from clinforma.state import RunState
 from clinforma.trace import read_trace
@@ -216,12 +221,18 @@ def main(argv: list[str] | None = None) -> None:
     row, preview, heldout = None, True, False
     if a.batch:
         rows = load_rows(a.batch)
+        heldout = is_heldout(rows, a.batch) or bool((rescore_info(a.batch) or {}).get("heldout"))
+        if data_lock.needs_lock(a.batch, heldout, rows):      # plan §2: first, before the run's row is looked up
+            ap.error(data_lock.lock_first(a.batch))
+        used, r = data_lock.confirmatory_rows(a.batch, rows)
         try:
-            preview = check(a.batch, rows, demo_preview=a.demo_preview) is not None
+            preview = check(a.batch, used, heldout=heldout, demo_preview=a.demo_preview) is not None
         except DemoPreviewRefused as e:
             ap.error(str(e))
-        heldout = is_heldout(rows, a.batch)
-        row = next((r for r in rows if r.get("run_id") == state.run_id), None)
+        row = next((x for x in used if x.get("run_id") == state.run_id), None)
+        if row is None and any(x.get("run_id") == state.run_id for x in rows):
+            ap.error(f"the score row of run {state.run_id} in {a.batch} has a run index of {r} or more: lock.json "
+                     f"gives R = {r}, and run indices of {r} or more are not used (analysis plan §2)")
         if row is None:
             ap.error(f"{a.batch} has no score row of run {state.run_id}")
     md = case_study_md(state, events, score, a.title, a.details, row=row, preview=preview, heldout=heldout)

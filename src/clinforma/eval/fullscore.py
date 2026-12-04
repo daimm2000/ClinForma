@@ -25,7 +25,11 @@ folder has none). The folder's other files are no alternatives (``check_task`` w
 them): their names are listed per task as ``alternatives_other``, and hidden files are skipped. A task folder whose
 ``must_ask.yaml`` cannot be read is refused. Each distinct text is written once, as ``configs/<sha256 of the
 text>.yaml``; ``manifest.json`` names the batch, the task folders, the code commit, per task the sha of its reference
-and of each alternative by key, and per run the sha of each config (null: none).
+and of each alternative by key, and per run the sha of each config (null: none). The run indices it takes follow
+the lock of the confirmatory data, as ``rescore`` takes them (``export_limit``; plan §2, ROADMAP W9): once the
+batch's ``lock.json`` gives R, the run indices below R (``--runs N`` may ask for fewer, not more); before the lock,
+a held-out batch that holds run index 1 or 2 is refused unless ``--runs 1`` is given, since none of its later runs is
+scored on the full data before the lock.
 
 **export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
 no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
@@ -98,8 +102,10 @@ A file at compare's ``--out`` is the last compare's: an older one is moved aside
 compare) receives the message of a refusal (exit code 2) or of the repeat (exit code 3), which names counts, folders
 and config shas only: ``guard.py`` keeps the job's output private.
 
-**apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
-config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
+**apply** writes a new batch folder, as ``eval/rescore.py`` writes one, from the rows below the limit of
+``apply_limit`` (the export's limit; R of the lock at most; for a held-out batch that holds run index 1 or 2 and has
+no lock, run index 0 alone, whatever the export holds; ``fullscore.json`` gives the limit and its rule): the rows, the
+batch runner's logs, the batch config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
 report, and ``fullscore.json`` (where the scores came from, and per system the demo-based status against the
 full-data status). Every row keeps its demo-based values under new
 names (``demo_correct``, ``demo_status``, ``demo_runs``, ``demo_jaccard``, ``demo_pre_audit_status``,
@@ -161,14 +167,17 @@ from pydantic import TypeAdapter
 from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
+from clinforma.eval import lock as data_lock
 from clinforma.eval.rescore import (
     RUNNER_LOGS,
+    RescoreError,
     _batch_config,
     _discard,
     _first_missing,
     _shown,
     counts_only,
     label_order,
+    run_limit as rescore_run_limit,
     runner_records,
     saved_state,
     task_dir,
@@ -610,18 +619,34 @@ def _batch_heldout(rows: list[dict], batch: Path, out: Path | None = None, root:
     return counts_only(rows, batch, out or batch, root) or bool((rescore_info(batch) or {}).get("heldout"))
 
 
+def export_limit(batch: Path, rows: list[dict], heldout: bool, runs: int | None) -> int | None:
+    """The run indices the export keeps (those below the limit; None for all), by the rule ``rescore`` keeps them
+    by (``rescore.run_limit``; plan §2, ROADMAP W9): once ``lock.json`` gives R, the run indices below R (``runs``
+    may ask for fewer, not more); before the lock, a held-out batch that holds run index 1 or 2 (a score row or an
+    attempt) is refused unless ``runs`` is 1, since no full-data scoring of those run indices is made before the
+    lock. Raises FullScoreError."""
+    try:
+        limit, _ = rescore_run_limit(batch, rows, heldout, runs, step="an export")
+    except RescoreError as e:
+        raise FullScoreError(str(e)) from None
+    return limit
+
+
 def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> dict:
-    """Write the configs of a batch's runs (run indices below ``run_limit``) and the references of its tasks into
-    the new folder ``out``; return the manifest."""
+    """Write the configs of a batch's runs (run indices below the limit) and the references of its tasks into the
+    new folder ``out``; return the manifest. The limit is ``export_limit``'s: ``run_limit``, checked against the
+    lock of the confirmatory data, or R once the batch is locked."""
     batch, out = Path(batch), Path(out)
     rows = load_rows(batch)
     if not rows:
         raise FullScoreError(f"no score rows in {batch}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
+    root, _ = scored_against(batch)
+    heldout = _batch_heldout(rows, batch, out, root)
+    run_limit = export_limit(batch, rows, heldout, run_limit)
     if run_limit is not None:
         rows = [r for r in rows if r.get("run_index", 0) < run_limit]
-    root, _ = scored_against(batch)
     runs, tasks, texts = _collect(rows, root)
     manifest = {
         "format": FORMAT,
@@ -629,7 +654,7 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
         "batch_path": _shown(batch),
         "git_commit": code_commit(),
         "exported_at": _now(),
-        "heldout": _batch_heldout(rows, batch, out, root),
+        "heldout": heldout,
         "run_limit": run_limit,
         "task_root": _shown(root) if root is not None else None,
         "tasks": tasks,
@@ -1494,9 +1519,29 @@ def _read_jsonl(path: Path) -> list[dict]:
     return out
 
 
+LIMIT_EXPORT = "the export's limit"
+LIMIT_LOCK = "R of the lock (lock.json)"
+LIMIT_BEFORE_LOCK = ("before the lock, run index 0 alone: the score rows of run index 1 and 2 of a held-out batch are "
+                     "not read until the confirmatory data are locked (analysis plan §2)")
+
+
+def apply_limit(source: Path, rows: list[dict], heldout: bool, exported: int | None) -> tuple[int | None, str | None]:
+    """(the run indices apply keeps: those below the limit, None for all; why). The export's limit (``exported``),
+    and the lock of the confirmatory data over it (plan §2, as ``rescore.run_limit``): once ``lock.json`` gives R,
+    the run indices below R at most; before the lock, a held-out source that holds run index 1 or 2 (a score row or
+    an attempt, ``lock.later_runs``) gives run index 0 alone, whatever the export holds."""
+    r = data_lock.lock_r(source)
+    if r is not None:
+        return (exported, LIMIT_EXPORT) if exported is not None and exported <= r else (r, LIMIT_LOCK)
+    if heldout and (exported is None or exported > 1) and data_lock.later_runs(source, rows):
+        return 1, LIMIT_BEFORE_LOCK
+    return exported, (LIMIT_EXPORT if exported is not None else None)
+
+
 def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: bool = False,
                  figures: bool = True) -> tuple[dict, list[dict]]:
-    """Write the new batch folder ``out``: the batch's rows (run indices below the export's limit) with full-data
+    """Write the new batch folder ``out``: the batch's rows (run indices below the limit of ``apply_limit``: the
+    export's, R of the lock at most, run index 0 alone for a held-out batch before its lock) with full-data
     verdicts. Returns the content of ``fullscore.json`` and the new rows. Every check runs before anything is
     written; a folder only partly written is taken back."""
     source, out, scores = Path(batch), Path(out), Path(scores)
@@ -1508,12 +1553,12 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     if doc.get("format") != FORMAT:
         raise FullScoreError(f"{scores} is not a scores file of this tool ({FORMAT})")
     manifest = doc["manifest"]
-    limit = manifest.get("run_limit")
+    root, _ = scored_against(source)
+    heldout = _batch_heldout(all_rows, source, out, root) or bool(manifest.get("heldout"))
+    limit, limit_rule = apply_limit(source, all_rows, heldout, manifest.get("run_limit"))
     rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
     if not rows:
         raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
-    root, _ = scored_against(source)
-    heldout = _batch_heldout(all_rows, source, out, root) or bool(manifest.get("heldout"))
 
     lacking = sum(any(f not in r for f in REQUIRED) for r in rows)
     if lacking:
@@ -1564,6 +1609,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "scores": {"file": _shown(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(), **meta},
         "export_batch": manifest["batch"],
         "run_limit": limit,
+        "run_limit_rule": limit_rule,
         "source_rows": len(all_rows),
         "duplicate_rows_dropped": len(read_rows(source)) - len(all_rows),
         "left_out": len(all_rows) - len(rows),
@@ -1625,7 +1671,8 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
               f"{'with' if info['source_same_minute_free'] else 'without'} S1, the full-data ones "
               f"{'with' if info['variant'] == 's1' else 'without'} it")
     if info["left_out"]:
-        print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out (the export's limit)")
+        print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out "
+              f"({info.get('run_limit_rule') or LIMIT_EXPORT})")
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)

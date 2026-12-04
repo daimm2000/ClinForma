@@ -315,14 +315,16 @@ def _rows_to_rescore(source: Path, only_labels: list[str] | None) -> tuple[list[
     return rows, [r for r in rows if cell(r)[0] in only_labels]
 
 
-def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None) -> tuple[int | None, str | None]:
+def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None, *,
+              step: str = "a rescoring") -> tuple[int | None, str | None]:
     """(the run indices the rescoring keeps: those below the limit, None for all; where the limit comes from).
 
     By the lock of the confirmatory data (plan §2, ``eval/lock.py``). Once ``lock.json`` gives R, cells with a run
     index of R or more are not used: the limit is R, or ``runs`` when it asks for fewer, and more is refused.
     Before the lock the score rows of run index 1 and 2 of a held-out batch are not read, so a held-out source that
     holds them (a score row or an attempt, ``lock.later_runs``) is refused unless ``runs`` is 1. A ``lock.json``
-    that cannot be read or gives no R counts as no lock (``lock.lock_r``). Raises RescoreError."""
+    that cannot be read or gives no R counts as no lock (``lock.lock_r``). ``step`` names the step in the refusal
+    (``fullscore export`` keeps the run indices by the same rule). Raises RescoreError."""
     if runs is not None and runs < 1:
         raise RescoreError(f"--runs {runs}: give 1 or more (the run indices below it are kept)")
     r = data_lock.lock_r(source)
@@ -332,7 +334,7 @@ def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None) -
                                f"index of {r} or more are not used (analysis plan §2)")
         return (r, "lock.json") if runs is None else (runs, "--runs")
     if heldout and runs != 1 and data_lock.later_runs(source, rows):
-        raise RescoreError(data_lock.lock_first(source) + " Until then a rescoring keeps run index 0 alone: --runs 1.")
+        raise RescoreError(data_lock.lock_first(source) + f" Until then {step} keeps run index 0 alone: --runs 1.")
     return runs, ("--runs" if runs is not None else None)
 
 

@@ -150,6 +150,37 @@ def test_a_cell_counts_as_crashed_by_its_last_attempt_and_only_without_a_row(tmp
     assert (single["n_runs"], single["crash_system_cells"], single["correct"]) == (5, 2, 1)
 
 
+def heldout_three_runs(tmp_path: Path) -> Path:
+    """A held-out batch (a scratch folder whose name and task set say so) with run indices 0 to 2 of two systems on
+    two tasks, and a crashed cell without a row at run indices 1 and 2."""
+    task_set = str(tmp_path / "heldout")                  # never the name "heldout" alone (CLAUDE.md hard rule 2)
+    rows = [row(s, t, "correct" if i < 2 else "runs_but_wrong", run_index=i, task_set=task_set)
+            for i in range(3) for t in ("a", "b") for s in ("single", "adaptive")]
+    attempts = [attempt("single", "c", "crash_system", run_index=1), attempt("adaptive", "c", "crash_system", run_index=2)]
+    return batch(tmp_path / "heldout-x", rows, attempts)
+
+
+def test_the_report_of_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path):
+    # plan §2: until the lock no table that includes run index 1 or 2 is built and their score rows are not read;
+    # every caller of write_report (the runner, --table, rescore, fullscore apply) gets the refusal
+    from clinforma.eval.lock import LockRefused
+    d = heldout_three_runs(tmp_path)
+    with pytest.raises(LockRefused, match="not locked yet"):
+        write_report(d, figures=False)
+    assert not (d / "summary.json").exists() and not (d / "table.md").exists()
+
+
+def test_the_report_of_a_locked_heldout_batch_uses_the_run_indices_below_r(tmp_path):
+    d = heldout_three_runs(tmp_path)
+    (d / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
+    s = write_report(d, order=["single", "adaptive"], figures=False)
+    single, adaptive = s["systems"]["single"], s["systems"]["adaptive"]
+    assert (single["n_runs"], single["correct"], single["crash_system_cells"]) == (5, 4, 1)     # run index 2 left out
+    assert (adaptive["n_runs"], adaptive["correct"], adaptive["crash_system_cells"]) == (4, 4, 0)
+    assert (s["lock_r"], s["rows_beyond_lock"]) == (2, 4)
+    assert "R = 2 (lock.json): run indices 2 and above are not used (analysis plan §2)" in (d / "table.md").read_text()
+
+
 def test_a_note_in_the_attempt_log_is_no_attempt_of_any_cell(tmp_path):
     # the lock of the confirmatory data writes a note into attempts.jsonl (eval/lock.py); a record with "kind" is
     # no attempt (failures.is_attempt), whatever else it carries, so it neither adds a crashed cell nor hides one

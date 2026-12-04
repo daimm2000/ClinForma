@@ -250,6 +250,14 @@ def _write_batch(folder, rows, full=False):
     return folder
 
 
+def _locked(batch):
+    """A held-out folder that holds run index 1 or 2 is analysed only once its confirmatory data are locked (plan §2):
+    ``lock.json`` with R = 3 keeps every run index."""
+    if "heldout" in batch.name:
+        (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 3}))
+    return batch
+
+
 def _args(batch, *more):
     """The command line; a held-out folder that is not scored on the full data needs --demo-preview."""
     return [str(batch), *more] + ([fulldata.PREVIEW_OPTION] if "heldout" in batch.name else [])
@@ -264,7 +272,7 @@ def test_main_writes_files_and_hides_heldout_details(tmp_path, runs, capsys):
             _row(), _row(run_id="r2", system="single", status="failed"), _row(run_id="r3", status="correct", run_index=1)]
     crash_log = json.dumps({"label": "fixed", "task_id": PLAIN.name, "run_index": 0, "returncode": 1}) + "\n"
     for name, per_run_shown in (("dev-x", True), ("heldout-x", False)):
-        batch = _write_batch(tmp_path / name, rows)
+        batch = _locked(_write_batch(tmp_path / name, rows))
         (batch / "errors.jsonl").write_text(crash_log)        # the batch runner's crash log (finding M1)
         assert errors.main(_args(batch)) == 0
         printed = capsys.readouterr()
@@ -280,8 +288,9 @@ def test_main_writes_files_and_hides_heldout_details(tmp_path, runs, capsys):
         assert (batch / "errors.jsonl").read_text() == crash_log and not (batch / "errors.md").exists()
         # a held-out batch folder gets counts only (hard rule 2): no file that names its runs, without --per-run
         per_run_file = ["error_analysis.jsonl"] if per_run_shown else []
+        lock = [] if per_run_shown else ["lock.json"]
         assert sorted(p.name for p in batch.iterdir()) == per_run_file + ["error_analysis.md", "error_counts.json",
-                                                                          "errors.jsonl", "scores.jsonl"]
+                                                                          "errors.jsonl", *lock, "scores.jsonl"]
         if per_run_shown:
             records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
             assert sorted(r["category"] for r in records) == ["failed", "missed_question"]
@@ -313,7 +322,7 @@ def test_a_row_the_current_scorer_no_longer_calls_wrong_is_flagged_as_stale(tmp_
     _save_state(runs, "r1", task.reference_yaml)                             # scored wrong then, correct now
     _save_state(runs, "r2", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
     for name, shown in (("dev-x", True), ("heldout-x", False)):
-        batch = _write_batch(tmp_path / name, [_row(), _row(run_id="r2", run_index=1)])
+        batch = _locked(_write_batch(tmp_path / name, [_row(), _row(run_id="r2", run_index=1)]))
         assert errors.main(_args(batch)) == 0
         printed = capsys.readouterr()
         assert "1 of the 2 wrong runs" in printed.err and "rescore" in printed.err and PLAIN.name not in printed.err
@@ -362,6 +371,29 @@ def test_a_batch_that_was_rescored_as_heldout_stays_counts_only(tmp_path, runs, 
     assert "| adaptive | readmission_30d_plain |" not in (batch / "error_analysis.md").read_text()
 
 
+def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, capsys):
+    # plan §2: until the lock no table that includes run index 1 or 2 is built and their score rows are not read;
+    # refused before anything is analysed or written, as the slides refuse (a scratch task set: hard rule 2)
+    held = str(tmp_path / "heldout")
+    batch = _write_batch(tmp_path / "heldout-x", [_row(run_id=f"w{i}", run_index=i, task_set=held) for i in range(3)])
+    with pytest.raises(SystemExit) as stop:
+        errors.main(_args(batch, "--allow-missing"))
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "not locked yet" in err and "python -m clinforma.eval.lock" in err and PLAIN.name not in err
+    assert sorted(p.name for p in batch.iterdir()) == ["scores.jsonl"]
+
+
+def test_a_locked_heldout_batch_is_analysed_on_the_run_indices_below_r(tmp_path, runs, capsys):
+    held = str(tmp_path / "heldout")
+    batch = _write_batch(tmp_path / "heldout-x", [_row(run_id=f"w{i}", run_index=i, task_set=held) for i in range(3)])
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
+    assert errors.main(_args(batch, "--allow-missing")) == 0
+    counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+    assert counts["n_wrong"] == 2 and sorted(counts["counts"]) == ["0", "1"]     # run index 2 is not used
+    capsys.readouterr()
+
+
 def test_a_batch_without_wrong_runs_gives_an_empty_analysis(tmp_path, runs, capsys):
     batch = _write_batch(tmp_path / "dev-x", [_row(status="correct")])
     assert errors.main([str(batch)]) == 0
@@ -376,14 +408,14 @@ def test_main_stops_when_a_wrong_run_has_no_saved_state_or_the_batch_has_no_scor
         errors.main([str(tmp_path / "no-such-batch")])
     assert not (tmp_path / "no-such-batch").exists()
     for name in ("dev-x", "heldout-x"):
-        batch = _write_batch(tmp_path / name, [_row(run_id="gone-1"), _row(run_id="gone-2", run_index=1),
-                                               _row(run_id="r3", status="correct", run_index=2)])
+        batch = _locked(_write_batch(tmp_path / name, [_row(run_id="gone-1"), _row(run_id="gone-2", run_index=1),
+                                                       _row(run_id="r3", status="correct", run_index=2)]))
         with pytest.raises(SystemExit):
             errors.main(_args(batch))
         err = capsys.readouterr().err
         assert "2 of the 2 wrong runs" in err and "gone-1" not in err and PLAIN.name not in err
         assert "--allow-missing" in err                           # the way to go on without them
-        assert sorted(p.name for p in batch.iterdir()) == ["scores.jsonl"]
+        assert sorted(p.name for p in batch.iterdir()) == ["lock.json"] * ("heldout" in name) + ["scores.jsonl"]
 
 
 def test_unanalysed_counts_a_wrong_run_and_claims_nothing_about_its_config():
@@ -427,7 +459,7 @@ def test_allow_missing_analyses_the_runs_that_have_a_state_and_counts_the_others
     rows = [_row(), _row(run_id="gone-1", run_index=1), _row(run_id="gone-2", system="single", status="failed"),
             _row(run_id="r3", status="correct", run_index=2)]
     for name, per_run_shown in (("dev-x", True), ("heldout-x", False)):
-        batch = _write_batch(tmp_path / name, rows)
+        batch = _locked(_write_batch(tmp_path / name, rows))
         with pytest.raises(SystemExit):                           # the refusal stays the default
             errors.main(_args(batch))
         capsys.readouterr()
@@ -522,7 +554,7 @@ def test_main_on_a_full_data_folder_gives_the_banded_counts_per_run_and_counts_o
     assert [(r["category"], r["full_n_label_differs"], r["preview"]) for r in records] == [
         ("full_data_only", 12, None), ("missed_question", 12, None)]
 
-    held = _write_batch(tmp_path / "heldout-full", rows, full=True)
+    held = _locked(_write_batch(tmp_path / "heldout-full", rows, full=True))
     assert errors.main([str(held)]) == 0                   # scored on the full data: no --demo-preview needed
     printed = capsys.readouterr()
     md = (held / ANALYSIS_MD).read_text()

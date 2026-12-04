@@ -392,10 +392,49 @@ def test_export_takes_the_reference_from_the_task_folders_the_batch_was_scored_a
 def test_export_of_a_heldout_batch_prints_counts_only(tmp_path, batch, capsys):
     held = tmp_path / "eval" / "heldout-x"
     batch.rename(held)
-    assert fs.main(["export", str(held), "--out", str(tmp_path / "export")]) == 0
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "export"), "--runs", "1"]) == 0    # before the lock
     shown = capsys.readouterr().out
     assert PLAIN.name not in shown and "r-single" not in shown and "outcome.boundary" not in shown
-    assert "1 task" in shown and "6 runs" in shown and "6 distinct configs" in shown
+    assert "1 task" in shown and "3 runs" in shown and "6 distinct configs" in shown
+
+
+def three_runs(tmp_path: Path, name: str = "heldout-x") -> Path:
+    """A batch with run indices 0 to 2 of the three systems on the plain task, each run saved; held-out when its
+    folder's name says so (a scratch folder with synthetic rows: CLAUDE.md hard rule 2)."""
+    rows = []
+    for i in range(3):
+        for system in ("single", "fixed", "adaptive"):
+            save(f"r-{system}-{i}", REF, system=system)
+            rows.append(row(system, i))
+    return write_batch(tmp_path / "eval" / name, rows)
+
+
+LOCKED_R2 = {"locked_at": "2026-12-10T08:00:00-05:00", "condition": "settled", "R": 2}
+
+
+def test_export_of_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, capsys):
+    # plan §2 and ROADMAP W9: no full-data scoring of run index 1 or 2 before the lock; as rescore, run index 0
+    # alone (--runs 1) until then
+    held = three_runs(tmp_path)
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e0")]) == 2
+    err = capsys.readouterr().err
+    assert "not locked yet" in err and "--runs 1" in err and "an export" in err
+    assert not (tmp_path / "e0").exists()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e2"), "--runs", "2"]) == 2
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e1"), "--runs", "1"]) == 0
+    m = json.loads((tmp_path / "e1" / "manifest.json").read_text())
+    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and len(m["runs"]) == 3
+
+
+def test_export_of_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
+    held = three_runs(tmp_path)
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e")]) == 0
+    m = json.loads((tmp_path / "e" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and {r["run_index"] for r in m["runs"]} == {0, 1} and len(m["runs"]) == 6
+    capsys.readouterr()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e3"), "--runs", "3"]) == 2
+    assert "beyond R = 2" in capsys.readouterr().err and not (tmp_path / "e3").exists()
 
 
 DEV_TASKS = sorted(p.name for p in DEV.iterdir() if (p / "request.md").is_file())
@@ -1621,6 +1660,49 @@ def test_apply_never_writes_over_a_batch_or_applies_twice(tmp_path, scored):
     fs.apply_scores(batch, scores, tmp_path / "once", figures=False)
     with pytest.raises(fs.FullScoreError, match="already"):
         fs.apply_scores(tmp_path / "once", scores, tmp_path / "twice", figures=False)
+
+
+def _all_runs_scored(tmp_path: Path, runs) -> tuple[Path, Path]:
+    """A batch with run indices 0 to 2 exported whole as a development batch (before the rule of the lock, or by an
+    older export), its scores file, and its attempt log; then renamed held-out (a scratch folder)."""
+    dev = three_runs(tmp_path, "dev-x")
+    m = fs.export(dev, tmp_path / "export")
+    scores = tmp_path / "s.json"
+    scores.write_text(json.dumps(scores_for(m, {fs.config_sha(REF): entry(True, reference=True)})))
+    attempts = [{"label": "single", "task_id": PLAIN.name, "run_index": i, "class": "complete"} for i in range(3)]
+    (dev / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    return dev.rename(dev.parent / "heldout-x"), scores
+
+
+def test_apply_to_a_heldout_batch_with_later_runs_keeps_run_index_0_until_the_lock(tmp_path, runs, capsys):
+    # plan §2: until the lock the score rows of run index 1 and 2 are not read; apply keeps run index 0 alone
+    held, scores = _all_runs_scored(tmp_path, runs)
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0
+    assert {r["run_index"] for r in read_rows(out)} == {0}
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["run_limit"], info["left_out"]) == (3, 1, 6)
+    assert info["run_limit_rule"].startswith("before the lock")
+    assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0]
+    assert yaml.safe_load((out / "config.resolved.yaml").read_text())["runs"] == 1
+    assert not (out / "lock.json").exists()
+    shown = capsys.readouterr().out
+    assert "6 rows at or above run index 1 left out (before the lock" in shown
+
+
+def test_apply_to_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
+    held, scores = _all_runs_scored(tmp_path, runs)
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0
+    assert {r["run_index"] for r in read_rows(out)} == {0, 1}
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["run_limit"], info["left_out"]) == (6, 2, 3)
+    assert info["run_limit_rule"] == "R of the lock (lock.json)"
+    assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0, 1]
+    assert (out / "lock.json").read_text() == (held / "lock.json").read_text()
+    assert json.loads((out / "summary.json").read_text())["systems"]["single"]["n_runs"] == 2
+    assert "3 rows at or above run index 2 left out (R of the lock" in capsys.readouterr().out
 
 
 def test_apply_on_a_heldout_batch_prints_counts_per_system_only(tmp_path, scored, capsys):
