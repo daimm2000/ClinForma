@@ -93,10 +93,11 @@ into ``--copy-to NEW_DIR``, which must be new or empty and may not lie inside ``
 the agreeing config, and in ``timelines.yaml`` the expected rows of the hidden patients on which the labellings
 differed become that config's rows (when none differed, the file stays as it was written). It checks in code, before
 anything is written, that the config gives every other hidden patient its expected rows, so those rows stay as they
-were. ``alternatives/`` and every other file are copied
-unchanged, so the recall measures and S2 stay those of the frozen references (§8, S3). Every check runs before the
-copy is written. ``corrections.json`` next to the answers lists the tasks corrected and the tasks left, with the
-answers per item. The copy is then used through ``python -m clinforma.eval.rescore BATCH --out NEW --task-root
+were. ``alternatives/`` and every other file are copied unchanged, so the recall measures and S2 stay those of the
+frozen references (§8, S3). Every check runs before the copy is written. ``corrections.json`` next to the answers
+lists the tasks corrected and the tasks left, with the answers per item, and the trigger of the check; after a
+stamped check (on the demo data, or on scores of another build) it starts with the same stamp, and so does the
+terminal output. The copy is then used through ``python -m clinforma.eval.rescore BATCH --out NEW --task-root
 NEW_DIR``. For a held-out batch the terminal shows counts only.
 """
 
