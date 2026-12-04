@@ -18,6 +18,7 @@ $PY -m clinforma.tools.lookup_codes "creatinine" --prefix LAB   # search the dem
 $PY -m clinforma.tools.aces_runner H01/reference.yaml             # run a config on the demo data
 $PY -m clinforma.eval.check_task H01                              # validate one task folder
 $PY -m clinforma.eval.check_task H*/                              # validate every task folder
+$PY -m clinforma.eval.check_task H*/ --tasks tasks.yaml           # ... and the task set's tasks.yaml (§5)
 $PY -m clinforma.eval.second_reference H*/                        # a second model writes reference_g.yaml (§5)
 $PY -m clinforma.eval.compare_refs H*/ --other reference_g.yaml   # patients whose rows differ between the two
 ```
@@ -194,9 +195,10 @@ H01:
 ```
 
 The common default is what a careful analyst would assume without asking. This file fixes, before any
-system runs, the groups the results are reported by. The worked examples in this guide (the heart-failure
-readmission values, patient 9101001, the config in §4) come from a development task: do not reuse them as a
-task.
+system runs, the groups the results are reported by, and it cannot change after the tasks are frozen, so
+check it with `check_task ... --tasks tasks.yaml` (§5). A fully specified task has no `defaults`. The worked
+examples in this guide (the heart-failure readmission values, patient 9101001, the config in §4) come from a
+development task: do not reuse them as a task.
 
 ### mutation_waivers.yaml
 
@@ -364,8 +366,20 @@ It takes about a second per task. Its checks, in order:
    prediction time, give the reason in `notes.md`. To run this check on any config:
    `$PY -m clinforma.eval.timing <config.yaml>`.
 
+With `--tasks tasks.yaml`, `check_task` also checks the task set's file against the folders given: every
+folder has one entry and every entry a folder; `type` is one of the five listed in §2; `clinical_areas` is
+a list with at least one area; `resembles_guide_example` is true or false; and `defaults` lists exactly the
+task's `must_ask` keys, each `default` or `non-default`. It prints the number of tasks per type and the
+number of must-ask decisions with a non-default answer:
+
+```
+check_task tasks.yaml: PASS
+  4 tasks: 1 abnormal_lab, 1 mortality, 2 readmission
+  4 underspecified, 0 fully specified; 10 must-ask decisions, 6 with a non-default answer
+```
+
 A task is finished when `check_task` prints PASS and no warning, or when `notes.md` gives the reason for
-each warning that remains.
+each warning that remains. The task set is finished when every task is, and the `--tasks` check passes.
 
 Example output:
 ```

@@ -119,7 +119,7 @@ These are targets: create them, then keep this list accurate.
 - Look up a code: `python -m clinforma.tools.lookup_codes "creatinine"`
 - Run an ACES config: `python -m clinforma.tools.aces_runner <config.yaml> [--data demo|<parquet>]`
 - Regenerate the key list: `python -m clinforma.spec --markdown > docs/decision_point_keys.md`
-- Check a task folder: `python -m clinforma.eval.check_task eval/tasks/dev/<id>`
+- Check a task folder: `python -m clinforma.eval.check_task eval/tasks/dev/<id>` (a task set with its `tasks.yaml`: `python -m clinforma.eval.check_task eval/tasks/dev/*/ --tasks eval/tasks/dev/tasks.yaml`)
 - Find criteria on codes recorded at discharge that run past the prediction time (also part of `check_task`): `python -m clinforma.eval.timing <config.yaml>`
 - Second reference for a task (authoring kit; another model family writes it from `hidden_spec.yaml` alone, then the rows are compared): `python -m clinforma.eval.second_reference <task_folder>` and `python -m clinforma.eval.compare_refs <task_folder> --other reference_g.yaml`
 - Run one task: `python -m clinforma.run --system {single,fixed,adaptive} --task eval/tasks/dev/<id>`

@@ -239,3 +239,100 @@ def test_warns_when_discharge_time_codes_are_tested_past_the_prediction_time(tmp
     assert found["demo_rows"] == 81 and found["demo_after"] == 71 and found["hidden_after"] > 0
     (warning,) = [w for w in rep.warnings if w.startswith("window hf_history tests heart_failure")]
     assert "ends after the prediction time in 71 of 81 demo rows" in warning and "trap 1" in warning
+
+
+# ---------------------------------------------------------------------------------------------- tasks.yaml
+def _task_set(tmp_path: Path, edit=None) -> tuple[Path, list[Path]]:
+    """A copy of the dev task set's tasks.yaml (optionally edited) and the dev task folders."""
+    data = yaml.safe_load((DEV / "tasks.yaml").read_text())
+    if edit:
+        edit(data)
+    path = tmp_path / "tasks.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    return path, [DEV / t for t in DEV_TASKS]
+
+
+def test_dev_tasks_yaml_is_valid(capsys):
+    from clinforma.eval.check_task import check_task_set
+
+    rep = check_task_set(DEV / "tasks.yaml", [DEV / t for t in DEV_TASKS])
+    assert rep.ok, rep.to_text()
+    assert rep.n_tasks == 4 and rep.by_type == {"abnormal_lab": 1, "mortality": 1, "readmission": 2}
+    assert (rep.n_underspecified, rep.n_must_ask, rep.n_non_default) == (4, 10, 6)
+    text = rep.to_text()
+    assert "PASS" in text and "4 tasks" in text and "10 must-ask decisions, 6 with a non-default answer" in text
+
+
+def _drop(key):
+    return lambda d: d.pop(key)
+
+
+def _set(task, field, value):
+    def edit(d):
+        d[task][field] = value
+    return edit
+
+
+def _defaults(task, fn):
+    def edit(d):
+        fn(d[task]["defaults"])
+    return edit
+
+
+@pytest.mark.parametrize("edit, message", [
+    (_drop("hf_readmission_30d"), "no entry for hf_readmission_30d"),
+    (lambda d: d.update({"H99": dict(d["readmission_30d_plain"])}), "H99 has no task folder"),
+    (_set("hf_readmission_30d", "type", "heart"), "hf_readmission_30d: type 'heart' is not one of"),
+    (lambda d: d["hf_readmission_30d"].pop("type"), "hf_readmission_30d: type None is not one of"),
+    (_set("hf_readmission_30d", "clinical_areas", []), "hf_readmission_30d: clinical_areas"),
+    (_set("hf_readmission_30d", "clinical_areas", "cardiology"), "hf_readmission_30d: clinical_areas"),
+    (_set("hf_readmission_30d", "resembles_guide_example", "no"), "hf_readmission_30d: resembles_guide_example"),
+    (_defaults("hf_readmission_30d", lambda x: x.pop("outcome.boundary")), "missing: outcome.boundary"),
+    (_defaults("hf_readmission_30d", lambda x: x.update({"cohort.sampling": "default"})), "not a must_ask key: cohort.sampling"),
+    (_defaults("hf_readmission_30d", lambda x: x.update({"outcome.boundary": "usual"})), "'default' or 'non-default'"),
+    (_set("hf_readmission_30d", "defaults", None), "missing: codes.heart_failure"),
+    (_set("hf_readmission_30d", "notes", "x"), "hf_readmission_30d: unknown field notes"),
+])
+def test_tasks_yaml_problems(tmp_path, edit, message):
+    from clinforma.eval.check_task import check_task_set
+
+    path, folders = _task_set(tmp_path, edit)
+    rep = check_task_set(path, folders)
+    assert not rep.ok
+    assert any(message in e for e in rep.errors), rep.errors
+
+
+def test_tasks_yaml_must_be_a_mapping_and_exist(tmp_path):
+    from clinforma.eval.check_task import check_task_set
+
+    folders = [DEV / t for t in DEV_TASKS]
+    assert "not found" in check_task_set(tmp_path / "tasks.yaml", folders).errors[0]
+    (tmp_path / "tasks.yaml").write_text("- a\n- b\n")
+    assert "one entry per task" in check_task_set(tmp_path / "tasks.yaml", folders).errors[0]
+    (tmp_path / "tasks.yaml").write_text("a: [1\n")
+    assert "does not parse" in check_task_set(tmp_path / "tasks.yaml", folders).errors[0]
+
+
+def test_tasks_yaml_fully_specified_task_needs_no_defaults(tmp_path):
+    from clinforma.eval.check_task import check_task_set
+
+    t = _copy(tmp_path, "readmission_30d_plain")
+    (t / "must_ask.yaml").write_text("[]\n")
+    (tmp_path / "tasks.yaml").write_text(
+        "readmission_30d_plain:\n  type: readmission\n  clinical_areas: [general medicine]\n"
+        "  resembles_guide_example: false\n")
+    rep = check_task_set(tmp_path / "tasks.yaml", [t])
+    assert rep.ok, rep.errors
+    assert (rep.n_tasks, rep.n_underspecified, rep.n_must_ask) == (1, 0, 0)
+
+
+@pytest.mark.demo_data
+def test_cli_checks_the_task_set(tmp_path, capsys):
+    folder = str(DEV / "meds_dev_mortality_in_icu")
+    path, _ = _task_set(tmp_path)
+    assert main([folder, "--no-mutation", "--tasks", str(path)]) == 1      # three dev tasks have no folder on the command line
+    assert "has no task folder" in capsys.readouterr().out
+    path, _ = _task_set(tmp_path, lambda d: [d.pop(k) for k in list(d) if k != "meds_dev_mortality_in_icu"])
+    assert main([folder, "--no-mutation", "--tasks", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "check_task tasks.yaml: PASS" in out and "1 tasks: 1 mortality" in out

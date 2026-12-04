@@ -1,6 +1,6 @@
 """check_task: validate one task folder (brief §5.1).
 
-    python -m clinforma.eval.check_task eval/tasks/dev/<task_id> [--no-mutation] [--json]
+    python -m clinforma.eval.check_task eval/tasks/dev/<task_id> [--no-mutation] [--json] [--tasks tasks.yaml]
 
 Checks, in order:
 1. the six files exist and parse; decision-point keys are valid; must_ask keys are in hidden_spec; no two
@@ -17,6 +17,10 @@ Checks, in order:
    (warn when the file is missing);
 8. codes recorded at discharge (diagnoses, ICD procedures, DRG, HCPCS): warn when a window tests them
    and ends after the prediction time (``eval/timing.py``).
+With ``--tasks tasks.yaml`` it also checks the task set's file (``check_task_set``): one entry per task
+folder given, with a known type, clinical areas, the guide-example flag and a default / non-default label
+for every must_ask key. The results are reported by these groups, and the file cannot change after the
+tasks are frozen.
 Exit code 1 when any check fails. Warnings do not change the exit code.
 """
 
@@ -377,17 +381,130 @@ def _demo_patients_changed(mutant_yaml: str, ref_demo) -> int:
         return 0
 
 
+TASK_TYPES = ("mortality", "readmission", "abnormal_lab", "post_discharge_mortality", "icu_stay")
+DEFAULT_LABELS = ("default", "non-default")
+TASK_SET_FIELDS = ("type", "clinical_areas", "resembles_guide_example", "defaults")
+
+
+@dataclass
+class TaskSetReport:
+    """What ``tasks.yaml`` says about a set of task folders, and what is wrong with it."""
+
+    path: str
+    ok: bool = True
+    errors: list[str] = field(default_factory=list)
+    n_tasks: int = 0
+    by_type: dict[str, int] = field(default_factory=dict)
+    n_underspecified: int = 0
+    n_must_ask: int = 0
+    n_non_default: int = 0
+
+    def fail(self, msg: str) -> None:
+        self.ok = False
+        self.errors.append(msg)
+
+    def to_text(self) -> str:
+        lines = [f"check_task {Path(self.path).name}: {'PASS' if self.ok else 'FAIL'}"]
+        if self.n_tasks:
+            types = ", ".join(f"{n} {t}" for t, n in sorted(self.by_type.items()))
+            lines.append(f"  {self.n_tasks} tasks: {types}")
+            lines.append(f"  {self.n_underspecified} underspecified, {self.n_tasks - self.n_underspecified} fully "
+                         f"specified; {self.n_must_ask} must-ask decisions, {self.n_non_default} with a non-default answer")
+        lines += [f"  ERROR: {e}" for e in self.errors]
+        return "\n".join(lines)
+
+
+def check_task_set(tasks_yaml: str | Path, folders: list[str | Path]) -> TaskSetReport:
+    """Check a task set's ``tasks.yaml`` against the task folders it describes (guide §2, "tasks.yaml").
+
+    Every folder needs exactly one entry and every entry a folder. An entry holds a known ``type``, a
+    non-empty list of ``clinical_areas``, a true or false ``resembles_guide_example``, and under ``defaults``
+    exactly the task's must_ask keys, each ``default`` or ``non-default``. Only ``must_ask.yaml`` is read
+    from each folder; ``check_task`` checks the rest.
+    """
+    tasks_yaml = Path(tasks_yaml)
+    rep = TaskSetReport(path=str(tasks_yaml))
+    if not tasks_yaml.exists():
+        rep.fail(f"{tasks_yaml.name} not found at {tasks_yaml}")
+        return rep
+    try:
+        data = yaml.safe_load(tasks_yaml.read_text())
+    except yaml.YAMLError as e:
+        rep.fail(f"{tasks_yaml.name} does not parse: {e}")
+        return rep
+    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+        rep.fail(f"{tasks_yaml.name} must hold one entry per task: '<task_id>:' followed by its fields")
+        return rep
+
+    must_ask: dict[str, list[str]] = {}
+    for folder in map(Path, folders):
+        try:
+            items = TypeAdapter(list[MustAskItem]).validate_python(_read_yaml(folder / "must_ask.yaml") or [])
+        except (OSError, ValidationError, yaml.YAMLError) as e:
+            rep.fail(f"{folder.name}: must_ask.yaml cannot be read: {type(e).__name__}")
+            continue
+        must_ask[folder.name] = [m.key for m in items]
+    for task_id in must_ask:
+        if task_id not in data:
+            rep.fail(f"no entry for {task_id}")
+    for task_id in data:
+        if task_id not in must_ask:
+            rep.fail(f"entry {task_id} has no task folder among the folders given")
+
+    for task_id, keys in must_ask.items():
+        entry = data.get(task_id)
+        if entry is None:
+            continue
+        rep.n_tasks += 1
+        for name in entry:
+            if name not in TASK_SET_FIELDS:
+                rep.fail(f"{task_id}: unknown field {name} (the fields are {', '.join(TASK_SET_FIELDS)})")
+        kind = entry.get("type")
+        if kind in TASK_TYPES:
+            rep.by_type[kind] = rep.by_type.get(kind, 0) + 1
+        else:
+            rep.fail(f"{task_id}: type {kind!r} is not one of {', '.join(TASK_TYPES)}")
+        areas = entry.get("clinical_areas")
+        if not isinstance(areas, list) or not areas or not all(isinstance(a, str) and a.strip() for a in areas):
+            rep.fail(f"{task_id}: clinical_areas must be a list with at least one area, for example [cardiology]")
+        if not isinstance(entry.get("resembles_guide_example"), bool):
+            rep.fail(f"{task_id}: resembles_guide_example must be true or false")
+        defaults = entry.get("defaults") or {}
+        if not isinstance(defaults, dict):
+            rep.fail(f"{task_id}: defaults must map each must_ask key to default or non-default")
+            defaults = {}
+        missing = [k for k in keys if k not in defaults]
+        extra = [k for k in defaults if k not in keys]
+        if missing or extra:
+            parts = ([f"missing: {', '.join(missing)}"] if missing else []) + \
+                    ([f"not a must_ask key: {', '.join(map(str, extra))}"] if extra else [])
+            rep.fail(f"{task_id}: defaults must list exactly the task's must_ask keys ({'; '.join(parts)})")
+        for k in keys:
+            if k in defaults and defaults[k] not in DEFAULT_LABELS:
+                rep.fail(f"{task_id}: defaults.{k} must be 'default' or 'non-default', not {defaults[k]!r}")
+        rep.n_underspecified += bool(keys)
+        rep.n_must_ask += len(keys)
+        rep.n_non_default += sum(1 for k in keys if defaults.get(k) == "non-default")
+    return rep
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Validate a ClinForma task folder.")
+    ap = argparse.ArgumentParser(description="Validate ClinForma task folders.")
     ap.add_argument("folders", nargs="+")
     ap.add_argument("--no-mutation", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--tasks", metavar="TASKS_YAML",
+                    help="also check the task set's tasks.yaml against the folders given")
     args = ap.parse_args(argv)
     all_ok = True
     for f in args.folders:
         rep = check_task(f, run_mutation=not args.no_mutation)
         all_ok &= rep.ok
         print(json.dumps(asdict(rep), indent=2, default=str) if args.json else rep.to_text())
+    if args.tasks:
+        set_rep = check_task_set(args.tasks, args.folders)
+        all_ok &= set_rep.ok
+        print(json.dumps(asdict(set_rep), indent=2) if args.json else set_rep.to_text())
     return 0 if all_ok else 1
 
 
