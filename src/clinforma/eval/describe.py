@@ -40,7 +40,9 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
   the demo data call correct the share correct on the full data, the only table with a demo-based status; and
   ``full_overlap_table``, for the runs that run but are wrong on the full data, per system the median Jaccard index
   of the rows and of the keys and the median share of shared keys with the same label, the runs at 0.99 or above,
-  and the runs per band of the numbers of rows only the reference or only the config has (plan §11).
+  and the runs per band of the numbers of rows only the reference or only the config has (plan §11). The scores
+  file writes no index for a comparison with a count from 1 to 9 (``fullscore.withhold_comparison``): the medians
+  and the runs at 0.99 or above are over the other runs, and the table says how many had their indices withheld.
 
 Everything is read from the score rows, except what the rows cannot hold: what the last check of a run said, which
 config it tested last, and what triage selected come from the run's saved state (``results/runs/<run_id>``); group
@@ -94,7 +96,7 @@ from clinforma.eval import confirm as cf
 from clinforma.eval import fulldata
 from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
-from clinforma.eval.errors import scored_against, task_folder
+from clinforma.eval.errors import FULL_COUNTS, scored_against, task_folder
 from clinforma.eval.rows import (FOR_HOWIE, Cell, cell, for_howie, is_heldout, library_messages_silenced, load_rows,
                                  rescore_info, stamped, stamped_json)
 from clinforma.eval.stats import quantile
@@ -757,7 +759,8 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
 
     The row overlap and the statuses behind repaired and regressed are the folder's (plan §3): on full MIMIC-IV in
     a folder that ``fullscore apply`` wrote (its ``jaccard`` is the full data's rows, per variant), on the demo
-    data and the hidden patients otherwise, a preview."""
+    data and the hidden patients otherwise, a preview. On the full data the mean leaves out the runs whose index the
+    scores file withholds (``overlap_withheld``), counted in ``jaccard_withheld``."""
     gate = gate or gate_table(runs, labels)
     out = {}
     for lab, rs in _by_label(runs, labels).items():
@@ -767,7 +770,8 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
             "audit_agree": _stat(r.row.get("audit_agree") for r in rs),
             "repaired": g["repaired"], "wrong_before": sum(sum(matrix[b].values()) for b in ("runs_but_wrong", "failed")),
             "regressed": g["regressed"], "right_before": sum(matrix["correct"].values()),
-            "jaccard": _stat(r.row.get("jaccard") for r in rs if r.row.get("runs")),
+            "jaccard": _stat(r.row.get("jaccard") for r in rs if r.row.get("runs") and not overlap_withheld(r.row)),
+            "jaccard_withheld": sum(bool(r.row.get("runs")) and overlap_withheld(r.row) for r in rs),
             "seconds": _quantiles(r.row.get("seconds") for r in rs),
             "usd_list": {**_quantiles(r.row.get("usd_list") for r in rs),
                          "total": sum(r.row.get("usd_list") or 0.0 for r in rs)},
@@ -797,6 +801,19 @@ def band(value: object) -> str:
         if value >= low:
             return name
     return "0"
+
+
+def overlap_withheld(row: dict) -> bool:
+    """Whether the full-data scores withheld the run's overlap indices: a count of its comparison (the folder's
+    variant) is "1-9" and its indices are null (``fullscore.withhold_comparison``, analysis plan §3). An older
+    scores file wrote them anyway; they are then read."""
+    x = "_s1" if row.get("full_variant") == "s1" else ""
+    return (any(row.get(f + x) == "1-9" for f in FULL_COUNTS) and row.get("jaccard") is None
+            and row.get(f"full_jaccard_keys{x}") is None and row.get(f"full_label_agreement{x}") is None)
+
+
+WITHHELD_WHY = ("a count of rows that only one side has, or of label changes, is from 1 to 9, and the scores file "
+                "then gives no index (analysis plan §3)")
 
 
 def demo_preview_table(runs: list[Run], labels: list[str]) -> dict:
@@ -835,15 +852,17 @@ def full_overlap_table(runs: list[Run], labels: list[str]) -> dict:
     (``full_jaccard_keys``), the median share of shared keys with the same label (``full_label_agreement``), each
     with the number of runs at 0.99 or above; and the runs per band of the numbers of rows that only the reference
     (``full_n_only_reference``) or only the config (``full_n_only_config``) has (plan §11). A row of the S1 variant
-    (``full_variant`` "s1") is read from its ``_s1`` fields."""
+    (``full_variant`` "s1") is read from its ``_s1`` fields. The indices are over the runs whose indices the scores
+    file gives; ``withheld`` counts the others (``overlap_withheld``)."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         wrong = [r for r in rs if r.status == "runs_but_wrong"]
         sfx = ["_s1" if r.row.get("full_variant") == "s1" else "" for r in wrong]
-        entry = {"runs": len(wrong),
-                 "jaccard_rows": _median_near([r.row.get("jaccard") for r in wrong]),
-                 "jaccard_keys": _median_near([r.row.get(f"full_jaccard_keys{x}") for r, x in zip(wrong, sfx)]),
-                 "label_agreement": _median_near([r.row.get(f"full_label_agreement{x}") for r, x in zip(wrong, sfx)])}
+        shown = [(r, x) for r, x in zip(wrong, sfx) if not overlap_withheld(r.row)]
+        entry = {"runs": len(wrong), "withheld": len(wrong) - len(shown),
+                 "jaccard_rows": _median_near([r.row.get("jaccard") for r, _ in shown]),
+                 "jaccard_keys": _median_near([r.row.get(f"full_jaccard_keys{x}") for r, x in shown]),
+                 "label_agreement": _median_near([r.row.get(f"full_label_agreement{x}") for r, x in shown])}
         for side in ("reference", "config"):
             count = Counter(band(r.row.get(f"full_n_only_{side}{x}")) for r, x in zip(wrong, sfx))
             entry[f"only_{side}"] = {b: count.get(b, 0) for b in (*BANDS, NOT_RECORDED)
@@ -1247,13 +1266,16 @@ def markdown(desc: dict) -> str:
     for lab in labels:
         o = desc["other"][lab]
         rows.append([lab, _mean_cell(o["audit_agree"]), _frac(o["repaired"], o["wrong_before"]),
-                     _frac(o["regressed"], o["right_before"]), _mean_cell(o["jaccard"]),
+                     _frac(o["regressed"], o["right_before"]),
+                     _mean_cell(o["jaccard"]) + (f", {o['jaccard_withheld']} withheld" if o.get("jaccard_withheld")
+                                                 else ""),
                      f"{_num(o['seconds']['median'], '{:.0f}')} / {_num(o['seconds']['p90'], '{:.0f}')}",
                      f"{_num(o['usd_list']['mean'])} / {_num(o['usd_list']['total'])}"])
     out += _table(["System", "Audit agreement (reference on the auditor's patients)", "Repaired / wrong before",
                    "Regressed / right before", "Row overlap with the reference (Jaccard)",
                    "Latency p50 / p90 (s)", "$ list per run / total"], rows)
-    out += [("Row overlap: the rows on full MIMIC-IV (the folder is scored on the full data)." if desc.get("full_data")
+    out += [("Row overlap: the rows on full MIMIC-IV (the folder is scored on the full data). It is withheld for a "
+              f"run when {WITHHELD_WHY}; the mean is over the other runs." if desc.get("full_data")
              else "Row overlap: the rows on the demo data (a preview, analysis plan §3)."), ""]
     out += _full_data_markdown(desc, labels)
     return "\n".join(out).rstrip() + "\n"
@@ -1393,9 +1415,13 @@ def _full_data_markdown(desc: dict, labels: list[str]) -> list[str]:
     missing = [f"{lab} {desc['full_overlap'][lab][side][NOT_RECORDED]} ({side.replace('_', ' ')})"
                for lab in labels for side in ("only_reference", "only_config")
                if desc["full_overlap"][lab][side].get(NOT_RECORDED)]
+    withheld = ", ".join(f"{lab} {desc['full_overlap'][lab].get('withheld', 0)} of {desc['full_overlap'][lab]['runs']}"
+                         for lab in labels)
     out += ["For the runs that run but are wrong on the full data. Keys are patient and prediction time; a count "
             "from 1 to 9 leaves the cluster as \"1-9\" (analysis plan §3)."
-            + (f" Not recorded: {'; '.join(missing)}." if missing else ""), ""]
+            + (f" Not recorded: {'; '.join(missing)}." if missing else ""),
+            f"Indices withheld: {withheld} runs, because {WITHHELD_WHY}. The medians and the runs at 0.99 or above "
+            "are over the other runs.", ""]
     return out
 
 

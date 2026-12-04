@@ -781,6 +781,25 @@ def test_compare_writes_aggregates_only_with_small_counts_as_a_range(synthetic, 
     assert again["tasks"] == doc["tasks"] and (work / ".salt").read_text().strip() == salt
 
 
+def test_compare_withholds_the_indices_and_sizes_of_a_config_with_a_count_from_1_to_9(synthetic, tmp_path):
+    meds, export, work = synthetic
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
+    c = doc["tasks"]["t1"]["configs"]
+    ref, same, miss, span = (c[sha(n)] for n in ("reference", "same_rows", "missing_row", "span_only"))
+    assert (ref["n_rows"], ref["n_rows_removed_s1"], ref["jaccard_rows"]) == ("1-9", "1-9", 1.0)   # sizes kept
+    assert (same["n_rows"], same["jaccard_rows"], same["jaccard_keys_s1"]) == ("1-9", 1.0, 1.0)    # nothing small
+    assert (miss["n_only_reference"], span["n_only_reference"], span["n_only_reference_s1"]) == ("1-9", "1-9", 0)
+    for f in fs.INDICES:
+        assert miss[f] is None and miss[f + "_s1"] is None and span[f] is None, f
+        assert span[f + "_s1"] == 1.0, f                              # equal under S1: its S1 indices stay
+    for e in (miss, span):
+        assert all(e[f] is None for f in fs.ENTRY_SIZES)
+        assert all(v is None for counts in e["splits"].values() for v in counts.values())
+        assert e["digest"] and e["equal"] is False                     # what stays
+    assert doc["withheld"] == fs.WITHHELD and "jaccard_rows" in doc["withheld"]
+
+
 def test_a_digest_tells_equality_only(synthetic, tmp_path):
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
@@ -1340,6 +1359,8 @@ def test_refs_gives_each_reference_its_size_and_checks_its_second_reference_and_
     assert alts["a.equal"] == {"sha": sha("ref_again"), "runs": True, "n_rows": "1-9", "n_positive": "1-9",
                                "equal": True, "equal_s1": True, "changes_no_row": True}
     assert (alts["a.differs"]["equal"], alts["a.differs"]["changes_no_row"]) == (False, False)
+    assert (alts["a.differs"]["n_rows"], alts["a.differs"]["n_positive"]) == (None, None)   # 1 label change: withheld
+    assert report["scores"]["withheld"] == fs.WITHHELD
     assert alts["a.broken"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError",
                                 "changes_no_row": None}
     assert t["t3"]["alternatives"]["b.span"]["equal"] is None              # its reference did not run
@@ -1356,6 +1377,10 @@ def test_refs_for_development_tasks_prints_the_tables(tmp_path, ref_scores, caps
     assert "t1" in shown and "a.equal" in shown and "| Task |" in shown
     md = (tmp_path / "dev-refs" / "references.md").read_text()
     assert md.splitlines()[0].startswith("Development tasks") and "changes no row on the full data" in md
+    for text in (md, shown):         # an alternative's sizes withheld: it differs from the reference by 1 label
+        assert "| t1 | a.differs | yes | withheld | withheld | no |" in text
+        assert "| t1 | a.equal | yes | 1-9 | 1-9 | yes |" in text
+    assert "An alternative's rows and positives are withheld when it differs" in md
 
 
 def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie(tmp_path, ref_scores, capsys):
@@ -1465,19 +1490,22 @@ def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = 
 
 
 def entry(equal: bool | None, equal_s1: bool | None = None, runs: bool = True, reference: bool = False, **kw) -> dict:
+    """A config entry as compare writes it: ``kw`` sets raw values (exact counts) before the rule and the band
+    (``fs.withhold_comparison``, ``fs.publish``). Not equal: 12 rows only the reference has and 3 label changes, so
+    the strict indices and the config's sizes are withheld; under S1, 12 rows only the reference has."""
     if not runs:
         return {"reference": reference, "runs": False, "error_type": kw.get("error_type", "AcesError(MemoryError)")}
     equal_s1 = equal if equal_s1 is None else equal_s1
     out = {"reference": reference, "runs": True, "n_rows": 5000, "n_subjects": 4000, "n_positive": 700,
            "digest": "x", "equal": equal, "n_only_reference": 0 if equal else 12, "n_only_config": 0,
-           "n_label_differs": 0 if equal else "1-9", "jaccard_rows": 1.0 if equal else 0.99,
+           "n_label_differs": 0 if equal else 3, "jaccard_rows": 1.0 if equal else 0.99,
            "jaccard_keys": 1.0 if equal else 0.995, "label_agreement": 1.0 if equal else 0.998,
            "n_rows_removed_s1": 20, "digest_s1": "y", "equal_s1": equal_s1,
            "n_only_reference_s1": 0 if equal_s1 else 12, "n_only_config_s1": 0,
            "n_label_differs_s1": 0, "jaccard_rows_s1": 1.0 if equal_s1 else 0.99,
            "jaccard_keys_s1": 1.0 if equal_s1 else 0.995, "label_agreement_s1": 1.0}
     out.update(kw)
-    return out
+    return fs.publish(fs.withhold_comparison(out))
 
 
 @pytest.fixture
@@ -1510,8 +1538,9 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     assert (fixed["demo_status"], fixed["demo_correct"], fixed["status"], fixed["correct"]) == (
         "correct", True, "runs_but_wrong", False)
     assert (fixed["full_equal"], fixed["full_equal_s1"], fixed["full_n_only_reference"]) == (False, True, 12)
-    assert fixed["full_n_label_differs"] == "1-9" and fixed["jaccard"] == 0.99 and fixed["demo_jaccard"] == 1.0
-    assert (fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (0.995, 0.998)
+    assert fixed["full_n_label_differs"] == "1-9" and fixed["jaccard"] is None and fixed["demo_jaccard"] == 1.0
+    assert (fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (None, None)     # withheld: 1 to 9 changes
+    assert (fixed["full_jaccard_keys_s1"], fixed["full_label_agreement_s1"]) == (1.0, 1.0)   # none under S1
     assert (fixed["pre_audit_status"], fixed["pre_audit_correct"], fixed["full_pre_audit_equal"]) == (
         "runs_but_wrong", False, False)
     assert (fixed["repaired"], fixed["regressed"], fixed["demo_repaired"]) == (False, False, True)
@@ -1556,6 +1585,28 @@ def test_apply_under_s1_compares_without_the_same_minute_spans(tmp_path, scored)
     assert fixed["full_variant"] == info["variant"] == "s1"
 
 
+def test_apply_writes_null_where_the_scores_file_withholds_an_index(tmp_path, batch):
+    """A config whose comparison has a count from 1 to 9 has no index in the scores file (fs.withhold_comparison):
+    its rows' jaccard, full_jaccard_keys and full_label_agreement are null, per variant; a config without such a
+    count keeps them."""
+    m = fs.export(batch, tmp_path / "export")
+    doc = scores_for(m, {fs.config_sha(REF): entry(True, reference=True),
+                         fs.config_sha(OTHER): entry(False, n_label_differs=0),      # 12 rows only the reference has
+                         fs.config_sha(WRONG): entry(False),                         # and 3 label changes
+                         fs.config_sha(BIG): entry(None, runs=False)})
+    assert doc["tasks"][PLAIN.name]["configs"][fs.config_sha(WRONG)]["n_rows"] is None     # its sizes too
+    (tmp_path / "s.json").write_text(json.dumps(doc))
+    for s1 in (False, True):
+        _, rows = fs.apply_scores(batch, tmp_path / "s.json", tmp_path / f"out-{s1}", s1=s1, figures=False)
+        by = {(r["label"], r["run_index"]): r for r in rows}
+        fixed, wrong = by[("fixed", 0)], by[("single", 1)]                           # OTHER, WRONG
+        assert (fixed["jaccard"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (0.99, 0.995, 0.998)
+        assert (wrong["jaccard"], wrong["full_jaccard_keys"], wrong["full_label_agreement"]) == (
+            (0.99, None, None) if s1 else (None, None, None))
+        assert (wrong["full_jaccard_keys_s1"], wrong["full_label_agreement_s1"], wrong["full_n_label_differs"]) == (
+            0.995, 1.0, "1-9")
+
+
 def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, scored):
     batch, scores, _ = scored
     attempts = [{"label": "single", "task_id": PLAIN.name, "run_index": i, "class": "ok"} for i in (0, 1)]
@@ -1593,9 +1644,9 @@ def with_alternatives(doc: dict) -> dict:
     """The scores of the plain task with its two alternatives: cohort.sampling runs and gives OTHER's rows (and
     WRONG's under S1); outcome.boundary does not run."""
     t, alts = doc["tasks"][PLAIN.name], doc["manifest"]["tasks"][PLAIN.name]["alternatives"]
-    t["alternatives"] = {
-        "cohort.sampling": {"sha": alts["cohort.sampling"], "runs": True, "n_rows": 5000, "n_subjects": 4000,
-                            "n_positive": 700, "equal": False, "equal_s1": False},
+    t["alternatives"] = {                       # OTHER's sizes, withheld (3 label changes), are repeated
+        "cohort.sampling": {"sha": alts["cohort.sampling"], "runs": True, "n_rows": None, "n_subjects": None,
+                            "n_positive": None, "equal": False, "equal_s1": False},
         "outcome.boundary": {"sha": alts["outcome.boundary"], "runs": False, "error_type": "AcesError(KeyError)"}}
     for e in t["configs"].values():
         if e["runs"]:
@@ -1995,8 +2046,12 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
         assert (r["pre_audit_status"], r["pre_audit_correct"]) == (r["demo_pre_audit_status"],
                                                                    r["demo_pre_audit_correct"])
         assert (r["repaired"], r["regressed"]) == (r["demo_repaired"], r["demo_regressed"])
+        x = "_s1" if r["full_variant"] == "s1" else ""
         if r["demo_jaccard"] is None:
             assert r["jaccard"] is None
+        elif r["jaccard"] is None:  # withheld: the comparison has a count from 1 to 9 (fs.withhold_comparison)
+            assert "1-9" in [r[f"full_{c}{x}"] for c in fs.DIFF_COUNTS], r["label"]
+            assert r[f"full_jaccard_keys{x}"] is None and r[f"full_label_agreement{x}"] is None
         else:                       # the full data's index is rounded down to 3 decimals, the demo's to nearest at 4
             assert -0.00005 <= r["demo_jaccard"] - r["jaccard"] < 0.00105, (r["jaccard"], r["demo_jaccard"])
             assert (r["jaccard"] == 1.0) == (r["demo_jaccard"] == 1.0)

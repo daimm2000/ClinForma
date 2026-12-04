@@ -243,7 +243,7 @@ second references that differ; alternatives that did not run or give the referen
 | `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
 | `$STATUS/fullscore-*.error.txt` | why `labels` or `compare` refused (exit code 2) or asks for the repeat (3): counts, folders and config shas; written for no other error | yes |
-| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9", and counts that others would give back by addition withheld; no subject id, no timestamp of the data | yes |
+| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9", and the numbers that would give one back or narrow it withheld (below); no subject id, no timestamp of the data | yes |
 | `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat (attempt 1 only): the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
 | `$C/results/fullscore/<NAME>/full_scores.before-<time>.json`, `full_scores.repeat.before-<time>.sh` | an older scores file, moved aside when compare starts; a repeat file, moved aside once compare has written scores | as the file it was |
 
@@ -252,17 +252,24 @@ kind of its error, `JobStoppedTwice` for a config that stopped twice), rows, sub
 per split), whether its rows have one label only, a salted digest of its rows, whether its rows equal the
 reference's, the rows only the reference has, only the config has and the label changes, Jaccard indices and label
 agreement (rounded down to three decimals), and the keys of the task's alternatives whose rows it gives, each
-again under S1; per task its alternatives and, for a references-only export, its second reference; and the
-dataset's name and version fields, shard and subject counts, the export's batch, commit and manifest.
+again under S1 (some of them withheld, below); per task its alternatives and, for a references-only export, its
+second reference; and the dataset's name and version fields, shard and subject counts, the export's batch, commit
+and manifest.
 
-Small counts (analysis plan §3: every count from 1 to 9 leaves the cluster as "1-9"). The per-split counts add up
-to the totals, so one banded cell next to exact ones would be their difference. When a config has a per-split
-count from 1 to 9, its tuning and held_out counts are written null (train stays: plan §13 reads it), and a total
-whose train count is 10 or more and whose part outside train is from 1 to 9 is written as the range of its values
-(`"2001-2009"`); when a kind of S1 span has 1 to 9 spans, neither kind is written. Two channels stay open, because
-plan §3 lists the numbers they come from: the rows of a config minus the reference's equal the rows only the
-config has minus those only the reference has (also under S1, with the rows S1 leaves out), and an overlap index
-of small row sets narrows a small count (`floor3` in `fullscore.py`).
+Small counts (analysis plan §3: every count from 1 to 9 leaves the cluster as "1-9"). A config that is not its
+task's reference (a system's config, an alternative, a second reference) and whose strict or S1 comparison has a
+count of rows only one side has, or of label changes, from 1 to 9 writes none of that comparison's overlap
+indices: next to one exact count, the floor of an index would narrow the small one. When either comparison has
+one, none of its sizes is written either (rows, subjects, positives, per split too, the rows S1 leaves out, one
+label only): its rows minus the reference's equal the rows only it has minus those only the reference has. The
+per-split counts add up to the totals, so one banded cell next to exact ones would be their difference. When a
+config has a per-split count from 1 to 9, its tuning and held_out counts are written null (train stays: plan §13
+reads it), and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is written as
+the range of its values (`"2001-2009"`); when a kind of S1 span has 1 to 9 spans, neither kind is written. The
+scores file states these rules under `withheld`. Open, because plan §11 reports the references' sizes and the
+digests stay: a reference's rows (and the rows S1 leaves out of it) still narrow a config's count from 1 to 9 when
+the config keeps fewer than 9 of the reference's rows unchanged (in all, or at the S1 spans' keys), and an equal
+digest ties a config to another entry that writes its sizes (`tests/eval/test_fullscore_withheld.py` pins both).
 
 ## Time (checked Dec 4 on the public demo)
 
