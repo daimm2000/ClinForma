@@ -38,7 +38,7 @@ Files in results/eval/<name>/
                           jobs (model, claude CLI version at start and end, git commit, response cache, and for
                           held-out batches the manifest digest and the freeze checks)
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
-- summary.json, table.md, fig_*   the report over all score rows
+- summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report
 - .runner.lock            only while a runner, or a run it started, is at work on the folder: a second runner is
                           refused, also after the first one was killed and its runs go on
 
@@ -53,6 +53,12 @@ Exit codes
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
 match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`` and the task-authoring kit must
 equal git tag ``heldout-freeze``. Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
+
+No report (``--no-report``; automatic for a held-out batch from the first session that names more ``runs`` than
+its first session had, for example ``--runs 3`` after run index 0): the session builds no summary.json, table.md
+or figure and prints no table. A held-out batch then shows only how many attempts and cells are settled, because
+the analysis plan (§2) keeps the later run indices unseen until the confirmatory data are locked. The report of
+the earlier runs is in ``snapshots/``; ``--table <folder>`` builds the tables once, after the lock.
 """
 
 from __future__ import annotations
@@ -98,6 +104,8 @@ EXIT_OK, EXIT_INCOMPLETE, EXIT_UNAVAILABLE, EXIT_REFUSED = 0, 1, 2, 3
 BATCH_KEYS = ("task_set", "llm", "caps", "tools", "systems", "after")
 SNAPSHOT_FILES = ("summary.json", "table.md", "scores.jsonl", "attempts.jsonl", "config.resolved.yaml")
 CELL_STATES = ("scored", "rerun", "new", "waiting", "crash_system", "exhausted", "unscored")
+SETTLED_STATES = ("scored", "crash_system", "exhausted")    # cells that no command will run or score again
+SETTLED_CLASSES = failures.KEPT + ("crash_system",)         # attempts that settle their cell
 LIMIT_REPLY_SUFFIX = ".limit-reply"     # a response-cache entry renamed to <key>.json.limit-reply is never replayed
 LOCK_FILE = ".runner.lock"              # in the batch folder while a runner, or a run it started, is at work
 _CACHE_KEY = re.compile(r"^[0-9a-f]{8,64}$")
@@ -321,6 +329,14 @@ def _counts(counts: Mapping, order: Iterable[str] | None = None) -> str:
     return ", ".join(f"{k} {v}" for k, v in items) or "none"
 
 
+def settled_counts(counts: Mapping, settled: Iterable[str]) -> str:
+    """Cell states or attempt classes as two numbers, for a session that must not show more: how many are
+    settled and how many are not (cells that wait for another batch are named apart)."""
+    done = sum(counts.get(k) or 0 for k in settled)
+    waiting = counts.get("waiting") or 0
+    return f"settled {done}, not settled {sum(counts.values()) - done - waiting}" + (f", waiting {waiting}" if waiting else "")
+
+
 class BatchLock:
     """One runner per batch folder: an exclusive ``flock`` on ``<folder>/.runner.lock``.
 
@@ -424,8 +440,9 @@ class Runner:
     """Runs the queued attempts, records each one, and decides when the batch must stop."""
 
     def __init__(self, cfg: dict, out: Path, heldout: bool, attempts: list[dict], session: int, total: int,
-                 forced: bool = False, lock_fd: int | None = None):
+                 forced: bool = False, lock_fd: int | None = None, blind: bool = False):
         self.cfg, self.out, self.heldout, self.session, self.total, self.forced = cfg, out, heldout, session, total, forced
+        self.blind = blind                          # show how many attempts settled their cell, and nothing else
         self.inherit = () if lock_fd is None else (lock_fd,)    # every run holds the batch folder's lock (BatchLock)
         self.attempts = list(attempts)              # every attempt record of the batch, in file order
         self.runs = paths.runs_dir()
@@ -508,7 +525,9 @@ class Runner:
 
     def _report(self, job: Job, rec: dict, row: dict | None) -> None:
         head, cls = f"[{self.done}/{self.total}]", rec["class"]
-        if self.heldout:                            # counts only: no task, no outcome
+        if self.blind:
+            print(f"{head} {settled_counts(self.tally, SETTLED_CLASSES)}", flush=True)
+        elif self.heldout:                          # counts only: no task, no outcome
             print(f"{head} {_counts(self.tally, failures.CLASSES)}", flush=True)
         elif cls in failures.KEPT:
             extra = "" if (cls, job.attempt) == ("complete", 1) else f" [{cls}, attempt {job.attempt}]"
@@ -640,6 +659,26 @@ def runs_before(resolved: dict) -> int:
     return max([int(r) for r in seen if isinstance(r, int)], default=0)
 
 
+def first_runs(resolved: Mapping) -> int | None:
+    """``runs`` of the batch's first session; None for a batch that has not run yet."""
+    sessions = resolved.get("sessions") or []
+    for value in (resolved.get("runs"), sessions[0].get("runs") if sessions else None):
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def extended(resolved: Mapping, runs: int) -> bool:
+    """True when the batch has, or with this command gets, more run indices than its first session had.
+
+    The analysis plan (§2) extends the formal batch from run index 0 to three runs and keeps the extension
+    unseen until the confirmatory data are locked: from the first extending session on, a held-out batch builds
+    and prints no report, whatever ``runs`` a later command names.
+    """
+    first = first_runs(resolved)
+    return first is not None and max(runs, runs_before(resolved)) > first
+
+
 def snapshot(out: str | Path, runs: int) -> Path | None:
     """Copy the report as it stands to ``snapshots/runs<runs>/`` unless that folder exists; returns the folder
     when it was made.
@@ -714,13 +753,14 @@ def session_notes(session: dict, earlier: list[dict], after: str | None = None) 
     return notes
 
 
-def guidance(count: Mapping[str, int], stop: str | None, where: str) -> list[str]:
-    """The closing lines: what the cells without a score mean, and what to do next. ``where`` is the batch folder."""
+def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool = False) -> list[str]:
+    """The closing lines: what the cells without a score mean, and what to do next. ``where`` is the batch folder.
+    ``blind`` leaves out the lines that say how runs ended."""
     lines = []
-    if count.get("crash_system"):
+    if count.get("crash_system") and not blind:
         lines.append("crash_system: the run died on an error of the system; it has no score row and counts as an "
                      "incorrect run.")
-    if count.get("exhausted"):
+    if count.get("exhausted") and not blind:
         lines.append(f"exhausted: every attempt ended on an infrastructure failure ({failures.MAX_ATTEMPTS} in which the "
                      f"provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all); the cell has no score row.")
     if count.get("unscored"):
@@ -819,10 +859,13 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         if held_back:
             print(f"{len(held_back)} runs wait: their paired run is not yet scored in {show(RESULTS / cfg['after'])} "
                   "(config key 'after'); run that batch first", flush=True)
+    # No report: asked for, or a held-out batch beyond the runs of its first session (analysis plan §2).
+    no_report = a.no_report or (heldout and extended(resolved, runs))
+    blind = no_report and heldout
     first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
     print(f"{len(jobs)} runs to do: {first} first attempts, {len(jobs) - first} reruns "
           f"({count['scored']} cells already scored) -> {show(out)}", flush=True)
-    if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)):
+    if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)) and not blind:
         print(f"cells without a score that are not run again: {_counts(count, ('crash_system', 'exhausted', 'unscored'))}",
               flush=True)
     by_cell = attempts_by_cell(attempts)
@@ -879,7 +922,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             print(note, flush=True)
 
         runner = Runner(cfg, out, heldout, attempts, session=len(earlier) + 1, total=len(jobs), forced=a.force,
-                        lock_fd=lock.fd)
+                        lock_fd=lock.fd, blind=blind)
         errors = run_all(runner, jobs, int(cfg.get("workers", 1)))
         stop = runner.stop
         if errors:      # a bug or a full disk in the runner itself; the names stay out of a held-out batch's output
@@ -900,11 +943,21 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             session["checks_at_end"] = "same" if facts == checks and not problems else {**facts, "problems": problems}
         write_resolved(out, resolved)
 
-    if out.is_dir():
+    if no_report:
+        table = f"python experiments/evaluate.py --table {show(out)}"
+        if a.no_report:
+            print(f"\nNo report is built or printed (--no-report). To build it: {table}", flush=True)
+        else:
+            print(f"\nNo report is built or printed: this held-out batch goes beyond the {first_runs(resolved)} run(s) "
+                  "of its first session, and the later runs stay unseen until the confirmatory data are locked "
+                  f"(analysis plan §2). The report of the first session's runs is in {show(out / 'snapshots')}. "
+                  f"After the lock: {table}", flush=True)
+    elif out.is_dir():
         summary = write_report(out, order=[e.label for e in all_entries], per_task=a.per_task or not heldout)
         print("\n" + markdown(summary, cfg["name"]))
     if session:
-        print(f"attempts this session: {_counts(session['attempts'])}", flush=True)
+        print("attempts this session: " + (settled_counts(session["attempts"], SETTLED_CLASSES) if blind
+                                           else _counts(session["attempts"])), flush=True)
         if session["cli_version_end"] != session["cli_version_start"]:
             print(f"note: the claude CLI changed during this session: {session['cli_version_start']} -> "
                   f"{session['cli_version_end']}", flush=True)
@@ -922,8 +975,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             print("WARNING: the provenance checks of this held-out batch no longer pass at the end of the session: "
                   + "; ".join(session["checks_at_end"]["problems"] or ["the task manifest changed"]), flush=True)
     count = Counter("waiting" if c in waiting else s for c, s in states.items())
-    print(f"cells: {_counts(count, CELL_STATES)}", flush=True)
-    for line in guidance(count, stop, show(out)):
+    print("cells: " + (settled_counts(count, SETTLED_STATES) if blind else _counts(count, CELL_STATES)), flush=True)
+    for line in guidance(count, stop, show(out), blind):
         print(line, flush=True)
     return exit_code(stop, states, waiting)
 
@@ -945,6 +998,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="list the jobs (counts only for held-out tasks)")
     ap.add_argument("--per-task", action="store_true",
                     help="add the task x system matrix to table.md (always on for dev tasks)")
+    ap.add_argument("--no-report", action="store_true",
+                    help="do not build or print summary.json, table.md and the figures after this session; a "
+                         "held-out batch then shows settled counts only (automatic once a held-out batch runs "
+                         "more run indices than in its first session)")
     ap.add_argument("--table", help="rebuild table.md / summary.json for this results folder and exit")
     a = ap.parse_args(argv)
     try:

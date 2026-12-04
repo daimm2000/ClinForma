@@ -990,6 +990,72 @@ def test_a_heldout_batch_notes_an_unpinned_cli_and_a_used_cache(make_lab, monkey
     assert (session["cache_entries_start"], session["git_commit"], session["git_dirty"]) == (1, "c" * 40, True)
 
 
+# ---------------------------------------------------------------------------------------------- no report
+
+# what a session of the extension must not show: classes, outcomes, the table
+SHOWN = ("complete", "budget", "system_error", "crash_system", "exhausted", "infra,", "infra ", "| System", "Correct",
+         "runs_but_wrong", "### Per task")
+
+
+def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    code, out = lab.run()                                       # run index 0: the report is built and printed
+    assert code == 0 and "| System |" in out and "complete 4" in out
+    kept = {name: (lab.out / name).read_bytes() for name in ("summary.json", "table.md")}
+
+    lab.plan({"fixed/aki_stage2/r1": ["limit", "complete"], "single/sepsis_onset/r2": ["crash"],
+              "fixed/sepsis_onset/r2": ["budget"], "*": [{"end": "complete", "status": "runs_but_wrong"}]})
+    code, out = lab.run("--runs", "3")                          # the extension (analysis plan §2)
+    assert code == 1 and len(lab.rows()) == 4 + 6
+    assert {name: (lab.out / name).read_bytes() for name in kept} == kept
+    assert not [word for word in SHOWN + HIDDEN if word in out]
+    assert "[8/8] settled 7, not settled 1" in out and "attempts this session: settled 7, not settled 1" in out
+    assert "cells: settled 11, not settled 1" in out and "No report is built" in out and "snapshots/runs1" in out
+    assert {name: (lab.out / "snapshots" / "runs1" / name).read_bytes() for name in kept} == kept
+
+    code, out = lab.run("--runs", "3")                          # the rerun settles the last cell
+    assert code == 0 and "cells: settled 12, not settled 0" in out
+    code, again = lab.run()                                     # the first command again: still nothing is built
+    assert code == 0 and not [word for word in SHOWN + HIDDEN if word in out + again]
+    assert {name: (lab.out / name).read_bytes() for name in kept} == kept
+
+    assert lab.ev.main(["--table", str(lab.out)]) == 0          # after the lock: the tables, once
+    assert json.loads((lab.out / "summary.json").read_text())["systems"]["fixed"]["n_runs"] == 6
+    assert "| System |" in lab.capsys.readouterr().out
+
+
+def test_no_report_skips_the_report_of_a_development_batch(lab):
+    code, out = lab.run("--no-report")
+    assert code == 0 and "| System |" not in out and "No report is built" in out and "--table" in out
+    assert not (lab.out / "summary.json").exists() and not (lab.out / "table.md").exists()
+    assert "single t1 r0: correct" in out and "cells: scored 4" in out       # a development batch hides nothing else
+    code, out = lab.run()
+    assert "| System |" in out and (lab.out / "table.md").exists()
+
+
+def test_no_report_on_a_heldout_batch_shows_settled_counts_only(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"single/aki_stage2/r0": ["crash"], "fixed/aki_stage2/r0": ["unscored"]})
+    code, out = lab.run("--no-report")
+    assert code == 1 and not [word for word in SHOWN + HIDDEN if word in out]
+    assert "[2/2] settled 1, not settled 1" in out and "cells: settled 1, not settled 1" in out
+    assert "unscored" in out                                    # the operator must know that a re-score is due
+    assert not (lab.out / "summary.json").exists()
+
+
+def test_extended_compares_the_runs_with_those_of_the_first_session():
+    ev = load_evaluate()
+    assert ev.first_runs({}) is None and not ev.extended({}, 3)                 # a new batch has no first session yet
+    one = {"runs": 1, "sessions": [{"runs": 1}]}
+    assert ev.first_runs(one) == 1 and not ev.extended(one, 1) and ev.extended(one, 3)
+    grown = {"runs": 1, "sessions": [{"runs": 1}, {"runs": 3}]}
+    assert ev.extended(grown, 1) and ev.extended(grown, 3)                      # once extended, always
+    assert ev.first_runs({"sessions": [{"runs": 2}, {"runs": 3}]}) == 2         # no top-level key: the first session
+    assert ev.first_runs({"runs": 2}) == 2 and not ev.extended({"runs": 2}, 2) and not ev.extended({"runs": 3}, 1)
+
+
 # ---------------------------------------------------------------------------------------------- config.resolved.yaml
 
 def test_config_resolved_keeps_the_first_content_and_gains_a_session_per_invocation(lab, monkeypatch):
@@ -1370,6 +1436,9 @@ def test_runs_before_is_the_largest_number_of_runs_a_session_used():
 def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
     ev = load_evaluate()
     assert ev.guidance({"scored": 4}, None, "results/eval/b") == []
+    # a session that shows settled counts only says nothing about classes, except that a re-score is due
+    blind = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1, "rerun": 1}, None, "x", blind=True)
+    assert [line.split(":")[0] for line in blind] == ["unscored", "Run the same command again for the cells that are left."]
     assert ev.guidance({"scored": 3, "rerun": 1}, None, "x") == ["Run the same command again for the cells that are left."]
     [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/b")
     assert "results/eval/b/attempts.jsonl" in line
