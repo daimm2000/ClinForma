@@ -113,7 +113,8 @@ def asked(key, by, answer=None):
     return AskedQuestion(draft=draft, asked_by=by, answer=NOTES.get(key, NO_PREFERENCE) if answer is None else answer)
 
 
-def mk_state(system, *, fields=(), questions=(), called=None, reports=(), repair_rounds=0, usage=None, run_id="r"):
+def mk_state(system, *, fields=(), questions=(), called=None, reports=(), repair_rounds=0, usage=None, run_id="r",
+             stopped=None):
     spec = TaskSpec(request="q")
     for key, by in fields:
         spec.set(key, "v", status=FieldStatus.CONFIRMED, decided_by=by,
@@ -122,7 +123,7 @@ def mk_state(system, *, fields=(), questions=(), called=None, reports=(), repair
                                           "skipped": [], "concepts": [], "keys": [], "called": list(called),
                                           "policy": system}
     return RunState(run_id=run_id, system=system, request="q", spec=spec, questions=list(questions), triage=triage,
-                    audit_reports=list(reports), repair_rounds=repair_rounds, usage=usage or {})
+                    audit_reports=list(reports), repair_rounds=repair_rounds, usage=usage or {}, stopped=stopped)
 
 
 def answer(by, key, text="..."):
@@ -177,6 +178,44 @@ def test_a_question_asked_after_an_audit_round_belongs_to_the_repair_round_that_
     assert [q["round"] for q in ad.run_questions(st, HF, trace[1:])] == [None, None]
     # the fixed workflow asks nothing in its repair rounds
     assert [q["round"] for q in ad.run_questions(mk_state("fixed", questions=qs, repair_rounds=2), HF, None)] == [0, 0]
+
+
+# The token cap stops an adaptive run inside repair round 1, after the auditor's review and the question of the
+# owner it consulted: workflow.run_adaptive counts a round only at its end, so the saved state says repair_rounds 0.
+STOPPED_QUESTIONS = [asked("outcome.boundary", "planner"), asked("codes.heart_failure", "cardiology")]
+STOPPED_TRACE = [answer("planner", "outcome.boundary"), audit(1),
+                 {"kind": "review", "by": "auditor", "round": 1, "verdicts": [
+                     {"patient": 2, "category": "spec_ambiguity", "key": "codes.heart_failure",
+                      "sent_to": "cardiology (owner of the field)"}]},
+                 answer("cardiology", "codes.heart_failure")]
+STOPPED_REPORTS = (AuditReport(ok=True, n_patients=6, n_passed=3),)
+
+
+def test_a_run_stopped_inside_its_first_repair_round_keeps_the_round_of_its_questions():
+    st = mk_state("adaptive", questions=STOPPED_QUESTIONS, reports=STOPPED_REPORTS, stopped="budget")
+    assert st.repair_rounds == 0 and ad.began_repair(st)
+    q = ad.run_questions(st, HF, STOPPED_TRACE)
+    assert [x["round"] for x in q] == [0, 1]                    # the trace says when, whatever repair_rounds says
+    a = ad.audit_facts(st, STOPPED_TRACE, q)
+    assert a["repair"] is True and a["recorded"] is True
+    assert a["consultations"] == [{"round": 1, "owner": "cardiology", "asked": True}]
+    assert [(v["route"], v["owner"], v["asked"]) for v in a["verdicts"]] == [("specialist", "cardiology", True)]
+    assert [(x["key"], x["received"]) for x in a["repair_questions"]] == [("codes.heart_failure",
+                                                                         ["codes.heart_failure"])]
+    # without its trace the round of each question is not known, as for a run that finished a repair round
+    assert [x["round"] for x in ad.run_questions(st, HF, None)] == [None, None]
+    # a run that began no repair round asked before the audit, with or without a trace that says so
+    for ended in (mk_state("adaptive", questions=STOPPED_QUESTIONS, reports=STOPPED_REPORTS, stopped="repair_cap"),
+                  mk_state("adaptive", questions=STOPPED_QUESTIONS,
+                           reports=[AuditReport(ok=True, n_patients=6, n_passed=6)], stopped="budget"),
+                  mk_state("adaptive", questions=STOPPED_QUESTIONS, stopped="budget")):    # stopped before the audit
+        assert not ad.began_repair(ended)
+        assert [x["round"] for x in ad.run_questions(ended, HF, None)] == [0, 0]
+        assert [x["round"] for x in ad.run_questions(ended, HF, STOPPED_TRACE[1:])] == [0, 0]  # a trace that differs
+        assert ad.audit_facts(ended, None, ad.run_questions(ended, HF, None))["repair"] is False
+    # a config that broke on the patients goes back to the implementer: that too begins a repair round
+    broke = mk_state("adaptive", reports=[AuditReport(ok=False, error="x", n_patients=6)], stopped="error")
+    assert ad.began_repair(broke) and ad.audit_facts(broke, None, [])["repair"] is True
 
 
 def test_tokens_per_role_take_the_plan_s_measure_when_every_row_holds_it():
@@ -264,17 +303,17 @@ ROLES = {"triage": 10, "planner": 50, "implementer": 40, "auditor": 20}
 
 def mk_run(system, task_id, idx, *, status="correct", pre="correct", called=None, fields=(), questions=(),
            by_role=None, reports=(AuditReport(ok=True, n_patients=4, n_passed=4),), repair_rounds=0,
-           failure_class=None, calls=6, received=None, label=None):
+           failure_class=None, calls=6, received=None, label=None, stopped=None):
     label = label or system
     by_role = dict(ROLES if by_role is None else by_role)
     row = {"system": system, "label": label, "task_id": task_id, "run_index": idx, "run_id": f"{label}-{task_id}-{idx}",
            "status": status, "pre_audit_status": pre, "audited": bool(reports), "failure_class": failure_class,
            "calls": calls, "tokens": sum(by_role.values()), "tokens_by_role": by_role,
-           "tokens_spent": sum(by_role.values()), "tokens_spent_by_role": by_role}
+           "tokens_spent": sum(by_role.values()), "tokens_spent_by_role": by_role, "stopped": stopped}
     if received is not None:
         row["asked_received"] = received
     st = mk_state(system, fields=fields, questions=questions, called=called, reports=reports,
-                  repair_rounds=repair_rounds, run_id=row["run_id"])
+                  repair_rounds=repair_rounds, run_id=row["run_id"], stopped=stopped)
     return ds.Run(row, st)
 
 
@@ -581,6 +620,19 @@ def test_runs_1_keeps_a_heldout_batch_before_its_lock_within_the_rule(tmp_path, 
     md, js = (batch / ad.ADAPTIVITY_MD).read_text(), json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
     assert "warning:" not in capsys.readouterr().err
     assert not md.startswith(ad.PROCESS_STAMP) and js["process_warnings"] == [] and js["n_rows"] == 5
+
+
+def test_section_c_counts_the_repair_round_a_run_stopped_in(tmp_path, monkeypatch, capsys):
+    run = mk_run("adaptive", "hf_readmission_30d", 0, called=["cardiology"], questions=STOPPED_QUESTIONS,
+                 reports=STOPPED_REPORTS, status="runs_but_wrong", pre="runs_but_wrong", stopped="budget")
+    batch = write_batch(tmp_path, monkeypatch, "dev-budget", [run], traces={run.row["run_id"]: STOPPED_TRACE})
+    assert ad.main([str(batch)]) == 0
+    t = json.loads((batch / ad.ADAPTIVITY_JSON).read_text())["audit"]["totals"]["adaptive"]
+    assert (t["runs_with_repair"], t["consultations"], t["consultations_asked"], t["verdicts_led_to_question"],
+            t["repair_questions"], t["repair_received"]) == (1, 1, 1, 1, 1, 1)
+    md = (batch / ad.ADAPTIVITY_MD).read_text()
+    assert "| adaptive | 1 | 1 | 1 | 0 | 3 | 1 | 0 | 0 |" in md                   # a run with a repair round
+    assert "| adaptive | 0 | 0 / 1 / 0 / 0 | 0 / 0 / 0 / 1 | 0 / 1 | 1 | 1 | 1, 1 with a must-ask answer |" in md
 
 
 def test_runs_without_a_saved_state_are_named_beside_the_counts_they_are_missing_from(tmp_path, monkeypatch, capsys):

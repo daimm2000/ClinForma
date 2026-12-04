@@ -277,20 +277,26 @@ def called_specialists(state: RunState | None) -> list[str] | None:
     return list(state.triage.get("called") or [])
 
 
-def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | None]:
-    """For each question of the state: 0 when it was asked before the first audit round, else the repair round that
-    followed the audit round before it (audit round r is followed by repair round r: its review, the consultation
-    of the owners and their questions). The fixed workflow asks only before the audit, and so does an adaptive run
-    without a repair round; otherwise the rounds come from the trace's audit records, which every trace has, and
-    its answers, which must be the state's questions in order (None for every question when they are not, or
-    without a trace). None for the single agent."""
-    n = len(state.questions)
-    if state.system == "single":
-        return [None] * n
-    if state.system == "fixed" or state.repair_rounds == 0:
-        return [0] * n
+WORKFLOW_ENDS = ("audit_pass", "repair_cap", "no_audit")
+"""How the fixed workflow and the adaptive graph end a run themselves (``workflow._finish``). Any other end (the
+token cap, the spend cap, a model error, a crash: ``orchestrator``) stops the run wherever it is."""
+
+
+def began_repair(state: RunState) -> bool:
+    """Whether the run began a repair round: it finished one (``repair_rounds``), or its last audit round did not
+    pass every patient and the run did not end by its workflow (``WORKFLOW_ENDS``), so it stopped inside the repair
+    round that followed. ``workflow.run_adaptive`` and ``run_fixed`` count a round only at its end: a run stopped at
+    the token cap after the auditor's review and the consultation it led to still says ``repair_rounds`` 0."""
+    reports = state.audit_reports
+    return state.repair_rounds > 0 or (bool(reports) and not reports[-1].all_passed
+                                       and state.stopped not in WORKFLOW_ENDS)
+
+
+def _trace_rounds(state: RunState, trace: list[dict] | None) -> list[int] | None:
+    """For each question of the state, how many of the auditor's audit records the trace holds before its answer;
+    None without a trace, or when the trace's answers are not the state's questions in order."""
     if trace is None:
-        return [None] * n
+        return None
     rnd, got = 0, []
     for e in trace:
         if e.get("kind") == "audit" and e.get("by", "auditor") == "auditor":
@@ -298,8 +304,26 @@ def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | No
         elif e.get("kind") == "answer":
             got.append((e.get("asked_by"), e.get("key"), rnd))
     if [(b, k) for b, k, _ in got] != [(q.asked_by, q.draft.key) for q in state.questions]:
-        return [None] * n
+        return None
     return [r for _, _, r in got]
+
+
+def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | None]:
+    """For each question of the state: 0 when it was asked before the first audit round, else the repair round that
+    followed the audit round before it (audit round r is followed by repair round r: its review, the consultation
+    of the owners and their questions). The fixed workflow asks only before the audit. For the adaptive graph the
+    rounds come from the trace's audit records, which every trace has, and its answers, which must be the state's
+    questions in order (``_trace_rounds``); without such a trace every question is of round 0 when the run began no
+    repair round (``began_repair``), and its round is not known (None) when it did. None for the single agent."""
+    n = len(state.questions)
+    if state.system == "single":
+        return [None] * n
+    if state.system == "fixed":
+        return [0] * n
+    rounds = _trace_rounds(state, trace)
+    if rounds is not None:
+        return rounds
+    return [None] * n if began_repair(state) else [0] * n
 
 
 def run_questions(state: RunState | None, task: TaskFolder | None, trace: list[dict] | None) -> list[dict] | None:
@@ -371,13 +395,14 @@ def audit_facts(state: RunState | None, trace: list[dict] | None, questions: lis
     """What the audit did in one run (section c).
 
     ``rounds`` audit reports, ``rounds_not_run`` of them where the config failed on the patients, ``failing``
-    patient results over the rounds that ran; from the trace's review records: the auditor's ``verdicts`` (round,
-    class, where it was sent: implementer, auditor, planner or specialist, and whether the owner it was sent to
-    asked the user in that round), the ``consultations`` (one per owner and round) and the specialists' review
-    ``issues`` of the fixed workflow; ``repair_questions``, the questions asked in a repair round
-    (``_question_rounds``). A run whose trace lacks a review it should hold (``expected_reviews``: no trace, or one
-    written before the reviews were recorded) has the review fields as None (``recorded`` False); a run without a
-    review needs no trace."""
+    patient results over the rounds that ran; ``repair``, whether the run began a repair round (``began_repair``,
+    or its trace holds a review or a question of a repair round); from the trace's review records: the auditor's
+    ``verdicts`` (round, class, where it was sent: implementer, auditor, planner or specialist, and whether the
+    owner it was sent to asked the user in that round), the ``consultations`` (one per owner and round) and the
+    specialists' review ``issues`` of the fixed workflow; ``repair_questions``, the questions asked in a repair
+    round (``_question_rounds``). A run whose trace lacks a review it should hold (``expected_reviews``: no trace, or
+    one written before the reviews were recorded) has the review fields as None (``recorded`` False); a run without
+    a review needs no trace."""
     if state is None:
         return None
     reports = state.audit_reports
@@ -406,9 +431,11 @@ def audit_facts(state: RunState | None, trace: list[dict] | None, questions: lis
             elif e.get("by") == "specialists":
                 issues += [{"round": rnd, "role": role_of(i.get("by")), "key": i.get("key")}
                            for i in e.get("issues") or []]
+    asked_in_repair = rounds_known and any(q["round"] >= 1 for q in questions)
     return {
         "rounds": len(reports), "rounds_not_run": len(reports) - len(ran),
-        "failing": sum(r.n_patients - r.n_passed for r in ran), "recorded": recorded,
+        "failing": sum(r.n_patients - r.n_passed for r in ran),
+        "repair": began_repair(state) or bool(reviews) or asked_in_repair, "recorded": recorded,
         "review_rounds": len(reviews) if recorded else None,
         "verdicts": verdicts, "consultations": consultations, "issues": issues,
         "repair_questions": [q for q in questions if q["round"] >= 1] if rounds_known else None,
@@ -619,7 +646,7 @@ def _audit_counts(rs: list[RunFacts]) -> dict:
         "rounds": sum(f.audit["rounds"] for f in with_audit),
         "rounds_not_run": sum(f.audit["rounds_not_run"] for f in with_audit),
         "failing": sum(f.audit["failing"] for f in with_audit),
-        "runs_with_repair": sum(f.run.state.repair_rounds > 0 for f in with_audit),
+        "runs_with_repair": sum(f.audit["repair"] for f in with_audit),
         "reviews_not_recorded": len(with_audit) - len(rec),
         "verdicts": {**{c: sum(v["category"] == c for v in verdicts) for c in VERDICT_CLASSES},
                      "other": sum(v["category"] not in VERDICT_CLASSES for v in verdicts)},
@@ -1035,9 +1062,11 @@ def _audit_md(desc: dict, counts: bool) -> list[str]:
            "then classifies each failing patient: a config bug goes back to the implementer, an expectation error is "
            "corrected by the auditor (once per patient), and a spec ambiguity goes to the owner of the field (the "
            "planner or a specialist), who is consulted again and may ask the user. The fixed workflow sends every "
-           "failure to the implementer and has every specialist review the config. *Repaired*: not correct before "
-           "the audit, correct after; *regressed*: the reverse (as the auditor-as-a-gate table counts them). Traces "
-           "written before Dec 3, 13:21 hold no review record: those runs' verdicts are not recorded.", ""]
+           "failure to the implementer and has every specialist review the config. *Runs with a repair round*: the "
+           "runs that began one, including a run stopped inside it (at the token cap or on an error); a question "
+           "belongs to the repair round its trace puts it in. *Repaired*: not correct before the audit, correct "
+           "after; *regressed*: the reverse (as the auditor-as-a-gate table counts them). Traces written before "
+           "Dec 3, 13:21 hold no review record: those runs' verdicts are not recorded.", ""]
     if not au["totals"]:
         return out + ["No fixed or adaptive runs.", ""]
     rows = [[lab, _runs_cell(t), t["audited"], t["rounds"], t["rounds_not_run"], t["failing"], t["runs_with_repair"],
