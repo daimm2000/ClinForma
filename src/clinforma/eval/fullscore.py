@@ -105,9 +105,12 @@ and config shas only: ``guard.py`` keeps the job's output private.
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one, from the rows below the limit of
 ``apply_limit`` (the export's limit; R of the lock at most; for a held-out batch that holds run index 1 or 2 and has
 no lock, run index 0 alone, whatever the export holds; ``fullscore.json`` gives the limit and its rule): the rows, the
-batch runner's logs, the batch config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
-report, and ``fullscore.json`` (where the scores came from, and per system the demo-based status against the
-full-data status). Every row keeps its demo-based values under new
+batch runner's logs, the batch config, ``rescore.json`` (the task folders and the variant the rows were scored with)
+and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the report, and
+``fullscore.json`` (where the scores came from, and per system the demo-based status against the full-data status).
+Nothing computed from the source's demo-based statuses is copied (``NOT_COPIED``, listed in ``fullscore.json`` as
+``not_copied``): ``coverage.jsonl``, whose S2 flags read the run's status, is computed on the new folder
+afterwards (``python -m clinforma.eval.coverage``). Every row keeps its demo-based values under new
 names (``demo_correct``, ``demo_status``, ``demo_runs``, ``demo_jaccard``, ``demo_pre_audit_status``,
 ``demo_pre_audit_correct``, ``demo_repaired``, ``demo_regressed``; ``demo_equal`` keeps its name) and gets the
 full-data comparison (``full_*``). Then ``correct`` is: the config runs on the full data and on the hidden patients,
@@ -195,6 +198,9 @@ MANIFEST, CONFIGS = "manifest.json", "configs"
 ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
 PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
+NOT_COPIED = (COVERAGE,)
+"""The files of the source that apply leaves behind: computed from its demo-based statuses. ``coverage.jsonl``'s S2a
+and S2b read the status of the run's row (``eval/coverage.py``); coverage runs on the new folder (ROADMAP W7.4)."""
 LOCK = "lock.json"
 """The record of the lock of the confirmatory data (analysis plan §2) in a batch folder: apply copies it."""
 SECOND_REFERENCE = "reference_g.yaml"
@@ -1507,18 +1513,6 @@ def alternatives_not_run(scored: dict[str, dict], task_ids: Iterable[str]) -> di
             if "alternatives" in scored.get(t, {}) else None for t in sorted(task_ids)}
 
 
-def _read_jsonl(path: Path) -> list[dict]:
-    out = []
-    for line in path.read_text().splitlines():
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
-    return out
-
-
 LIMIT_EXPORT = "the export's limit"
 LIMIT_LOCK = "R of the lock (lock.json)"
 LIMIT_BEFORE_LOCK = ("before the lock, run index 0 alone: the score rows of run index 1 and 2 of a held-out batch are "
@@ -1622,6 +1616,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "status_changes": [] if heldout else changes,         # held-out: no task named; counted only
         "status_changes_count": len(changes),
         "alternatives_not_run": not_run,
+        "not_copied": [name for name in NOT_COPIED if (source / name).is_file()],
     }
     created = _first_missing(out)
     try:
@@ -1641,9 +1636,6 @@ def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: i
         records = [r for r in runner_records(source, name) if keep(r)]
         if records:
             (out / name).write_text("".join(json.dumps(r) + "\n" for r in records))
-    if (source / COVERAGE).is_file():           # patient-grounded coverage: about the questions, not the data
-        records = [r for r in _read_jsonl(source / COVERAGE) if keep(r)]
-        (out / COVERAGE).write_text("".join(json.dumps(r) + "\n" for r in records))
     config = _batch_config(source)
     if config is not None and limit is not None:
         config = {**config, "runs": min(int(config.get("runs") or limit), limit)}
@@ -1699,6 +1691,9 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
                   + "".join(f"; {t} {n}" for t, n in known.items() if n))
     elif not_run is not None:
         print(f"alternatives that did not run on the full data: {not_run}")
+    if info.get("not_copied"):
+        print(f"not copied: {', '.join(info['not_copied'])}, computed from the source's demo-based statuses; compute "
+              f"it on this folder: python -m clinforma.eval.coverage {out}")
     print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
 
 

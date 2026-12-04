@@ -57,9 +57,9 @@ it on the full data) unless ``--demo-preview`` is given, and for any such folder
 as its first key, ``confirm.md`` and stdout start with ``fulldata.PREVIEW_STAMP``. The ``--s1`` and ``--s3`` batches
 are checked the same way: one preview among them makes the whole analysis a preview. In a folder scored on the full
 data the S2 flags of ``coverage.jsonl`` are used only when the coverage was computed on that folder (``s2a_data``
-"full" or "full_s1", ``eval/coverage.py``): ``fullscore apply`` copies the records of the folder it reads, whose S2a
-and S2b rest on demo-based statuses. S2a and S2b are then not run, and the reason names the command that computes
-them (``s2_not_from_these_rows``).
+"full" or "full_s1", ``eval/coverage.py``): records computed on another folder (``fullscore apply`` no longer copies
+the source's, an older one did) have S2a and S2b that rest on demo-based statuses. S2a and S2b are then not run, and
+the reason names the command that computes them (``s2_not_from_these_rows``).
 """
 
 from __future__ import annotations
@@ -1197,11 +1197,11 @@ def s2_not_from_these_rows(batch: Path, coverage: Sequence[Mapping] | None, full
     """Why the S2 flags of ``coverage.jsonl`` may not be used for this folder's rows, or None when they may.
 
     ``s2a`` and ``s2b`` read the status of the run's row (``eval/coverage.py``), and in a folder scored on the full
-    data S2a also needs the full data's condition (plan §8). ``fullscore apply`` copies ``coverage.jsonl`` from the
-    folder it reads, whose statuses are the demo data's; such records say ``s2a_data`` "demo" (or nothing, from
-    before the field). They are not used here: S2a and S2b are then not run, and the reason names the command that
-    computes the records on this folder. The recall measures and H2's condition do not read the status, so they
-    are used either way.
+    data S2a also needs the full data's condition (plan §8). Records computed on the folder that ``fullscore apply``
+    read, whose statuses are the demo data's, say ``s2a_data`` "demo" (or nothing, from before the field); an older
+    apply copied them into its folder, and apply now leaves them behind. They are not used here: S2a and S2b are then
+    not run, and the reason names the command that computes the records on this folder. The recall measures and H2's
+    condition do not read the status, so they are used either way.
     """
     if not full_data or coverage is None:
         return None

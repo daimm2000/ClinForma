@@ -24,8 +24,9 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
   folder has ``coverage.jsonl``, the columns read from it: both patient-grounded recalls per run, unscorable
   questions over every scored run, questions filed under a must-ask key whose patient does not cover it, correct runs
   that received a must-ask answer only through questions that did not cover it, and the S2a and S2b flags (not
-  computed in a folder scored on the full data when the records' flags read the demo statuses, as ``fullscore
-  apply`` copies them: ``s2_not_computed`` gives the reason and the command, ``confirm.s2_not_from_these_rows``);
+  computed in a folder scored on the full data when the records' flags read the demo statuses, as those an older
+  ``fullscore apply`` copied: ``s2_not_computed`` gives the reason and the command,
+  ``confirm.s2_not_from_these_rows``);
 - ``cost_table``: tokens per run split into specialist calls and all other calls, specialists called per task,
   model seconds next to wall-clock seconds, calls and list-price dollars;
 - ``routing_table``: for each adaptive run, the specialists triage selected against the profiles that the task's

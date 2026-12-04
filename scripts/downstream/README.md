@@ -120,9 +120,11 @@ sbatch --dependency=afterok:${JOB%%;*} \
 #    An older scores file is moved aside when compare starts: a file at full_scores.json is the last compare's.
 scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
 
-# 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual.
+# 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual, coverage first
+#    (apply leaves the batch's coverage.jsonl behind: its S2 flags read the demo-based statuses).
 python -m clinforma.eval.fullscore apply results/eval/<batch>-r \
     --scores results/fullscore/<batch>-r/full_scores.json --out results/eval/<batch>-full
+python -m clinforma.eval.coverage results/eval/<batch>-full
 python -m clinforma.eval.confirm results/eval/<batch>-full
 ```
 
@@ -138,7 +140,9 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
   since the export, a config without a score, and a reference that did not run on the full data. It copies
-  `lock.json` when the batch has one. `fullscore.json` in the new batch records the scores file's metadata, per
+  `lock.json` when the batch has one, and nothing computed from the demo-based statuses: `coverage.jsonl` stays
+  behind (`not_copied` in `fullscore.json`), and `python -m clinforma.eval.coverage` computes it on the new
+  folder. `fullscore.json` in the new batch records the scores file's metadata, per
   system the demo-based status against the full-data status, the alternatives that did not run (per task
   for a development batch, in total for a held-out one) and the runs whose status changed (listed for a
   development batch, counted only for a held-out one: the file names no held-out task).

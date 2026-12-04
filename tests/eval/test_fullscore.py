@@ -1501,6 +1501,28 @@ def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, s
     assert (out / "rescore.json").read_text() == (batch / "rescore.json").read_text()
 
 
+def test_apply_carries_over_no_file_computed_from_demo_statuses(tmp_path, scored, capsys):
+    # coverage.jsonl's S2 flags read the status of the run's row (eval/coverage.py), which in the source is the demo
+    # data's: it stays behind, and coverage runs on the new folder (ROADMAP W7.4). What apply copies holds no status:
+    # the runner's logs, the batch config, rescore.json (the task folders and the variant the rows were scored with)
+    batch, scores, _ = scored
+    cov = {"preview": "DEMO PREVIEW", "label": "fixed", "task_id": PLAIN.name, "run_index": 0, "patient_recall": 1.0,
+           "s2a": False, "s2b": True, "s2a_data": "demo"}
+    (batch / "coverage.jsonl").write_text(json.dumps(cov) + "\n")
+    (batch / "attempts.jsonl").write_text(json.dumps({"label": "single", "task_id": PLAIN.name, "run_index": 0,
+                                                      "class": "complete"}) + "\n")
+    (batch / "rescore.json").write_text(json.dumps({"task_root": None, "variant": {"same_minute_free": False}}))
+    out = tmp_path / "out"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    assert not (out / "coverage.jsonl").exists()
+    assert sorted(p.name for p in out.iterdir() if not p.name.startswith("fig_")) == [
+        "attempts.jsonl", "config.resolved.yaml", fs.PROVENANCE, "rescore.json", "scores.jsonl", "summary.json",
+        "table.md"]
+    assert json.loads((out / fs.PROVENANCE).read_text())["not_copied"] == ["coverage.jsonl"]
+    shown = capsys.readouterr().out
+    assert f"python -m clinforma.eval.coverage {out}" in shown and "demo" in shown
+
+
 def with_alternatives(doc: dict) -> dict:
     """The scores of the plain task with its two alternatives: cohort.sampling runs and gives OTHER's rows (and
     WRONG's under S1); outcome.boundary does not run."""
