@@ -414,8 +414,9 @@ def test_an_outage_with_early_resumes_exhausts_no_cell(make_lab):
     lab.plan({})
     outs.append(lab.run(workers=2))
     assert [code for code, _ in outs] == [2, 2, 2, 0]
-    assert not [out for _, out in outs if "exhausted" in out]
-    assert len(lab.rows()) == 8 and "cells: scored 8" in outs[-1][1]
+    cells = [line for _, out in outs for line in out.splitlines() if line.startswith("cells:")]
+    assert len(cells) == 4 and not [line for line in cells if "exhausted" in line] and cells[-1] == "cells: scored 8"
+    assert len(lab.rows()) == 8
     assert max(a["attempt"] for a in lab.attempts()) == 4 and not [a for a in lab.attempts() if a["class"] == "infra"
                                                                    and a["counted"]]
 
@@ -988,6 +989,147 @@ def test_a_heldout_batch_notes_an_unpinned_cli_and_a_used_cache(make_lab, monkey
     assert "response cache is not empty" in out
     session = lab.resolved()["sessions"][0]
     assert (session["cache_entries_start"], session["git_commit"], session["git_dirty"]) == (1, "c" * 40, True)
+
+
+# ---------------------------------------------------------------------------------------------- cells and the table
+
+ZERO = {"planned": 0, "scored": 0, "system_error": 0, "system_error_correct": 0, "rows_from_reruns": 0,
+        "crash_system": 0, "exhausted": 0, "unscored": 0, "rerun": 0, "new": 0, "waiting": 0}
+
+
+def summary_of(lab, name="b") -> dict:
+    return json.loads((lab.tmp / "results" / name / "summary.json").read_text())
+
+
+def test_the_report_says_which_planned_cells_the_table_does_not_count(lab):
+    # single/t2 dies in system code: no score row. fixed/t1 ends on a validation failure after a config that scores
+    # correct: a system_error row with correct true. Under the analysis plan (§9) both are incorrect runs.
+    lab.plan({"single/t2/r0": ["crash"], "fixed/t1/r0": [{"end": "validation", "status": "correct"}]})
+    code, out = lab.run()
+    assert code == 0 and "| single | 1 | 1/1 = 100%" in out and "| fixed | 2 | 2/2 = 100%" in out      # rows only
+    summary = summary_of(lab)
+    assert set(summary) == {"labels", "systems", "paired", "cells"} and summary["systems"]["fixed"]["n_runs"] == 2
+    assert summary["cells"] == {"runs": 1, "tasks": 2, "rows_not_planned": 0, "labels": {
+        "single": {**ZERO, "planned": 2, "scored": 1, "crash_system": 1},
+        "fixed": {**ZERO, "planned": 2, "scored": 2, "system_error": 1, "system_error_correct": 1}}}
+    missing = "WARNING: cells without a score row: 1 of 4 planned (single: crash_system 1)."
+    wrong = "WARNING: system_error rows that are scored correct: 1 (fixed 1)."
+    table = (lab.out / "table.md").read_text()
+    for line in (missing, wrong):
+        assert line in out and line in table
+    assert table.index("### Per task") < table.index(missing) < table.index(wrong) and "Note: score rows from a rerun" not in out
+
+    (lab.out / "summary.json").unlink()                         # --table writes the same block and the same lines
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    assert summary_of(lab) == summary and (lab.out / "table.md").read_text() == table
+    assert missing in lab.capsys.readouterr().out
+
+
+def test_a_batch_with_every_cell_scored_at_the_first_attempt_adds_no_line(lab):
+    code, out = lab.run()
+    assert code == 0 and "WARNING" not in out and "Note:" not in out
+    assert summary_of(lab)["cells"]["labels"] == {label: {**ZERO, "planned": 2, "scored": 2} for label in ("single", "fixed")}
+    last = "| t2 | correct (q 1, rec 100%, 10k) | correct (q 1, rec 100%, 10k) |"
+    assert (lab.out / "table.md").read_text().rstrip().endswith(last)       # the per-task matrix, and nothing after it
+
+
+def test_rows_of_reruns_are_counted_next_to_the_time_columns(lab):
+    lab.plan({"fixed/t1/r0": ["limit", "complete"], "fixed/t2/r0": ["limit", "complete"]})
+    code, out = lab.run()
+    assert code == 1 and "WARNING: cells without a score row: 2 of 4 planned (fixed: rerun 2)." in out
+    code, out = lab.run()
+    note = "Note: score rows from a rerun (attempt > 1): 2 (fixed 2)."
+    assert code == 0 and note in out and "Time p50 / p90" in out.split(note)[1] and "WARNING" not in out
+    assert note in (lab.out / "table.md").read_text()
+    assert summary_of(lab)["cells"]["labels"]["fixed"] == {**ZERO, "planned": 2, "scored": 2, "rows_from_reruns": 2}
+
+
+def test_the_cells_cover_the_whole_grid_of_the_batch(make_lab):
+    lab = make_lab(systems=("adaptive",))
+    code, out = lab.run("--only-tasks", "t2", "--runs", "2")    # one task of two: the other cells are planned too
+    assert code == 0 and "cells: scored 2" in out
+    assert "WARNING: cells without a score row: 2 of 4 planned (adaptive: new 2)." in out
+    assert summary_of(lab)["cells"] == {"runs": 2, "tasks": 2, "rows_not_planned": 0,
+                                        "labels": {"adaptive": {**ZERO, "planned": 4, "scored": 2, "new": 2}}}
+    code, out = lab.run()                                       # the config's one run: the batch still has two
+    assert code == 0 and summary_of(lab)["cells"]["runs"] == 2
+    assert "WARNING: cells without a score row: 1 of 4 planned (adaptive: new 1)." in out
+
+    ablation = {"name": "b-ablation", "after": "b", "runs": 2,
+                "systems": [{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}]}
+    code, out = lab.run(**ablation)                             # t1 r1 of the formal batch has not run yet
+    assert code == 0 and "WARNING: cells without a score row: 1 of 4 planned (adaptive-no-answers: waiting 1)." in out
+    assert summary_of(lab, "b-ablation")["cells"]["labels"]["adaptive-no-answers"] == {**ZERO, "planned": 4, "scored": 3,
+                                                                                       "waiting": 1}
+
+
+def test_the_cell_lines_of_a_heldout_batch_hold_counts_only(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    lab.plan({"single/sepsis_onset/r0": ["crash"], "fixed/aki_stage2/r0": ["unscored"]})
+    code, out = lab.run()
+    line = "WARNING: cells without a score row: 2 of 4 planned (single: crash_system 1; fixed: unscored 1)."
+    table = (lab.out / "table.md").read_text()
+    assert code == 1 and line in out and line in table
+    assert not [word for word in HIDDEN if word in out + table + (lab.out / "summary.json").read_text()]
+    assert lab.ev.main(["--table", str(lab.out)]) == 0          # the task folder is read for the grid, nothing is shown
+    again = lab.capsys.readouterr().out
+    assert line in again and not [word for word in HIDDEN if word in again + (lab.out / "table.md").read_text()]
+
+
+def test_table_without_a_grid_says_that_missing_cells_are_not_counted(tmp_path, capsys):
+    ev = load_evaluate()
+    rows = [json.loads(line) for line in
+            (REPO_ROOT / "results" / "eval" / "dev-m8f" / "scores.jsonl").read_text().splitlines()[:6]]
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    real = ev.write_report
+    ev.write_report = lambda *a, **k: real(*a, **{**k, "figures": False})
+    assert ev.main(["--table", str(tmp_path)]) == 0             # no config.resolved.yaml: what was planned is unknown
+    note = "Note: the planned grid of this folder is not known"
+    assert note in capsys.readouterr().out and note in (tmp_path / "table.md").read_text()
+    assert "cells" not in json.loads((tmp_path / "summary.json").read_text())
+    (tmp_path / "config.resolved.yaml").write_text(yaml.safe_dump({"name": "x", "task_set": str(tmp_path / "gone"),
+                                                                   "runs": 1, "systems": ["single"]}))
+    assert ev.main(["--table", str(tmp_path)]) == 0 and note in capsys.readouterr().out      # its task folder is gone
+
+
+def test_cell_counts_and_the_lines_made_from_them():
+    ev = load_evaluate()
+    states = {("single", "a", 0): "scored", ("fixed", "a", 0): "scored", ("single", "b", 0): "crash_system",
+              ("fixed", "b", 0): "new", ("single", "a", 1): "exhausted", ("fixed", "a", 1): "new",
+              ("single", "b", 1): "unscored", ("fixed", "b", 1): "rerun"}
+    rows = [{"label": "single", "task_id": "a", "run_index": 0, "failure_class": "system_error", "correct": True},
+            {"label": "single", "task_id": "a", "run_index": 0, "failure_class": "complete", "correct": True, "attempt": 2},
+            {"system": "fixed", "task_id": "a", "failure_class": "system_error", "correct": False, "attempt": 3},
+            {"label": "other", "task_id": "z", "run_index": 0}]
+    counts = ev.cell_counts(states, rows, waiting={("fixed", "b", 0), ("fixed", "b", 1)})
+    assert counts == {      # the last row of a cell is the one that counts; only a cell that is new can be waiting
+        "single": {**ZERO, "planned": 4, "scored": 1, "rows_from_reruns": 1, "crash_system": 1, "exhausted": 1, "unscored": 1},
+        "fixed": {**ZERO, "planned": 4, "scored": 1, "system_error": 1, "rows_from_reruns": 1, "rerun": 1, "new": 1,
+                  "waiting": 1}}
+    cells = {"runs": 2, "tasks": 2, "rows_not_planned": 1, "labels": counts}
+    missing, reruns = ev.cells_notes(cells)
+    assert missing.startswith("WARNING: cells without a score row: 6 of 8 planned (single: crash_system 1, exhausted 1, "
+                              "unscored 1; fixed: rerun 1, new 1, waiting 1).")
+    assert "analysis plan §9" in missing and reruns.startswith("Note: score rows from a rerun (attempt > 1): 2 (single 1, fixed 1).")
+    counts["fixed"]["system_error_correct"] = 1
+    assert [line.split(":")[1] for line in ev.cells_notes(cells)] == [
+        " cells without a score row", " system_error rows that are scored correct", " score rows from a rerun (attempt > 1)"]
+    assert ev.cells_notes({"runs": 1, "tasks": 1, "rows_not_planned": 0, "labels": {"single": {**ZERO, "planned": 1, "scored": 1}}}) == []
+
+
+def test_resolved_grid_is_none_when_the_plan_cannot_be_rebuilt(tmp_path):
+    ev = load_evaluate()
+    (tmp_path / "t1").mkdir()
+    (tmp_path / "t1" / "request.md").write_text("x\n")
+    good = {"task_set": str(tmp_path), "systems": ["single", {"label": "f2", "system": "fixed"}], "runs": 1,
+            "sessions": [{"runs": 1}, {"runs": 3}]}
+    entries, tasks, runs = ev.resolved_grid(good)
+    assert [e.label for e in entries] == ["single", "f2"] and [t.name for t in tasks] == ["t1"] and runs == 3
+    for bad in ({}, {**good, "systems": None}, {**good, "systems": ["no-such-system"]}, {**good, "systems": [{"label": "x"}]},
+                {**good, "task_set": str(tmp_path / "gone")}, {**good, "task_set": None},
+                {"task_set": str(tmp_path), "systems": ["single"]}):
+        assert ev.resolved_grid(bad) is None, bad
 
 
 # ---------------------------------------------------------------------------------------------- no report

@@ -38,7 +38,13 @@ Files in results/eval/<name>/
                           jobs (model, claude CLI version at start and end, git commit, response cache, and for
                           held-out batches the manifest digest and the freeze checks)
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
-- summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report
+- summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report.
+                          The table counts score rows only, so the runner adds what it leaves out: summary.json
+                          gets ``cells`` (the batch's ``runs`` and number of tasks, and per label the planned
+                          cells by state, its system_error rows, those of them scored correct, and its rows from
+                          reruns), and table.md gets a line when a planned cell has no score row, when a
+                          system_error row is scored correct (under the analysis plan both are incorrect runs),
+                          or when rows come from reruns (their seconds leave out the replayed calls)
 - .runner.lock            only while a runner, or a run it started, is at work on the folder: a second runner is
                           refused, also after the first one was killed and its runs go on
 
@@ -105,6 +111,10 @@ BATCH_KEYS = ("task_set", "llm", "caps", "tools", "systems", "after")
 SNAPSHOT_FILES = ("summary.json", "table.md", "scores.jsonl", "attempts.jsonl", "config.resolved.yaml")
 CELL_STATES = ("scored", "rerun", "new", "waiting", "crash_system", "exhausted", "unscored")
 SETTLED_STATES = ("scored", "crash_system", "exhausted")    # cells that no command will run or score again
+# Per label in summary.json's ``cells``: the planned cells by state, and what the table does not show of the rows.
+CELL_KEYS = ("planned", "scored", "system_error", "system_error_correct", "rows_from_reruns",
+             "crash_system", "exhausted", "unscored", "rerun", "new", "waiting")
+NOT_SCORED = ("crash_system", "exhausted", "unscored", "rerun", "new", "waiting")
 SETTLED_CLASSES = failures.KEPT + ("crash_system",)         # attempts that settle their cell
 LIMIT_REPLY_SUFFIX = ".limit-reply"     # a response-cache entry renamed to <key>.json.limit-reply is never replayed
 LOCK_FILE = ".runner.lock"              # in the batch folder while a runner, or a run it started, is at work
@@ -430,6 +440,109 @@ def exit_code(stop: str | None, states: Mapping[tuple, str], waiting: Iterable[t
     waiting = set(waiting)
     left = [c for c, s in states.items() if s in ("new", "rerun", "unscored") and c not in waiting]
     return EXIT_INCOMPLETE if stop or left else EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# What the table does not count
+# ---------------------------------------------------------------------------
+
+def cell_counts(states: Mapping[tuple, str], rows: Iterable[Mapping], waiting: Iterable[tuple] = ()) -> dict[str, dict]:
+    """Per label, where its planned cells stand (``CELL_KEYS``).
+
+    ``planned`` and ``scored`` are cells; the other states are those of ``plan_jobs``, with ``waiting`` for a new
+    cell whose paired run is not scored yet. Three numbers describe the score rows (the last row of each cell):
+    ``system_error`` rows, how many of them are scored correct, and rows written by a rerun (attempt > 1).
+    """
+    waiting, last = set(waiting), {cell_of(r): r for r in rows}
+    out: dict[str, Counter] = {}
+    for cell, state in states.items():
+        count = out.setdefault(cell[0], Counter())
+        count["planned"] += 1
+        count["waiting" if state == "new" and cell in waiting else state] += 1
+        row = last.get(cell) if state == "scored" else None
+        if row is not None:
+            failed = row.get("failure_class") == "system_error"
+            count["system_error"] += failed
+            count["system_error_correct"] += failed and bool(row.get("correct"))
+            count["rows_from_reruns"] += (row.get("attempt") or 1) > 1
+    return {label: {k: int(count[k]) for k in CELL_KEYS} for label, count in out.items()}
+
+
+def _per_label(cells: Mapping, keys: Iterable[str]) -> str:
+    """``label: key n, key n; label: ...`` for the labels that have any of ``keys``; one key: ``label n, label n``."""
+    keys = tuple(keys)
+    if len(keys) == 1:
+        return ", ".join(f"{label} {c[keys[0]]}" for label, c in cells["labels"].items() if c.get(keys[0]))
+    return "; ".join(f"{label}: {_counts(c, keys)}" for label, c in cells["labels"].items() if any(c.get(k) for k in keys))
+
+
+def cells_notes(cells: Mapping) -> list[str]:
+    """The lines that go under the table: what its numbers leave out. Counts per label only, never a task.
+
+    The table counts score rows. A planned cell without a row is missing from its system's denominator, a
+    ``system_error`` row is counted with the status its last config earned, and the time columns take a rerun's
+    seconds as if it had made every call. None of this changes a number of the table; the lines say so.
+    """
+    total: Counter = Counter()
+    for counts in cells["labels"].values():
+        total.update(counts)
+    lines = []
+    missing = total["planned"] - total["scored"]
+    if missing:
+        lines.append(f"WARNING: cells without a score row: {missing} of {total['planned']} planned "
+                     f"({_per_label(cells, NOT_SCORED)}). The table counts score rows only. A crash_system cell is an "
+                     "incorrect run and an exhausted cell is unresolved (analysis plan §9); the others are still to "
+                     "be run or scored.")
+    if total["system_error_correct"]:
+        lines.append(f"WARNING: system_error rows that are scored correct: {total['system_error_correct']} "
+                     f"({_per_label(cells, ('system_error_correct',))}). A run that ended in a system failure counts as "
+                     "failed (analysis plan §3 and §9); the table counts these rows as correct.")
+    if total["rows_from_reruns"]:
+        lines.append(f"Note: score rows from a rerun (attempt > 1): {total['rows_from_reruns']} "
+                     f"({_per_label(cells, ('rows_from_reruns',))}). Their seconds leave out the model calls that the rerun "
+                     "replayed from the response cache, so Time p50 / p90 understate these runs; tokens are not affected.")
+    return lines
+
+
+def resolved_grid(resolved: Mapping) -> tuple[list[SystemEntry], list[Path], int] | None:
+    """The whole grid of a batch as its config.resolved.yaml gives it: system entries, task folders, and the
+    largest ``runs`` of its sessions. None when the file is missing or its systems or task folder cannot be read."""
+    try:
+        entries, tasks = parse_systems(resolved["systems"]), task_dirs(resolved["task_set"])
+    except (KeyError, TypeError, SystemExit):
+        return None
+    runs = runs_before(resolved)
+    return (entries, tasks, runs) if entries and tasks and runs else None
+
+
+NO_GRID = ("Note: the planned grid of this folder is not known (no config.resolved.yaml, or its systems or task folder "
+           "cannot be read), so cells without a score row are not counted here.")
+
+
+def write_cells(out: Path, grid: tuple[list[SystemEntry], list[Path], int] | None, after: str | None = None) -> list[str]:
+    """Add the ``cells`` block to summary.json and the lines of ``cells_notes`` to table.md; returns the lines.
+
+    ``grid`` is the batch's whole grid (no ``--only-systems`` or ``--only-tasks``): entries, task folders, runs.
+    Without one, nothing can be counted: summary.json stays as the report wrote it and one line says so.
+    """
+    if grid is None:
+        notes = [NO_GRID]
+    else:
+        entries, tasks, runs = grid
+        rows = load_rows(out)
+        jobs, states = plan_jobs(entries, tasks, runs, rows, load_attempts(out))
+        waiting = {(j.entry.label, j.task_id, j.run_index)
+                   for j in (split_after(jobs, load_rows(RESULTS / after))[1] if after else [])}
+        cells = {"runs": runs, "tasks": len(tasks), "rows_not_planned": len({cell_of(r) for r in rows} - set(states)),
+                 "labels": cell_counts(states, rows, waiting)}
+        summary = json.loads((out / "summary.json").read_text())
+        summary["cells"] = cells
+        (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
+        notes = cells_notes(cells)
+    if notes:
+        with open(out / "table.md", "a") as f:
+            f.write("\n" + "\n\n".join(notes) + "\n")
+    return notes
 
 
 # ---------------------------------------------------------------------------
@@ -811,6 +924,8 @@ def rebuild_table(d: Path, per_task: bool) -> int:
     title = str(resolved.get("name") or d.name)
     summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title)
     print(markdown(summary, title))
+    for note in write_cells(d, resolved_grid(resolved), resolved.get("after")):
+        print(note, flush=True)
     return EXIT_OK
 
 
@@ -830,10 +945,9 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             cfg[k] = v
     all_entries = parse_systems(cfg["systems"])
     entries = [e for e in all_entries if not a.only_systems or e.label in a.only_systems]
-    base, tasks = task_base(cfg["task_set"]), task_dirs(cfg["task_set"])
-    heldout = is_heldout(base) or any(is_heldout(t) for t in tasks)
-    if a.only_tasks:
-        tasks = [t for t in tasks if t.name in a.only_tasks]
+    base, all_tasks = task_base(cfg["task_set"]), task_dirs(cfg["task_set"])
+    heldout = is_heldout(base) or any(is_heldout(t) for t in all_tasks)
+    tasks = [t for t in all_tasks if not a.only_tasks or t.name in a.only_tasks]
     out, runs = RESULTS / cfg["name"], int(cfg.get("runs", 1))
     lock, existed = BatchLock(out), out.is_dir()
     if existed and not a.dry_run:       # before the folder's records are read: the plan must rest on settled records
@@ -955,6 +1069,9 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     elif out.is_dir():
         summary = write_report(out, order=[e.label for e in all_entries], per_task=a.per_task or not heldout)
         print("\n" + markdown(summary, cfg["name"]))
+        grid = (all_entries, all_tasks, max(runs, runs_before(resolved)))
+        for note in write_cells(out, grid, cfg.get("after")):
+            print(note, flush=True)
     if session:
         print("attempts this session: " + (settled_counts(session["attempts"], SETTLED_CLASSES) if blind
                                            else _counts(session["attempts"])), flush=True)
