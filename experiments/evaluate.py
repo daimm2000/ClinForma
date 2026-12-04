@@ -16,6 +16,8 @@ What an attempt was is decided by code from its run folder and its log (``clinfo
   again with the same run index and the response cache on, so the rerun replays the calls that were answered.
   A cell gets at most three attempts in which the provider answered a model call (``counted`` in the attempt
   record) and at most six attempts in all; an attempt that the keyboard interrupted is not held against it.
+  When the provider's limit message came back as if it were the model's reply, llm.py has cached it; the runner
+  renames those entries of the response cache to ``<key>.json.limit-reply``, so that the rerun asks again.
 - crash_system: the run died on an error of the system. No score row and no rerun: an incorrect run.
 - unscored: the run ended but its process died before the score was written. No rerun: score the saved state.
 
@@ -55,6 +57,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -90,6 +93,8 @@ EXIT_OK, EXIT_INCOMPLETE, EXIT_UNAVAILABLE, EXIT_REFUSED = 0, 1, 2, 3
 BATCH_KEYS = ("task_set", "llm", "caps", "tools", "systems", "after")
 SNAPSHOT_FILES = ("summary.json", "table.md", "scores.jsonl", "attempts.jsonl", "config.resolved.yaml")
 CELL_STATES = ("scored", "rerun", "new", "waiting", "crash_system", "exhausted", "unscored")
+LIMIT_REPLY_SUFFIX = ".limit-reply"     # a response-cache entry renamed to <key>.json.limit-reply is never replayed
+_CACHE_KEY = re.compile(r"^[0-9a-f]{8,64}$")
 
 
 @dataclass
@@ -284,6 +289,27 @@ def write_resolved(out: Path, resolved: dict) -> None:
     os.replace(tmp, out / "config.resolved.yaml")
 
 
+def set_aside_limit_replies(cache: str | Path, keys: Iterable[str]) -> int:
+    """Take a provider's limit messages out of the response cache; returns how many entries were renamed.
+
+    llm.py caches every reply, also a limit message that the provider sent as if it were the model's reply. A
+    rerun would replay it and fail in the same way without ever asking the provider. ``keys`` are the cache-key
+    prefixes that the run's trace gives for those replies (``failures.RunEnd.limit_reply_keys``). An entry is
+    renamed from ``<key>.json`` to ``<key>.json.limit-reply``, which the cache does not read. Nothing is deleted.
+    """
+    cache, moved = Path(cache), 0
+    for key in keys:
+        if not (isinstance(key, str) and _CACHE_KEY.match(key)):
+            continue
+        for entry in (cache / key[:2]).glob(f"{key}*.json"):
+            try:
+                entry.rename(entry.with_name(entry.name + LIMIT_REPLY_SUFFIX))
+            except OSError:
+                continue
+            moved += 1
+    return moved
+
+
 def _counts(counts: Mapping, order: Iterable[str] | None = None) -> str:
     items = [(k, counts[k]) for k in (order or counts) if counts.get(k)]
     return ", ".join(f"{k} {v}" for k, v in items) or "none"
@@ -413,6 +439,8 @@ class Runner:
             if self.forced:
                 rec["forced"] = True
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
+            if cls in failures.RERUN and end is not None and end.limit_reply_keys:
+                rec["cache_entries_set_aside"] = set_aside_limit_replies(paths.cache_dir(), end.limit_reply_keys)
             if cls == "infra" and row is not None and failures.repeated_system_failure(self.attempts, rec):
                 rec["repeat_of"] = [a for a in self.attempts if cell_of(a) == cell_of(rec)][-1].get("attempt")
                 rec["class"] = cls = "system_error"
@@ -816,6 +844,10 @@ def run_batch(a: argparse.Namespace) -> int:
         elif session["first_attempts_replaying_cache"]:
             print(f"note: {session['first_attempts_replaying_cache']} first attempts replayed model replies that an "
                   "earlier process had cached (attempts.jsonl: calls_cached_cross_run)", flush=True)
+        set_aside = sum(r.get("cache_entries_set_aside") or 0 for r in mine)
+        if set_aside:
+            print(f"note: {set_aside} response-cache entries that held a provider limit message were set aside "
+                  f"(renamed to *.json{LIMIT_REPLY_SUFFIX}), so that the reruns ask the provider again", flush=True)
         if session.get("checks_at_end", "same") != "same":
             print("WARNING: the provenance checks of this held-out batch no longer pass at the end of the session: "
                   + "; ".join(session["checks_at_end"]["problems"] or ["the task manifest changed"]), flush=True)

@@ -14,6 +14,9 @@ Classes
                     same place on a rerun although the provider was working (``repeated_system_failure``).
 - ``infra``         scored or not; the model provider failed: transient retries exhausted, a usage or rate limit,
                     the CLI missing or failing, a timeout, the spend cap, an exception raised inside the model call.
+                    Also a validation failure whose rejected replies were the provider's limit messages: llm.py
+                    caches such a reply like any other, so the runner takes those entries out of the response
+                    cache (``RunEnd.limit_reply_keys``) and the rerun asks the provider again.
 - ``crash_system``  no score; the process died on an exception that is not an infrastructure error.
 - ``infra_missing`` no score; no usable run folder (the process died before or without a checkpoint, or was
                     killed), or the run died on an OS, connection or memory error.
@@ -132,8 +135,11 @@ class RunEnd:
     calls: int | None = None                    # model calls that returned a reply
     calls_cached: int | None = None             # ... served from the response cache
     calls_cached_cross_run: int | None = None   # ... whose cache entry another, earlier process wrote
+    calls_fresh: int | None = None              # ... that the provider answered in this run with a model reply:
+    #                                             not served from the cache, and not one of ``limit_reply_keys``
     retries: int | None = None                  # transient provider errors that llm.py retried
     limit_replies: bool = False                 # the replies that failed validation were provider limit messages
+    limit_reply_keys: tuple[str, ...] = ()      # the trace's cache keys (prefixes) of those limit messages
 
 
 _VALIDATION = re.compile(rf"^{LLMValidationError.__name__}: (?P<role>.+?): no valid reply after (?P<n>\d+) attempts",
@@ -183,7 +189,7 @@ def read_run_end(run_dir: str | Path | None) -> RunEnd | None:
     calls = cached = cross = retries = 0
     seen: set = set()
     last_role = None
-    replies: dict[str, deque] = defaultdict(lambda: deque(maxlen=_KEEP_REPLIES))
+    replies: dict[str, deque] = defaultdict(lambda: deque(maxlen=_KEEP_REPLIES))    # (output, cached, cache key)
     for rec in trace:
         kind = rec.get("kind")
         if kind == "llm_retry":
@@ -196,15 +202,24 @@ def read_run_end(run_dir: str | Path | None) -> RunEnd | None:
                 cross += key is None or key not in seen
             seen.add(key)
             last_role = rec.get("role")
-            replies[last_role].append(rec.get("output"))
-    role, limit_replies = last_role, False
+            replies[last_role].append((rec.get("output"), bool(rec.get("cached")), key))
+    role, limits = last_role, []
     m = _VALIDATION.match(error or "")
     if m:
         role = m.group("role")
         final = list(replies.get(role, ()))[-int(m.group("n")):]
-        limit_replies = any(isinstance(r, str) and len(r) <= _REPLY_CHARS and limit_wording(r) for r in final)
+        limits = [reply for reply in final if _limit_message(reply[0])]
+    fresh = calls - cached - sum(not was_cached for _, was_cached, _ in limits)
+    keys = tuple(sorted({key for _, _, key in limits if isinstance(key, str) and key}))
     return RunEnd(status=state.get("status"), stopped=state.get("stopped"), error=error, role=role, calls=calls,
-                  calls_cached=cached, calls_cached_cross_run=cross, retries=retries, limit_replies=limit_replies)
+                  calls_cached=cached, calls_cached_cross_run=cross, calls_fresh=fresh, retries=retries,
+                  limit_replies=bool(limits), limit_reply_keys=keys)
+
+
+def _limit_message(output: object) -> bool:
+    """True when a reply in the trace is a provider's limit message and not a model's reply about the task: text
+    that was not JSON, short, with limit wording."""
+    return isinstance(output, str) and len(output) <= _REPLY_CHARS and limit_wording(output)
 
 
 def attempt_facts(end: RunEnd | None) -> dict:
@@ -212,7 +227,8 @@ def attempt_facts(end: RunEnd | None) -> dict:
     end = end or RunEnd()
     return {"stopped": end.stopped, "error": end.error[:ERROR_CHARS] if end.error else None, "end_role": end.role,
             "calls": end.calls, "calls_cached": end.calls_cached,
-            "calls_cached_cross_run": end.calls_cached_cross_run, "retries": end.retries}
+            "calls_cached_cross_run": end.calls_cached_cross_run, "calls_fresh": end.calls_fresh,
+            "retries": end.retries, "limit_replies": end.limit_replies}
 
 
 _RUN_STAMP = "%Y%m%d-%H%M%S"
@@ -343,14 +359,18 @@ def _cell(rec: Mapping) -> tuple:
 
 def same_failure(previous: Mapping | None, current: Mapping) -> bool:
     """True when two attempt records show one failure twice: both scored, both ``infra``, ended at the same role
-    with the same message, and the message does not say that the provider was unavailable.
+    with the same message, and neither the message nor the replies say that the provider was unavailable.
 
     The last condition matters. While a usage limit or an outage lasts, every rerun fails at the same call with
-    the same words; that says nothing about the system and must stay a rerun, not become a failure.
+    the same words; that says nothing about the system and must stay a rerun, not become a failure. A limit
+    message that came back as a reply leaves a validation error whose words do not mention a limit, so the
+    record's ``limit_replies`` is looked at too.
     """
     if not previous or previous.get("class") != "infra" or current.get("class") != "infra":
         return False
     if not (previous.get("scored") and current.get("scored")):
+        return False
+    if previous.get("limit_replies") or current.get("limit_replies"):
         return False
     a, b = normalize_error(previous.get("error")), normalize_error(current.get("error"))
     if not a or a != b or unavailable_wording(a):
@@ -398,10 +418,13 @@ def repeated_system_failure(attempts: Iterable[Mapping], current: Mapping) -> bo
 
 
 def fresh_replies(rec: Mapping) -> int:
-    """How many model calls of an attempt record the provider answered during that attempt, as opposed to
-    replies replayed from the response cache. 0 when the record has no counts (no trace was found)."""
-    calls = rec.get("calls")
-    return max(calls - (rec.get("calls_cached") or 0), 0) if isinstance(calls, int) else 0
+    """How many model calls of an attempt record the provider answered with a model reply during that attempt:
+    not replayed from the response cache, and not a limit message (``calls_fresh``; a record without that field
+    has ``calls`` and ``calls_cached``). 0 when the record has no counts (no trace was found)."""
+    fresh, calls = rec.get("calls_fresh"), rec.get("calls")
+    if not isinstance(fresh, int):
+        fresh = calls - (rec.get("calls_cached") or 0) if isinstance(calls, int) else 0
+    return max(fresh, 0)
 
 
 def counted(rec: Mapping) -> bool:

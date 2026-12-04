@@ -22,7 +22,7 @@ from clinforma.eval.report import summarize
 from clinforma.paths import REPO_ROOT
 
 FAKE_RUN = r'''
-import json, os, shutil, signal, sys, time
+import hashlib, json, os, shutil, signal, sys, time
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +32,13 @@ steps = plan.get(f"{label}/{task}/r{run_index}") or plan.get("*") or ["complete"
 step = steps[min(int(attempt), len(steps)) - 1]
 step = {"end": step} if isinstance(step, str) else step
 end = step["end"]
+# "limit_reply": the provider sends its limit message as if it were the model's reply. llm.py caches it like any
+# reply, so while those cache entries exist every later attempt replays them, whatever the provider would say now.
+limit_keys = [hashlib.sha256(f"{label}/{task}/{run_index}/{i}".encode()).hexdigest() for i in range(3)]
+limit_files = [Path(os.environ.get("CLINFORMA_CACHE_DIR", ".cache/llm")) / k[:2] / f"{k}.json" for k in limit_keys]
+replayed = all(f.exists() for f in limit_files)
+if replayed:
+    end = "limit_reply"
 with open(Path(plan_file).with_name("started.log"), "a") as f:
     f.write(f"{label}/{task}/r{run_index}/a{attempt}\n")
 print(f"fake run {label} {task} r{run_index} attempt {attempt}: {end}", flush=True)
@@ -53,6 +60,8 @@ ENDS = {
                                  "limit - resets 3pm"),
     "reject": ("failed", "error", "LLMError: claude CLI error (error_during_execution): Prompt is too long"),
     "reject2": ("failed", "error", "LLMError: claude CLI error (error_during_execution): Invalid request"),
+    "limit_reply": ("failed", "error", "LLMValidationError: planner: no valid reply after 3 attempts: - (root): "
+                                       "Invalid JSON: expected value at line 1 column 1"),
     "crash": ("failed", "crash", "KeyError: 'window'"),
     "unscored": ("done", "audit_pass", None),
     "killed": ("running", None, None),
@@ -62,8 +71,16 @@ run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{system}-{task}-r{run_index}-{os.urand
 run_dir = Path(os.environ["CLINFORMA_RUNS_DIR"]) / run_id
 run_dir.mkdir(parents=True)
 calls, cached = step.get("calls", 4), step.get("cached", 0)
+if end == "limit_reply":
+    calls = 0
 with open(run_dir / "trace.jsonl", "w") as f:
     f.write(json.dumps({"kind": "run_start"}) + "\n")
+    if end == "limit_reply":
+        for key, entry in zip(limit_keys, limit_files):
+            f.write(json.dumps({"kind": "llm_call", "role": "planner", "cached": replayed, "cache_key": key[:16],
+                                "output": "You've hit your limit - resets 3pm"}) + "\n")
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text("{}")
     for i in range(calls):
         f.write(json.dumps({"kind": "llm_call", "role": "planner" if i == 0 else "implementer", "cached": i < cached,
                             "cache_key": os.urandom(8).hex(), "output": {"ok": True}}) + "\n")
@@ -455,6 +472,84 @@ def test_the_same_error_twice_without_proof_that_the_provider_worked_stays_infra
     lab.plan({"single/t1/r0": ["reject"]})
     assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
     assert [a["class"] for a in lab.attempts()] == ["infra", "infra", "infra"] and lab.rows() == []
+
+
+def test_limit_messages_cached_as_replies_are_set_aside_so_that_the_rerun_asks_again(make_lab):
+    lab = make_lab(tasks=("t1", "t2"), systems=("single",))
+    lab.plan({"single/t1/r0": ["limit_reply", "complete"]})
+    code, out = lab.run()
+    [first] = lab.of("single", "t1")
+    assert code == 1 and (first["class"], first["limit_replies"], first["cache_entries_set_aside"]) == ("infra", True, 3)
+    assert (first["calls"], first["calls_fresh"], first["counted"]) == (3, 0, False)    # no model reply came back
+    assert "3 response-cache entries that held a provider limit message were set aside" in out
+    cache = lab.tmp / "cache"
+    assert not list(cache.glob("*/*.json")) and len(list(cache.glob("*/*.json.limit-reply"))) == 3
+    code, out = lab.run()       # with the entries still in the cache, this attempt would replay them and fail again
+    assert code == 0 and "set aside" not in out
+    assert [(a["attempt"], a["class"]) for a in lab.of("single", "t1")] == [(1, "infra"), (2, "complete")]
+    assert "cache_entries_set_aside" not in lab.of("single", "t1")[1] and lab.of("single", "t2")[0]["limit_replies"] is False
+
+
+def test_a_limit_that_lasts_is_not_turned_into_a_system_error(make_lab):
+    lab = make_lab(tasks=("t1", "t2"), systems=("single",))
+    lab.plan({"single/t1/r0": ["limit_reply", "limit_reply", "complete"]})
+    # t2 gets fresh replies between t1's two attempts, and both end on the same validation error at the same role:
+    # the repeat rule would call that a failure of the system, but the rejected replies were limit messages
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    assert [(a["class"], a["counted"]) for a in lab.of("single", "t1")] == [("infra", False), ("infra", False),
+                                                                           ("complete", True)]
+    assert sorted((r["task_id"], r["failure_class"], r["attempt"]) for r in lab.rows()) == [
+        ("t1", "complete", 3), ("t2", "complete", 1)]
+
+
+def test_set_aside_limit_replies_renames_only_the_named_cache_entries(tmp_path):
+    ev = load_evaluate()
+    keys = ["ab" + "0" * 62, "ab" + "1" * 62, "cd" + "2" * 62]
+    for key in keys:
+        (tmp_path / key[:2]).mkdir(exist_ok=True)
+        (tmp_path / key[:2] / f"{key}.json").write_text(key)
+    named = [keys[0][:16], keys[2][:16], "ef" + "3" * 14, "*", "ab", "../" + "a" * 13, None]
+    assert ev.set_aside_limit_replies(tmp_path, named) == 2
+    assert sorted(p.name for p in tmp_path.glob("*/*")) == sorted(
+        [f"{keys[0]}.json.limit-reply", f"{keys[1]}.json", f"{keys[2]}.json.limit-reply"])
+    assert (tmp_path / "ab" / f"{keys[0]}.json.limit-reply").read_text() == keys[0]     # renamed, not deleted
+    assert ev.set_aside_limit_replies(tmp_path, named) == 0                             # nothing left to rename
+    assert ev.set_aside_limit_replies(tmp_path / "no-cache", [keys[1][:16]]) == 0
+
+
+def test_the_real_response_cache_replays_a_limit_message_until_it_is_set_aside(tmp_path):
+    """The same on llm.py itself: its client, its cache, and the trace the classifier reads."""
+    from pydantic import BaseModel
+
+    from clinforma.eval import failures
+    from clinforma.llm import FakeBackend, LLMClient, LLMConfig, LLMValidationError
+    from clinforma.trace import Trace
+
+    class Reply(BaseModel):
+        code: str
+
+    def attempt(name, replies):
+        run_dir, backend = tmp_path / name, FakeBackend(replies)
+        client = LLMClient(LLMConfig(provider="fake", model="fake"), backend=backend, trace=Trace(run_dir),
+                           cache_root=tmp_path / "cache", retry_delays=(0,))
+        try:
+            client.structured("planner", "system", "prompt", Reply)
+            state = {"status": "done", "stopped": "finish", "error": None}
+        except LLMValidationError as e:
+            state = {"status": "failed", "stopped": "error", "error": f"{type(e).__name__}: {e}"}
+        (run_dir / "state.json").write_text(json.dumps(state))
+        return failures.read_run_end(run_dir), backend
+
+    limit = "You've hit your limit · resets 3pm (America/New_York)"
+    first, backend = attempt("a1", [limit] * 3)
+    # the second retry repeats the first one's prompt, so the run itself replays its second reply from the cache
+    assert first.limit_replies and len(backend.calls) == 2 and (first.calls, first.calls_cached, first.calls_fresh) == (3, 1, 0)
+    again, backend = attempt("a2", [{"code": "A"}])             # the provider works again ...
+    assert again.limit_replies and backend.calls == [] and again.calls_cached == 3      # ... and is never asked
+    assert again.limit_reply_keys == first.limit_reply_keys and len(first.limit_reply_keys) == 2
+    assert load_evaluate().set_aside_limit_replies(tmp_path / "cache", first.limit_reply_keys) == 2
+    third, backend = attempt("a3", [{"code": "A"}])
+    assert (third.stopped, len(backend.calls), third.calls_fresh, third.limit_replies) == ("finish", 1, 1, False)
 
 
 def test_budget_and_validation_endings_keep_their_row_with_the_class(lab):

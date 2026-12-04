@@ -167,8 +167,27 @@ def test_a_validation_failure_on_limit_messages_is_infra(tmp_path):
     # a provider that answers with its limit text instead of an error: the reply fails validation three times
     run_dir, _ = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT] * 3))
     assert error_of(run_dir).startswith("LLMValidationError: planner: no valid reply after 3 attempts")
-    assert failures.read_run_end(run_dir).limit_replies
-    assert classify_attempt(scored(run_dir), run_dir, "") == "infra"
+    end = failures.read_run_end(run_dir)
+    assert end.limit_replies and classify_attempt(scored(run_dir), run_dir, "") == "infra"
+    # llm.py caches such a reply like any other; the keys say which cache entries a rerun must not replay
+    keys = [json.loads(line)["cache_key"] for line in (run_dir / "trace.jsonl").read_text().splitlines()
+            if '"llm_call"' in line]
+    # (the second retry repeats the first one's prompt, so the two share a key)
+    assert len(keys) == 3 and len(set(keys)) == 2 and end.limit_reply_keys == tuple(sorted(set(keys)))
+    assert (end.calls, end.calls_cached, end.calls_fresh) == (3, 0, 0)      # the provider gave no model reply
+
+
+def test_only_the_rejected_replies_that_are_limit_messages_are_singled_out(tmp_path):
+    # the model's own reply is rejected first, then the limit sets in: one fresh model reply, two limit messages
+    run_dir, _ = run_with(tmp_path, FakeBackend([{"code": "A"}, "{}", HIT_YOUR_LIMIT, HIT_YOUR_LIMIT]), calls=2)
+    end = failures.read_run_end(run_dir)
+    records = [json.loads(line) for line in (run_dir / "trace.jsonl").read_text().splitlines() if '"llm_call"' in line]
+    assert [r["output"] for r in records] == [{"code": "A"}, {}, HIT_YOUR_LIMIT, HIT_YOUR_LIMIT]
+    assert end.limit_replies and end.limit_reply_keys == tuple(sorted({r["cache_key"] for r in records[2:]}))
+    assert (end.calls, end.calls_fresh) == (4, 2)
+    # a limit message that was itself accepted earlier in the run, or a run that ended otherwise, singles out nothing
+    fine, _ = run_with(tmp_path, FakeBackend([{"code": "A"}]), name="fine")
+    assert failures.read_run_end(fine).limit_reply_keys == () and failures.read_run_end(fine).calls_fresh == 1
 
 
 def test_codes_that_look_like_status_numbers_do_not_make_a_validation_failure_infra(tmp_path):
@@ -384,9 +403,15 @@ def test_attempt_facts_are_the_fields_the_runner_stores():
                  calls_cached=2, calls_cached_cross_run=1, retries=3)
     facts = failures.attempt_facts(end)
     assert facts == {"stopped": "error", "error": ("LLMError: " + "x" * 900)[:failures.ERROR_CHARS],
-                     "end_role": "planner", "calls": 5, "calls_cached": 2, "calls_cached_cross_run": 1, "retries": 3}
+                     "end_role": "planner", "calls": 5, "calls_cached": 2, "calls_cached_cross_run": 1,
+                     "calls_fresh": None, "retries": 3, "limit_replies": False}
     assert failures.attempt_facts(None) == {"stopped": None, "error": None, "end_role": None, "calls": None,
-                                            "calls_cached": None, "calls_cached_cross_run": None, "retries": None}
+                                            "calls_cached": None, "calls_cached_cross_run": None,
+                                            "calls_fresh": None, "retries": None, "limit_replies": False}
+    limited = RunEnd(status="failed", stopped="error", calls=3, calls_cached=0, calls_fresh=0, limit_replies=True,
+                     limit_reply_keys=("k1", "k2"))
+    assert failures.attempt_facts(limited)["limit_replies"] is True and failures.attempt_facts(limited)["calls_fresh"] == 0
+    assert "limit_reply_keys" not in failures.attempt_facts(limited)        # the run's trace holds them
 
 
 RUNS = REPO_ROOT / "results" / "runs"
@@ -491,6 +516,19 @@ def test_same_failure_needs_the_same_role_and_message_on_two_scored_infra_attemp
                                  _attempt(attempt=2, error="LLMError: x request_id req_022ZZtopq5C35K2UUqR7Fy"))
 
 
+def test_rejected_limit_messages_are_never_the_same_failure():
+    # the validation error says nothing about a limit; the replies it rejected do (``limit_replies``)
+    error = "LLMValidationError: planner: no valid reply after 3 attempts: - (root): Invalid JSON: expected value"
+    first, second = _attempt(error=error), _attempt(attempt=2, error=error)
+    assert failures.same_failure(first, second) and not failures.unavailable_wording(error)
+    assert not failures.same_failure({**first, "limit_replies": True}, {**second, "limit_replies": True})
+    assert not failures.same_failure({**first, "limit_replies": True}, second)
+    assert not failures.same_failure(first, {**second, "limit_replies": True})
+    between = _attempt(("single", "t2", 0), cls="complete", started="2026-12-06T10:05:00", calls=9)
+    later = {**_attempt(attempt=2, started="2026-12-06T12:00:00", error=error), "limit_replies": True}
+    assert not failures.repeated_system_failure([{**first, "limit_replies": True}, between], later)
+
+
 def test_a_repeated_outage_message_is_never_the_same_failure():
     for error in (f"LLMError: claude CLI error (success): {HIT_YOUR_LIMIT}",
                   "LLMError: giving up after 4 attempts: claude CLI timed out after 600s",
@@ -546,6 +584,9 @@ def test_an_attempt_counts_when_the_provider_answered_and_the_keyboard_did_not_e
     assert failures.fresh_replies(_attempt(calls=5, calls_cached=2)) == 3
     assert failures.fresh_replies(_attempt(calls=3, calls_cached=3)) == 0
     assert failures.fresh_replies(_attempt(calls=None, calls_cached=None)) == 0     # no trace: nothing is known
+    assert failures.fresh_replies(_attempt(calls=3, calls_cached=0, calls_fresh=0)) == 0    # three limit messages
+    assert failures.fresh_replies(_attempt(calls=5, calls_cached=1, calls_fresh=2)) == 2
+    assert not failures.counted(_attempt(calls=3, calls_cached=0, calls_fresh=0))
     assert failures.counted(_attempt(calls=1, calls_cached=0))
     assert not failures.counted(_attempt(calls=0))                                  # the provider was down throughout
     assert not failures.counted(_attempt(calls=3, calls_cached=3))                  # a rerun that only replayed
