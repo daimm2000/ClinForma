@@ -27,6 +27,12 @@ PATTERN = {"h01": (0, 1, 1), "h02": (0, 1, 1), "h03": (1, 1, 1), "h04": (0, 0, 1
 UNDER = {"h01", "h02", "h04", "h05", "h07"}                                 # underspecified tasks
 
 
+def heldout_set(base) -> str:
+    """A held-out task set for the rows: a scratch folder with a ``heldout`` part (``rows.is_heldout``). Never the
+    name "heldout", which the tools would look up under eval/tasks/heldout/ (CLAUDE.md hard rule 2)."""
+    return str(base / "heldout")
+
+
 def rows(task_set: str = "dev", full: bool = True) -> list[dict]:
     out = []
     for i, (t, cs) in enumerate(PATTERN.items()):
@@ -88,7 +94,8 @@ def analysed(folder, rs, full=True, demo_preview=False):
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
-    return analysed(tmp_path_factory.mktemp("slides") / "heldout-full", rows())
+    base = tmp_path_factory.mktemp("slides")
+    return analysed(base / "heldout-full", rows(task_set=heldout_set(base)))
 
 
 @pytest.fixture
@@ -366,7 +373,8 @@ def test_charts_option_writes_the_fragments(full, tmp_path, capsys):
 # ------------------------------------------------------------------------- the guard: full data, run 0, dev rule
 
 def test_a_heldout_folder_not_scored_on_the_full_data_is_refused_unless_a_preview_is_asked_for(tmp_path, capsys):
-    d = analysed(tmp_path / "heldout-x", rows(task_set="heldout", full=False), full=False, demo_preview=True)
+    d = analysed(tmp_path / "heldout-x", rows(task_set=heldout_set(tmp_path), full=False), full=False,
+                 demo_preview=True)
     capsys.readouterr()
     with pytest.raises(SystemExit):
         main([str(d)])
@@ -393,6 +401,27 @@ def test_into_refuses_a_dev_batch_unless_allowed_and_marks_the_copy(tmp_path, ca
     assert main([str(d), "--into", str(slides), "--allow-dev"]) == 0
     assert capsys.readouterr().out.startswith("Development batch: the prompts were tuned on these tasks")
     assert "Development batch: the prompts were tuned" in (slides / "correctness.html").read_text()
+
+
+def test_into_takes_a_folder_for_held_out_only_when_its_rows_and_fullscore_say_so_too(tmp_path, capsys):
+    # review C-DEVRULE: a folder whose name says held-out is not enough; every row must come from a held-out task
+    # set, and fullscore.json, when it says, must agree
+    named = analysed(tmp_path / "heldout-looking-dev-full", rows())              # development rows
+    (named / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": False}))
+    slides = deck_copy(tmp_path)
+    with pytest.raises(SystemExit):
+        main([str(named), "--into", str(slides)])
+    assert "development numbers never go on the slides" in capsys.readouterr().err
+    assert main([str(named), "--into", str(slides), "--allow-dev"]) == 0
+    capsys.readouterr()
+    assert "Development batch: the prompts were tuned" in (slides / "correctness.html").read_text()
+    said = tmp_path / "said"
+    said.mkdir()
+    mixed = analysed(said / "heldout-full", rows(task_set=heldout_set(tmp_path)))
+    (mixed / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": False}))
+    with pytest.raises(SystemExit):
+        main([str(mixed), "--into", str(deck_copy(said))])
+    assert "development numbers never go on the slides" in capsys.readouterr().err
 
 
 def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(full, tmp_path, capsys):

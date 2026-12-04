@@ -25,8 +25,9 @@ placeholders are filled by hand (the last table below). Then publish the changed
 
 `slides` refuses a folder whose inputs were made from other rows, a held-out folder with rows of a later run
 index, and a held-out folder not scored on the full data. `--demo-preview` lets such a folder through as a
-preview, and `--allow-dev` writes a development batch into a copy of the deck; both put a red line at the top
-of every slide they write. Never present a slide with that line. Development numbers never go on the slides,
+preview, and `--allow-dev` writes a development batch into a copy of the deck (a batch is held-out only when its
+folder name, the task set of every row and `fullscore.json` all say so); both put a red line at the top of every
+slide they write. Never present a slide with that line. Development numbers never go on the slides,
 because the prompts were tuned on the development tasks (analysis plan §15).
 
 ## Timing (Mon Dec 7, 3:00–3:15 pm, Chen Wang's session)

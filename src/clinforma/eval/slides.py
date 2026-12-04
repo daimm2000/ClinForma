@@ -37,9 +37,10 @@ the command that remakes it).
 The fill sheet gives every value with its source (``KEYS``). ``--into`` writes them into the slides of
 ``docs/slides/project/slides``: every element marked ``data-fill="KEY"`` (a value, a table or a chart), so a
 re-run replaces them. The case-study placeholders have no key: plan §13 picks those cases, and they are filled by
-hand from ``case_study``. ``--into`` refuses a batch whose name lacks "heldout" unless ``--allow-dev`` is given for
-a preview copy: development numbers never go on the slides as the result (plan §15), and such a copy says so at
-the top of every slide written.
+hand from ``case_study``. ``--into`` refuses a batch that is not held-out (``heldout_results``: its name, the task
+set of every row and ``fullscore.json`` must all say so) unless ``--allow-dev`` is given for a preview copy:
+development numbers never go on the slides as the result (plan §15), and such a copy says so at the top of every
+slide written.
 
 A held-out folder gives aggregates only (CLAUDE.md hard rule 2): nothing printed or written names a task or gives
 a per-task value.
@@ -57,7 +58,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from clinforma.eval.errors import COUNTS_JSON, FULL_ONLY, NO_STATE, system_failure
-from clinforma.eval.fulldata import PREVIEW_OPTION, DemoPreviewRefused, check
+from clinforma.eval.fulldata import PREVIEW_OPTION, PROVENANCE, DemoPreviewRefused, check
 from clinforma.eval.rows import is_heldout, load_rows
 
 CONFIRM, DESCRIBE, SUMMARY, ERRORS = "confirm_interim.json", "describe.json", "summary.json", COUNTS_JSON
@@ -897,6 +898,20 @@ def write_into(slides_dir: str | Path, inp: Inputs) -> list[Path]:
     return list(new)
 
 
+def heldout_results(rows: list[dict], folder: str | Path) -> bool:
+    """The folder holds held-out results, the only ones ``--into`` writes without ``--allow-dev`` (plan §15): its
+    name says held-out, every row comes from a held-out task set, and ``fullscore.json``, where it says, agrees.
+    ``rows.is_heldout`` answers another question (may anything name a task?) and says yes at any one sign."""
+    folder = Path(folder)
+    if "heldout" not in folder.resolve().name or not rows or not all(is_heldout([r]) for r in rows):
+        return False
+    try:
+        said = json.loads((folder / PROVENANCE).read_text()).get("heldout") if (folder / PROVENANCE).is_file() else None
+    except ValueError:
+        return False
+    return said is not False
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.slides", description=__doc__.splitlines()[0])
     ap.add_argument("eval_dir", help="the full-data batch folder, e.g. results/eval/heldout-full")
@@ -911,14 +926,14 @@ def main(argv: list[str] | None = None) -> int:
     d = Path(args.eval_dir)
     if not (d / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {d}")
-    if args.into and "heldout" not in d.resolve().name and not args.allow_dev:
-        ap.error(f"{d.name} is not a held-out batch; development numbers never go on the slides (--allow-dev for a "
-                 "preview copy)")
     rows = load_rows(d)
-    heldout = is_heldout(rows, d)
+    heldout, results = is_heldout(rows, d), heldout_results(rows, d)
+    if args.into and not results and not args.allow_dev:
+        ap.error(f"{d.name} is not a held-out batch (its name, the task set of every row and fullscore.json must say "
+                 "so); development numbers never go on the slides (--allow-dev for a preview copy)")
     try:
         stamp = check(d, rows, heldout=heldout, demo_preview=args.demo_preview)
-        inp = read_inputs(d, rows, stamp, heldout=heldout, dev=not heldout, need_errors=bool(args.into))
+        inp = read_inputs(d, rows, stamp, heldout=heldout, dev=not results, need_errors=bool(args.into))
         sheet = fill_sheet(inp)
     except (DemoPreviewRefused, SlidesError) as e:
         ap.error(str(e))
