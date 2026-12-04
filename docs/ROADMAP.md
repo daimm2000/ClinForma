@@ -42,13 +42,13 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 05:45 | Where |
+| Thing | State on Dec 4, 06:40 | Where |
 |---|---|---|
 | Systems | frozen | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
 | Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session waits for Howie to paste the message. The freeze message is ready and rehearsed (W4) | `$OUT/heldout_message_2026-12-04_full_data.md`, then `$OUT/heldout_freeze_message.md` |
 | Analysis plan | amended on Dec 4 for full-data scoring and two clarifications of §9; commit `b2cb361`, sha256 `a19595ca76e8bbd3a31591908ecc45e81c635e2bc508cd49469f8d17c90d2ff2`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
-| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1); 770 tests pass. W2c runs as one workflow (Dec 4, from 02:45): packages A, B, C in the worktrees `$WT/w2c-{a,b,c}` (branches `w2c-{a,b,c}`), each implemented, reviewed and fixed; then merged into `eval-int`. W3 passed on `1d48512` (Dec 4, 05:35) and is repeated after the merge | `$WT/int`, `$WT/w2c-*` |
+| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1). W2c ran as one workflow (Dec 4, 02:45 to 06:10: packages A, B, C each implemented, reviewed and fixed) and is merged into `eval-int` (`6fbac73`, pushed, 958 tests pass); the packages' cross-package follow-ups run in `$WT/w2c-int` (branch `w2c-int`), then merge. W3 passed on `1d48512` (Dec 4, 05:35) and is repeated after the merge | `$WT/int`, `$WT/w2c-*` |
 | Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload was deleted after W3 (Dec 4, 05:38; the source is on T7) | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json` |
 | Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
 
@@ -145,6 +145,10 @@ c. What the plan needs and the code does not have yet. All of it lands before `e
    from `eval-int`: (A) `fullscore.py` and the job scripts: items 2, 3, 7; (B) `confirm.py`,
    `coverage.py`, `describe.py`: items 1, 4, 6, 8; (C) `errors.py`, `slides.py`, `report.py`, deck and
    report text: items 5, 9. Read each diff before merging it.
+   Done Dec 4, 06:20: merged into `eval-int` `6fbac73` (PROGRESS, Decisions). The cross-package items the
+   packages' reviews left (12) are one Opus agent's job in `$WT/w2c-int`; two items wait for Howie: the
+   leftover small-count channels of the scores (needs a plan §16 entry) and a deny rule for
+   `results/eval/heldout-refs/`. Item 10 (`CLAUDE.md`) after that merge.
 d. After `eval-freeze`, needed by Dec 8: the reference check on the full data (plan §13 and §16): the
    trigger from the digests in `fullscore.json`, the item that shows two configs side by side, and S3
    scoring by digest.
