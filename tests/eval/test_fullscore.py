@@ -1069,10 +1069,13 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
     assert all(_attempt(work, n) == {"attempt": 2} for n in (*twice, "disk"))
     assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
-    # a further try is a decision outside plan §9: only an explicitly higher --attempt labels such a config again
+    # a further try would be outside plan §9, and --attempt 3 is refused: nothing is labelled, nothing recorded
     calls.clear()
-    fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
-    assert set(calls) == {"oom"} and _attempt(work, "oom") == {"attempt": 3}
+    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
+        fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
+    assert not calls and _attempt(work, "oom") == {"attempt": 2}
+    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
+        fs.score_configs(meds, export, work, attempt=3)
 
 
 def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_aside(tmp_path):
@@ -1140,6 +1143,26 @@ def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, m
     with pytest.raises(ValueError):
         fs.main(compare)
     assert not err.exists()
+
+
+def test_an_attempt_other_than_one_or_two_is_refused_with_its_reason_in_the_error_file(tmp_path):
+    """Plan §9: the labels job is repeated once, so --attempt is 1 (the first job) or 2 (its repeat). labels and
+    compare refuse any other (exit code 2), with the reason in --error-file as other refusals; labels labels nothing
+    and records no attempt."""
+    assert fs.MAX_ATTEMPT == 2
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL)
+    work, out, err = tmp_path / "work", tmp_path / "s" / "full_scores.json", tmp_path / "status" / "job.error.txt"
+    common = ["--meds-root", str(meds), "--export", str(export), "--work", str(work), "--error-file", str(err)]
+    for attempt in ("3", "0"):
+        assert fs.main(["labels", *common, "--attempt", attempt]) == 2
+        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first labels job and 2 for its "
+                                          f"repeat, not {attempt}: the labels job is repeated once")
+        assert not work.exists()
+        assert fs.main(["compare", *common, "--out", str(out), "--attempt", attempt]) == 2
+        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first compare and 2 after the "
+                                          f"repeat of the labels job, not {attempt}: the labels job is repeated once")
+        assert not out.exists() and not fs.repeat_path(out).exists()
 
 
 def test_compare_refuses_configs_that_no_labels_call_has_started_on(tmp_path, capsys):

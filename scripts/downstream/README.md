@@ -172,13 +172,13 @@ gives. A config that stops again does not run. Code decides each case:
 - `compare --attempt 2` counts a config that stopped again as not running, with the error kind
   `JobStoppedTwice`. It refuses when the repeat has not labelled such a config. A reference that stopped twice
   leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
-- The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
-  again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
-  job's command or the repeat's, does not label it again: its log says how many configs it left
-  (`not labelled again: ...`). The first job's command (another round that shares the work folder, say) leaves
-  every config the repeat labelled as the repeat left it; the repeat's command submitted again labels again only
-  a config whose error on the repeat was its own (a broken environment mended). Only a higher `ATTEMPT` would
-  label them again: a further try outside the plan, which the report would have to state.
+- The job is repeated once, whatever is submitted again. `ATTEMPT` (`--attempt`) is 1 or 2: `labels` and
+  `compare` refuse any other value (exit code 2; the reason is in the error file), so there is no third try. Once
+  the repeat has started on a config that stops again, `compare` counts it as not running at any `--attempt` (no
+  second repeat), and `labels`, from the first job's command or the repeat's, does not label it again: its log says
+  how many configs it left (`not labelled again: ...`). The first job's command (another round that shares the
+  work folder, say) leaves every config the repeat labelled as the repeat left it; the repeat's command submitted
+  again labels again only a config whose error on the repeat was its own (a broken environment mended).
 - Nothing else is repeated, and no config is labelled again because of its outcome.
 
 ## References only (ROADMAP W5; plan §11 "Task checks", §13 "Downstream experiment")
