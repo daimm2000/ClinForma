@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from clinforma.eval import provenance
+from clinforma.eval.fulldata import PREVIEW_STAMP
 from clinforma.eval.report import summarize
 from clinforma.paths import REPO_ROOT
 
@@ -1082,12 +1083,14 @@ def summary_of(lab, name="b") -> dict:
 
 def test_the_report_says_which_planned_cells_the_table_does_not_count(lab):
     # single/t2 dies in system code: no score row. fixed/t1 ends on a validation failure after a config that scores
-    # correct: a system_error row with correct true. Under the analysis plan (§9) both are incorrect runs.
+    # correct: a system_error row with correct true. Under the analysis plan (§9) both are incorrect runs, and the
+    # table counts them so (report.py).
     lab.plan({"single/t2/r0": ["crash"], "fixed/t1/r0": [{"end": "validation", "status": "correct"}]})
     code, out = lab.run()
-    assert code == 0 and "| single | 1 | 1/1 = 100%" in out and "| fixed | 2 | 2/2 = 100%" in out      # rows only
+    assert code == 0 and "| single | 2 | 1/2 = 50%" in out and "| fixed | 2 | 1/2 = 50%" in out
     summary = summary_of(lab)
-    assert set(summary) == {"labels", "systems", "paired", "cells"} and summary["systems"]["fixed"]["n_runs"] == 2
+    assert set(summary) == {"preview", "labels", "systems", "paired", "cells"}
+    assert summary["systems"]["fixed"]["n_runs"] == 2
     assert summary["cells"] == {"runs": 1, "tasks": 2, "rows_not_planned": 0, "labels": {
         "single": {**ZERO, "planned": 2, "scored": 1, "crash_system": 1},
         "fixed": {**ZERO, "planned": 2, "scored": 2, "system_error": 1, "system_error_correct": 1}}}
@@ -1717,10 +1720,11 @@ def test_table_on_a_snapshot_keeps_the_batch_name_as_the_heading(lab):
     lab.run("--runs", "2")
     snap = lab.out / "snapshots" / "runs1"
     before = (snap / "table.md").read_bytes()
-    assert before.startswith(b"## b\n")
+    heading = PREVIEW_STAMP + "\n\n## b\n"                      # a development batch is a demo preview (fulldata.py)
+    assert before.startswith(heading.encode())
     assert lab.ev.main(["--table", str(snap)]) == 0
     assert (snap / "table.md").read_bytes() == before           # not "## runs1": the folder's name is not the batch's
-    assert lab.capsys.readouterr().out.startswith("## b\n")
+    assert lab.capsys.readouterr().out.startswith(heading)
 
 
 def test_table_keeps_the_configured_system_order(make_lab):

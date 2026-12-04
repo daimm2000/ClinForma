@@ -5,12 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from clinforma.eval.report import markdown, summarize, write_report
+from clinforma.eval import fulldata
+from clinforma.eval.report import crashed_runs, markdown, per_task_markdown, summarize, write_report
 from clinforma.paths import REPO_ROOT
 
 
 def row(system, task, status, **kw):
-    r = {"system": system, "task_id": task, "run_index": 0, "status": status, "correct": status == "correct",
+    r = {"system": system, "task_id": task, "task_set": "dev", "run_index": 0, "status": status,
+         "correct": status == "correct",
          "runs": status != "failed", "must_ask": ["outcome.boundary"], "recall": 1.0, "precision": 0.5,
          "n_questions": 2, "n_rejected": 0, "audit_agree": 0.9, "pre_audit_correct": False, "repaired": False,
          "regressed": False, "repair_rounds": 1, "tokens": 100_000, "calls": 10, "seconds": 60.0, "usd_list": 0.4,
@@ -39,12 +41,18 @@ def test_summary_counts_and_paired_test():
     assert "| single | 3 | 1/3 = 33%" in md and "| adaptive | 3 | 2/3 = 67%" in md
 
 
+def table_lines(md: str) -> list[str]:
+    """The lines of the table: header, separator, one line per system."""
+    return [line for line in md.splitlines() if line.startswith("|")]
+
+
 def test_recall_column_is_named_by_plan_with_the_unmatched_questions_beside_it():
     md = markdown(summarize(ROWS, order=["single", "adaptive"]))
-    header = md.splitlines()[0]
+    header = table_lines(md)[0]
+    assert header.startswith("| System |")
     assert "Must-ask answers received (key-matched)" in header and "Clar. recall" not in header
     assert "| Questions under an unmatched key |" in header
-    assert all(line.count("|") == header.count("|") for line in md.splitlines()[:4])
+    assert all(line.count("|") == header.count("|") for line in table_lines(md)[:4])
     assert "| 100% | – | 50% |" in md                                   # rows scored before n_unmatched existed
     rows = [dict(r, n_unmatched=1) for r in ROWS[:3]] + ROWS[3:]
     s = summarize(rows, order=["single", "adaptive"])
@@ -61,6 +69,137 @@ def test_write_report_files(tmp_path):
     assert json.loads((tmp_path / "summary.json").read_text())["systems"]["adaptive"]["correct"] == 2
     for f in ("fig_correctness.png", "fig_outcomes.png", "fig_questions_cost.png"):
         assert (tmp_path / f).stat().st_size > 10_000
+
+
+# ---------------------------------------------------------------------------------------------- plan §9
+
+def batch(folder: Path, rows: list[dict], attempts=(), full: bool = False) -> Path:
+    """A batch folder: score rows, the runner's attempt records (a string is written as it is), and with ``full``
+    the file and the field that ``fullscore apply`` writes."""
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = [dict(r, full_equal=r["correct"]) for r in rows] if full else rows
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if attempts:
+        (folder / "attempts.jsonl").write_text(
+            "".join((a if isinstance(a, str) else json.dumps(a)) + "\n" for a in attempts))
+    if full:
+        (folder / fulldata.PROVENANCE).write_text("{}")
+    return folder
+
+
+def attempt(label: str, task: str, cls: str, n: int = 1, **kw) -> dict:
+    return {"label": label, "system": label, "task_id": task, "run_index": 0, "attempt": n, "class": cls, **kw}
+
+
+def test_a_system_error_row_is_failed_and_not_correct():
+    # single a and b end on a system failure after a config that scores correct: incorrect runs (plan §9)
+    rows = [row("single", "a", "correct", failure_class="system_error", pre_audit_correct=True),
+            row("single", "b", "correct", failure_class="system_error", repaired=True),
+            row("single", "c", "correct", failure_class="complete"),
+            row("adaptive", "a", "correct"), row("adaptive", "b", "correct"), row("adaptive", "c", "correct")]
+    s = summarize(rows, order=["single", "adaptive"])
+    single = s["systems"]["single"]
+    assert (single["n_runs"], single["correct"], single["system_error_rows"]) == (3, 1, 2)
+    assert single["failed"] == pytest.approx(2 / 3) and single["runs_but_wrong"] == 0
+    assert (single["repaired"], single["pre_audit_wrong"]) == (0, 2)       # b was wrong before and failed after
+    assert (single["regressed"], single["pre_audit_right"]) == (1, 1)      # a was right before and failed after
+    assert s["systems"]["adaptive"]["system_error_rows"] == 0
+    (p,) = s["paired"]
+    assert (p["only_a"], p["only_b"]) == (0, 2)
+    assert "| single | 3 | 1/3 = 33%" in markdown(s)
+    matrix = per_task_markdown(rows, s["labels"])
+    assert "| a | failed, system_error (q 2, rec 100%, 100k) | correct (q 2, rec 100%, 100k) |" in matrix
+
+
+def test_a_crashed_cell_without_a_row_counts_as_failed_in_its_systems_denominator(tmp_path):
+    attempts = [attempt("single", "d", "crash_system"),                    # no row: an incorrect run (plan §9)
+                attempt("single", "a", "infra"), attempt("single", "a", "complete", 2),      # its row counts once
+                attempt("adaptive", "d", "infra"),                         # no row yet: may be rerun, not a run
+                attempt("adaptive", "e", "unscored"),                      # to be scored from its saved state
+                attempt("adaptive", "f", "crash_system"),
+                attempt("adaptive", "f", "infra", 2, interrupted=True),    # the keyboard's: not held against it
+                '{"label": "adaptive", "task_id": "g", "cla']              # a line a killed runner cut short
+    d = batch(tmp_path / "dev-x", ROWS, attempts)
+    crashed = crashed_runs(d, ROWS)
+    assert [(r["label"], r["task_id"], r["status"], r["correct"]) for r in crashed] == [
+        ("adaptive", "f", "failed", False), ("single", "d", "failed", False)]
+    summary = write_report(d, order=["single", "adaptive"], per_task=True, figures=False)
+    single, adaptive = summary["systems"]["single"], summary["systems"]["adaptive"]
+    assert (single["n_runs"], single["n_tasks"], single["correct"], single["crash_system_cells"]) == (4, 4, 1, 1)
+    assert single["failed"] == pytest.approx(2 / 4) and single["runs_but_wrong"] == pytest.approx(1 / 4)
+    assert (adaptive["n_runs"], adaptive["correct"], adaptive["crash_system_cells"]) == (4, 2, 1)
+    assert single["tokens_median"] == 100_000 and single["questions_total"] == 6      # a crash has no row to count
+    table = (d / "table.md").read_text()
+    assert "| single | 4 | 1/4 = 25%" in table and "| adaptive | 4 | 2/4 = 50%" in table
+    assert "| d | failed, crash_system, no row | – |" in table
+    assert crashed_runs(tmp_path / "no-attempts", ROWS) == []
+
+
+def test_time_quantiles_use_first_attempt_rows_only():
+    # a rerun replays from the response cache the calls its earlier attempt got: its seconds leave them out
+    rows = [row("single", t, "correct", seconds=s, attempt=n)
+            for t, s, n in (("a", 10.0, 1), ("b", 20.0, 1), ("c", 30.0, None), ("d", 1000.0, 2))]
+    s = summarize(rows)["systems"]["single"]
+    assert (s["seconds_p50"], s["seconds_p90"]) == (20.0, pytest.approx(28.0))
+    assert (s["time_rows"], s["rows_from_reruns"], s["n_runs"]) == (3, 1, 4)
+    md = markdown(summarize(rows))
+    assert "| Time p50 / p90 (s), first attempts |" in table_lines(md)[0]
+    assert "Time p50 / p90 use first-attempt rows only (1 row from a rerun left out)" in md
+
+
+def test_the_notes_say_the_table_is_the_operational_view_and_where_reported_numbers_come_from():
+    md = markdown(summarize(ROWS, order=["single", "adaptive"]))
+    assert "This table is the operational view of the batch" in md
+    assert "python -m clinforma.eval.confirm" in md and "python -m clinforma.eval.describe" in md
+    assert "system_error" in md and "crash_system" in md
+
+
+# ---------------------------------------------------------------------------------------------- the guard
+
+def test_a_preview_carries_the_stamp_at_the_top_of_everything_it_writes_and_prints(tmp_path):
+    d = batch(tmp_path / "dev-x", ROWS)
+    summary = write_report(d, order=["single", "adaptive"], per_task=True, figures=False)
+    assert (d / "table.md").read_text().startswith(fulldata.PREVIEW_STAMP + "\n")
+    written = json.loads((d / "summary.json").read_text())
+    assert list(written)[0] == "preview" and written["preview"] == summary["preview"] == fulldata.PREVIEW_STAMP
+    assert markdown(summary, "dev-x").startswith(fulldata.PREVIEW_STAMP + "\n")        # what the runner prints
+    assert markdown(summary, "dev-x", batch=d).startswith(fulldata.PREVIEW_STAMP + "\n")
+    assert markdown(summarize(ROWS)).startswith(fulldata.PREVIEW_STAMP)      # no provenance known: a preview
+
+
+def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path):
+    d = batch(tmp_path / "heldout-full", ROWS, full=True)
+    summary = write_report(d, order=["single", "adaptive"], figures=False)
+    assert summary["preview"] is None and json.loads((d / "summary.json").read_text())["preview"] is None
+    for text in ((d / "table.md").read_text(), markdown(summary, "x"), markdown(summary, "x", batch=d)):
+        assert "DEMO PREVIEW" not in text and text.startswith("## ")
+    (d / fulldata.PROVENANCE).unlink()                                     # rows alone do not make it full data
+    assert markdown(summary, "x", batch=d, demo_preview=True).startswith(fulldata.PREVIEW_STAMP)
+
+
+def test_a_heldout_folder_not_scored_on_the_full_data_is_stamped_by_default_and_refused_on_request(tmp_path):
+    # The batch runner, rescore and fullscore apply write this table for every folder they make (their calls stay
+    # as they are), so by default a held-out preview is stamped; a caller that reports results refuses it.
+    d = batch(tmp_path / "heldout-x", ROWS)
+    summary = write_report(d, order=["single", "adaptive"], figures=False)
+    assert summary["preview"] == fulldata.PREVIEW_STAMP
+    assert (d / "table.md").read_text().startswith(fulldata.PREVIEW_STAMP)
+    for name in ("table.md", "summary.json"):
+        (d / name).unlink()
+    with pytest.raises(fulldata.DemoPreviewRefused):
+        write_report(d, order=["single", "adaptive"], figures=False, demo_preview=False)
+    assert not (d / "table.md").exists() and not (d / "summary.json").exists()
+    with pytest.raises(fulldata.DemoPreviewRefused):
+        markdown(summary, "x", batch=d, demo_preview=False)
+
+
+def test_write_report_gives_its_stamp_to_the_figures(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr("clinforma.eval.figures.write_figures", lambda d, s, title="", demo_preview=False:
+                        seen.append(demo_preview) or [])
+    write_report(batch(tmp_path / "heldout-x", ROWS), figures=True)
+    write_report(batch(tmp_path / "dev-y", ROWS), figures=True, demo_preview=False)
+    assert seen == [True, False]
 
 
 NO_RESULTS = Path(__file__) / "a-test-writes-no-real-results"      # below a file: nothing can be created there
