@@ -745,35 +745,6 @@ def task_info(task: TaskFolder, entry: dict | None, reference_rows: bool = True)
     return info
 
 
-def showing_patients(task: TaskFolder) -> dict[str, set[int] | None]:
-    """Per must-ask key: the hidden patients that ``reference.yaml`` and ``alternatives/<key>.yaml`` give different
-    rows; None when the alternative is missing or does not run."""
-    from clinforma.eval.compare import row_counter
-    from clinforma.eval.scorer import prepare
-    from clinforma.tools.aces_runner import run_aces_df
-
-    te = prepare(task)
-    subjects = [p.subject_id for p in task.timelines.patients]
-
-    def by_subject(rows: Counter) -> dict[int, Counter]:
-        out: dict[int, Counter] = {s: Counter() for s in subjects}
-        for (sid, t, lab), n in rows.items():
-            out.setdefault(sid, Counter())[(t, lab)] += n
-        return out
-
-    ref = by_subject(row_counter(run_aces_df(task.reference_yaml, te.hidden_path)))
-    out: dict[str, set[int] | None] = {}
-    for m in task.must_ask:
-        try:
-            alt = by_subject(row_counter(run_aces_df((task.path / "alternatives" / f"{m.key}.yaml").read_text(),
-                                                     te.hidden_path)))
-        except Exception:                                    # missing, or does not run: the decision is left out
-            out[m.key] = None
-            continue
-        out[m.key] = {s for s in subjects if ref.get(s) != alt.get(s)}
-    return out
-
-
 def failing_patients(task: TaskFolder, final_config: str | None) -> set[int] | None:
     """The hidden patients on which a final config gets other rows than expected; None when it does not run."""
     from clinforma.eval.scorer import evaluate_config, prepare
@@ -820,6 +791,8 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "other": other_table(runs, labels, gate),
     }
     if aces:
+        from clinforma.eval.scorer import showing_patients
+
         showing = {(t, k): v for t, task in loaded.items() for k, v in showing_patients(task).items()}
         failing = {r.row["run_id"]: failing_patients(loaded[r.task_id], r.state.final_config)
                    for r in runs if r.state is not None and r.task_id in loaded and r.row.get("run_id")}

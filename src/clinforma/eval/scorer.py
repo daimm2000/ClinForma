@@ -248,6 +248,39 @@ def evaluate_config(te: TaskEval, config_yaml: str | None,
     return out
 
 
+_SHOWING: dict[str, dict[str, frozenset[int] | None]] = {}
+
+
+def showing_patients(task: TaskFolder) -> dict[str, frozenset[int] | None]:
+    """Per must-ask key: the hidden patients that *show* the decision, those to which ``reference.yaml`` and
+    ``alternatives/<key>.yaml`` give different rows (plan §8); None when the alternative is missing or does not run.
+    Cached per process."""
+    key = f"{task.path.resolve()}::{hash(task.reference_yaml)}"
+    if key in _SHOWING:
+        return _SHOWING[key]
+    te = prepare(task)
+    subjects = [p.subject_id for p in task.timelines.patients]
+
+    def by_subject(rows: Counter) -> dict[int, Counter]:
+        out: dict[int, Counter] = {s: Counter() for s in subjects}
+        for (sid, t, lab), n in rows.items():
+            out.setdefault(sid, Counter())[(t, lab)] += n
+        return out
+
+    ref = by_subject(row_counter(run_aces_df(task.reference_yaml, te.hidden_path)))
+    out: dict[str, frozenset[int] | None] = {}
+    for m in task.must_ask:
+        try:
+            alt_yaml = (task.path / "alternatives" / f"{m.key}.yaml").read_text()
+            alt = by_subject(row_counter(run_aces_df(alt_yaml, te.hidden_path)))
+        except Exception:                                   # missing, or does not run: the decision has no patients
+            out[m.key] = None
+            continue
+        out[m.key] = frozenset(s for s in subjects if ref.get(s) != alt.get(s))
+    _SHOWING[key] = out
+    return out
+
+
 class Score(BaseModel):
     """One scored run. Every field added after the first batches has a default, so rows written before it
     existed still validate; ``None`` then means "not recorded", never zero."""
