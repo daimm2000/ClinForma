@@ -32,3 +32,6 @@ results/eval/*/logs/
 
 # Report build output (the submitted PDF is committed as docs/report/ClinForma_report.pdf)
 docs/report/main.pdf
+
+# the batch runner's lock file (experiments/evaluate.py); it stays behind after a killed runner
+results/eval/*/.runner.lock
