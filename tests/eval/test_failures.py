@@ -27,6 +27,7 @@ from clinforma.llm import (
     LLMError,
     SpendCapReached,
     SpendLedger,
+    TransientLLMError,
 )
 from clinforma.paths import REPO_ROOT
 from clinforma.trace import Trace
@@ -217,6 +218,39 @@ def test_one_limit_message_among_the_rejected_replies_is_enough(tmp_path):
     end = failures.read_run_end(run_dir)
     assert end.limit_replies and len(end.limit_reply_keys) == 1 and (end.calls, end.calls_fresh) == (3, 2)
     assert classify_attempt(scored(run_dir), run_dir, "") == "infra"
+
+
+def _llm_call_keys(run_dir: Path) -> list[str]:
+    return [json.loads(line)["cache_key"] for line in (run_dir / "trace.jsonl").read_text().splitlines()
+            if '"llm_call"' in line]
+
+
+def test_a_limit_message_before_another_final_error_is_no_model_reply_either(tmp_path):
+    # the limit message came back as the reply, then the retries failed until the client gave up: the run ends on an
+    # LLMError, not on a validation error, and the limit message must still not count as a reply (review finding 1/5)
+    timeout = TransientLLMError("claude CLI timed out after 600s")
+    run_dir, _ = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT] + [timeout] * 4))
+    assert error_of(run_dir).startswith("LLMError: giving up after 4 attempts: claude CLI timed out")
+    end = failures.read_run_end(run_dir)
+    assert (end.calls, end.calls_cached, end.calls_fresh, end.retries) == (1, 0, 0, 3)
+    assert end.limit_replies and end.limit_reply_keys == tuple(_llm_call_keys(run_dir))
+    assert classify_attempt(scored(run_dir), run_dir, "") == "infra"
+    assert not failures.counted({"class": "infra", **failures.attempt_facts(end)})     # it does not use up the cell
+
+    # the model's own replies of the role still count; only the limit message is singled out
+    run_dir, _ = run_with(tmp_path, FakeBackend([{"code": "A"}, HIT_YOUR_LIMIT] + [timeout] * 4), calls=2, name="two")
+    end = failures.read_run_end(run_dir)
+    assert (end.calls, end.calls_fresh) == (2, 1) and end.limit_reply_keys == tuple(_llm_call_keys(run_dir)[1:])
+
+    # a crash inside the model call after the limit message: the same
+    run_dir, log = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT, RuntimeError("the reply stream ended early")]),
+                            name="crash")
+    end = failures.read_run_end(run_dir)
+    assert (end.stopped, end.calls, end.calls_fresh, len(end.limit_reply_keys)) == ("crash", 1, 0, 1)
+    assert classify_attempt(None, run_dir, log) == "infra"
+    # a run that ended without an error singles out nothing: a limit message it rejected was followed by a reply
+    fine, _ = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT, {"code": "A"}]), name="fine")
+    assert failures.read_run_end(fine).limit_reply_keys == () and failures.read_run_end(fine).calls_fresh == 2
 
 
 def test_the_failing_role_comes_from_the_error_not_from_the_last_call(tmp_path):

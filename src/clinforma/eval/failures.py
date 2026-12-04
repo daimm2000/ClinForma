@@ -18,7 +18,9 @@ Classes
                     error types (``PROVIDER_ERROR_TYPES``). Also a validation failure whose rejected replies were the
                     provider's limit messages: llm.py caches such a reply like any other, so the runner takes those
                     entries out of the response cache (``RunEnd.limit_reply_keys``) and the rerun asks the provider
-                    again.
+                    again. A run that ended on another error (the client gave up after transient errors, a crash)
+                    is read the same way: a limit message among the failing role's replies is no model reply, and
+                    its cache entry is taken out too.
 - ``crash_system``  no score; the process died on an exception that is not an infrastructure error. That holds
                     whatever the message names: an error that system code raised stays the system's when it quotes
                     429, 503 or a limit ("index 503 is out of bounds", "step limit reached"). Also an
@@ -153,7 +155,8 @@ class RunEnd:
     calls_fresh: int | None = None              # ... that the provider answered in this run with a model reply:
     #                                             not served from the cache, and not one of ``limit_reply_keys``
     retries: int | None = None                  # transient provider errors that llm.py retried
-    limit_replies: bool = False                 # the replies that failed validation were provider limit messages
+    limit_replies: bool = False                 # provider limit messages were among the failing role's replies: the
+    #                                             last ones of a validation failure, any kept one of another error
     limit_reply_keys: tuple[str, ...] = ()      # the trace's cache keys (prefixes) of those limit messages
 
 
@@ -224,6 +227,9 @@ def read_run_end(run_dir: str | Path | None) -> RunEnd | None:
         role = m.group("role")
         final = list(replies.get(role, ()))[-int(m.group("n")):]
         limits = [reply for reply in final if _limit_message(reply[0])]
+    elif error:     # another error ended the run (the client gave up after transient errors, a crash): a limit
+        #             message among the failing role's replies is no model reply either, and must not be replayed
+        limits = [reply for reply in replies.get(role, ()) if _limit_message(reply[0])]
     fresh = calls - cached - sum(not was_cached for _, was_cached, _ in limits)
     keys = tuple(sorted({key for _, _, key in limits if isinstance(key, str) and key}))
     return RunEnd(status=state.get("status"), stopped=state.get("stopped"), error=error, role=role, calls=calls,
