@@ -180,9 +180,9 @@ task.
   reason: The input window has no constraints and its end is the prediction time under both settings.
 ```
 
-Waive a mutant only when it cannot change any label in realistic data. To support the reason, copy
-`reference.yaml`, apply the mutant by hand, and check with `aces_runner` that the demo rows and positives are
-unchanged.
+Waive a mutant only when it cannot change any label in realistic data. `check_task` runs every waived
+mutant on the demo data and fails when a demo patient's rows change, so a waiver that passes is one that
+leaves the demo rows as they are.
 
 ## 3. Decision-point keys
 

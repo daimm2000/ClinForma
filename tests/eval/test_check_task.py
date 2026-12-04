@@ -102,3 +102,34 @@ def test_cli_exit_codes(tmp_path, capsys):
     (t / "request.md").write_text("  \n")
     assert main([str(t), "--no-mutation"]) == 1
     assert "request.md is empty" in capsys.readouterr().out
+
+
+@pytest.mark.demo_data
+def test_a_waiver_must_leave_the_demo_rows_unchanged(tmp_path):
+    """Waiving a mutant that changes real patients' rows is refused, even when no hidden patient catches it."""
+    from clinforma.eval.compare import per_patient_diffs
+    from clinforma.eval.mutation import mutants
+    from clinforma.spec import Timelines
+    from clinforma.tools.aces_runner import run_aces_df
+    from clinforma.tools.timelines import build_timeline
+
+    t = _copy(tmp_path, "hf_readmission_30d")
+    mutant = next(m for m in mutants((t / "reference.yaml").read_text()) if m.id == "drop_has:windows.hf_history.has.heart_failure")
+    # drop the hidden patients that catch this mutant, so that it survives on the rest
+    data = yaml.safe_load((t / "timelines.yaml").read_text())
+    tl = Timelines.model_validate(data)
+    built = build_timeline([p.as_timeline_input() for p in tl.patients], out_path=str(tmp_path / "h.parquet"))
+    caught = set(per_patient_diffs(run_aces_df(mutant.yaml, built["path"]), tl))
+    assert caught, "some hidden patient must catch the dropped heart-failure criterion"
+    data["patients"] = [p for p in data["patients"] if p["subject_id"] not in caught]
+    (t / "timelines.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
+
+    rep = check_task(t)
+    assert any(s.startswith(mutant.id) for s in rep.surviving_mutants)      # it survives without those patients
+
+    waivers = yaml.safe_load((t / "mutation_waivers.yaml").read_text()) or []
+    waivers.append({"mutant": mutant.id, "reason": "claimed to change no label"})
+    (t / "mutation_waivers.yaml").write_text(yaml.safe_dump(waivers, sort_keys=False))
+    rep = check_task(t)
+    assert not rep.ok
+    assert any(f"waived mutant {mutant.id} changes the rows of" in e and "demo patient(s)" in e for e in rep.errors)

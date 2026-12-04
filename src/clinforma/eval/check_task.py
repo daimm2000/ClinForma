@@ -9,7 +9,8 @@ Checks, in order:
 4. reference.yaml on the hidden patients reproduces every expected row;
 5. reference.yaml on the demo data: rows and positives (warn on 0 rows or a single label);
 6. mutation check: every mutant must change the output on some hidden patient, compared with
-   the reference's own output (or be waived in mutation_waivers.yaml with a reason).
+   the reference's own output (or be waived in mutation_waivers.yaml with a reason). A waived
+   mutant must also leave every demo row unchanged.
 Exit code 1 when any check fails.
 """
 
@@ -197,6 +198,7 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
                 rep.fail(f"reference produced rows for unknown subjects: {sorted(stray)[:3]}")
 
         # 5. demo data
+        demo = None
         try:
             demo = run_aces_df(task.reference_yaml, _demo_path())
             rep.demo_rows, rep.demo_subjects = demo.height, (demo["subject_id"].n_unique() if demo.height else 0)
@@ -221,6 +223,10 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
                 if compare_rows(out, ref_tl).equal:
                     if m.id in task.waivers:
                         rep.waived_mutants.append(m.id)
+                        changed = _demo_patients_changed(m.yaml, demo)
+                        if changed:
+                            rep.fail(f"waived mutant {m.id} changes the rows of {changed} demo patient(s): a waiver is "
+                                     "only for a mutant that cannot change a label; add a hidden patient that catches it")
                     else:
                         rep.surviving_mutants.append(f"{m.id}  ({m.description})")
             if rep.surviving_mutants:
@@ -236,6 +242,20 @@ def _demo_path() -> Path:
     from clinforma.paths import demo_data_path
 
     return demo_data_path()
+
+
+def _demo_patients_changed(mutant_yaml: str, ref_demo) -> int:
+    """How many demo patients get different rows from a (waived) mutant than from the reference.
+
+    0 when the reference itself did not run on the demo data (that failure is already reported).
+    """
+    if ref_demo is None:
+        return 0
+    try:
+        d = compare_rows(run_aces_df(mutant_yaml, _demo_path()), ref_demo)
+    except AcesError:
+        return 0
+    return len({r[0] for r in d.missing + d.extra} | {r[0] for r in d.wrong_label} | {r[0] for r in d.duplicates})
 
 
 def main(argv: list[str] | None = None) -> int:
