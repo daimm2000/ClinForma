@@ -74,6 +74,15 @@ def runs(tmp_path, monkeypatch):
     return tmp_path / "runs"
 
 
+@pytest.fixture
+def refs(tmp_path, monkeypatch):
+    """Where a held-out check must write (results/eval/heldout-refs/, ignored by git and closed to sessions by the
+    deny rules), here inside tmp_path."""
+    folder = tmp_path / "results" / "eval" / "heldout-refs"
+    monkeypatch.setattr(rc, "HELDOUT_OUT", folder)
+    return folder
+
+
 def _batch(tmp_path, runs, configs, task=PLAIN, run_index=0, name="dev-x", task_set="dev", order=SYSTEMS):
     """A batch with one run per system on ``task``, whose final configs are ``configs`` (None: no config), the
     rows written in ``order``."""
@@ -521,6 +530,7 @@ def test_items_name_no_task_folder_and_the_judge_gets_a_copy_of_each_spec(tmp_pa
     for t in names:
         assert (out / "specs" / f"{t}.yaml").read_bytes() == (tasks / t / "hidden_spec.yaml").read_bytes()
         assert f"specs/{t}.yaml" in md
+    assert "FOR HOWIE" not in md and "for_howies_eyes" not in (out / "key.json").read_text()   # a development batch
 
 
 @pytest.mark.demo_data
@@ -665,11 +675,12 @@ def test_a_folder_scored_on_another_build_uses_its_digests_and_is_stamped(tmp_pa
 
 
 @pytest.mark.demo_data
-def test_a_heldout_batch_without_full_data_scores_is_refused_unless_a_preview_is_asked_for(tmp_path, runs, capsys):
+def test_a_heldout_batch_without_full_data_scores_is_refused_unless_a_preview_is_asked_for(tmp_path, runs, capsys,
+                                                                                            refs):
     tasks = tmp_path / "tasks"
     shutil.copytree(DEV, tasks)
     batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks), name="heldout-x")
-    out = tmp_path / "check"
+    out = refs / "check"
     with pytest.raises(SystemExit):
         rc.main([str(batch), "--out", str(out)])
     err = capsys.readouterr().err
@@ -683,7 +694,7 @@ def test_a_heldout_batch_without_full_data_scores_is_refused_unless_a_preview_is
 
 @pytest.mark.demo_data
 @pytest.mark.parametrize("record", ["rescore.json", "fullscore.json"])
-def test_a_batch_that_a_record_calls_heldout_is_checked_as_heldout(tmp_path, runs, capsys, record):
+def test_a_batch_that_a_record_calls_heldout_is_checked_as_heldout(tmp_path, runs, capsys, refs, record):
     # rows, folder name and task folders say development; the batch's own record (rescore, or fullscore apply)
     # says held-out: the record counts
     tasks = tmp_path / "tasks"
@@ -692,14 +703,14 @@ def test_a_batch_that_a_record_calls_heldout_is_checked_as_heldout(tmp_path, run
     if record == "rescore.json":
         (batch / record).write_text(json.dumps({"task_root": None, "heldout": True, "variant": {}}))
         with pytest.raises(SystemExit):                      # held-out, and no full-data scores
-            rc.main([str(batch), "--out", str(tmp_path / "refused")])
-        assert "--demo-preview" in capsys.readouterr().err and not (tmp_path / "refused").exists()
+            rc.main([str(batch), "--out", str(refs / "refused")])
+        assert "--demo-preview" in capsys.readouterr().err and not (refs / "refused").exists()
     else:
         _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
         info = json.loads((batch / record).read_text())
         assert info["heldout"] is False
         (batch / record).write_text(json.dumps({**info, "heldout": True}))
-    out = tmp_path / "check"
+    out = refs / "check"
     assert rc.main([str(batch), "--out", str(out), "--demo-preview"]) == 0
     assert _key(out)["heldout"] is True and list(_key(out)["tasks"]) == [HF.name]
     printed = capsys.readouterr()
@@ -980,12 +991,12 @@ assert TWO_ROWS.count("admission_or_creatinine") == 2
 @pytest.mark.demo_data
 @pytest.mark.parametrize("name", ["dev-x", "heldout-x"])
 def test_apply_skips_a_task_it_cannot_correct_with_a_warning_and_keeps_the_other_corrections(tmp_path, runs, capsys,
-                                                                                            name):
+                                                                                            refs, name):
     tasks = tmp_path / "tasks"
     shutil.copytree(DEV, tasks)
     _batch(tmp_path, runs, [REF, BOUNDARY, BOUNDARY], task_set=str(tasks), name=name)
     batch = _batch(tmp_path, runs, [TWO_ROWS, TWO_ROWS, HF_REF], task=HF, task_set=str(tasks), name=name)
-    out = tmp_path / "check"
+    out = (refs if "heldout" in name else tmp_path) / "check"
     assert rc.main([str(batch), "--out", str(out), "--demo-preview"]) == 0
     key = _key(out)
     assert sorted(key["tasks"]) == [HF.name, PLAIN.name] and key["heldout"] is ("heldout" in name)
@@ -1031,12 +1042,12 @@ def test_apply_refuses_bad_answers_and_places_it_may_not_write(judged, tmp_path,
 
 
 @pytest.mark.demo_data
-def test_a_heldout_check_and_apply_print_counts_only(tmp_path, runs, capsys):
+def test_a_heldout_check_and_apply_print_counts_only(tmp_path, runs, capsys, refs):
     tasks = tmp_path / "tasks"
     shutil.copytree(DEV, tasks)
     batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks), name="heldout-x")
     _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
-    out = tmp_path / "check"
+    out = refs / "check"
     assert rc.main([str(batch), "--out", str(out)]) == 0
     key = _key(out)
     assert key["heldout"] is True and key["trigger"] == "full_data" and list(key["tasks"]) == [HF.name]
@@ -1047,6 +1058,52 @@ def test_a_heldout_check_and_apply_print_counts_only(tmp_path, runs, capsys):
     assert "tasks corrected: 1 of 1" in text
     for secret in (HF.name, "hf_readmission", "patient 9", *SYSTEMS):
         assert secret not in text, secret
+
+
+@pytest.mark.demo_data
+def test_a_heldout_check_writes_inside_heldout_refs_only_and_its_files_say_they_are_for_howie(tmp_path, runs, capsys,
+                                                                                            refs):
+    # its files name held-out tasks: they go where git ignores them and the deny rules keep sessions out
+    from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY
+
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks), name="heldout-x")
+    _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
+    for elsewhere in (tmp_path / "check", refs.parent / "heldout-refs-2", refs.parent):
+        with pytest.raises(SystemExit):
+            rc.main([str(batch), "--out", str(elsewhere)])
+        err = capsys.readouterr().err
+        assert "heldout-refs" in err and HF.name not in err and not elsewhere.exists()
+    assert rc.main([str(batch)]) == 0                                  # the default: heldout-refs/refcheck
+    out = refs / "refcheck"
+    md = (out / "items.md").read_text()
+    key = json.loads((out / "key.json").read_text())
+    assert md.splitlines()[:2] == [FOR_HOWIE, ""] and HF.name in md
+    assert list(key)[0] == FOR_HOWIE_KEY and key[FOR_HOWIE_KEY] == FOR_HOWIE and key["heldout"] is True
+    spec = (out / "specs" / f"{HF.name}.yaml").read_text()
+    assert spec.startswith(f"# {FOR_HOWIE}\n")
+    assert yaml.safe_load(spec) == yaml.safe_load((tasks / HF.name / "hidden_spec.yaml").read_text())
+    assert set(json.loads((out / "answers.json").read_text())) == {i["id"] for i in key["items"]}   # ids only
+    with pytest.raises(SystemExit):                                    # used: a second check needs a new folder
+        rc.main([str(batch)])
+    assert "not empty" in capsys.readouterr().err
+    # --apply: corrections.json, next to the answers and in the copy, says so too
+    _answer(out, key, {HF.name: "systems"})
+    copy = tmp_path / "corrected"
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
+    for path in (out / "corrections.json", copy / "corrections.json"):
+        corrections = json.loads(path.read_text())
+        assert list(corrections)[0] == FOR_HOWIE_KEY and corrections["corrected"][0]["task_id"] == HF.name
+    printed = capsys.readouterr()
+    assert FOR_HOWIE not in printed.out and HF.name not in printed.out + printed.err
+    # a check moved out of heldout-refs is not applied: corrections.json would name held-out tasks there
+    moved = tmp_path / "moved"
+    shutil.copytree(out, moved)
+    (moved / "corrections.json").unlink()
+    with pytest.raises(SystemExit):
+        rc.main(["--apply", str(moved / "answers.json"), "--copy-to", str(tmp_path / "corrected-2")])
+    assert "heldout-refs" in capsys.readouterr().err and not (moved / "corrections.json").exists()
 
 
 @pytest.mark.demo_data

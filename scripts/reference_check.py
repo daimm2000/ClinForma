@@ -1,7 +1,7 @@
 """The reference check of the analysis plan (§13, "Corrections of the tasks"): items for a blind judge, then the
 corrected copy of the task set that his answers call for (S3, §8).
 
-    python scripts/reference_check.py results/eval/<batch>-full --out DIR [--runs 0] [--seed N] [--task-root DIR]
+    python scripts/reference_check.py results/eval/<batch>-full [--out DIR] [--runs 0] [--seed N] [--task-root DIR]
         [--scores FILE] [--demo-preview]
     python scripts/reference_check.py --apply DIR/answers.json --copy-to NEW_DIR
 
@@ -85,22 +85,28 @@ its author wrote it, up to what ``canonical_config`` evens out: the names of its
 writes a code, an expression or a constraint. A judge who knows an author's habits may recognise them; renaming them
 would hide what the item is for.
 
-It writes into ``--out`` (a new or empty folder): ``items.md`` for the judge; ``specs/`` with the copies of the
-specs; ``answers.json``, one entry per item, null until the judge writes "A", "B" or "unsure"; and ``key.json``,
-which the judge does not open. ``key.json`` holds the seed; per item, which letter is the reference's and what each
-letter shows (a patient's two labellings, or the two configs as shown and the counts); per task, the agreeing
-systems, the config a correction takes, its comparison with the reference on the full data as the scores file writes
-it (``full``), how many patients differed per source and kind and which were shown, and whether the agreeing configs
-give different rows on the demo data (``demo_rows_differ``: they then agree on the full data only, and the items
-show the demo rows of the config a correction takes); and where the task set lives. When the agreeing systems'
-configs are different texts with the same rows, the correction takes the first in the order single, fixed, adaptive
-(then any other label), and ``config_texts_differ`` records it. The terminal shows counts only (tasks looked at,
-items written), whatever the batch.
+It writes into ``--out`` (a new or empty folder, which a development batch must give): ``items.md`` for the judge;
+``specs/`` with the copies of the specs; ``answers.json``, one entry per item, null until the judge writes "A", "B"
+or "unsure"; and ``key.json``, which the judge does not open. ``key.json`` holds the seed; per item, which letter is
+the reference's and what each letter shows (a patient's two labellings, or the two configs as shown and the counts);
+per task, the agreeing systems, the config a correction takes, its comparison with the reference on the full data as
+the scores file writes it (``full``), how many patients differed per source and kind and which were shown, and
+whether the agreeing configs give different rows on the demo data (``demo_rows_differ``: they then agree on the full
+data only, and the items show the demo rows of the config a correction takes); and where the task set lives. When the
+agreeing systems' configs are different texts with the same rows, the correction takes the first in the order single,
+fixed, adaptive (then any other label), and ``config_texts_differ`` records it. The terminal shows counts only (tasks
+looked at, items written), whatever the batch.
 
 **Held-out batches.** A batch is held-out when its rows say so (``rows.is_heldout``: their task set, or the folder's
 name), when one of its task folders lies under a ``heldout`` folder, or when the ``rescore.json`` or the
 ``fullscore.json`` in its folder records ``heldout`` (``fullscore`` reads ``rescore.json``'s the same way);
-``key.json`` records the answer. The errors of a held-out check name no task.
+``key.json`` records the answer. The files of a held-out check name its tasks, so ``--out`` must lie inside
+``results/eval/heldout-refs/``, which git ignores and the deny rules of ``.claude/settings.json`` keep every session
+out of (``HELDOUT_OUT``; by default ``--out`` is ``results/eval/heldout-refs/refcheck``), and any other place is
+refused before anything is written, as ``--apply`` refuses a held-out check that lies elsewhere. ``items.md`` and
+each spec copy (as a YAML comment) start with the line ``rows.FOR_HOWIE``, and ``key.json`` and ``corrections.json``
+(both copies) with its key (``rows.for_howie_json``); ``answers.json`` holds item ids only. The terminal shows counts
+only, and the errors of a held-out check name no task.
 
 **--apply.** Reads the answers and the ``key.json`` next to them. A task with patient items is corrected only when
 the judge picked the systems' side on every one of them (plan §13: "on every patient shown for it"); "unsure", the
@@ -162,8 +168,8 @@ from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
 from clinforma.eval.coverage import by_subject, subjects_differing
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import (PREVIEW_KEY, RESCORE_INFO, cell, is_heldout, library_messages_silenced, load_rows,
-                                 stamped, stamped_json)
+from clinforma.eval.rows import (FOR_HOWIE, PREVIEW_KEY, RESCORE_INFO, cell, for_howie, for_howie_json, is_heldout,
+                                 library_messages_silenced, load_rows, stamped, stamped_json)
 from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import REPO_ROOT, demo_data_path, runs_dir
 from clinforma.spec import Timelines
@@ -176,6 +182,11 @@ CONFIG = "config"
 SYSTEMS = ("single", "fixed", "adaptive")
 KINDS = ("reference_only", "systems_only", "reference_1_systems_0", "reference_0_systems_1")
 FROZEN = (REPO_ROOT / "eval" / "tasks" / "heldout", REPO_ROOT / "eval" / "tasks" / "dev")
+HELDOUT_OUT = REPO_ROOT / "results" / "eval" / "heldout-refs"
+"""The folder a held-out check must write into (``--out``): git ignores it (.gitignore) and the deny rules of
+.claude/settings.json keep every session out of it, as for the per-task table of ``fullscore refs``."""
+HELDOUT_DEFAULT = "refcheck"
+"""The ``--out`` of a held-out check that gives none: ``HELDOUT_OUT/refcheck``."""
 Rows = tuple[Counter, Counter]
 """A config's rows: on the demo data (without the subjects the batch leaves out), and on the hidden patients."""
 FULL_DATA, DEMO = "full_data", "demo"
@@ -931,14 +942,43 @@ def item_markdown(item: dict, out: Path, filter_configs: list[str]) -> list[str]
     return lines + [""]
 
 
-def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict, stamp: str | None = None) -> None:
+def _shown(path: Path) -> str:
+    """A path as a message gives it: from the repository root when it lies inside the repository."""
+    try:
+        return str(path.resolve().relative_to(REPO_ROOT.resolve()))
+    except ValueError:
+        return str(path)
+
+
+def out_folder(out: str | None, heldout: bool) -> Path:
+    """The ``--out`` folder of a check. A held-out check names held-out tasks in its files, so it writes inside
+    ``HELDOUT_OUT`` (by default ``HELDOUT_OUT/refcheck``), which git ignores and the deny rules keep every session
+    out of; any other place is refused (a data-security guard). Raises CheckError (no task named)."""
+    if not heldout:
+        if not out:
+            raise CheckError("give --out DIR: a new or empty folder for items.md, answers.json and key.json")
+        return Path(out)
+    folder = Path(out) if out else HELDOUT_OUT / HELDOUT_DEFAULT
+    if not _inside(folder.resolve(), HELDOUT_OUT.resolve()):
+        raise CheckError(f"for a held-out batch --out must lie inside {_shown(HELDOUT_OUT)}/ (default: "
+                         f"{_shown(HELDOUT_OUT / HELDOUT_DEFAULT)}): its files name held-out tasks, and git ignores "
+                         "that folder and the deny rules keep sessions out of it; nothing was written")
+    return folder
+
+
+def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict, stamp: str | None = None,
+                heldout: bool = False) -> None:
     """Write ``items.md``, ``specs/``, ``events/``, ``answers.json`` and ``key.json``; ``items.md`` and ``key.json``
-    start with ``stamp`` (``fulldata.check``'s preview stamp) when there is one."""
+    start with ``stamp`` (``fulldata.check``'s preview stamp) when there is one. For a held-out batch the files that
+    name its tasks say first that they are for Howie's eyes: ``items.md`` and each spec copy (as a YAML comment) start
+    with ``rows.FOR_HOWIE``, ``key.json`` with ``rows.FOR_HOWIE_KEY``. ``answers.json`` holds item ids only, which
+    ``--apply`` and the lock read as they are."""
     out.mkdir(parents=True, exist_ok=True)
     if tasks:
         (out / "specs").mkdir(exist_ok=True)
     for task_id, entry in tasks.items():
-        shutil.copyfile(Path(entry["folder"]) / "hidden_spec.yaml", out / spec_copy(task_id))
+        spec = (Path(entry["folder"]) / "hidden_spec.yaml").read_bytes()
+        (out / spec_copy(task_id)).write_bytes(f"# {FOR_HOWIE}\n".encode() + spec if heldout else spec)
     md = ["# Which labelling follows the task's definition?", "",
           f"{len(items)} item(s) from {len(tasks)} task(s). For each item, open the task's definition, "
           "`specs/<task>.yaml` next to this file (a copy of its `hidden_spec.yaml`), and decide which of the two "
@@ -947,10 +987,11 @@ def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict
           "tell which is which.", ""]
     for item in items:
         md += item_markdown(item, out, tasks[item["task_id"]]["filter_configs"])
-    (out / "items.md").write_text(stamped("\n".join(md), stamp))
+    text = stamped("\n".join(md), stamp)
+    (out / "items.md").write_text(for_howie(text) if heldout else text)
     (out / "answers.json").write_text(json.dumps({i["id"]: None for i in items}, indent=1) + "\n")
-    (out / "key.json").write_text(json.dumps(stamped_json({**meta, "tasks": tasks, "items": items}, stamp),
-                                             indent=1) + "\n")
+    key = stamped_json({**meta, "tasks": tasks, "items": items}, stamp)
+    (out / "key.json").write_text(json.dumps(for_howie_json(key) if heldout else key, indent=1) + "\n")
 
 
 # ------------------------------------------------------------------------------------------------ --apply
@@ -1119,6 +1160,10 @@ def apply(answers_path: Path, copy_to: Path) -> int:
         raise CheckError(f"no key.json next to {answers_path}")
     key = json.loads(key_path.read_text())
     answers = read_answers(answers_path, key)
+    heldout = key.get("heldout", True)
+    if heldout and not _inside(answers_path.parent.resolve(), HELDOUT_OUT.resolve()):
+        raise CheckError(f"the check of a held-out batch must lie inside {_shown(HELDOUT_OUT)}/: corrections.json, "
+                         "written next to the answers, names held-out tasks; move the folder there")
     if not key.get("task_set"):
         raise CheckError("key.json names no single task set (its task folders lie in more than one folder)")
     source = Path(key["task_set"])
@@ -1131,7 +1176,6 @@ def apply(answers_path: Path, copy_to: Path) -> int:
         raise CheckError(f"--copy-to {copy_to} exists and is not empty; give a new folder")
     if not source.is_dir():
         raise CheckError(f"the task set {source} named in key.json is not there")
-    heldout = key.get("heldout", True)
     corrected, left = decide(key, answers)
     rewritten, skipped = {}, []
     for t in corrected:                                             # every check first
@@ -1168,7 +1212,8 @@ def apply(answers_path: Path, copy_to: Path) -> int:
         "skipped": [{"task_id": t, "config_label": key["tasks"][t]["config_label"], "why": TwoRowsAtOneTime.WHY,
                      "decided_by": decided_by(t), "answers": answers_of(t)} for t in skipped],
     }
-    corrections = json.dumps(stamped_json(record, stamp), indent=1) + "\n"
+    record = stamped_json(record, stamp)
+    corrections = json.dumps(for_howie_json(record) if heldout else record, indent=1) + "\n"
     for folder in (answers_path.parent, copy_to):          # in the copy, rescore --task-root and S3 find it
         (folder / "corrections.json").write_text(corrections)
     if skipped and heldout:                    # a count: no held-out task named
@@ -1204,7 +1249,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python scripts/reference_check.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("batch", nargs="?", help="a batch folder: the one fullscore apply wrote, e.g. "
                                              "results/eval/heldout-full")
-    ap.add_argument("--out", help="a new or empty folder for items.md, answers.json and key.json")
+    ap.add_argument("--out", help="a new or empty folder for items.md, answers.json and key.json; for a held-out "
+                                  "batch it must lie inside results/eval/heldout-refs/ (default: "
+                                  "results/eval/heldout-refs/refcheck)")
     ap.add_argument("--runs", type=int, default=0, help="the run index whose final configs are compared (default 0, "
                                                         "the one plan §13 uses; any other gives an exploratory check, "
                                                         "and everything it writes says so)")
@@ -1228,13 +1275,11 @@ def main(argv: list[str] | None = None) -> int:
                 return apply(Path(args.apply), Path(args.copy_to))
         except CheckError as e:
             ap.error(str(e))
-    if not args.batch or not args.out:
-        ap.error("give a batch folder and --out DIR (or --apply ANSWERS --copy-to NEW_DIR)")
-    batch, out = Path(args.batch), Path(args.out)
+    if not args.batch:
+        ap.error("give a batch folder (or --apply ANSWERS --copy-to NEW_DIR)")
+    batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
-    if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        ap.error(f"--out {out} exists and is not empty; give a new folder")
     rows = load_rows(batch)
     root, spans = scored_against(batch)
     if args.task_root:
@@ -1242,6 +1287,13 @@ def main(argv: list[str] | None = None) -> int:
     folders = folders_of(rows, args.runs, root)
     heldout = (is_heldout(rows, batch) or any("heldout" in f.resolve().parts for f in folders.values())
                or recorded_heldout(batch))
+    try:                                       # a held-out check writes where git and sessions do not look
+        out = out_folder(args.out, heldout)
+    except CheckError as e:
+        ap.error(str(e))
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        ap.error(f"--out {out} exists and is not empty; give a new folder"
+                 + (f" inside {_shown(HELDOUT_OUT)}/" if heldout else ""))
     parents = sorted({str(f.resolve().parent) for f in folders.values()})
     try:                                       # plan §3 and §13: the trigger reads the full data
         stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
@@ -1270,7 +1322,7 @@ def main(argv: list[str] | None = None) -> int:
         with library_messages_silenced(True):
             cases, counts = select(rows, args.runs, root, spans, full)
             items, tasks = make_items(cases, seed)
-            write_items(out, items, tasks, meta, stamp)
+            write_items(out, items, tasks, meta, stamp, heldout)
     except CheckError as e:                    # its message names no task or patient
         ap.error(str(e))
     except Exception as e:
