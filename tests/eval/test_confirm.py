@@ -1,0 +1,466 @@
+"""The confirmatory analysis of a batch (docs/analysis_plan.md §2-§9, §14): per-task values, the runs that are
+used, the verdicts, the estimates, the sensitivity analyses and the wording, on small hand-built row lists."""
+
+import json
+import math
+from fractions import Fraction as F
+
+import pytest
+
+from clinforma.eval import analysis as an
+from clinforma.eval import confirm as cf
+
+S, X, A = "single", "fixed", "adaptive"
+
+
+def row(label, task, ri=0, correct=False, status=None, *, recall=None, must_ask=None, tokens=100_000,
+        audited=True, pre=None, failure_class=None, **kw):
+    """A score row. ``pre`` defaults to the final status (an audited run whose config the audit left as it was)."""
+    status = status or ("correct" if correct else "runs_but_wrong")
+    return {"label": label, "system": label, "task_id": task, "run_index": ri, "status": status,
+            "correct": correct, "runs": status != "failed", "recall": recall,
+            "must_ask": must_ask if must_ask is not None else (["k1", "k2", "k3"] if recall is not None else []),
+            "tokens_spent": tokens, "audited": audited, "pre_audit_status": pre if pre is not None else status,
+            "failure_class": failure_class, "task_set": "dev", "usd_list": (tokens or 0) / 1e6, **kw}
+
+
+def batch(pattern, ri=0, **kw):
+    """Rows for {task: (single correct, fixed correct, adaptive correct)}."""
+    return [row(lab, t, ri, c, **kw) for t, cs in pattern.items() for lab, c in zip((S, X, A), cs)]
+
+
+def tasks(n, prefix="t"):
+    return [f"{prefix}{i:02d}" for i in range(n)]
+
+
+# --- the runs that are used ---------------------------------------------------------------------------------
+
+def test_default_runs_is_the_largest_r_whose_cells_are_all_settled():
+    rows = batch({"a": (1, 1, 1), "b": (0, 1, 1)}, 0) + batch({"a": (1, 1, 1), "b": (0, 1, 1)}, 1)
+    assert cf.choose_runs(rows) == 2
+    third = [r for r in batch({"a": (1, 1, 1), "b": (0, 1, 1)}, 2) if not (r["label"] == X and r["task_id"] == "b")]
+    assert cf.choose_runs(rows + third) == 2                     # one cell of run index 2 is not settled
+    # an unresolved cell (attempted, no row) is settled (plan §2): R = 3, and the cell is dropped later
+    assert cf.choose_runs(rows + third, settled=[(X, "b", 2)]) == 3
+    assert cf.choose_runs(batch({"a": (1, 1, 1)}, 0)[:2]) == 1       # run 0 not settled: R = 1, its cells drop
+
+
+def test_a_task_and_run_index_without_all_three_cells_is_dropped_for_all_three():
+    rows = batch({"a": (0, 1, 1), "b": (0, 1, 1)}, 0) + batch({"a": (1, 1, 1), "b": (0, 1, 1)}, 1)
+    rows = [r for r in rows if not (r["label"] == A and r["task_id"] == "a" and r["run_index"] == 1)]
+    sel = cf.select(rows, runs=2)
+    assert sel.tasks == ["a", "b"]
+    assert sel.dropped == [("a", 1, (A,))]
+    assert [len(sel.cells[("a", lab)]) for lab in (S, X, A)] == [1, 1, 1]        # run index 1 gone for all three
+    assert cf.shares(sel, S) == [F(0), F(0)]                     # single's run-1 success on "a" is not used
+
+
+def test_a_task_that_keeps_no_run_index_leaves_every_analysis():
+    rows = batch({"a": (0, 1, 1)}, 0) + [row(S, "b"), row(X, "b")]
+    sel = cf.select(rows, runs=1)
+    assert sel.tasks == ["a"] and sel.left_out == ["b"]
+
+
+def test_runs_beyond_r_are_not_read():
+    rows = batch({"a": (0, 1, 1)}, 0) + batch({"a": (1, 0, 0)}, 1)
+    sel = cf.select(rows, runs=1)
+    assert cf.shares(sel, S) == [F(0)] and cf.shares(sel, A) == [F(1)]
+
+
+def test_s4_puts_back_unresolved_cells_as_incorrect():
+    rows = batch({"a": (1, 1, 1), "b": (1, 1, 1)}, 0)
+    rows = [r for r in rows if not (r["label"] == S and r["task_id"] == "b")]
+    plain = cf.select(rows, runs=1, unresolved=[(S, "b", 0)])
+    assert plain.tasks == ["a"] and plain.dropped == [("b", 0, (S,))]
+    s4 = cf.select(rows, runs=1, unresolved=[(S, "b", 0)], put_back=True)
+    assert s4.tasks == ["a", "b"] and s4.put_back == [("b", 0)]
+    assert cf.shares(s4, S) == [F(1), F(0)] and cf.shares(s4, A) == [F(1), F(1)]
+    # a missing cell that nobody named unresolved stays dropped in S4 too
+    assert cf.select(rows, runs=1, put_back=True).dropped == [("b", 0, (S,))]
+
+
+def test_attempts_give_crashed_and_unresolved_cells():
+    rows = batch({"a": (1, 1, 1)})
+    attempts = [{"label": S, "task_id": "b", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": S, "task_id": "b", "run_index": 0, "attempt": 2, "class": "crash_system"},
+                {"label": X, "task_id": "b", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": A, "task_id": "b", "run_index": 0, "attempt": 1, "class": "unscored"},
+                {"label": A, "task_id": "a", "run_index": 0, "attempt": 1, "class": "complete"}]
+    crashed, unresolved, unscored = cf.attempt_cells(attempts, rows)
+    assert crashed == {(S, "b", 0)}
+    assert unresolved == {(X, "b", 0), (A, "b", 0)}
+    assert unscored == {(A, "b", 0)}
+
+
+def test_a_crashed_cell_is_an_incorrect_run_not_a_dropped_one():
+    rows = batch({"a": (1, 1, 1), "b": (0, 1, 1)})
+    rows = [r for r in rows if not (r["label"] == A and r["task_id"] == "b")]
+    sel = cf.select(rows, runs=1, crashed=[(A, "b", 0)])
+    assert sel.tasks == ["a", "b"] and not sel.dropped
+    crash = sel.cells[("b", A)][0]
+    assert crash.system_failure and not crash.correct and crash.status == "failed" and crash.tokens is None
+
+
+def test_a_system_error_row_is_failed_and_not_correct():
+    r = cf.run_from_row(row(A, "a", correct=True, failure_class="system_error"))
+    assert (r.correct, r.status, r.system_failure) == (False, "failed", True)
+
+
+# --- per-task values ----------------------------------------------------------------------------------------
+
+def test_p_is_the_exact_share_of_correct_runs_adaptive_minus_single_with_two_runs():
+    rows = batch({"a": (1, 1, 1), "b": (0, 1, 1)}, 0) + batch({"a": (0, 1, 1), "b": (0, 1, 0)}, 1)
+    res = cf.analyse(rows, runs=2)
+    p = res["hypotheses"]["P"]
+    assert p["per_task"] == {"a": F(1, 2), "b": F(1, 2)}
+    assert p["estimate"] == F(1, 2) and p["k"] == 2
+    # (b): adaptive right in both runs of "a" only; single in neither
+    assert p["majority_difference"] == F(1, 2) and p["split"] == (2, 0)
+
+
+def test_h1_status_before_the_audit():
+    assert cf.run_from_row(row(X, "a", pre="runs_but_wrong", correct=True)).before == "runs_but_wrong"
+    assert cf.run_from_row(row(X, "a", audited=False, pre="failed")).before == "runs_but_wrong"   # never audited
+    unsaved = row(X, "a", correct=True)
+    unsaved["pre_audit_status"] = None
+    assert cf.run_from_row(unsaved).before == "failed"           # audited, first audited config not saved
+    old = row(X, "a")
+    del old["audited"]
+    assert cf.run_from_row(old).before is None                   # not recorded
+
+
+def test_h1_values_counts_and_condition():
+    rows = [
+        # task a: fixed repaired (rbw -> correct), adaptive unchanged correct: (1 - 0) / 2
+        row(S, "a"), row(X, "a", correct=True, pre="runs_but_wrong"), row(A, "a", correct=True),
+        # task b: adaptive rbw -> failed, fixed rbw -> rbw: (2 - 1) / 2
+        row(S, "b"), row(X, "b"), row(A, "b", status="failed", pre="runs_but_wrong"),
+        # task c: nothing changes
+        row(S, "c"), row(X, "c"), row(A, "c"),
+    ]
+    h1 = cf.analyse(rows, runs=1)["hypotheses"]["H1"]
+    assert h1["per_task"] == {"a": F(1, 2), "b": F(1, 2), "c": F(0)}
+    assert h1["k"] == 2 and h1["estimate"] == F(1, 3)
+    assert h1["before"] == {"correct": 1, "runs_but_wrong": 5, "failed": 0}
+    assert h1["after"] == {"correct": 2, "runs_but_wrong": 3, "failed": 1}
+    assert h1["condition"] is False                              # one more failed config after the audit
+
+
+def test_h1_is_not_computed_when_rows_do_not_record_the_audit():
+    rows = batch({"a": (1, 1, 1)})
+    for r in rows:
+        del r["audited"]
+    h1 = cf.analyse(rows, runs=1)["hypotheses"]["H1"]
+    assert h1["computed"] is False and h1["verdict"] == "not computed"
+
+
+def test_h2_uses_underspecified_tasks_larger_p_and_smaller_k():
+    rows = []
+    for t in tasks(7):                                           # fixed ahead of single on all 7, adaptive on 6
+        rows += [row(S, t, recall=1 / 3), row(X, t, recall=1.0), row(A, t, recall=1.0 if t != "t06" else 1 / 3)]
+    rows += batch({"full": (0, 1, 1)})                           # a fully specified task: not in H2
+    h2 = cf.analyse(rows, runs=1)["hypotheses"]["H2"]
+    assert h2["n_tasks"] == 7
+    assert h2["comparisons"][X]["k"] == 7 and h2["comparisons"][A]["k"] == 6
+    assert h2["comparisons"][X]["p"] == F(2, 128) and h2["comparisons"][A]["p"] == F(2, 64)
+    assert h2["p"] == F(2, 64) and h2["k"] == 6
+    assert h2["comparisons"][X]["per_task"]["t00"] == F(2, 3)        # exact: 1 - 1/3
+
+
+def test_h3_leaves_out_system_failures_and_runs_without_tokens_and_lists_the_task():
+    rows = [
+        row(S, "a"), row(X, "a", tokens=200), row(A, "a", tokens=100),
+        row(S, "b"), row(X, "b", tokens=400), row(A, "b", tokens=100),
+        row(A, "b", 1, tokens=900_000, failure_class="system_error"), row(X, "b", 1, tokens=400), row(S, "b", 1),
+        row(S, "a", 1), row(X, "a", 1, tokens=None), row(A, "a", 1, tokens=100),
+        row(S, "c"), row(X, "c", tokens=None), row(A, "c", tokens=50),
+        row(S, "c", 1), row(X, "c", 1, tokens=0), row(A, "c", 1, tokens=50),
+    ]
+    h3 = cf.analyse(rows, runs=2)["hypotheses"]["H3"]
+    assert h3["left_out"] == ["c"]                               # fixed has no token value on c
+    assert h3["per_task"]["a"] == pytest.approx(math.log(100) - math.log(200))
+    assert h3["per_task"]["b"] == pytest.approx(math.log(100) - math.log(400))    # the failure's 900k is left out
+    assert h3["system_failures"] == {S: 0, X: 0, A: 1}
+    assert h3["ratio"] == pytest.approx(math.exp((math.log(.5) + math.log(.25)) / 2))
+
+
+# --- verdicts -----------------------------------------------------------------------------------------------
+
+def _six_up(n_tasks=7, recall=True, prefix="t"):
+    """Adaptive right and single wrong on six tasks; fixed like adaptive; recall and tokens favour the claims."""
+    rows = []
+    for i, t in enumerate(tasks(n_tasks, prefix)):
+        up = i < 6
+        rows += [row(S, t, correct=not up, recall=.5 if recall else None, tokens=200_000),
+                 row(X, t, correct=True, recall=1.0 if recall else None, tokens=150_000 + i),
+                 row(A, t, correct=True, recall=1.0 if recall else None, tokens=50_000 + i)]
+    return rows
+
+
+def test_no_task_differs():
+    rows = batch({t: (1, 1, 1) for t in tasks(8)})
+    res = cf.analyse(rows, runs=1)
+    p = res["hypotheses"]["P"]
+    assert p["k"] == 0 and p["verdict"] == "not testable"
+    assert "differed on 0 tasks; fewer than 6 cannot be tested" in p["sentence"]
+    assert res["hypotheses"]["H3"]["non_inferior"] is True       # the same share on every task
+
+
+def test_member_with_fewer_than_six_non_zero_tasks_is_not_testable_and_not_in_holm():
+    rows = batch({**{t: (0, 1, 1) for t in tasks(5)}, **{t: (1, 1, 1) for t in tasks(3, "u")}})
+    p = cf.analyse(rows, runs=1)["hypotheses"]["P"]
+    assert (p["k"], p["verdict"], p["level"]) == (5, "not testable", None)
+    assert p["p"] == F(2, 32)
+
+
+def test_supported_p_and_h3_with_holm_levels():
+    res = cf.analyse(_six_up(), runs=1, coverage=[
+        {"label": lab, "task_id": t, "run_index": 0, "patient_recall_h2": 1.0 if lab != S else .5, "s2a": False,
+         "s2b": False} for t in tasks(7) for lab in (S, X, A)])
+    h = res["hypotheses"]
+    assert h["P"]["p"] == F(2, 64) and h["P"]["verdict"] == "supported"
+    assert h["H2"]["verdict"] == "supported" and h["H2"]["condition"]["holds"] is True
+    assert h["H3"]["verdict"] == "supported" and h["H3"]["non_inferior"] is True
+    assert h["H1"]["verdict"] == "not testable"
+    # three testable members with p = 2/64, 2/64 and 2/128: Holm reads the smallest at .05/3
+    assert h["H2"]["level"] == pytest.approx(.05 / 3)
+    assert h["H3"]["level"] == pytest.approx(.025) and h["P"]["level"] == pytest.approx(.05)
+    assert h["P"]["robust"] is True and h["H3"]["robust"] is True
+    assert "the adaptive graph used" in h["H3"]["sentence"] and "not worse by 20 points" in h["H3"]["sentence"]
+
+
+def test_a_rejection_in_the_unclaimed_direction_is_contradicted():
+    rows = batch({**{t: (1, 0, 0) for t in tasks(7)}})
+    p = cf.analyse(rows, runs=1)["hypotheses"]["P"]
+    assert p["rejected"] and p["verdict"] == "contradicted"
+    assert "the data contradict the claim" in p["sentence"] and "the single agent was correct more often" in p["sentence"]
+
+
+def test_h1_condition_not_met_wording():
+    rows = []
+    for t in tasks(6):                       # every fixed and adaptive run goes from runs-but-wrong to failed
+        rows += [row(S, t), row(X, t, status="failed", pre="runs_but_wrong"),
+                 row(A, t, status="failed", pre="runs_but_wrong")]
+    h1 = cf.analyse(rows, runs=1)["hypotheses"]["H1"]
+    assert h1["verdict"] == "rejected, condition not met"
+    assert "because configs stopped running, not because they were repaired" in h1["sentence"]
+
+
+def test_h2_with_one_comparison_rejected():
+    rows = []
+    for i, t in enumerate(tasks(7)):        # fixed ahead on 7 tasks (p = 1/64); adaptive on 4 of 7 (not rejected)
+        rows += [row(S, t, recall=.5), row(X, t, recall=1.0), row(A, t, recall=1.0 if i < 4 else .5)]
+    rows += batch({t: (1, 1, 1) for t in tasks(1, "f")})
+    h2 = cf.analyse(rows, runs=1)["hypotheses"]["H2"]
+    assert h2["verdict"] == "not testable"                         # adaptive has k = 4
+    rows = []
+    for i, t in enumerate(tasks(8)):        # adaptive: 6 up, 2 down -> p = 74/256 > .05; fixed: 8 up -> 2/256
+        rows += [row(S, t, recall=.5), row(X, t, recall=1.0), row(A, t, recall=1.0 if i < 6 else 0.0)]
+    h2 = cf.analyse(rows, runs=1)["hypotheses"]["H2"]
+    assert h2["verdict"] == "not rejected"
+    assert h2["sentence"].startswith("H2 is not supported: fixed vs single")
+
+
+def test_h2_condition_is_not_computed_without_coverage():
+    h2 = cf.analyse(_six_up(), runs=1)["hypotheses"]["H2"]
+    assert h2["condition"]["computed"] is False
+    assert h2["verdict"] == "rejected, condition not computed"
+
+
+def test_h2_condition_fails_on_patient_grounded_recall():
+    cov = [{"label": lab, "task_id": t, "run_index": 0, "patient_recall_h2": .5, "s2a": False, "s2b": False}
+           for t in tasks(7) for lab in (S, X, A)]
+    h2 = cf.analyse(_six_up(), runs=1, coverage=cov)["hypotheses"]["H2"]
+    assert h2["condition"]["holds"] is False and h2["verdict"] == "rejected, condition not met"
+    assert "not confirmed when questions are matched by their example patient" in h2["sentence"]
+
+
+def test_h3_token_test_rejected_but_non_inferiority_fails():
+    rows = []
+    for i, t in enumerate(tasks(8)):        # adaptive fewer tokens on all; fixed right and adaptive wrong on 3
+        rows += [row(S, t, tokens=200_000), row(X, t, correct=True, tokens=200_000 + i),
+                 row(A, t, correct=i >= 3, tokens=50_000 + i)]
+    h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]
+    assert h3["rejected"] and h3["non_inferior"] is False
+    assert h3["verdict"] == "rejected, condition not met"
+    assert h3["sentence"].startswith("fewer tokens; its correctness relative to the fixed workflow is not established")
+    assert "list price" in h3["sentence"]
+
+
+def test_h3_token_test_not_rejected_wording():
+    rows = batch({t: (1, 1, 1) for t in tasks(3)})
+    h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]
+    assert h3["verdict"] == "not testable"
+    assert "token use could not be distinguished" in h3["sentence"] or "not testable" in h3["sentence"]
+    rows = []
+    for i, t in enumerate(tasks(8)):        # tokens up on 4 tasks, down on 4: not rejected
+        rows += [row(S, t), row(X, t, correct=True, tokens=100_000), row(A, t, correct=True,
+                                                                         tokens=50_000 if i % 2 else 200_000)]
+    h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]
+    assert h3["verdict"] == "not rejected"
+    assert h3["sentence"].startswith("token use could not be distinguished")
+    assert "non-inferiority in correctness shown" in h3["sentence"]
+
+
+# --- interim ------------------------------------------------------------------------------------------------
+
+def test_interim_labels_every_line_never_says_supported_and_gives_no_non_inferiority_verdict():
+    rows = _six_up() + batch({t: (0, 0, 0) for t in tasks(7)}, ri=1)
+    res = cf.analyse(rows, interim=True)
+    assert res["runs"] == 1
+    h = res["hypotheses"]
+    assert h["P"]["verdict"] == "rejected in the claimed direction"
+    assert h["H3"]["non_inferior"] is None and h["H3"]["difference"]["estimate"] == 0
+    assert h["H3"]["sentence"].endswith("the non-inferiority check is made on the confirmatory data")
+    for name in ("P", "H1", "H2", "H3"):
+        assert h[name]["sentence"].startswith("interim, run 1 of 3: ")
+        assert h[name]["robust"] is None
+    md = cf.markdown(res)
+    assert "support" not in md.lower()
+    with pytest.raises(ValueError):
+        cf.analyse(rows, runs=2, interim=True)
+
+
+# --- estimates ----------------------------------------------------------------------------------------------
+
+def test_accuracy_differences_and_recall_estimates():
+    rows = batch({"a": (1, 1, 1), "b": (0, 1, 1), "c": (0, 0, 1)}, recall=.5)
+    sec = cf.analyse(rows, runs=1)["secondary"]
+    acc = sec["accuracy"][A]
+    assert acc["mean"] == 1 and acc["n_tasks"] == 3 and acc["solved"] == 3
+    assert (acc["low"], acc["high"]) == pytest.approx(an.accuracy_interval([F(1)] * 3))
+    d = sec["differences"]["adaptive vs single"]
+    assert d["estimate"] == F(2, 3) and d["split"] == (2, 0) and d["table"] == (1, 2, 0, 0)
+    assert sec["recall"]["systems"][S]["mean"] == F(1, 2)
+    assert sec["recall"]["differences"]["fixed vs single"]["low"] is None     # all per-task differences equal
+
+
+def test_tokens_medians_and_quartiles_per_run():
+    rows = [row(S, "a", tokens=100), row(X, "a", tokens=200), row(A, "a", tokens=100),
+            row(S, "a", 1, tokens=300), row(X, "a", 1, tokens=400), row(A, "a", 1, tokens=300)]
+    tok = cf.analyse(rows, runs=2)["secondary"]["tokens"]["systems"][X]
+    assert (tok["median"], tok["q1"], tok["q3"], tok["runs"]) == (300, 250, 350, 2)
+
+
+# --- sensitivity --------------------------------------------------------------------------------------------
+
+def test_s2_flips_correctness_from_coverage():
+    rows = _six_up()
+    cov = [{"label": lab, "task_id": t, "run_index": 0, "patient_recall_h2": 1.0,
+            "s2a": lab == S and t in ("t00", "t01"), "s2b": lab == A and t == "t02"} for t in tasks(7) for lab in (S, X, A)]
+    sens = cf.analyse(rows, runs=1, coverage=cov)["sensitivity"]
+    assert sens["S2a"]["changed"] == {S: 2, X: 0, A: 0}
+    assert sens["S2a"]["P"]["estimate"] == F(4, 7)
+    assert sens["S2b"]["changed"] == {S: 0, X: 0, A: 1}
+    assert sens["S2b"]["P"]["estimate"] == F(5, 7)
+    assert sens["S2a+S2b"]["P"]["estimate"] == F(3, 7)
+
+
+def test_missing_coverage_leaves_s2_not_computed():
+    res = cf.analyse(_six_up(), runs=1)
+    assert res["sensitivity"]["S2a"]["run"] is False
+    assert res["sensitivity"]["S2a"]["reason"].startswith("not computed")
+    assert res["hypotheses"]["P"]["robust_over"] == []          # nothing was run: no analysis changed it
+
+
+def test_robust_names_the_analysis_that_changes_p():
+    rows = _six_up()
+    cov = [{"label": lab, "task_id": t, "run_index": 0, "patient_recall_h2": 1.0 if lab != S else 0.0,
+            "s2a": False, "s2b": lab == A and t in tasks(6)} for t in tasks(7) for lab in (S, X, A)]
+    p = cf.analyse(rows, runs=1, coverage=cov)["hypotheses"]["P"]
+    assert p["verdict"] == "supported" and p["robust"] is False
+    assert p["changed_by"] == ["S2b", "S2a+S2b"]
+    assert "not shown when answers that were not asked for are discounted" in p["sentence"]
+
+
+def test_s1_and_s3_from_other_batches_and_the_runs_they_change():
+    rows = _six_up()
+    s1 = [dict(r, correct=False, status="runs_but_wrong") if r["label"] == A and r["task_id"] == "t00" else r
+          for r in rows]
+    res = cf.analyse(rows, runs=1, s1_rows=s1, s3_rows=rows)
+    assert res["sensitivity"]["S1"]["changed"] == {S: 0, X: 0, A: 1}
+    assert res["sensitivity"]["S1"]["changed_runs"] == [[A, "t00", 0]]
+    assert res["sensitivity"]["S1"]["P"]["estimate"] == F(5, 7)
+    assert res["sensitivity"]["S3"]["changed"] == {S: 0, X: 0, A: 0}
+    assert res["sensitivity"]["S4"]["run"] is False
+
+
+# --- files and the command line -----------------------------------------------------------------------------
+
+def _write(folder, rows, coverage=None, attempts=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if coverage is not None:
+        (folder / "coverage.jsonl").write_text("".join(json.dumps(r) + "\n" for r in coverage))
+    if attempts is not None:
+        (folder / "attempts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in attempts))
+    return folder
+
+
+def test_cli_writes_json_and_markdown(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x", _six_up())
+    assert cf.main([str(b)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["hypotheses"]["P"]["p"] == pytest.approx(2 / 64) and data["hypotheses"]["P"]["p_exact"] == "1/32"
+    md = (b / "confirm.md").read_text()
+    for name in ("| P |", "| H1 |", "| H2 |", "| H3 |", "## Secondary comparisons", "## Sensitivity analyses"):
+        assert name in md
+    assert "t00" in md                                            # a dev batch lists its tasks
+    out = capsys.readouterr().out
+    assert "P: supported" in out
+
+
+def test_cli_interim_writes_its_own_files_and_reads_run_zero_only(tmp_path):
+    b = _write(tmp_path / "dev-x", _six_up() + batch({t: (0, 0, 0) for t in tasks(7)}, ri=1))
+    assert cf.main([str(b), "--interim", "--out", str(tmp_path / "o")]) == 0
+    data = json.loads((tmp_path / "o" / "confirm_interim.json").read_text())
+    assert data["runs"] == 1 and data["interim"] is True
+    assert not (tmp_path / "o" / "confirm.json").exists()
+
+
+def test_cli_heldout_batch_shows_counts_only(tmp_path, capsys):
+    rows = [dict(r, task_set="heldout") for r in _six_up(prefix="secret")]
+    rows = [r for r in rows if not (r["label"] == S and r["task_id"] == "secret06")]
+    b = _write(tmp_path / "heldout", rows, attempts=[
+        {"label": S, "task_id": "secret06", "run_index": 0, "attempt": 1, "class": "infra"}])
+    assert cf.main([str(b), "--out", str(tmp_path / "o")]) == 0
+    text = capsys.readouterr().out + (tmp_path / "o" / "confirm.md").read_text() + \
+        (tmp_path / "o" / "confirm.json").read_text()
+    assert "secret" not in text                                   # no task id anywhere
+    data = json.loads((tmp_path / "o" / "confirm.json").read_text())
+    assert data["n_dropped"] == 1 and "dropped" not in data
+    assert data["sensitivity"]["S4"]["run"] is True               # the unresolved cell is put back in S4
+
+
+def test_cli_reads_unresolved_cells_from_the_command_line(tmp_path):
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    b = _write(tmp_path / "dev-x", rows)
+    assert cf.main([str(b), "--unresolved", f"{S}:t06:0", "--out", str(tmp_path / "o")]) == 0
+    data = json.loads((tmp_path / "o" / "confirm.json").read_text())
+    assert data["sensitivity"]["S4"]["run"] is True and data["n_dropped"] == 1
+
+
+def test_attempt_sessions_give_counts_per_invocation_only():
+    attempts = [{"label": S, "task_id": "a", "run_index": 0, "class": "complete", "session": "s1",
+                 "started": "2026-12-06T10:00:00"},
+                {"label": X, "task_id": "a", "run_index": 0, "class": "infra", "session": "s1",
+                 "started": "2026-12-06T11:00:00"},
+                {"label": X, "task_id": "a", "run_index": 0, "class": "complete", "session": "s2",
+                 "started": "2026-12-07T08:00:00"}]
+    got = cf.attempt_sessions(attempts)
+    assert [(s["session"], s["first"], s["last"], s["attempts"], s["classes"]) for s in got] == [
+        ("s1", "2026-12-06T10:00:00", "2026-12-06T11:00:00", 2, {"complete": 1, "infra": 1}),
+        ("s2", "2026-12-07T08:00:00", "2026-12-07T08:00:00", 1, {"complete": 1})]
+    assert "task" not in json.dumps(got)
+
+
+def test_r_below_three_shows_run_zero_beside_and_the_attempt_log(tmp_path):
+    rows = _six_up() + [dict(r, run_index=1) for r in _six_up()]
+    attempts = [{"label": S, "task_id": "t00", "run_index": 0, "class": "complete", "session": "s1",
+                 "started": "2026-12-06T10:00:00"}]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    assert cf.main([str(b)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["runs"] == 2 and data["run0"]["P"]["k"] == 6
+    md = (b / "confirm.md").read_text()
+    assert "### Run 0 alone" in md and "2026-12-06T10:00:00" in md
