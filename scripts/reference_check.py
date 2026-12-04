@@ -521,7 +521,11 @@ ACES_DEFAULTS = {
 }
 """Keys that ACES reads the same as their absence when they have these values (es-aces 0.8.2, ``aces/config.py``:
 the defaults of ``PlainPredicateConfig``, ``DerivedPredicateConfig``, ``WindowConfig`` and ``EventConfig``). A
-window's ``start`` and ``end`` have no default and stay. The value bounds follow ``BOUNDS``."""
+window's ``start``, ``end``, ``start_inclusive`` and ``end_inclusive`` have no default and stay. The value bounds
+follow ``BOUNDS``. Two of these keys ``TaskExtractorConfig.load`` refuses written out, because it passes them
+itself: ``other_cols`` in a predicate it parses (one the trigger or a window uses, directly or through a derived
+predicate), and ``static`` in ``patient_demographics``. A config that writes them there does not run, so it gives no
+rows and is never shown; anywhere else, leaving them out changes nothing ACES reads."""
 BOUNDS = ("value_min", "value_max")
 """A predicate's value bounds (default: none). A bound that is set is written as a float (ACES compares it with a
 float column, so 135 and 135.0 are one bound) with its ``*_inclusive`` as true or false: ACES reads that as a truth
