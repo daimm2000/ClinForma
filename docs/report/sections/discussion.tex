@@ -25,9 +25,9 @@ effort level, and the command-line interface gave no control over temperature. W
 development tasks and did not measure how much tuning each system received. One person built the system and
 reviewed the held-out tasks, and the model family that drafted the tasks also runs the systems, so shared blind
 spots would not show up as errors. The systems saw only the 100 demo patients and the demo's codes. The demo
-is MIMIC-IV 2.2 and the full data 3.1, built with one ETL version, and 96 of the demo's codes are spelled
-differently in the full data (\texttt{ml} against \texttt{mL} in the unit of fluid-output and infusion-amount
-events). Equality on the full data is strict: one differing row makes a run wrong, and the overlap table shows
+is MIMIC-IV 2.2 and the full data 3.1, built with one ETL version, and 96 of the demo's codes do not occur in
+the full data, most of them units written \texttt{ml} in the demo and \texttt{mL} in the full data; a
+configuration that uses such a code as the demo writes it selects nothing on the full data. Equality on the full data is strict: one differing row makes a run wrong, and the overlap table shows
 how far the wrong runs are. The hidden patients test only the boundaries their author thought of. The question rule checks the
 outcomes an agent states, not outcomes computed by running the patient under both alternatives. Finally, ACES
 merges events that share a minute, which limited the patients we could write.

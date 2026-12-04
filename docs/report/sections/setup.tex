@@ -13,8 +13,9 @@ The systems see only these 100 patients and their codes. Every run is scored on 
 MIMIC-IV~\cite{johnson2023mimiciv}, version 3.1, converted to MEDS with the same pipeline version
 (Section~\ref{sec:problem}). A person runs the scoring script on a computing cluster; only aggregate numbers
 leave it, and the full data never reaches a language model. The downstream experiment uses the same data
-(Section~\ref{sec:downstream}). The two versions spell some codes differently: 96 of the demo's codes, those of fluid-output and
-infusion-amount events, carry their unit as \texttt{ml} on one side and \texttt{mL} on the other.
+(Section~\ref{sec:downstream}). Of the demo's codes, 96 do not occur in the full data: the unit of fluid-output
+events and of infusion amounts is written \texttt{ml} in the demo and \texttt{mL} in the full data, and two
+language values and one transfer code differ.
 
 \subsection{Tasks and the Task Kit}
 Each task is a folder with six files: the request the user types; a hidden spec with the intended value of

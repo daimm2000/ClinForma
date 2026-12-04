@@ -276,8 +276,8 @@ iterations, the downstream design.
   - The systems see only the demo's 100 patients and codes. Every run is scored on full MIMIC-IV 3.1 in MEDS,
     built with the same ETL version (MIMIC_IV_MEDS 0.5.0), which the downstream experiment also uses; a person
     runs both on a cluster, only aggregates leave it, and the full data never reaches a language model.
-  - 96 of the demo's codes are spelled differently in the full data (ml vs mL in the unit of fluid-output and
-    infusion-amount events).
+  - Of the demo's codes, 96 do not occur in the full data: the unit of fluid-output events and of infusion
+    amounts is `ml` in the demo and `mL` in the full data; two language values and one transfer code differ.
 - 5.2 Tasks and the task kit
   - A task folder: request, hidden spec, must-ask list, reference config, hidden patients with expected rows,
     notes.
@@ -413,7 +413,8 @@ limits plainly.
   - Prompts were tuned on 4 dev tasks; tuning effort was not measured per system.
   - One person built the system and reviewed the tasks; the same model family drafted the tasks.
   - The systems saw only the demo's 100 patients and codes; the demo is MIMIC-IV 2.2 and the full data 3.1, one
-    ETL version; 96 of the demo's codes are spelled differently in the full data (ml vs mL).
+    ETL version; 96 of the demo's codes do not occur in the full data (mostly `ml` in the demo, `mL` in the full
+    data), so a config that uses one as the demo writes it selects nothing there.
   - Equality on the full data is strict: one differing row makes a run wrong; the overlap table shows how far
     the wrong runs are. The hidden patients test only the boundaries the author thought of.
   - The question rule checks stated outcomes, not executed ones.
