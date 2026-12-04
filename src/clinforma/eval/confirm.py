@@ -11,7 +11,8 @@ All statistics come from ``eval/analysis.py``.
 
 Which runs are used (plan §2, §9)
 - Run indices 0..R-1. With ``lock.json`` in the folder (``eval/lock.py``: the lock of the confirmatory data), R is
-  the lock's, and ``--runs`` may not go beyond it. Without it, R is the largest of 3, 2, 1 for which every cell
+  the lock's: ``--runs`` may only repeat it (beyond R the cells are not used, and below R the analysis is not the
+  confirmatory one and would overwrite it; ``--interim`` analyses run 0). Without it, R is the largest of 3, 2, 1 for which every cell
   with a lower run index is *settled*: it has a score row, or the attempt log shows that it was attempted (at the
   lock such a cell is a system crash or unresolved), or it is named with ``--unresolved``. ``--interim`` uses run
   0 only, and rows, attempts and coverage of later run indices are dropped as they are read.
@@ -19,7 +20,8 @@ Which runs are used (plan §2, §9)
   reads, the analysis is refused (exit 3) unless it is ``--interim`` (run 0, plan §14). The lock is taken on the
   batch the runner wrote; ``rescore`` and ``fullscore apply`` copy ``lock.json`` into the folders they write.
 - The attempt log's notes (the lock's, ``{"kind": ...}``) are no attempts and are skipped as the log is read
-  (``failures.attempt_records``).
+  (``failures.attempt_records``). A line that is not a JSON object (a runner killed while writing it) is passed
+  over as the batch runner passes it over, and counted (``attempt_log_lines_skipped``; ``lock.read_log``).
 - A system failure is an incorrect, failed run: a row whose ``failure_class`` is ``system_error``, and a cell
   without a row whose last attempt is ``crash_system``. It is left out of the token comparison.
 - A task and run index for which a system has no usable cell is dropped for all three systems and listed. A
@@ -44,7 +46,8 @@ recall, each the mean over underspecified tasks of the per-task mean over the ru
 questions of those same runs, per system.
 
 Held-out batches (``rows.is_heldout``) show counts and aggregate results only, on stdout and in both files: no
-task id, no per-task value. ``--list`` writes the task lists into the files (never to stdout).
+task id, no per-task value. ``--list`` writes the task lists into the files (never to stdout); the files then say in
+their first line (``confirm.json``: its first key) that they are for Howie's eyes only (``rows.FOR_HOWIE``).
 
 Which correctness the rows hold (``fulldata.check``, plan §3): correctness is reported on full MIMIC-IV. A folder
 that ``fullscore apply`` wrote holds it, and its results carry no stamp. Any other folder holds correctness on the
@@ -73,7 +76,7 @@ from pathlib import Path
 from clinforma.eval import analysis as an
 from clinforma.eval import failures, fulldata
 from clinforma.eval import lock as data_lock
-from clinforma.eval.rows import Cell, cell, is_heldout, load_rows, stamped, stamped_json
+from clinforma.eval.rows import Cell, cell, for_howie, for_howie_json, is_heldout, load_rows, stamped, stamped_json
 from clinforma.eval.stats import quantile
 
 SYSTEMS = ("single", "fixed", "adaptive")
@@ -795,6 +798,7 @@ class Inputs:
     unscored: set[Cell]
     sessions: list[dict] | None = None              # attempt_sessions of the attempt log; None without one
     coverage: list[dict] | None = None              # the objects of coverage.jsonl; None without one
+    attempt_lines_skipped: int = 0                  # lines of the attempt log that are no JSON object (lock.read_log)
 
 
 def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping] | None,
@@ -1049,6 +1053,12 @@ def markdown(res: Mapping, title: str = "") -> str:
         else:
             text = "score them from their saved state: " + res.get("score_unscored", SCORE_UNSCORED.format(folder="<folder>"))
         L.append(f"\n{res['unscored']} cells ended unscored and have no row: {text}.")
+    skipped = res.get("attempt_log_lines_skipped")
+    if skipped:
+        L.append(f"\n{skipped} line{'' if skipped == 1 else 's'} of {ATTEMPTS} "
+                 + ("is not a JSON object" if skipped == 1 else "are not JSON objects")
+                 + " (a runner killed while writing) and passed over, as the batch runner passes "
+                 + ("it" if skipped == 1 else "them") + " over.")
     if show and res["dropped"]:
         L.append("\nDropped: " + "; ".join(f"{t} run {i} (no cell for {', '.join(m)})" for t, i, m in res["dropped"]))
     if show and res["left_out"]:
@@ -1193,11 +1203,12 @@ def s2_not_from_these_rows(batch: Path, coverage: Sequence[Mapping] | None, full
 def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False,
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
-    they are read."""
+    they are read. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
+    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted."""
     keep = (lambda c: c[2] < 1) if interim else (lambda c: True)
     rows = [r for r in load_rows(batch) if cell(r)[0] in labels and keep(cell(r))]
-    attempts = [a for a in failures.attempt_records(read_jsonl(Path(batch) / ATTEMPTS) or [])
-                if keep((None, None, a.get("run_index", 0)))]
+    records, skipped = data_lock.read_log(batch)
+    attempts = [a for a in failures.attempt_records(records) if keep((None, None, a.get("run_index", 0)))]
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}
@@ -1205,7 +1216,7 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     cov = read_jsonl(Path(batch) / COVERAGE)
     if cov is not None:
         cov = [c for c in cov if keep(cell(c))]
-    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions, cov)
+    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions, cov, skipped)
 
 
 def _parse_cell(text: str) -> Cell:
@@ -1245,6 +1256,12 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     if lock_r is not None and runs is not None and runs > lock_r:
         raise data_lock.LockRefused(f"--runs {runs} goes beyond R = {lock_r} of the lock ({data_lock.LOCK}): cells "
                                     "with a run index of R or more are not used (analysis plan §2)")
+    if lock_r is not None and runs is not None and runs < lock_r:
+        raise data_lock.LockRefused(f"--runs {runs} is not R = {lock_r} of the lock ({data_lock.LOCK}): the "
+                                    f"confirmatory analysis uses run indices 0 to {lock_r - 1} (analysis plan §2). "
+                                    "--interim analyses run 0 alone")
+    if lock_r is not None:
+        runs = None                     # R itself, given or not: the lock's
     cov = inputs.coverage
     others = {}
     for name, folder in (("s1", s1), ("s3", s3)):
@@ -1264,6 +1281,7 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     res = {"batch": batch.name, "heldout": heldout, "coverage": cov is not None,
            "s1": None if s1 is None else Path(s1).name, "s3": None if s3 is None else Path(s3).name, **res,
            "attempt_log": inputs.sessions,
+           "attempt_log_lines_skipped": inputs.attempt_lines_skipped,
            "lock": None if locked is None else {k: locked.get(k) for k in ("locked_at", "condition", "R")}}
     if res["unscored"] and locked is None:      # scored in the runner's folder; a copy is then made again from it
         res["score_unscored"] = SCORE_UNSCORED.format(
@@ -1274,8 +1292,11 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     folder = Path(out) if out else batch
     folder.mkdir(parents=True, exist_ok=True)
     stem = "confirm_interim" if interim else "confirm"
+    md = stamped(markdown(res, batch.name), stamp)
+    if heldout and list_tasks:          # names held-out tasks: the files say whose eyes they are for (rows.FOR_HOWIE)
+        res, md = for_howie_json(res), for_howie(md)
     (folder / f"{stem}.json").write_text(json.dumps(jsonable(res), indent=1) + "\n")
-    (folder / f"{stem}.md").write_text(stamped(markdown(res, batch.name), stamp))
+    (folder / f"{stem}.md").write_text(md)
     return res, heldout, folder
 
 

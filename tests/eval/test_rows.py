@@ -149,6 +149,13 @@ def test_stamped_puts_the_stamp_first_and_leaves_a_full_data_output_alone():
     assert rows.stamped("| System |\n", None) == "| System |\n"
 
 
+def test_a_file_for_howie_s_eyes_says_so_first():
+    assert rows.FOR_HOWIE.startswith("FOR HOWIE'S EYES ONLY") and "\n" not in rows.FOR_HOWIE
+    assert rows.for_howie("# Table\n").splitlines()[:3] == [rows.FOR_HOWIE, "", "# Table"]
+    got = rows.for_howie_json(rows.stamped_json({"tasks": ["t"], rows.FOR_HOWIE_KEY: "old"}, STAMP))
+    assert list(got) == [rows.FOR_HOWIE_KEY, "preview", "tasks"] and got[rows.FOR_HOWIE_KEY] == rows.FOR_HOWIE
+
+
 def test_stamped_json_gives_the_preview_key_first():
     obj = {"labels": ["single"], "preview": "an old stamp"}
     got = rows.stamped_json(obj, STAMP)

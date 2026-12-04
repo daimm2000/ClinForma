@@ -181,6 +181,25 @@ def stamped_json(obj: dict, stamp: str | None) -> dict:
     return {PREVIEW_KEY: stamp, **{k: v for k, v in obj.items() if k != PREVIEW_KEY}}
 
 
+FOR_HOWIE = ("FOR HOWIE'S EYES ONLY: held-out task ids and per-task values (CLAUDE.md hard rule 2). Do not commit, "
+             "paste or share this file, and give it to no model or agent.")
+"""The first line of a file that names held-out tasks or gives per-task values of a held-out batch (``describe
+--per-task``, ``confirm --list``). Every other output of a held-out batch is aggregate."""
+
+FOR_HOWIE_KEY = "for_howies_eyes"
+"""The first key of such a JSON file, whose value is ``FOR_HOWIE``."""
+
+
+def for_howie(text: str) -> str:
+    """``text`` behind ``FOR_HOWIE`` and an empty line, so that its first line says whose eyes it is for."""
+    return f"{FOR_HOWIE}\n\n{text}"
+
+
+def for_howie_json(obj: dict) -> dict:
+    """``obj`` with ``"for_howies_eyes": FOR_HOWIE`` as its first key."""
+    return {FOR_HOWIE_KEY: FOR_HOWIE, **{k: v for k, v in obj.items() if k != FOR_HOWIE_KEY}}
+
+
 def stamp_report(folder: str | Path, stamp: str | None) -> None:
     """Stamp the report that ``report.write_report`` wrote into ``folder``: ``table.md`` starts with the stamp and
     ``summary.json`` gets ``"preview"`` as its first key. Nothing changes when ``stamp`` is None, and a file that is

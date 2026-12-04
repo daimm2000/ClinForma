@@ -472,6 +472,26 @@ def test_cli_heldout_batch_shows_counts_only(tmp_path, capsys):
     assert data["runs"] == 1 and data["lock"] == {"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
 
 
+def test_list_on_a_heldout_batch_writes_files_for_howie_s_eyes(tmp_path, capsys):
+    """--list writes the task lists of a held-out batch into the files, never to stdout; such a file says in its
+    first line that it is for Howie's eyes only (and, in confirm.json, in its first key)."""
+    from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY
+    rows = [dict(r, task_set="heldout") for r in _six_up(prefix="secret")]
+    b = _write(tmp_path / "heldout", rows)
+    _lock(b, 1)
+    assert cf.main([str(b), "--demo-preview"]) == 0
+    aggregate = (b / "confirm.md").read_text()
+    assert "secret" not in aggregate + capsys.readouterr().out and FOR_HOWIE not in aggregate
+    assert cf.main([str(b), "--demo-preview", "--list"]) == 0
+    assert "secret" not in capsys.readouterr().out
+    md = (b / "confirm.md").read_text()
+    assert md.splitlines()[:3] == [FOR_HOWIE, "", fulldata.PREVIEW_STAMP] and "secret00" in md
+    data = json.loads((b / "confirm.json").read_text())
+    assert list(data)[:2] == [FOR_HOWIE_KEY, "preview"] and data[FOR_HOWIE_KEY] == FOR_HOWIE and "tasks" in data
+    dev = _write(tmp_path / "dev-x", _six_up())                   # a development batch: nothing to mark
+    assert cf.main([str(dev), "--list"]) == 0 and FOR_HOWIE not in (dev / "confirm.md").read_text()
+
+
 def _lock(folder, r, condition="settled"):
     """lock.json as ``python -m clinforma.eval.lock`` writes it (the fields that confirm reads)."""
     (folder / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": condition,
@@ -490,7 +510,17 @@ def test_a_locked_batch_is_analysed_with_the_r_of_the_lock(tmp_path, capsys):
     capsys.readouterr()
     assert cf.main([str(b), "--runs", "2"]) == 3                  # cells at or above R are not used (plan §2)
     assert "goes beyond R = 1" in capsys.readouterr().err
-    assert cf.main([str(b), "--runs", "1"]) == 0 and json.loads((b / "confirm.json").read_text())["runs_rule"] == "given"
+    assert cf.main([str(b), "--runs", "1"]) == 0                  # R itself, given: the lock's rule all the same
+    assert "R of the lock" in json.loads((b / "confirm.json").read_text())["runs_rule"]
+    _lock(b, 2)
+    assert cf.main([str(b)]) == 0
+    before = (b / "confirm.json").read_bytes()
+    capsys.readouterr()
+    for out in ((), ("--out", str(tmp_path / "o"))):              # fewer run indices than R: not the analysis
+        assert cf.main([str(b), "--runs", "1", *out]) == 3
+        err = capsys.readouterr().err
+        assert "--runs 1 is not R = 2 of the lock" in err and "--interim" in err
+    assert (b / "confirm.json").read_bytes() == before and not (tmp_path / "o").exists()
     assert cf.main([str(b), "--interim"]) == 0                    # an interim reads run 0, lock or no lock
     (b / "lock.json").write_text("{}")
     assert cf.main([str(b)]) == 3 and "gives no R" in capsys.readouterr().err
@@ -527,6 +557,25 @@ def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
     assert (two.crashed, two.unresolved, two.unscored, two.sessions) == (one.crashed, one.unresolved, one.unscored,
                                                                          one.sessions)
     assert one.crashed == {(S, "t06", 0)} and not one.unresolved and len(two.sessions) == 1
+
+
+def test_a_cut_short_line_of_the_attempt_log_is_passed_over_and_counted(tmp_path):
+    """A killed runner can cut the last line of attempts.jsonl short: it is passed over, as the batch runner passes it
+    over (``lock.read_log``), and the files say how many lines were."""
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "crash_system"}]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    with open(b / "attempts.jsonl", "a") as f:
+        f.write('{"label": "' + S + '", "task_id": "t0')
+    inputs = cf.read_batch(b)
+    assert inputs.crashed == {(S, "t06", 0)} and inputs.attempt_lines_skipped == 1
+    assert cf.main([str(b)]) == 0
+    assert json.loads((b / "confirm.json").read_text())["attempt_log_lines_skipped"] == 1
+    assert "1 line of attempts.jsonl is not a JSON object" in (b / "confirm.md").read_text()
+    whole = _write(tmp_path / "dev-y", rows, attempts=attempts)
+    assert cf.main([str(whole)]) == 0
+    assert json.loads((whole / "confirm.json").read_text())["attempt_log_lines_skipped"] == 0
+    assert "attempts.jsonl is not a JSON object" not in (whole / "confirm.md").read_text()
 
 
 def test_cli_reads_unresolved_cells_from_the_command_line(tmp_path):
