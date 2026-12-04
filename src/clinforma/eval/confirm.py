@@ -825,6 +825,7 @@ class Inputs:
     coverage: list[dict] | None = None              # the objects of coverage.jsonl; None without one
     attempt_lines_skipped: int = 0                  # lines of the attempt log that are no JSON object (lock.read_log)
     not_scored: set[Cell] = field(default_factory=set)  # crashed cells whose saved state could not be scored
+    runs: int | None = None                         # R of the read: crashed cells of a run index of R or more unscored
 
     @property
     def crash_not_scored(self) -> int:
@@ -1315,6 +1316,133 @@ def score_crashed(run_dir: Path, task_dir: Path, spans, before_audit: bool) -> d
     return score.model_dump(mode="json", exclude={"details"})
 
 
+CRASH_SCORES = "crash_scores.jsonl"
+"""The rows scored from crashed cells' saved states (``crash_rows``), in the batch folder, one JSON object a line:
+the state's ``run_id``, ``scored_at``, what scored it (``scorer``: the commit of the code and the es-aces version),
+on what (``data``: the sha256 of the run folder and of the task folder, the task folder, the demo data when the
+status before the audit was evaluated on it, the demo spans left out), ``before_audit``, and the ``row``. A state is
+scored once: every later read of the folder takes its stored row, as every other row is fixed in scores.jsonl, so
+the analysis does not change with the scorer, the demo data or the saved states of the environment that reads the
+folder. In a held-out batch the file names held-out tasks: its first line is ``{"for_howies_eyes": FOR_HOWIE}``
+(``rows.FOR_HOWIE``), and git ignores the file in every batch folder (CLAUDE.md hard rule 2)."""
+
+_CRASH_WARNED: set[tuple[str, str]] = set()
+"""(batch folder, message) pairs that this process has already printed on stderr (``_warn_crash``)."""
+
+
+def _warn_crash(batch: Path, text: str) -> None:
+    """One line on stderr about the crashed cells of a batch, once a process: counts only (CLAUDE.md hard rule 2)."""
+    key = (str(Path(batch).resolve()), text)
+    if key in _CRASH_WARNED:
+        return
+    _CRASH_WARNED.add(key)
+    print(f"warning: {data_lock.show(batch)}: {text}", file=sys.stderr)
+
+
+def _sha256(path: Path) -> str | None:
+    """The sha256 of a file; of a folder, that of its files' ``shasum -a 256`` lines (without ``.DS_Store``); None
+    when there is neither."""
+    import hashlib
+
+    if path.is_file():
+        h = hashlib.sha256()
+        with path.open("rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    if path.is_dir():
+        lines = "".join(f"{_sha256(p)}  {p.relative_to(path).as_posix()}\n" for p in sorted(path.rglob("*"))
+                        if p.is_file() and p.name != ".DS_Store")
+        return hashlib.sha256(lines.encode()).hexdigest()
+    return None
+
+
+_IDENTITY: dict = {}
+"""What this process scores with, computed once: the code's commit, the es-aces version, the demo data's sha256."""
+
+
+def _scorer_identity() -> dict:
+    if "scorer" not in _IDENTITY:
+        from importlib.metadata import PackageNotFoundError, version
+
+        from clinforma.eval.fullscore import code_commit
+        try:
+            aces = version("es-aces")
+        except PackageNotFoundError:
+            aces = None
+        _IDENTITY["scorer"] = {"code": code_commit(), "es_aces": aces}
+    return _IDENTITY["scorer"]
+
+
+def _demo_identity() -> dict:
+    from clinforma.paths import demo_data_path
+
+    path = demo_data_path()
+    try:
+        st = path.stat()
+        key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return {"path": data_lock.show(path), "sha256": None}
+    if _IDENTITY.get("demo", (None,))[0] != key:
+        _IDENTITY["demo"] = (key, _sha256(path))
+    return {"path": data_lock.show(path), "bytes": key[1], "sha256": _IDENTITY["demo"][1]}
+
+
+def _crash_record(run_id: str, row: dict, run_dir: Path, task_dir: Path, spans, before_audit: bool) -> dict:
+    """The line of ``CRASH_SCORES`` for one row scored from a crashed cell's saved state."""
+    from datetime import datetime
+
+    data = {"state": _sha256(run_dir), "task_folder": data_lock.show(task_dir), "task": _sha256(task_dir),
+            "demo_data": _demo_identity() if before_audit else None,
+            "excluded_demo_spans": [sp.to_json() for sp in spans]}
+    return {"run_id": run_id, "scored_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "scorer": _scorer_identity(), "data": data, "before_audit": before_audit, "row": row}
+
+
+def stored_crash_rows(batch: str | Path) -> dict[tuple[str, Cell, bool], dict]:
+    """The rows of the batch's ``CRASH_SCORES`` by (run id, cell, ``before_audit``): the first record of each. A
+    line that is not a JSON object with a row (one a killed writer left half written, the ``FOR_HOWIE`` line) is
+    passed over."""
+    path = Path(batch) / CRASH_SCORES
+    try:
+        text = path.read_text() if path.is_file() else ""
+    except OSError:
+        return {}
+    out: dict[tuple[str, Cell, bool], dict] = {}
+    for line in text.splitlines():
+        try:
+            rec = json.loads(line)
+            key = (str(rec["run_id"]), cell(rec["row"]), bool(rec["before_audit"]))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if isinstance(rec["row"], dict):
+            out.setdefault(key, {**rec["row"], CRASH_FROM_STATE: True})
+    return out
+
+
+def _store_crash_rows(batch: Path, records: list[dict], heldout: bool) -> None:
+    """Append ``records`` to the batch's ``CRASH_SCORES``; a new file of a held-out batch starts with the
+    ``FOR_HOWIE`` line. A folder that cannot be written keeps nothing, and stderr says so."""
+    from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY
+
+    path = batch / CRASH_SCORES
+    try:
+        head = b""
+        if path.is_file() and path.stat().st_size:
+            with path.open("rb") as f:
+                f.seek(-1, 2)
+                head = b"" if f.read(1) == b"\n" else b"\n"          # after a line a killed writer left half written
+        elif heldout:
+            head = (json.dumps({FOR_HOWIE_KEY: FOR_HOWIE}) + "\n").encode()
+        with path.open("ab") as f:
+            f.write(head + "".join(json.dumps(r) + "\n" for r in records).encode())
+    except OSError as e:
+        n = len(records)
+        _warn_crash(batch, f"{CRASH_SCORES} could not be written ({e.strerror or type(e).__name__}): "
+                           f"{_count(n, 'row')} scored from crashed cells' saved states {'is' if n == 1 else 'are'} "
+                           "not stored, and the next read scores them again")
+
+
 def _config_task_set(batch: str | Path) -> str | None:
     path = Path(batch) / "config.resolved.yaml"
     if not path.is_file():
@@ -1329,10 +1457,10 @@ def _config_task_set(batch: str | Path) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable[Cell],
-               rows: Sequence[Mapping]) -> tuple[list[dict], set[Cell]]:
-    """Rows for the crashed cells whose saved state exists (plan §3, §9), and the crashed cells whose saved state
-    could not be scored.
+def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable[Cell], rows: Sequence[Mapping],
+               runs: int) -> tuple[list[dict], set[Cell]]:
+    """Rows for the crashed cells below R (``runs``) whose saved state was scored (plan §3, §9), and the crashed cells
+    whose saved state could not be scored.
 
     A run that crashed in system code has no score row, but the orchestrator saved its state before the exception
     went up. Its row is scored from that state (``score_crashed``), as ``--score-unscored`` scores an unscored cell,
@@ -1341,27 +1469,41 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
     cell's last attempt (its ``run_id`` under ``paths.runs_dir()``); the task folder is the one the batch's rows were
     scored against (``errors.scored_against``, else the task set of the batch's rows or of its
     ``config.resolved.yaml``). In a folder scored on the full data the status before the audit is not evaluated,
-    because the demo data must not give it there: an audited crashed run then counts as failed before the audit. A
-    cell whose state is gone, or cannot be scored, stays a crashed cell without a row (``_missing_run``). Nothing is
-    printed: the scoring's library messages are silenced, as for a held-out batch."""
-    crashed = sorted(set(crashed), key=lambda c: (str(c[0]), str(c[1]), c[2]))
+    because the demo data must not give it there: an audited crashed run then counts as failed before the audit.
+
+    A state is scored once: its row goes into the batch's ``CRASH_SCORES``, and a later read takes the stored row
+    (``stored_crash_rows``) of a folder scored as it was (``before_audit``) instead of scoring the state again. A
+    crashed cell at a run index of R or more is not used, and is neither scored nor stored. A cell without a run id
+    has no state; one whose state is not here, or cannot be scored, stays a crashed cell without a row
+    (``_missing_run``), and stderr says how many (``_warn_crash``, counts only). The scoring's library messages are
+    silenced, as for a held-out batch."""
+    crashed = sorted((c for c in set(crashed) if 0 <= c[2] < runs), key=lambda c: (str(c[0]), str(c[1]), c[2]))
     if not crashed:
         return [], set()
     from clinforma.eval.errors import scored_against, task_folder
     from clinforma.eval.rows import library_messages_silenced
     from clinforma.paths import runs_dir
 
+    batch = Path(batch)
     last: dict[Cell, Mapping] = {}
     for a in failures.attempt_records(attempts):
         last[(a.get("label") or a.get("system"), a.get("task_id"), a.get("run_index", 0))] = a
     root, spans = scored_against(batch)
     before_audit = not fulldata.scored_on_full_data(batch, rows)
     sets = {r.get("task_id"): r.get("task_set") for r in rows if r.get("task_set")}
-    out, not_scored = [], set()
+    stored = stored_crash_rows(batch)
+    out, not_scored, new, missing = [], set(), [], 0
     for c in crashed:
         rec = last.get(c) or {}
-        run_dir = runs_dir() / str(rec["run_id"]) if rec.get("run_id") else None
-        if run_dir is None or not (run_dir / "state.json").is_file():
+        if not rec.get("run_id"):
+            continue                    # no state was saved: a crashed cell without a row
+        run_id = str(rec["run_id"])
+        if (run_id, c, before_audit) in stored:
+            out.append(stored[(run_id, c, before_audit)])
+            continue
+        run_dir = runs_dir() / run_id
+        if not (run_dir / "state.json").is_file():
+            missing += 1
             continue
         task_set = sets.get(c[1]) or _config_task_set(batch)
         if root is None and task_set is None:
@@ -1377,16 +1519,28 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
         row.update(label=c[0], task_id=c[1], run_index=c[2], task_set=task_set, failure_class="crash_system",
                    attempt=rec.get("attempt"), returncode=rec.get("returncode"), **{CRASH_FROM_STATE: True})
         out.append(row)
+        new.append(_crash_record(run_id, row, run_dir, task_dir, spans, before_audit))
+    if new:
+        _store_crash_rows(batch, new, is_heldout([*rows, *out], batch))
+    if missing or not_scored:
+        n = missing + len(not_scored)
+        _warn_crash(batch, f"{_count(n, 'crashed cell')} {'has' if n == 1 else 'have'} no stored row in "
+                           f"{CRASH_SCORES}, and {'its saved state' if n == 1 else 'their saved states'} cannot be "
+                           f"scored here ({missing} not found under {data_lock.show(runs_dir())}, {len(not_scored)} "
+                           "that could not be scored): counted as failed before and after the audit, without a "
+                           "recall. A read of the folder where the saved states are scores and stores them.")
     return out, not_scored
 
 
 def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False,
-               unresolved: Iterable[Cell] = ()) -> Inputs:
+               unresolved: Iterable[Cell] = (), runs: int | None = None) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
-    they are read. A crashed cell whose saved state exists gets the row scored from that state (``crash_rows``),
-    among ``rows`` (``Inputs.score_rows`` leaves them out); ``crashed`` holds the crashed cells without one. The
-    attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a JSON object, such as
-    the last line of a runner that was killed while writing it, is passed over and counted.
+    they are read. A crashed cell below R whose saved state was scored gets that row (``crash_rows``), among ``rows``
+    (``Inputs.score_rows`` leaves them out); ``crashed`` holds the crashed cells without one. R is ``runs``, the R of
+    the analysis that reads the batch (1 with ``interim``; when None, the R of ``lock.json``, else the largest R
+    whose cells are all settled, ``choose_runs``), and ``Inputs.runs`` gives it. The attempt log is read as the
+    batch runner reads it (``lock.read_log``): a line that is not a JSON object, such as the last line of a runner
+    that was killed while writing it, is passed over and counted.
     Once the folder is locked, the attempts that ended after the time of the lock are not read, nor are their rows
     (``lock.after_lock``: outside the confirmatory data); a cell whose rerun ended later had it outstanding at the
     lock, and is unresolved."""
@@ -1400,13 +1554,17 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}
-    crash, not_scored = crash_rows(batch, attempts, crashed - named, rows)
+    if interim:
+        runs = 1
+    elif runs is None:
+        runs = data_lock.lock_r(batch) or choose_runs(rows, labels, crashed | open_ | named)
+    crash, not_scored = crash_rows(batch, attempts, crashed - named, rows, runs)
     sessions = attempt_sessions(attempts) if (Path(batch) / ATTEMPTS).is_file() else None
     cov = read_jsonl(Path(batch) / COVERAGE)
     if cov is not None:
         cov = [c for c in cov if keep(cell(c))]
     return Inputs(rows + crash, crashed - named - {cell(r) for r in crash}, (open_ | named), unscored, sessions, cov,
-                  skipped, not_scored)
+                  skipped, not_scored, runs)
 
 
 NOT_ONE_LABEL = "the batch does not have one label per system single, fixed and adaptive"
@@ -1499,9 +1657,9 @@ def counted_rows(batch: str | Path, *, runs: int | None = None) -> Counted:
         rows = [r for r in below if r_ is None or cell(r)[2] < r_]
         return Counted(rows, computed=False, reason=NOT_ONE_LABEL, runs=r_, runs_rule=rule, rows_read=len(below),
                        rows_beyond_r=len(below) - len(rows))
-    inputs = read_batch(batch, labels, interim=runs == 1)
+    inputs = read_batch(batch, labels, interim=runs == 1, runs=r_)
     if r_ is None:
-        r_, rule = choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), SETTLED_RULE
+        r_, rule = inputs.runs, SETTLED_RULE                # choose_runs, as read_batch chose it
     sel = select(inputs.rows, labels, r_, inputs.crashed, inputs.unresolved)
     kept = {r.cell for rs in sel.cells.values() for r in rs}
     crashed = {cell(r) for r in inputs.rows if r.get(CRASH_FROM_STATE)} | set(inputs.crashed)
@@ -1579,7 +1737,7 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     not ``interim``, or when ``runs`` goes beyond the lock's R (plan §2: the confirmatory data are those locked).
     """
     batch = Path(batch)
-    inputs = read_batch(batch, labels, interim, unresolved)
+    inputs = read_batch(batch, labels, interim, unresolved, runs=given_runs(runs, data_lock.lock_r(batch))[0])
     if not inputs.score_rows:
         raise ValueError(f"no score rows for {', '.join(labels)}")
     heldout = is_heldout(inputs.score_rows, batch)
@@ -1602,8 +1760,8 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     cov = inputs.coverage
     others = {}
     for name, folder in (("s1", s1), ("s3", s3)):
-        if folder is not None:
-            others[name] = read_batch(folder, labels, interim)
+        if folder is not None:                  # their cells are selected with the R of this batch
+            others[name] = read_batch(folder, labels, interim, runs=inputs.runs)
             heldout = heldout or is_heldout(others[name].score_rows, folder)
     stamp = fulldata.check(batch, inputs.score_rows, heldout=heldout, demo_preview=demo_preview)
     for name, folder in (("s1", s1), ("s3", s3)):

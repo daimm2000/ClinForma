@@ -3,6 +3,7 @@ used, the verdicts, the estimates, the sensitivity analyses and the wording, on 
 
 import json
 import math
+import re
 from fractions import Fraction as F
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from clinforma.eval import analysis as an
 from clinforma.eval import confirm as cf
 from clinforma.eval import fulldata
+from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY
 
 S, X, A = "single", "fixed", "adaptive"
 
@@ -294,6 +296,163 @@ def test_a_crashed_cell_in_a_dropped_pair_is_not_counted_and_is_named_apart(tmp_
     assert res["crashed_without_row"] == {S: 0, X: 1, A: 0} and res["crashed_dropped"] == {S: 0, X: 1, A: 1}
     assert res["crash_states_not_scored"] == 1
     assert "1 crashed cell has no saved state or one that could not be scored (1)" in (b2 / "confirm.md").read_text()
+
+
+def _crashes(tmp_path, tasks_, run_index=0, with_state=None):
+    """Attempts in which fixed crashed on ``tasks_`` (run id crash-<task>), and their saved states under runs/ for
+    the tasks in ``with_state`` (all of them by default)."""
+    for t in tasks_ if with_state is None else with_state:
+        (tmp_path / "runs" / f"crash-{t}").mkdir(parents=True)
+        (tmp_path / "runs" / f"crash-{t}" / "state.json").write_text("{}")
+    return [{"label": X, "system": X, "task_id": t, "run_index": run_index, "attempt": 1, "class": "crash_system",
+             "run_id": f"crash-{t}"} for t in tasks_]
+
+
+def _crash_scorer(calls, **kw):
+    """A stand-in for ``confirm.score_crashed`` that records the run folders it scores."""
+    def scored(run_dir, task_dir, spans, before_audit):
+        calls.append((run_dir.name, before_audit))
+        out = row(X, task_dir.name, recall=0.5, pre="correct", status="failed", **kw)
+        del out["label"], out["failure_class"]
+        return out
+    return scored
+
+
+def test_a_crashed_cell_is_scored_from_its_state_once_and_later_reads_take_the_stored_row(tmp_path, monkeypatch,
+                                                                                          capsys):
+    """Plan §3, §9: a crashed cell's saved state is scored once. crash_scores.jsonl in the batch keeps the row, with
+    what scored it and on what, and every later read takes that row, as every other row is fixed in scores.jsonl,
+    whatever the scorer, the demo data and the saved states of the environment that reads the folder."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = [r for r in _six_up() if not (r["label"] == X and r["task_id"] in ("t00", "t01"))]
+    b = _write(tmp_path / "dev-x", rows, attempts=_crashes(tmp_path, ("t00", "t01")))
+    calls = []
+    monkeypatch.setattr(cf, "score_crashed", _crash_scorer(calls))
+    first = cf.read_batch(b)
+    assert sorted(calls) == [("crash-t00", True), ("crash-t01", True)]
+    records = [json.loads(line) for line in (b / cf.CRASH_SCORES).read_text().splitlines()]
+    assert sorted(r["run_id"] for r in records) == ["crash-t00", "crash-t01"]       # a development batch: no FOR_HOWIE
+    rec = next(r for r in records if r["run_id"] == "crash-t00")
+    assert rec["before_audit"] is True and rec["scored_at"] and rec["scorer"]["code"] and rec["scorer"]["es_aces"]
+    assert rec["data"]["state"] and rec["data"]["task_folder"] == "eval/tasks/dev/t00"
+    assert rec["data"]["excluded_demo_spans"] == [] and "demo_data" in rec["data"]
+    assert rec["row"][cf.CRASH_FROM_STATE] is True and rec["row"]["failure_class"] == "crash_system"
+    assert cf.cell(rec["row"]) == (X, "t00", 0) and rec["row"]["recall"] == 0.5
+
+    # another environment: the saved states are not there, and a scorer would give something else
+    (tmp_path / "runs").rename(tmp_path / "elsewhere")
+    monkeypatch.setattr(cf, "score_crashed", lambda *a: pytest.fail("a stored crash row was scored again"))
+    capsys.readouterr()
+    again = cf.read_batch(b)
+
+    def crash_rows(inputs):
+        return sorted((cf.cell(r), r["recall"], r["pre_audit_status"]) for r in inputs.rows
+                      if r.get(cf.CRASH_FROM_STATE))
+
+    assert crash_rows(again) == crash_rows(first) and len(crash_rows(again)) == 2
+    assert not again.crashed and not again.not_scored
+    assert "warning" not in capsys.readouterr().err
+    res, _, _ = cf.confirm(b)
+    assert res["crashed_from_state"][X] == 2 and res["crashed_without_row"][X] == 0
+    assert len((b / cf.CRASH_SCORES).read_text().splitlines()) == 2                 # nothing stored twice
+
+
+def test_a_crashed_cell_at_or_beyond_r_is_neither_scored_nor_stored(tmp_path, monkeypatch):
+    """Only cells below R are used (plan §2): a crashed cell of a later run index is not scored on any read that uses
+    fewer run indices, and nothing of it is stored."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = _six_up() + [dict(r, run_index=1) for r in _six_up() if not (r["label"] == X and r["task_id"] == "t00")]
+    b = _write(tmp_path / "dev-x", rows, attempts=_crashes(tmp_path, ("t00",), run_index=1))
+    calls = []
+    monkeypatch.setattr(cf, "score_crashed", _crash_scorer(calls))
+    assert cf.read_batch(b, interim=True).runs == 1
+    assert cf.read_batch(b, runs=1).runs == 1
+    assert cf.counted_rows(b, runs=1).runs == 1
+    cf.confirm(b, interim=True)
+    _lock(b, 1)
+    assert cf.read_batch(b).runs == 1 and cf.counted_rows(b).runs == 1 and cf.counted_rows(b, runs=2).runs == 1
+    cf.confirm(b)
+    assert calls == [] and not (b / cf.CRASH_SCORES).exists()
+    (b / "lock.json").unlink()                                                  # R = 2: the cell is below R
+    inputs = cf.read_batch(b)
+    assert inputs.runs == 2 and calls == [("crash-t00", True)] and (b / cf.CRASH_SCORES).is_file()
+
+
+def test_a_crashed_cell_whose_state_cannot_be_scored_here_is_warned_of_by_counts(tmp_path, monkeypatch, capsys):
+    """A crashed cell below R without a stored row whose saved state is not here, or cannot be scored here, counts as
+    failed before and after the audit, without a recall; stderr says so once, by counts (CLAUDE.md hard rule 2). A
+    held-out batch's crash_scores.jsonl names held-out tasks: its first line says whose eyes it is for."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    held = str(tmp_path / "heldout")              # a held-out task set outside eval/tasks/heldout (hard rule 2)
+    out = {(X, "h00"), (X, "h01"), (X, "h02")}
+    rows = [dict(r, task_set=held) for r in _six_up(prefix="h") if (r["label"], r["task_id"]) not in out]
+    attempts = _crashes(tmp_path, ("h00", "h01", "h02"), with_state=("h00", "h01"))      # h02's state is not here
+    b = _write(tmp_path / "heldout-x", rows, attempts=attempts)
+    calls = []
+    scorer = _crash_scorer(calls, task_set=held)
+
+    def scored(run_dir, task_dir, spans, before_audit):
+        if task_dir.name == "h01":
+            raise ValueError("the state of h01 cannot be scored")
+        return scorer(run_dir, task_dir, spans, before_audit)
+
+    monkeypatch.setattr(cf, "score_crashed", scored)
+    capsys.readouterr()
+    inputs = cf.read_batch(b)
+    assert inputs.crashed == {(X, "h01", 0), (X, "h02", 0)} and inputs.not_scored == {(X, "h01", 0)}
+    err = capsys.readouterr().err
+    assert "warning: " in err and "2 crashed cells have no stored row in crash_scores.jsonl" in err
+    assert "(1 not found under " in err and ", 1 that could not be scored)" in err
+    assert "failed before and after the audit, without a recall" in err
+    assert not re.search(r"\bh0\d\b", err) and "crash-h0" not in err            # counts only
+    cf.read_batch(b)
+    assert "warning" not in capsys.readouterr().err                              # once in a process
+    lines = (b / cf.CRASH_SCORES).read_text().splitlines()
+    assert json.loads(lines[0]) == {FOR_HOWIE_KEY: FOR_HOWIE} and FOR_HOWIE in lines[0] and len(lines) == 2
+    assert json.loads(lines[1])["run_id"] == "crash-h00"
+    # a folder in which nothing can be written: the row is still used, and stderr says it is not stored
+    plain = _write(tmp_path / "dev-ro", _six_up()[:-3] + [r for r in _six_up()[-3:] if r["label"] != X],
+                   attempts=_crashes(tmp_path, ("t06",)))
+    plain.chmod(0o555)
+    try:
+        assert any(r.get(cf.CRASH_FROM_STATE) for r in cf.read_batch(plain).rows)
+    finally:
+        plain.chmod(0o755)
+    assert "crash_scores.jsonl could not be written" in capsys.readouterr().err
+    assert not (plain / cf.CRASH_SCORES).exists()
+
+
+def test_a_full_data_folder_never_takes_a_crash_row_scored_on_the_demo_data(tmp_path, monkeypatch):
+    """A stored crash row is used only in a folder scored as it was: a folder scored on the full data never takes the
+    status before the audit that the demo data gave (``before_audit``), as it never scores one on them."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = _full([r for r in _six_up() if not (r["label"] == X and r["task_id"] == "t00")])
+    b = _write(tmp_path / "dev-x-full", rows, attempts=_crashes(tmp_path, ("t00",), with_state=()))
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1",
+                                                     "scores": {"dataset": fulldata.FULL_BUILD}}))
+    demo = dict(row(X, "t00", recall=0.5, pre="correct", status="failed"), failure_class="crash_system",
+                **{cf.CRASH_FROM_STATE: True})
+    (b / cf.CRASH_SCORES).write_text(json.dumps({"run_id": "crash-t00", "before_audit": True, "row": demo}) + "\n")
+    calls = []
+    monkeypatch.setattr(cf, "score_crashed", _crash_scorer(calls))
+    inputs = cf.read_batch(b)
+    assert (X, "t00", 0) in inputs.crashed and not any(r.get(cf.CRASH_FROM_STATE) for r in inputs.rows)
+    _crashes(tmp_path, ("t00",))                                                # the saved state is here now
+    monkeypatch.setattr(cf, "score_crashed", lambda *a, **k: dict(_crash_scorer(calls)(*a, **k), pre_audit_status=None))
+    for _ in range(2):
+        crash = [r for r in cf.read_batch(b).rows if r.get(cf.CRASH_FROM_STATE)]
+        assert [(cf.cell(r), r["pre_audit_status"]) for r in crash] == [((X, "t00", 0), None)]
+    assert calls == [("crash-t00", False)]
+    stored = [json.loads(line) for line in (b / cf.CRASH_SCORES).read_text().splitlines()]
+    assert [s["before_audit"] for s in stored] == [True, False]
+
+
+def test_git_ignores_the_crash_rows_of_every_batch():
+    """crash_scores.jsonl of a held-out batch names held-out tasks, and a held-out batch is not always known by its
+    folder's name: the file stays out of git in every batch folder (CLAUDE.md hard rule 2)."""
+    from clinforma.paths import REPO_ROOT
+
+    assert "results/eval/*/crash_scores.jsonl" in (REPO_ROOT / ".gitignore").read_text().splitlines()
 
 
 def test_counted_rows_never_count_a_run_index_at_or_above_the_r_of_the_lock(tmp_path, monkeypatch):

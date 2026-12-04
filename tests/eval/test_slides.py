@@ -632,7 +632,10 @@ def test_every_number_of_the_talk_counts_the_runs_confirm_counts(tmp_path, capsy
     capsys.readouterr()
     assert main([str(d)]) == 0
     printed = capsys.readouterr()
-    assert "warning" not in printed.err and "warning" not in printed.out
+    warned = [line for line in printed.err.splitlines() if "warning" in line]
+    # the one warning: the crashed cell's saved state is not here (a failed run without a recall), by counts only
+    assert len(warned) == 1 and "1 crashed cell has no stored row in crash_scores.jsonl" in warned[0]
+    assert not re.search(r"\bh0\d\b", printed.err) and "warning" not in printed.out
     inp = read_inputs(d, load_rows(d), None, heldout=True)
     acc = inp.conf["secondary"]["accuracy"]
     assert (inp.conf["n_tasks"], inp.conf["n_left_out"]) == (7, 1)

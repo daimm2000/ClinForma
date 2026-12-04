@@ -498,9 +498,9 @@ def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, d
     if sorted(by_system, key=str) != sorted(cf.SYSTEMS) or len(set(labels)) != len(cf.SYSTEMS):
         return {"computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
     runs, rule = cf.given_runs(runs_below, data_lock.lock_r(batch))
-    inputs = cf.read_batch(batch, labels, interim=runs_below == 1)
+    inputs = cf.read_batch(batch, labels, interim=runs_below == 1, runs=runs)
     if runs is None:
-        runs, rule = cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), cf.SETTLED_RULE
+        runs, rule = inputs.runs, cf.SETTLED_RULE        # confirm.choose_runs, as read_batch chose it
     sel = cf.select(inputs.rows, labels, runs, inputs.crashed, inputs.unresolved)
     return {"computed": True, "runs": runs, "runs_rule": rule, **cf.jsonable(cf.clarification(sel, coverage))}
 
