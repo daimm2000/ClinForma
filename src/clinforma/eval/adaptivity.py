@@ -7,13 +7,19 @@ exchange, and when audit feedback requires further consultation.
 
 from __future__ import annotations
 
+import json
 import re
+from collections import Counter
 from collections.abc import Iterable
 
 import yaml
 
+from clinforma.agents.profiles import load_profiles
+from clinforma.eval import describe as ds
 from clinforma.eval.check_task import TaskFolder
-from clinforma.spec import default_owner, is_valid_key, parse_key
+from clinforma.eval.scorer import SPECIALIST_ROLE, received_in_answers, role_tokens, trace_file
+from clinforma.spec import default_owner, is_valid_key, match_key, parse_key
+from clinforma.state import RunState
 
 # ---------------------------------------------------------------------------
 # Which specialists a task needs (section a)
@@ -164,3 +170,176 @@ def relevance(reference_yaml: str, hidden_keys: Iterable[str]) -> dict:
 def task_relevance(task: TaskFolder) -> dict:
     """``relevance`` of a task folder: its ``reference.yaml`` and the keys of its ``hidden_spec.yaml``."""
     return relevance(task.reference_yaml, task.hidden_spec.fields)
+
+
+# ---------------------------------------------------------------------------
+# What one run did (sections b and c): from its score row, saved state and trace
+# ---------------------------------------------------------------------------
+
+PLANNER = "planner"
+NOT_RECORDED = "not recorded"
+
+
+def role_of(name: str | None) -> str | None:
+    """The role an agent's name is metered under: a specialist profile becomes ``specialist:<name>``
+    (``scorer.SPECIALIST_ROLE``); planner, triage, user, single, implementer and auditor stay as they are."""
+    if name is None:
+        return None
+    return SPECIALIST_ROLE + name if name in load_profiles() else name
+
+
+def read_trace(state: RunState | None) -> list[dict] | None:
+    """The run's trace records in order (``scorer.trace_file``); None without a saved state or a trace. A line that
+    is not JSON is skipped."""
+    path = trace_file(state) if state is not None else None
+    if path is None:
+        return None
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def final_fields(state: RunState | None) -> dict[str, int] | None:
+    """Per role: the fields of the final spec whose value it set (``decided_by``; ``user`` for an answer,
+    ``triage`` for what the request stated). A field that holds no value is not counted; None without a state."""
+    if state is None:
+        return None
+    out: Counter = Counter()
+    for f in state.spec.fields.values():
+        if f.value is not None:
+            out[role_of(f.decided_by) or NOT_RECORDED] += 1
+    return dict(out)
+
+
+def called_specialists(state: RunState | None) -> list[str] | None:
+    """The specialists the run called, as triage recorded them (``triage["called"]``: for the adaptive graph the
+    selected specialists and the owners of the concepts it found, for the fixed workflow every profile); None for
+    a run without a saved state or a triage record (the single agent)."""
+    if state is None or not state.triage or "called" not in state.triage:
+        return None
+    return list(state.triage.get("called") or [])
+
+
+def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | None]:
+    """For each question of the state: 0 when it was asked before the first audit review, else the repair round
+    whose review preceded it. The fixed workflow asks only before the audit, and so does an adaptive run without a
+    repair round; otherwise the rounds come from the trace, whose answers must be the state's questions in order
+    (None for every question when they are not, or without a trace). None for the single agent."""
+    n = len(state.questions)
+    if state.system == "single":
+        return [None] * n
+    if state.system == "fixed" or state.repair_rounds == 0:
+        return [0] * n
+    if trace is None:
+        return [None] * n
+    rnd, got = 0, []
+    for e in trace:
+        if e.get("kind") == "review" and e.get("by") == "auditor":
+            rnd = e.get("round") if isinstance(e.get("round"), int) else rnd
+        elif e.get("kind") == "answer":
+            got.append((e.get("asked_by"), e.get("key"), rnd))
+    if [(b, k) for b, k, _ in got] != [(q.asked_by, q.draft.key) for q in state.questions]:
+        return [None] * n
+    return [r for _, _, r in got]
+
+
+def run_questions(state: RunState | None, task: TaskFolder | None, trace: list[dict] | None) -> list[dict] | None:
+    """One record per question the user answered: who asked it (``by``, and ``role`` as metered), its key, the
+    hidden-spec key it matched (``spec.match_key`` with the hidden spec's aliases), the must-ask decisions its
+    answer carries (``scorer.received_in_answers``: received, key-matched, as the scorer counts them) and its round
+    (``_question_rounds``). Without the task folder ``matched`` and ``received`` are None; None without a state."""
+    if state is None:
+        return None
+    aliases = task.hidden_spec.aliases() if task is not None else None
+    out = []
+    for q, rnd in zip(state.questions, _question_rounds(state, trace)):
+        key = q.draft.key
+        out.append({"by": q.asked_by, "role": role_of(q.asked_by), "key": key,
+                    "matched": match_key(key, aliases) if aliases is not None else None,
+                    "received": received_in_answers(task, [q.answer]) if task is not None else None,
+                    "round": rnd})
+    return out
+
+
+def token_measure(rows: list[dict]) -> str:
+    """The token measure of a set of rows, as describe's cost table takes it: ``spent`` (plan §3) when every row
+    holds it per role, else ``metered``."""
+    return ds._token_measure([ds.Run(r) for r in rows])
+
+
+def run_tokens(row: dict, state: RunState | None, measure: str) -> tuple[int | None, dict[str, int] | None]:
+    """(tokens of the run, tokens per role) under the measure. A row without the per-role split takes it from the
+    run's meter (``scorer.role_tokens``) when the measure is ``metered`` and the state is saved."""
+    if measure == "spent":
+        return row.get("tokens_spent"), row.get("tokens_spent_by_role")
+    by_role = row.get("tokens_by_role")
+    if by_role is None and state is not None and state.usage.get("by_role"):
+        by_role = role_tokens(state.usage)
+    return row.get("tokens"), by_role
+
+
+def _route(sent_to: object) -> tuple[str, str | None]:
+    """(route, owner) of an auditor verdict from where the adaptive graph sent it (``workflow.run_adaptive``):
+    the implementer (a config bug), the auditor (an expectation it corrected), or the owner of the field, the
+    planner or a specialist (a spec ambiguity, or an expectation already corrected once)."""
+    text = str(sent_to or "")
+    if text.startswith("implementer"):
+        return "implementer", None
+    if text.startswith("auditor"):
+        return "auditor", None
+    m = re.match(r"(\S+) \(owner of the field\)", text)
+    if m:
+        owner = m.group(1)
+        return ("planner" if owner == PLANNER else "specialist"), owner
+    return NOT_RECORDED, None
+
+
+def audit_facts(state: RunState | None, trace: list[dict] | None, questions: list[dict] | None) -> dict | None:
+    """What the audit did in one run (section c).
+
+    ``rounds`` audit reports, ``rounds_not_run`` of them where the config failed on the patients, ``failing``
+    patient results over the rounds that ran; from the trace's review records: the auditor's ``verdicts`` (round,
+    class, where it was sent: implementer, auditor, planner or specialist, and whether the owner it was sent to
+    asked the user in that round), the ``consultations`` (one per owner and round) and the specialists' review
+    ``issues`` of the fixed workflow; ``repair_questions``, the questions asked in a repair round. A run with a
+    repair round and no trace has these as None (``recorded`` False); a run without a repair round needs no trace."""
+    if state is None:
+        return None
+    reports = state.audit_reports
+    ran = [r for r in reports if r.ok]
+    recorded = trace is not None or state.repair_rounds == 0
+    rounds_known = questions is not None and all(q["round"] is not None for q in questions)
+
+    def asked(rnd: int, owner: str) -> bool | None:
+        return any(q["round"] == rnd and q["by"] == owner for q in questions) if rounds_known else None
+
+    verdicts = consultations = issues = None
+    reviews = [e for e in trace or [] if e.get("kind") == "review"]
+    if recorded:
+        verdicts, consultations, issues = [], [], []
+        for e in reviews:
+            rnd = e.get("round")
+            if e.get("by") == "auditor":
+                for v in e.get("verdicts") or []:
+                    route, owner = _route(v.get("sent_to"))
+                    verdicts.append({"round": rnd, "category": v.get("category"), "key": v.get("key"),
+                                     "route": route, "owner": owner,
+                                     "asked": asked(rnd, owner) if owner is not None else None})
+                    if owner is not None and not any(c["round"] == rnd and c["owner"] == owner for c in consultations):
+                        consultations.append({"round": rnd, "owner": owner, "asked": asked(rnd, owner)})
+            elif e.get("by") == "specialists":
+                issues += [{"round": rnd, "role": role_of(i.get("by")), "key": i.get("key")}
+                           for i in e.get("issues") or []]
+    return {
+        "rounds": len(reports), "rounds_not_run": len(reports) - len(ran),
+        "failing": sum(r.n_patients - r.n_passed for r in ran), "recorded": recorded,
+        "review_rounds": len(reviews) if recorded else None,
+        "verdicts": verdicts, "consultations": consultations, "issues": issues,
+        "repair_questions": [q for q in questions if q["round"] >= 1] if rounds_known else None,
+    }
