@@ -408,54 +408,97 @@ def m8f_desc(m8f):
 
 
 @pytest.mark.demo_data
-def test_dev_m8f_outcome_and_gate(m8f_desc):
-    o, g = m8f_desc["outcome"], m8f_desc["gate"]
+def test_dev_m8f_outcome(m8f_desc):
+    o = m8f_desc["outcome"]
     assert m8f_desc["labels"] == ["single", "fixed", "adaptive"] and m8f_desc["n_without_state"] == 0
     assert [o[s]["correct"] for s in ("single", "fixed", "adaptive")] == [4, 6, 6]    # plan, header
     assert all(o[s]["runs"] == 8 and o[s]["failed"] == 0 for s in o)
     assert o["single"]["stopped"] == {"finish": 8} and o["fixed"]["stopped"] == {"audit_pass": 7, "repair_cap": 1}
     assert [o[s]["silent"] for s in ("single", "fixed", "adaptive")] == [4, 1, 2]
-    assert o["single"]["untested"] == 1 and o["single"]["untested_wrong"] == 0
-    assert g["single"]["kind"] == "self-test" and g["fixed"]["kind"] == "audit"
-    assert all(g[s]["checked"] == 8 and g[s]["not_checked"] == 0 for s in g)
+    assert o["single"]["untested_runs"] == [["readmission_30d_plain", 1, "correct"]]
+    assert (o["single"]["untested_wrong"], o["single"]["tested_earlier"]) == (0, 0)
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_gate(m8f_desc):
+    g = m8f_desc["gate"]
+    assert g["single"]["kind"] == "self-test" and g["fixed"]["kind"] == g["adaptive"]["kind"] == "audit"
+    assert all(g[s]["checked"] == 8 and g[s]["not_checked"] == g[s]["unknown"] == 0 for s in g)
+    assert all(g[s]["pre_status_not_recorded"] == g[s]["pre_status_assumed_failed"] == 0 for s in g)
     assert (g["single"]["repaired"], g["single"]["regressed"]) == (1, 0)
     assert (g["fixed"]["wrong_final"], g["fixed"]["wrong_final_passed"]) == (2, 1)
     assert (g["adaptive"]["wrong_final"], g["adaptive"]["wrong_final_passed"]) == (2, 2)
+    assert all(g[s]["correct_final_repair_cap"] == 0 for s in g)
 
 
 @pytest.mark.demo_data
-def test_dev_m8f_clarification_and_cost(m8f_desc):
-    c, cost = m8f_desc["clarification"], m8f_desc["cost"]
+def test_dev_m8f_clarification(m8f_desc):
+    c = m8f_desc["clarification"]
     recall = [round(c[s]["recall_any_key"]["mean"], 2) for s in ("single", "fixed", "adaptive")]
     assert recall == [0.56, 0.92, 0.92]                                                 # plan, header
     assert all(c[s]["recall_must_ask_key"] == c[s]["recall_any_key"] for s in c)       # no dev carrier key
-    assert all(c[s]["runs_underspecified"] == 8 and c[s]["carrier_only"]["sum"] == 0 for s in c)
-    assert c["single"]["unmatched"]["sum"] == 2 and c["single"]["coverage"] is None
-    assert all(cost[s]["measure"] == "spent" for s in cost)
-    assert cost["single"]["specialist_tokens"]["mean"] == 0 and cost["fixed"]["specialists_per_task"]["mean"] == 5
-    assert 0 < cost["adaptive"]["specialists_per_task"]["mean"] <= 1                    # 0 or 1 per task (plan §4)
-    assert cost["adaptive"]["tokens"]["mean"] < cost["fixed"]["tokens"]["mean"]
+    assert all(c[s]["runs_underspecified"] == 8 and c[s]["runs_fully_specified"] == 0 for s in c)
+    assert all(c[s]["carrier_only"]["sum"] == 0 and c[s]["coverage"] is None for s in c)
+    assert [c[s]["unmatched"]["sum"] for s in ("single", "fixed", "adaptive")] == [2, 0, 0]
 
 
 @pytest.mark.demo_data
-def test_dev_m8f_routing_groups_and_decisions(m8f_desc):
+def test_dev_m8f_cost(m8f_desc):
+    cost = m8f_desc["cost"]
+    assert all(cost[s]["measure"] == "spent" and cost[s]["runs_at_token_cap"] == 0 for s in cost)
+    assert cost["single"]["specialist_tokens"]["mean"] == 0 and cost["single"]["specialists_per_task"]["mean"] == 0
+    assert cost["fixed"]["specialists_per_task"] == {"mean": 5, "min": 5, "max": 5, "tasks": 4, "runs_missing": 0}
+    assert 0 < cost["adaptive"]["specialists_per_task"]["mean"] <= 1                    # 0 or 1 per task (plan §4)
+    assert cost["adaptive"]["tokens"]["mean"] < cost["fixed"]["tokens"]["mean"]
+    assert all(cost[s]["specialist_tokens"]["mean"] + cost[s]["other_tokens"]["mean"]
+               == pytest.approx(cost[s]["tokens"]["mean"]) for s in cost)
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_routing(m8f_desc):
     by_task = {e["task_id"]: e for e in m8f_desc["routing"]["tasks"]}
+    assert m8f_desc["routing"]["labels"] == ["adaptive"] and all(e["agree"] for e in by_task.values())
     assert by_task["hf_readmission_30d"]["mapped"] == ["cardiology"]
     assert by_task["meds_dev_hyponatremia"]["mapped"] == ["lab", "nephrology"]
     assert by_task["meds_dev_mortality_in_icu"]["mapped"] == ["critical_care"]
     assert by_task["readmission_30d_plain"]["unmapped_areas"] == ["general medicine"]
-    assert all(e["agree"] for e in by_task.values())
     assert by_task["meds_dev_hyponatremia"]["groups"][0]["mapped_only"] == ["nephrology"]
+    assert m8f_desc["routing"]["totals"]["adaptive"]["runs"] == 8
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_groups(m8f_desc):
     groups = {(g["grouping"], g["group"]): g for g in m8f_desc["groups"]}
-    assert groups[("specification", "underspecified")]["tasks"] == sorted(by_task)
+    tasks = sorted({e["task_id"] for e in m8f_desc["routing"]["tasks"]})
+    under = groups[("specification", "underspecified")]
+    assert under["tasks"] == tasks and ("specification", "fully specified") not in groups
+    assert [under["per_label"][s]["correct_runs"] for s in ("single", "fixed", "adaptive")] == [4, 6, 6]
+    assert under["pairs"][0] == {"a": "single", "b": "fixed", "tasks": 4, "a_higher": 0, "a_lower": 1}
     assert groups[("task type", "readmission")]["tasks"] == ["hf_readmission_30d", "readmission_30d_plain"]
     assert groups[("the guide's worked example", "resembles it")]["tasks"] == ["hf_readmission_30d"]
-    assert len(groups[("reference on the demo data", "at least 20 rows, at least 3 of each label")]["tasks"]) == 4
+    assert groups[("changed after the first pass", "definition not changed")]["tasks"] == tasks
+    assert groups[("reference on the demo data", "at least 20 rows, at least 3 of each label")]["tasks"] == tasks
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_decisions(m8f_desc):
     d = m8f_desc["decisions"]
     assert d["n_decisions"] == 10 and d["left_out"] == []
     assert sum(c["run_decisions"] for per in d["by_answer"].values() for c in per.values()) == 3 * 2 * 10
+    assert all(d["by_answer"][a][s]["received_unknown"] == d["by_answer"][a][s]["correct_unknown"] == 0
+               for a in d["by_answer"] for s in d["by_answer"][a])
+    gap = next(x for x in d["decisions"] if x["key"] == "timing.gap")
+    assert gap["answer"] == "non-default" and gap["showing_patients"] > 0
+    assert gap["per_label"]["fixed"]["received_correct"] == 2 and gap["per_label"]["single"]["missed_wrong"] == 2
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_other(m8f_desc):
     other = m8f_desc["other"]
-    assert all(0 < other[s]["jaccard"]["mean"] <= 1 for s in other)
+    assert all(0 < other[s]["jaccard"]["mean"] <= 1 and other[s]["audit_agree"]["n"] == 8 for s in other)
+    assert (other["single"]["repaired"], other["single"]["wrong_before"]) == (1, 5)
+    assert all(other[s]["seconds"]["median"] <= other[s]["seconds"]["p90"] for s in other)
+    assert other["adaptive"]["usd_list"]["total"] < other["fixed"]["usd_list"]["total"]
 
 
 @pytest.mark.demo_data
