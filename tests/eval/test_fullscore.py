@@ -688,6 +688,117 @@ def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
     assert "alternatives" not in task and not any("equal_alternatives" in e for e in task["configs"].values())
 
 
+# ---------------------------------------------------------------------------
+# References only: export --tasks, then labels and compare as for a batch, then refs (Mac)
+# ---------------------------------------------------------------------------
+
+REF_TASKS = {                    # task -> (reference, second reference, alternatives)
+    "t1": ("reference", "same_rows", {"a.equal": "ref_again", "a.differs": "label_flip", "a.broken": "broken"}),
+    "t2": ("all_false", "missing_row", {}),          # one label only; the two references differ
+    "t3": ("broken", None, {"b.span": "span_only"}),  # the reference does not run
+    "t4": ("no_rows", None, {}),                      # the reference gives no row
+    "t5": ("reference", "span_only", {}),             # the two references differ outside S1 only
+}
+
+
+def write_refs_export(root: Path, tasks: dict = REF_TASKS, heldout: bool = False) -> Path:
+    """An export folder as ``fs.export_references`` writes it."""
+    texts, entries = set(), {}
+    for t, (ref, second, alts) in tasks.items():
+        texts |= {CONFIGS[ref], *(CONFIGS[n] for n in alts.values()), *([CONFIGS[second]] if second else [])}
+        entries[t] = {"folder": f"eval/tasks/{'heldout' if heldout else 'dev'}/{t}", "reference": sha(ref),
+                      "second_reference": sha(second) if second else None,
+                      "alternatives": {k: sha(n) for k, n in alts.items()}}
+    manifest = {"format": fs.FORMAT, "batch": None, "batch_path": None, "references_only": True,
+                "git_commit": "abc1234", "exported_at": "2026-12-05T10:00:00", "heldout": heldout, "run_limit": None,
+                "task_root": f"eval/tasks/{'heldout' if heldout else 'dev'}", "tasks": entries, "runs": []}
+    fs.write_export(root, manifest, {fs.config_sha(t): t for t in texts})
+    return root
+
+
+@pytest.fixture
+def ref_scores(tmp_path):
+    """The scores file of the references-only export of REF_TASKS on the synthetic shards, and its held-out twin."""
+    meds, work = fake_meds(tmp_path / "meds"), tmp_path / "work"
+    out = {}
+    for heldout in (False, True):
+        export = write_refs_export(tmp_path / f"export-{heldout}", heldout=heldout)
+        fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+        out[heldout] = tmp_path / f"scores-{heldout}.json"
+        fs.compare(meds, export, work, out[heldout], log=quiet)
+    return out
+
+
+def test_refs_gives_each_reference_its_size_and_checks_its_second_reference_and_alternatives(tmp_path, ref_scores):
+    report = fs.write_references(ref_scores[False], tmp_path / "refs")
+    assert json.loads((tmp_path / "refs" / "references.json").read_text()) == report
+    t = report["tasks"]
+    assert list(t) == sorted(REF_TASKS) and report["heldout"] is False
+    r1 = t["t1"]["reference"]
+    assert (r1["runs"], r1["n_rows"], r1["n_subjects"], r1["n_positive"], r1["n_positive_train"]) == (
+        True, "1-9", "1-9", "1-9", "1-9")
+    assert (r1["share_positive"], r1["n_rows_removed_s1"], r1["one_label"], r1["no_rows"]) == (None, "1-9", False, False)
+    assert r1["splits"]["held_out"] == {"n_rows": "1-9", "n_subjects": "1-9", "n_positive": 0}
+    assert t["t2"]["reference"]["one_label"] is True and t["t4"]["reference"]["no_rows"] is True
+    assert t["t3"]["reference"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
+    assert t["t1"]["second_reference"] == {
+        "exists": True, "sha": sha("same_rows"), "runs": True, "equal": True, "equal_s1": True,
+        "n_only_reference": 0, "n_only_second": 0, "n_label_differs": 0,
+        "n_only_reference_s1": 0, "n_only_second_s1": 0, "n_label_differs_s1": 0}
+    t5 = t["t5"]["second_reference"]
+    assert (t5["equal"], t5["equal_s1"], t5["n_only_reference"], t5["n_only_second"], t5["n_label_differs"]) == (
+        False, True, "1-9", "1-9", 0)
+    assert t["t3"]["second_reference"] == {"exists": False}
+    alts = t["t1"]["alternatives"]
+    assert alts["a.equal"] == {"sha": sha("ref_again"), "runs": True, "n_rows": "1-9", "n_positive": "1-9",
+                               "equal": True, "equal_s1": True, "changes_no_row": True}
+    assert (alts["a.differs"]["equal"], alts["a.differs"]["changes_no_row"]) == (False, False)
+    assert alts["a.broken"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError",
+                                "changes_no_row": None}
+    assert t["t3"]["alternatives"]["b.span"]["equal"] is None              # its reference did not run
+    assert report["counts"] == {
+        "tasks": 5, "references_ran": 4, "references_not_run": 1, "references_no_rows": 1,
+        "references_one_label": 1, "second_references": 3, "second_references_not_run": 0,
+        "references_differ": 2, "references_differ_s1": 1, "alternatives": 4, "alternatives_not_run": 1,
+        "alternatives_equal_reference": 1}
+
+
+def test_refs_for_development_tasks_prints_the_tables(tmp_path, ref_scores, capsys):
+    assert fs.main(["refs", "--scores", str(ref_scores[False]), "--out", str(tmp_path / "dev-refs")]) == 0
+    shown = capsys.readouterr().out
+    assert "t1" in shown and "a.equal" in shown and "| Task |" in shown
+    md = (tmp_path / "dev-refs" / "references.md").read_text()
+    assert md.splitlines()[0].startswith("Development tasks") and "changes no row on the full data" in md
+
+
+def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie(tmp_path, ref_scores, capsys):
+    out = tmp_path / "heldout-refs"
+    assert fs.main(["refs", "--scores", str(ref_scores[True]), "--out", str(out)]) == 0
+    shown = capsys.readouterr().out
+    for name in [*REF_TASKS, "a.equal", "a.differs", "a.broken", "b.span"]:
+        assert name not in shown, name
+    lines = shown.splitlines()
+    assert ("references: 5; ran: 4; did not run: 1; with no rows: 1; with one label only (no positive, or no "
+            "negative): 1") in lines
+    assert ("second references (reference_g.yaml): 3; ran: 3; did not run: 0; differ from the reference: 2 (under "
+            "S1: 1)") in lines
+    assert ("alternatives: 4; did not run: 1; give the reference's rows (their other answer changes no row on the "
+            "full data): 1") in lines
+    assert not any("|" in line for line in lines)
+    for f in ("references.md", "references.json"):
+        first = (out / f).read_text().splitlines()[0]
+        assert "For Howie" in first and "held-out per-task values" in first, f
+    assert json.loads((out / "references.json").read_text())["tasks"]["t1"]["reference"]["runs"] is True
+
+
+def test_share_positive_comes_from_the_published_counts_only():
+    assert fs.share_positive(700, 5000) == 0.14 and fs.share_positive(0, 5000) == 0.0
+    for pos, rows in (("1-9", 5000), ("1-9", "1-9"), (0, 0), (None, None), (3, "1-9")):
+        assert fs.share_positive(pos, rows) is None
+    assert fs.share_text(700, 5000) == "14.00%" and fs.share_text("1-9", 5000) == "<= 0.18%"
+    assert fs.share_text(0, 0) == "-" and fs.share_text("1-9", "1-9") == "-"
+
+
 def assert_no_small_counts(doc: dict) -> None:
     """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones."""
     structural = {"format", "n_shards", "run_limit"}
@@ -1031,6 +1142,32 @@ def test_per_split_counts_on_the_demo_give_the_reference_s_rows_by_the_split_of_
                            "n_positive": int(part["label"].sum())}
     assert ref["splits"] == expected and (ref["n_rows"], ref["n_positive"]) == (95, 15)
     assert all(v["n_rows"] > 0 for v in expected.values())
+
+
+@pytest.mark.demo_data
+def test_references_only_on_the_demo_from_export_to_refs(tmp_path):
+    root = dev_root(tmp_path, "tasks")          # the plain task's second reference gives the reference's rows
+    hf = root / "hf_readmission_30d"            # this one does not: 85 rows on the demo against the reference's 81
+    (hf / "reference_g.yaml").write_text((hf / "alternatives" / "outcome.censoring.yaml").read_text())
+    export, work, scores = tmp_path / "export", tmp_path / "work", tmp_path / "full_scores.json"
+    fs.export_references(root, export)
+    fs.make_rows(meds_dataset_dir(), export, work, workers=2, log=quiet)
+    fs.compare(meds_dataset_dir(), export, work, scores, log=quiet)
+    report = fs.write_references(scores, tmp_path / "refs")
+    assert report["counts"] == {
+        "tasks": 4, "references_ran": 4, "references_not_run": 0, "references_no_rows": 0, "references_one_label": 0,
+        "second_references": 2, "second_references_not_run": 0, "references_differ": 1,
+        "references_differ_s1": 1, "alternatives": 10, "alternatives_not_run": 0,
+        "alternatives_equal_reference": 3}      # on the demo: two of the heart-failure task's, one of the plain task's
+    plain, hf_r = report["tasks"][PLAIN.name], report["tasks"]["hf_readmission_30d"]
+    assert (plain["reference"]["n_rows"], plain["reference"]["n_positive"]) == (95, 15)
+    assert plain["reference"]["share_positive"] == round(15 / 95, 4) and plain["second_reference"]["equal"] is True
+    assert plain["alternatives"]["outcome.boundary"]["changes_no_row"] is True
+    assert plain["alternatives"]["cohort.sampling"]["changes_no_row"] is False
+    assert hf_r["second_reference"]["equal"] is False and hf_r["second_reference"]["n_only_second"] != 0
+    hypo = report["tasks"]["meds_dev_hyponatremia"]["reference"]          # 5 positives: banded, the share a bound
+    assert (hypo["n_rows"], hypo["n_positive"], hypo["share_positive"]) == (77, "1-9", None)
+    assert "<= 11.69%" in (tmp_path / "refs" / "references.md").read_text()
 
 
 def _demo_batch(tmp_path: Path, monkeypatch, same_minute_free: bool) -> tuple[Path, Path]:

@@ -81,6 +81,15 @@ None when there is none, it did not run, or the scores file has no alternatives 
 ``fullscore.json`` gives the number of alternatives that did not run on the full data, per task for a development
 batch and in total for a held-out one.
 
+**refs** (development Mac) reads a scores file only and writes ``references.json`` and ``references.md``, whose first
+lines say who may read them (a held-out set's per-task values are for Howie): per task the reference's size (rows,
+subjects, positives, positives in the train split, share positive from the published counts, rows S1 leaves out,
+one label only); whether ``reference_g.yaml`` exists, runs and gives the reference's rows, and if not the banded rows
+only one side has and the label changes (also under S1); per alternative whether it runs and gives the reference's
+rows. Such an alternative is flagged: its other answer changes no row on the full data. The terminal shows totals
+only for a held-out set (references that ran and did not, with no rows, with one label only; second references that
+differ; alternatives that do not run or give the reference's rows), and the tables too for development tasks.
+
 apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
 configs, references or alternatives that changed since the export, a config without a score, and a reference that
 did not run on the full data.
@@ -141,6 +150,12 @@ LOCK = "lock.json"
 """The record of the lock of the confirmatory data (analysis plan §2) in a batch folder: apply copies it."""
 SECOND_REFERENCE = "reference_g.yaml"
 """A task's second reference, written apart from ``hidden_spec.yaml`` (``eval/second_reference.py``)."""
+REFS_FORMAT = "clinforma-fullscore-refs/1"
+REFS_JSON, REFS_MD = "references.json", "references.md"
+REFS_NOTE_HELDOUT = ("For Howie: held-out per-task values. No model session reads this file before run 0 is scored on "
+                     "the full data (ROADMAP W5); the authoring session never does.")
+REFS_NOTE_DEV = "Development tasks: per-task values on the full data; no held-out task."
+"""The first line of ``references.md`` and ``references.json``: who may read them."""
 
 KEY = ["subject_id", "prediction_time"]
 TRIPLE = [*KEY, "boolean_value"]
@@ -1166,12 +1181,252 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# References (development Mac): the task checks of plan §11 from a scores file
+# ---------------------------------------------------------------------------
+
+def _int(x) -> int | None:
+    """A published count that is exact (an int), else None: "1-9" and None are not."""
+    return x if isinstance(x, int) and not isinstance(x, bool) else None
+
+
+def share_positive(n_positive, n_rows) -> float | None:
+    """The share of positive rows from the published counts, to four decimals; None unless both are exact and there
+    are rows. Computed on the Mac from what left the cluster, so it shows nothing the counts do not."""
+    pos, rows = _int(n_positive), _int(n_rows)
+    return round(pos / rows, 4) if pos is not None and rows else None
+
+
+def share_text(n_positive, n_rows) -> str:
+    """``share_positive`` as a percentage; with positives banded and rows exact, the bound "<= 9/rows"."""
+    share = share_positive(n_positive, n_rows)
+    if share is not None:
+        return f"{share:.2%}"
+    if n_positive == SMALL and _int(n_rows):
+        return f"<= {9 / n_rows:.2%}"
+    return "-"
+
+
+def _one_label(e: dict) -> bool | None:
+    """Whether a config's rows have one label only; from ``one_label``, or for an older scores file from exact
+    counts (None when the banded counts cannot tell)."""
+    if "one_label" in e:
+        return e["one_label"]
+    pos, rows = _int(e.get("n_positive")), _int(e.get("n_rows"))
+    if rows == 0:
+        return False
+    if pos == 0:
+        return True
+    return pos == rows if pos is not None and rows is not None else None
+
+
+def _reference_size(sha: str, e: dict) -> dict:
+    if not e.get("runs"):
+        return {"sha": sha, "runs": False, "error_type": e.get("error_type")}
+    splits = e.get("splits") or {}
+    return {"sha": sha, "runs": True, "n_rows": e.get("n_rows"), "n_subjects": e.get("n_subjects"),
+            "n_positive": e.get("n_positive"), "n_positive_train": (splits.get("train") or {}).get("n_positive"),
+            "share_positive": share_positive(e.get("n_positive"), e.get("n_rows")),
+            "n_rows_removed_s1": e.get("n_rows_removed_s1"), "one_label": _one_label(e),
+            "no_rows": e.get("n_rows") == 0, "splits": splits}
+
+
+def _second_reference(mt: dict, configs: dict[str, dict]) -> dict | None:
+    """The second reference against the reference; None when the export did not take second references (a batch's)."""
+    if "second_reference" not in mt:
+        return None
+    sha = mt["second_reference"]
+    if not sha:
+        return {"exists": False}
+    e = configs.get(sha) or {}
+    if not e.get("runs"):
+        return {"exists": True, "sha": sha, "runs": False, "error_type": e.get("error_type")}
+    out = {"exists": True, "sha": sha, "runs": True, "equal": e.get("equal"), "equal_s1": e.get("equal_s1")}
+    for x in ("", "_s1"):
+        out.update({f"n_only_reference{x}": e.get(f"n_only_reference{x}"),
+                    f"n_only_second{x}": e.get(f"n_only_config{x}"),
+                    f"n_label_differs{x}": e.get(f"n_label_differs{x}")})
+    return out
+
+
+def _alternative_check(a: dict) -> dict:
+    if not a.get("runs"):
+        return {"sha": a.get("sha"), "runs": False, "error_type": a.get("error_type"), "changes_no_row": None}
+    return {"sha": a.get("sha"), "runs": True, "n_rows": a.get("n_rows"), "n_positive": a.get("n_positive"),
+            "equal": a.get("equal"), "equal_s1": a.get("equal_s1"), "changes_no_row": a.get("equal")}
+
+
+def references_report(doc: dict, scores: Path | None = None, out: Path | None = None) -> dict:
+    """The task checks of plan §11 from a scores file alone: per task the reference's size on the full data (rows,
+    subjects, positives, positives in the train split, share positive, rows S1 leaves out, one label only), whether
+    the second reference exists, runs and gives the reference's rows (else the banded rows only one side has and
+    the label changes), and per alternative whether it runs and whether it gives the reference's rows. An
+    alternative that does is flagged (``changes_no_row``): its other answer changes no row on the full data, so no
+    question about it can matter there. ``counts`` holds the totals a held-out set may show."""
+    manifest = doc.get("manifest") or {}
+    tasks = {}
+    for t in sorted(doc["tasks"]):
+        st, mt = doc["tasks"][t], manifest.get("tasks", {}).get(t, {})
+        configs = st.get("configs") or {}
+        tasks[t] = {"folder": mt.get("folder"),
+                    "reference": _reference_size(st["reference"], configs.get(st["reference"]) or {}),
+                    "second_reference": _second_reference(mt, configs),
+                    "alternatives": ({k: _alternative_check(a) for k, a in st["alternatives"].items()}
+                                     if "alternatives" in st else None)}
+    refs = [v["reference"] for v in tasks.values()]
+    seconds = [v["second_reference"] for v in tasks.values() if v["second_reference"] and
+               v["second_reference"]["exists"]]
+    alts = [a for v in tasks.values() for a in (v["alternatives"] or {}).values()]
+    counts = {
+        "tasks": len(tasks),
+        "references_ran": sum(r["runs"] for r in refs),
+        "references_not_run": sum(not r["runs"] for r in refs),
+        "references_no_rows": sum(bool(r.get("no_rows")) for r in refs),
+        "references_one_label": sum(r.get("one_label") is True for r in refs),
+        "second_references": len(seconds),
+        "second_references_not_run": sum(not s["runs"] for s in seconds),
+        "references_differ": sum(s.get("equal") is False for s in seconds),
+        "references_differ_s1": sum(s.get("equal_s1") is False for s in seconds),
+        "alternatives": len(alts),
+        "alternatives_not_run": sum(not a["runs"] for a in alts),
+        "alternatives_equal_reference": sum(a["changes_no_row"] is True for a in alts),
+    }
+    heldout = bool(manifest.get("heldout") or (doc.get("export") or {}).get("heldout")
+                   or (out is not None and "heldout" in Path(out).name)
+                   or (manifest.get("task_root") and "heldout" in Path(manifest["task_root"]).parts))
+    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "dataset", "s1")}
+    return {
+        "note": REFS_NOTE_HELDOUT if heldout else REFS_NOTE_DEV,
+        "format": REFS_FORMAT,
+        "created": _now(),
+        "heldout": heldout,
+        "scores": {"file": _shown(scores) if scores is not None else None,
+                   "sha256": hashlib.sha256(scores.read_bytes()).hexdigest() if scores is not None else None, **meta},
+        "export": doc.get("export"),
+        "counts": counts,
+        "tasks": tasks,
+    }
+
+
+def references_lines(report: dict) -> list[str]:
+    """The totals, as the terminal shows them for any task set."""
+    c, ds = report["counts"], (report["scores"].get("dataset") or {})
+    lines = [f"references on the full data ({ds.get('dataset_name')} {ds.get('dataset_version')}, "
+             f"{ds.get('n_shards')} shards; compare attempt {report['scores'].get('attempt') or 1}): "
+             f"{_n(c['tasks'], 'task')}",
+             f"references: {c['tasks']}; ran: {c['references_ran']}; did not run: {c['references_not_run']}; with no "
+             f"rows: {c['references_no_rows']}; with one label only (no positive, or no negative): "
+             f"{c['references_one_label']}"]
+    if any(v["second_reference"] is not None for v in report["tasks"].values()):
+        lines.append(f"second references (reference_g.yaml): {c['second_references']}; ran: "
+                     f"{c['second_references'] - c['second_references_not_run']}; did not run: "
+                     f"{c['second_references_not_run']}; differ from the reference: {c['references_differ']} (under "
+                     f"S1: {c['references_differ_s1']})")
+    else:
+        lines.append("second references: not exported (export --tasks takes them)")
+    lines.append(f"alternatives: {c['alternatives']}; did not run: {c['alternatives_not_run']}; give the reference's "
+                 f"rows (their other answer changes no row on the full data): {c['alternatives_equal_reference']}")
+    return lines
+
+
+def _yes(x) -> str:
+    return "-" if x is None else ("yes" if x else "no")
+
+
+def _v(x) -> str:
+    return "-" if x is None else str(x)
+
+
+def references_markdown(report: dict) -> str:
+    """``references.md``: its first line says who may read it; then the totals and three tables."""
+    s = report["scores"]
+    out = [report["note"], "", "# References on the full data", "",
+           f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
+           f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; share positive comes from the counts.",
+           "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
+    return "\n".join(out) + "\n"
+
+
+def references_tables(report: dict) -> list[str]:
+    """Per task: the reference's size, the second reference against it, and each alternative."""
+    out = ["## References", "",
+           "| Task | Runs | Rows | Subjects | Positives | Positives in train | Share positive | Rows S1 leaves out | "
+           "One label only |", "|---|---|---|---|---|---|---|---|---|"]
+    for t, v in report["tasks"].items():
+        r = v["reference"]
+        if not r["runs"]:
+            out.append(f"| {t} | no ({r.get('error_type')}) | - | - | - | - | - | - | - |")
+            continue
+        out.append(f"| {t} | yes | {_v(r['n_rows'])} | {_v(r['n_subjects'])} | {_v(r['n_positive'])} | "
+                   f"{_v(r['n_positive_train'])} | {share_text(r['n_positive'], r['n_rows'])} | "
+                   f"{_v(r['n_rows_removed_s1'])} | {_yes(r['one_label'])} |")
+    out += ["", "## Second references (reference_g.yaml)", "",
+            "| Task | Present | Runs | Gives the reference's rows | Rows only the reference has | Rows only the second "
+            "has | Label changes | Gives them under S1 (spans left out) |", "|---|---|---|---|---|---|---|---|"]
+    for t, v in report["tasks"].items():
+        g = v["second_reference"]
+        if g is None or not g["exists"]:
+            out.append(f"| {t} | {'not exported' if g is None else 'no'} | - | - | - | - | - | - |")
+        elif not g["runs"]:
+            out.append(f"| {t} | yes | no ({g.get('error_type')}) | - | - | - | - | - |")
+        else:
+            out.append(f"| {t} | yes | yes | {_yes(g['equal'])} | {_v(g['n_only_reference'])} | "
+                       f"{_v(g['n_only_second'])} | {_v(g['n_label_differs'])} | {_yes(g['equal_s1'])} |")
+    out += ["", "## Alternatives", "", "| Task | Key | Runs | Rows | Positives | Gives the reference's rows | Flag |",
+            "|---|---|---|---|---|---|---|"]
+    for t, v in report["tasks"].items():
+        for k, a in (v["alternatives"] or {}).items():
+            if not a["runs"]:
+                out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | - | - | does not run on the full data |")
+                continue
+            flag = "its other answer changes no row on the full data" if a["changes_no_row"] else ""
+            out.append(f"| {t} | {k} | yes | {_v(a['n_rows'])} | {_v(a['n_positive'])} | {_yes(a['equal'])} | "
+                       f"{flag} |")
+    return out
+
+
+def _json_with_note(obj: dict) -> str:
+    """JSON whose first line holds its ``note``, so that the file says on its first line who may read it."""
+    body = json.dumps({k: v for k, v in obj.items() if k != "note"}, indent=1)
+    return '{"note": ' + json.dumps(obj["note"]) + ",\n" + body[2:] + "\n"
+
+
+def write_references(scores: str | Path, out: str | Path) -> dict:
+    """``refs``: read the scores file only and write ``references.json`` and ``references.md`` into ``out``."""
+    scores, out = Path(scores), Path(out)
+    doc = json.loads(scores.read_text())
+    if doc.get("format") != FORMAT:
+        raise FullScoreError(f"{scores} is not a scores file of this tool ({FORMAT})")
+    report = references_report(doc, scores, out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / REFS_JSON).write_text(_json_with_note(report))
+    (out / REFS_MD).write_text(references_markdown(report))
+    return report
+
+
+def print_references(report: dict, out: str | Path) -> None:
+    """Totals only for a held-out task set; for development tasks also the tables."""
+    for line in references_lines(report):
+        print(line)
+    if not report["heldout"]:
+        print("\n" + "\n".join(references_tables(report)) + "\n")
+    print(f"wrote {Path(out) / REFS_JSON} and {REFS_MD}"
+          + (" (for Howie: held-out per-task values)" if report["heldout"] else ""))
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
 def _is_heldout_batch(path: str | Path) -> bool:
     try:
         return _batch_heldout(load_rows(path), Path(path))
+    except Exception:
+        return True                                      # when in doubt, show counts only
+
+
+def _is_heldout_scores(scores: str | Path, out: str | Path) -> bool:
+    try:
+        return references_report(json.loads(Path(scores).read_text()), out=Path(out))["heldout"]
     except Exception:
         return True                                      # when in doubt, show counts only
 
@@ -1198,6 +1453,10 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
     c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
+    r = sub.add_parser("refs", help="the references' sizes, second references and alternatives on the full data, "
+                                    "from a scores file alone (plan §11, task checks)")
+    r.add_argument("--scores", required=True, help="the scores file compare wrote")
+    r.add_argument("--out", required=True, help="the folder for references.json and references.md")
     a = sub.add_parser("apply", help="a copy of the batch whose verdicts come from the full data")
     a.add_argument("batch", help="the batch folder the export was made from (or a rescored copy of it)")
     a.add_argument("--scores", required=True, help="the scores file compare wrote")
@@ -1216,6 +1475,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--runs limits the runs of a batch; --tasks exports no run")
     if args.step == "export" and args.tasks is not None:
         heldout = task_root_heldout(args.tasks)
+    elif args.step == "refs":
+        heldout = _is_heldout_scores(args.scores, args.out)
     else:
         heldout = args.step in ("export", "apply") and _is_heldout_batch(args.batch)
     try:
@@ -1227,6 +1488,8 @@ def main(argv: list[str] | None = None) -> int:
             make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers)
         elif args.step == "compare":
             compare(args.meds_root, args.export, args.work, args.out)
+        elif args.step == "refs":
+            print_references(write_references(args.scores, args.out), args.out)
         else:
             info, rows = apply_scores(args.batch, args.scores, args.out, s1=args.s1)
             print_apply(info, rows, args.out)
