@@ -278,6 +278,19 @@ class Lab:
     def logs(self, pattern="*") -> list[str]:
         return sorted(p.name for p in (self.out / "logs").glob(pattern))
 
+    def ran_on_dec_6(self) -> None:
+        """Move the batch's attempts to Dec 6, 2026 (the lock refuses a time before the last attempt ended), so that
+        a time of the plan's calendar can be the time of the lock whatever day the tests run."""
+        path = self.out / "attempts.jsonl"
+        path.write_text("".join(json.dumps({**r, "started": "2026-12-06T10:00:00"} if failures.is_attempt(r) else r)
+                                + "\n" for r in jsonl(path)))
+
+    def lock(self, *argv) -> tuple[int, str]:
+        """``python -m clinforma.eval.lock`` on the batch folder, with the clock of the lock at Dec 14, 2026."""
+        self.monkeypatch.setattr(lock, "clock", lambda: lock.parse_time("2026-12-14T09:00"))
+        code = lock.main([str(self.out), *argv])
+        return code, self.capsys.readouterr().out
+
 
 @pytest.fixture
 def make_lab(tmp_path, monkeypatch, capsys):
@@ -1259,9 +1272,10 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 3     # the flag is no lock
     assert "lock.json" in lab.capsys.readouterr().out and not (lab.out / "table.md").exists()
 
-    assert lock.main([str(lab.out), "--now", "2026-12-08T09:00"]) == 1       # the reference check is still open
-    assert lock.main([str(lab.out), "--now", "2026-12-10T00:00"]) == 0       # every cell settled, and Dec 9 passed
-    assert "R = 3" in lab.capsys.readouterr().out and (lab.out / "lock.json").exists()
+    lab.ran_on_dec_6()
+    assert lab.lock("--now", "2026-12-08T09:00")[0] == 1                    # the reference check is still open
+    code, out = lab.lock("--now", "2026-12-10T00:00")                       # every cell settled, and Dec 9 passed
+    assert code == 0 and "R = 3" in out and (lab.out / "lock.json").exists()
     assert lab.ev.main(["--table", str(lab.out), "--after-lock"]) == 3       # demo-based: refused all the same
     assert "fullscore export" in lab.capsys.readouterr().out
     assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 0     # a preview, after the lock
@@ -1284,9 +1298,10 @@ def test_the_table_of_a_development_batch_needs_no_lock(lab):
 def test_a_locked_batch_runs_reruns_and_scores_nothing_more(lab):
     lab.plan({"single/t1/r0": ["limit"]})
     assert lab.run()[0] == 1                                    # one rerun is due
+    lab.ran_on_dec_6()
     before = (lab.out / "attempts.jsonl").read_text()
-    assert lock.main([str(lab.out), "--now", "2026-12-13T00:00"]) == 0     # Dec 12, 23:59 has passed
-    assert "R = 1" in lab.capsys.readouterr().out               # run indices 1 and 2 were never run
+    code, out = lab.lock("--now", "2026-12-13T00:00")          # Dec 12, 23:59 has passed
+    assert code == 0 and "R = 1" in out                         # run indices 1 and 2 were never run
     note = lab.attempts()[-1]
     assert (lab.out / "attempts.jsonl").read_text().startswith(before) and note["kind"] == "lock"
     for argv in ((), ("--dry-run",), ("--runs", "3")):
