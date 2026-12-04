@@ -1233,6 +1233,7 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert not [word for word in SHOWN + HIDDEN if word in out]
     assert "[8/8] settled 7, not settled 1" in out and "attempts this session: settled 7, not settled 1" in out
     assert "cells: settled 11, not settled 1" in out and "No report is built" in out and "snapshots/runs1" in out
+    assert f"--table {lab.ev.show(lab.out)} --after-lock" in out
     assert {name: (lab.out / "snapshots" / "runs1" / name).read_bytes() for name in kept} == kept
 
     code, out = lab.run("--runs", "3")                          # the rerun settles the last cell
@@ -1241,10 +1242,25 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     code, again = lab.run()                                     # the first command again: still nothing is built
     assert code == 0 and not [word for word in SHOWN + HIDDEN if word in out + again]
     assert {name: (lab.out / name).read_bytes() for name in kept} == kept
+    code, asked = lab.run("--no-report")                        # asked for as well: the reason is still the plan's
+    assert code == 0 and "analysis plan" in asked and "--after-lock" in asked and "(--no-report)" not in asked
 
-    assert lab.ev.main(["--table", str(lab.out)]) == 0          # after the lock: the tables, once
+    assert lab.ev.main(["--table", str(lab.out)]) == 3          # out of habit, before the lock: refused
+    refusal = lab.capsys.readouterr().out
+    assert "--after-lock" in refusal and "analysis plan" in refusal and "| System |" not in refusal
+    assert {name: (lab.out / name).read_bytes() for name in kept} == kept
+    assert lab.ev.main(["--table", str(lab.out / "snapshots" / "runs1")]) == 0     # the first session's runs: allowed
+    shown = lab.capsys.readouterr().out
+    assert "| fixed | 2 |" in shown and not [word for word in HIDDEN if word in shown]
+    assert lab.ev.main(["--table", str(lab.out), "--after-lock"]) == 0             # after the lock: the tables, once
     assert json.loads((lab.out / "summary.json").read_text())["systems"]["fixed"]["n_runs"] == 6
     assert "| System |" in lab.capsys.readouterr().out
+
+
+def test_table_asks_for_after_lock_only_when_a_heldout_batch_was_extended(lab):
+    assert lab.run()[0] == 0 and lab.run("--runs", "2")[0] == 0         # a development batch hides nothing
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    assert "| single | 4 |" in lab.capsys.readouterr().out
 
 
 def test_no_report_skips_the_report_of_a_development_batch(lab):

@@ -41,8 +41,8 @@
 # scores only. A folder that holds a held-out batch is refused for any other task set.
 # No report: from the first session that names more `runs` than the batch's first session had (`--runs 3` after
 # run index 0), a held-out batch builds no summary.json, table.md or figure and shows only how many cells are
-# settled (analysis plan §2). After the confirmatory lock, `--table results/eval/<name>` builds the tables once.
-# `--no-report` asks for the same in any session.
+# settled (analysis plan §2). `--table results/eval/<name>` is then refused; after the confirmatory lock,
+# `--table results/eval/<name> --after-lock` builds the tables once. `--no-report` skips the report in any session.
 
 name: dev                     # results go to results/eval/<name>/
 task_set: dev                 # dev | heldout | a path to a folder of task folders

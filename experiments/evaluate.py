@@ -67,7 +67,8 @@ Exit codes
 - 2  stopped because the provider looks unavailable; the same command resumes later
 - 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
      from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
-     another runner at work on the batch folder, a bad config or command line
+     another runner at work on the batch folder, ``--table`` without ``--after-lock`` on a held-out batch that
+     was extended, a bad config or command line
 ``--score-unscored`` exits with 0 when no unscored cell is left, 1 when one is, 3 when it was refused.
 
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
@@ -78,7 +79,9 @@ No report (``--no-report``; automatic for a held-out batch from the first sessio
 its first session had, for example ``--runs 3`` after run index 0): the session builds no summary.json, table.md
 or figure and prints no table. A held-out batch then shows only how many attempts and cells are settled, because
 the analysis plan (§2) keeps the later run indices unseen until the confirmatory data are locked. The report of
-the earlier runs is in ``snapshots/``; ``--table <folder>`` builds the tables once, after the lock.
+the earlier runs is in ``snapshots/``. ``--table <folder>`` on such a batch is refused: the command is typed out
+of habit, and it would build the table of all runs. ``--table <folder> --after-lock`` builds the tables once,
+after the lock.
 """
 
 from __future__ import annotations
@@ -935,17 +938,25 @@ def refuse(title: str, reasons: Iterable[str] = ()) -> int:
     return EXIT_REFUSED
 
 
-def rebuild_table(d: Path, per_task: bool) -> int:
+def rebuild_table(d: Path, per_task: bool, after_lock: bool = False) -> int:
     """``--table``: write summary.json, table.md and the figures of a results folder again, and run nothing.
 
     The system order and the heading (the batch's name, which for a snapshot is not the folder's) come from the
     folder's config.resolved.yaml. For a held-out batch (``batch_is_heldout``) the per-task matrix is left out.
+    A held-out batch that was extended beyond the runs of its first session gets its table only with
+    ``after_lock``: until the confirmatory data are locked, no table may include the later run indices (analysis
+    plan §2), and this command is typed out of habit.
     """
     if not d.is_dir():
         return refuse(f"no results folder {show(d)}")
     rows, resolved = load_rows(d), read_resolved(d)
     order = [it if isinstance(it, str) else it.get("label") or it.get("system") for it in resolved.get("systems") or []]
     heldout = batch_is_heldout(resolved, rows)
+    if heldout and extended(resolved, 0) and not after_lock:
+        return refuse(f"{show(d)} holds a held-out batch that went beyond the {first_runs(resolved)} run(s) of its first "
+                      "session. A table over the later runs may be built only after the confirmatory data are locked "
+                      "(analysis plan §2): add --after-lock then. The report of the first session's runs is in "
+                      f"{show(d / 'snapshots')}")
     title = str(resolved.get("name") or d.name)
     summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title)
     print(markdown(summary, title))
@@ -999,7 +1010,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             print(f"{len(held_back)} runs wait: their paired run is not yet scored in {show(RESULTS / cfg['after'])} "
                   "(config key 'after'); run that batch first", flush=True)
     # No report: asked for, or a held-out batch beyond the runs of its first session (analysis plan §2).
-    no_report = a.no_report or (heldout and extended(resolved, runs))
+    beyond = heldout and extended(resolved, runs)
+    no_report = a.no_report or beyond
     blind = no_report and heldout
     first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
     done = (f"{sum(count[s] for s in SETTLED_STATES)} cells already settled" if blind     # scored or crashed: one number
@@ -1084,13 +1096,13 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
 
     if no_report:
         table = f"python experiments/evaluate.py --table {show(out)}"
-        if a.no_report:
+        if not beyond:
             print(f"\nNo report is built or printed (--no-report). To build it: {table}", flush=True)
         else:
             print(f"\nNo report is built or printed: this held-out batch goes beyond the {first_runs(resolved)} run(s) "
                   "of its first session, and the later runs stay unseen until the confirmatory data are locked "
                   f"(analysis plan §2). The report of the first session's runs is in {show(out / 'snapshots')}. "
-                  f"After the lock: {table}", flush=True)
+                  f"After the lock: {table} --after-lock", flush=True)
     elif out.is_dir():
         summary = write_report(out, order=[e.label for e in all_entries], per_task=a.per_task or not heldout)
         print("\n" + markdown(summary, cfg["name"]))
@@ -1275,6 +1287,9 @@ def main(argv: list[str] | None = None) -> int:
                          "held-out batch then shows settled counts only (automatic once a held-out batch runs "
                          "more run indices than in its first session)")
     ap.add_argument("--table", help="rebuild table.md / summary.json for this results folder and exit")
+    ap.add_argument("--after-lock", action="store_true",
+                    help="with --table: the confirmatory data are locked, so the table of a held-out batch that went "
+                         "beyond the runs of its first session may be built")
     ap.add_argument("--score-unscored", metavar="FOLDER",
                     help="score the saved state of every unscored cell of this results folder (a run that ended, "
                          "but whose process died before its score was written) and exit; no system runs")
@@ -1288,7 +1303,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.score_unscored:
             return score_unscored(Path(a.score_unscored))
-        return rebuild_table(Path(a.table), a.per_task) if a.table else run_batch(a)
+        return rebuild_table(Path(a.table), a.per_task, a.after_lock) if a.table else run_batch(a)
     except SystemExit as e:             # a config that cannot be run (parse_systems, task_dirs, read_resolved)
         if not isinstance(e.code, str):
             raise
