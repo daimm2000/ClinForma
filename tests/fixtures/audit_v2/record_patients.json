@@ -1,0 +1,358 @@
+{
+ "meds_dev_mortality_in_icu": [
+  {
+   "rule": "A",
+   "record": "death_without_discharge",
+   "stay": "icu",
+   "probes": [],
+   "note": "ICU death, no ICU discharge after it",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2160-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2160-03-01 10:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2160-03-05 03:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    },
+    {
+     "time": "2160-03-05 03:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    }
+   ],
+   "sample_at": [
+    "2160-03-02 10:00"
+   ],
+   "no_sample_at": [],
+   "no_samples": false
+  },
+  {
+   "rule": "B",
+   "record": "admitted_again_while_open",
+   "stay": "icu",
+   "probes": [],
+   "note": "second ICU admission inside the continuation period",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2160-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2160-03-01 10:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2160-03-02 20:00",
+     "code": "ICU_ADMISSION//Coronary Care Unit (CCU)",
+     "value": null
+    },
+    {
+     "time": "2160-03-05 10:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2160-03-07 10:00",
+     "code": "ICU_DISCHARGE//Coronary Care Unit (CCU)",
+     "value": null
+    },
+    {
+     "time": "2160-03-09 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "sample_at": [],
+   "no_sample_at": [
+    "2160-03-02 10:00"
+   ],
+   "no_samples": false
+  }
+ ],
+ "readmission_30d_plain": [
+  {
+   "rule": "C",
+   "record": "admitted_at_discharge_minute",
+   "stay": "hospital",
+   "probes": [],
+   "note": "handover",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-01-15 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-20 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "sample_at": [
+    "2150-01-15 10:00"
+   ],
+   "no_sample_at": [],
+   "no_samples": false
+  },
+  {
+   "rule": "C",
+   "record": "admitted_again_while_open",
+   "stay": "hospital",
+   "probes": [],
+   "note": "overlap",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-13 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-01-20 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "sample_at": [
+    "2150-01-15 10:00"
+   ],
+   "no_sample_at": [],
+   "no_samples": false
+  },
+  {
+   "rule": "C",
+   "record": "second_discharge",
+   "stay": "hospital",
+   "probes": [],
+   "note": "second discharge",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-01-16 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "sample_at": [
+    "2150-01-15 10:00"
+   ],
+   "no_sample_at": [
+    "2150-01-16 10:00"
+   ],
+   "no_samples": false
+  },
+  {
+   "rule": "A",
+   "record": "death_without_discharge",
+   "stay": "hospital",
+   "probes": [],
+   "note": "dies in hospital, no discharge",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-12 08:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "sample_at": [],
+   "no_sample_at": [],
+   "no_samples": true
+  }
+ ],
+ "hf_readmission_30d": [
+  {
+   "rule": "A",
+   "record": "death_without_discharge",
+   "stay": "hospital",
+   "probes": [],
+   "note": "earlier HF stay, then dies in hospital with no discharge record",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2149-06-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2149-06-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2149-06-05 10:00",
+     "code": "DIAGNOSIS//ICD//10CM//I5023",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-12 08:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "sample_at": [
+    "2149-06-05 10:00"
+   ],
+   "no_sample_at": [
+    "2150-01-12 08:00"
+   ],
+   "no_samples": false
+  }
+ ],
+ "meds_dev_hyponatremia": [
+  {
+   "rule": "B",
+   "record": "admitted_again_while_open",
+   "stay": "hospital",
+   "probes": [],
+   "note": "new admission while the first stay is open",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-11 14:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-12 20:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 132.0
+    },
+    {
+     "time": "2150-01-15 08:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "sample_at": [],
+   "no_sample_at": [
+    "2150-01-11 08:00"
+   ],
+   "no_samples": false
+  },
+  {
+   "rule": "A",
+   "record": "death_without_discharge",
+   "stay": "hospital",
+   "probes": [],
+   "note": "dies on day 4 with no discharge record (alive at 48h)",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-01-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-01-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 140.0
+    },
+    {
+     "time": "2150-01-14 08:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "sample_at": [
+    "2150-01-11 08:00"
+   ],
+   "no_sample_at": [],
+   "no_samples": false
+  }
+ ]
+}
