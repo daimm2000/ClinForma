@@ -42,19 +42,28 @@ part of DIR's path is named heldout. A held-out root's export holds its configs 
 inside the repository.
 
 **labels** runs every distinct config on every shard of the dataset and keeps the rows of each under
-``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
-already written is skipped and a shard is written to a temporary file first, so the step resumes where it stopped.
+``WORK/labels/<label version>/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``,
+``boolean_value``). A shard already written is skipped and a shard is written to a temporary file first, so the step
+resumes where it stopped. The label version (``label_store``; review G1, finding 1) is a fingerprint of what labels
+the rows: the labelling code (``_rows_job``, ``downstream._run_aces``, ``downstream._as_labels`` and its schema,
+``tools/aces_runner.py``), the versions of ACES, of the packages it computes with and of Python, and the dataset build
+(``metadata/dataset.json`` and every shard's name and size). A change of any of them names a new folder, in which
+every config is labelled again; the rows of older versions (and those of the layout before versions, ``WORK/rows``)
+are not read, and the labels step names them in its log. The error marks, ``errors.json`` and the attempts below are
+kept per label version too; the salt and the dataset's binding stay at the top of WORK.
 ``--slice I/N`` takes every N-th config of the sorted shas from the I-th on, and ``--only`` the configs whose sha
 starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kinds of
 its errors only (the exception's class; never its message, which can quote data values) in
-``WORK/errors/<sha>.json``: ``error_types`` (every kind), ``n_shards_failed``, ``infrastructure`` (every failed shard
+``errors/<sha>.json``: ``error_types`` (every kind), ``n_shards_failed``, ``infrastructure`` (every failed shard
 failed for memory, time or the file system: a MemoryError, an OSError or a subclass of either, TimeoutError included,
 also inside ACES's error; ``infrastructure_error``) and ``error_type`` (the config's own error when a shard failed with
-one, else the first kind). ``WORK/errors.json`` gathers them. A config that fails is tried again by the next
-``labels`` call. ``--attempt N`` (1, or 2 for the repeat below; any other is refused) is recorded, the highest one,
-for every config the call labels, in ``WORK/attempts/<sha>.json``.
+one, else the first kind), in the folder of the label version, where ``errors.json`` gathers them. A config that
+fails is tried again by the next ``labels`` call. ``--attempt N`` (1, or 2 for the repeat below; any other is
+refused) is recorded, the highest one, for every config the call labels, in ``attempts/<sha>.json`` there.
 
-**compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
+**compare** writes the scores file: aggregates only, nothing that identifies a patient. It reads the rows of the
+current label version only, and records it (``labels``: the version, and the packages and Python of its
+fingerprint; apply copies it into ``fullscore.json``). Per task, for every config
 of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
 and positives, overall and per split (``splits``: train, tuning and held_out, the split folder of the shard);
 whether its rows have one label only (``one_label``: rows, and no positive or no negative among them); a digest of
@@ -163,6 +172,8 @@ import argparse
 import builtins
 import hashlib
 import hmac
+import importlib.metadata
+import inspect
 import json
 import os
 import re
@@ -183,7 +194,7 @@ import polars as pl
 import yaml
 from pydantic import TypeAdapter
 
-from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
+from clinforma.downstream import LABEL_SCHEMA, SPLITS, _as_labels, _Inline, _run_aces, data_shards
 from clinforma.eval import fulldata
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
@@ -207,12 +218,19 @@ from clinforma.eval.scorer import SAME_MINUTE_PAIRS, Span, first_audited_config,
 from clinforma.paths import REPO_ROOT, runs_dir
 from clinforma.spec import MustAskItem
 from clinforma.state import RunState
+from clinforma.tools import aces_runner
 from clinforma.tools.aces_runner import AcesError
 
 FORMAT = "clinforma-fullscore/1"
 SMALL = "1-9"
 MANIFEST, CONFIGS = "manifest.json", "configs"
 ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
+LABELS, VERSION = "labels", "version.json"
+"""``WORK/labels/<label version>/``: the rows, error marks and attempts of one label version (``label_store``), and
+its fingerprint in ``version.json``. The salt and the dataset's binding stay at the top of WORK."""
+LABEL_PACKAGES = ("es-aces", "polars", "pyarrow", "numpy", "meds", "hydra-core", "omegaconf")
+"""The distributions whose versions are part of the label version, with es-aces's own requirements
+(``label_packages``): ACES and what it computes with."""
 PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
 NOT_COPIED = (COVERAGE,)
@@ -496,12 +514,13 @@ def stopped_for_job(mark: dict) -> bool:
     return infrastructure_kind(mark.get("error_type", ""))
 
 
-def labels_stopped(work: str | Path, sha: str, shards: list[tuple[str, str, Path]]) -> bool:
+def labels_stopped(store: str | Path, sha: str, shards: list[tuple[str, str, Path]]) -> bool:
     """Whether a config's labels stopped for the job: a shard has no rows, and the config has no error mark (its
-    array task was killed) or one that records a failure of the job only (``stopped_for_job``)."""
-    if all(rows_file(Path(work), sha, sp, sh).is_file() for sp, sh, _ in shards):
+    array task was killed) or one that records a failure of the job only (``stopped_for_job``). ``store``: the
+    folder of the label version (``label_store``)."""
+    if all(rows_file(Path(store), sha, sp, sh).is_file() for sp, sh, _ in shards):
         return False
-    mark = Path(work) / ERROR_MARKS / f"{sha}.json"
+    mark = Path(store) / ERROR_MARKS / f"{sha}.json"
     return not mark.is_file() or stopped_for_job(json.loads(mark.read_text()))
 
 
@@ -578,8 +597,108 @@ def sorted_shards(meds_root: str | Path) -> list[tuple[str, str, Path]]:
     return sorted(data_shards(meds_root), key=lambda s: (s[0], s[1]))
 
 
-def rows_file(work: Path, sha: str, split: str, shard: str) -> Path:
-    return Path(work) / ROWS / sha / split / f"{shard}.parquet"
+def rows_file(store: Path, sha: str, split: str, shard: str) -> Path:
+    """Where the labels step keeps a config's rows of one shard, in the folder of the label version (``label_store``)."""
+    return Path(store) / ROWS / sha / split / f"{shard}.parquet"
+
+
+# ---------------------------------------------------------------------------
+# Label versions (review G1, finding 1): rows are reused only by the code and the data that labelled them
+# ---------------------------------------------------------------------------
+
+def _source(obj) -> str:
+    """The source of a function (its module and name when the source cannot be read)."""
+    try:
+        return inspect.getsource(obj)
+    except (OSError, TypeError):
+        return f"{getattr(obj, '__module__', '')}.{getattr(obj, '__qualname__', type(obj).__qualname__)}"
+
+
+def _sha256(data: str | bytes) -> str:
+    return hashlib.sha256(data.encode("utf-8") if isinstance(data, str) else data).hexdigest()
+
+
+def label_packages() -> dict[str, str | None]:
+    """The installed version of ACES (es-aces), of each of its requirements (an extra's left out) and of the other
+    ``LABEL_PACKAGES``; None for one that is not installed."""
+    names = set(LABEL_PACKAGES)
+    try:
+        for req in importlib.metadata.requires("es-aces") or []:
+            spec, _, marker = req.partition(";")
+            m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+            if m and "extra" not in marker:
+                names.add(m[1])
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    out = {}
+    for name in sorted(names, key=str.lower):
+        try:
+            out[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            out[name] = None
+    return out
+
+
+def label_fingerprint(meds_root: str | Path) -> dict:
+    """What labels the rows, part by part: the code that turns a config and a shard into rows (``_rows_job``,
+    ``_run_aces``, ``_as_labels`` and ``LABEL_SCHEMA``, as sha256 of their source, and all of
+    ``tools/aces_runner.py``), the versions of ACES and the packages it computes with (``label_packages``) and of
+    Python, and the dataset build (sha256 of ``metadata/dataset.json`` and of every shard's split, name and size).
+    The ``run`` that tests give ``make_rows`` in place of ACES is not part of it: the command line always runs
+    ``_run_aces``."""
+    meds_root = Path(meds_root)
+    meta = meds_root / "metadata" / "dataset.json"
+    shards = sorted_shards(meds_root)
+    return {
+        "code": {"fullscore._rows_job": _sha256(_source(_rows_job)),
+                 "downstream._run_aces": _sha256(_source(_run_aces)),
+                 "downstream._as_labels": _sha256(_source(_as_labels)),
+                 "downstream.LABEL_SCHEMA": _sha256(repr(LABEL_SCHEMA)),
+                 "tools/aces_runner.py": _sha256(Path(aces_runner.__file__).read_bytes())},
+        "packages": label_packages(),
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+        "dataset": {"metadata": _sha256(meta.read_bytes()) if meta.is_file() else None, "n_shards": len(shards),
+                    "shards": _sha256(json.dumps([[sp, sh, fp.stat().st_size] for sp, sh, fp in shards]))},
+    }
+
+
+def label_version(fingerprint: dict) -> str:
+    """The name of a label version: the first 16 hex digits of the sha256 of its fingerprint."""
+    return _sha256(json.dumps(fingerprint, sort_keys=True))[:16]
+
+
+def label_store(work: str | Path, meds_root: str | Path, *, create: bool = False) -> Path:
+    """``WORK/labels/<label version>``: the folder of the rows, error marks and attempts that the current labelling
+    code, packages and dataset build give (``label_fingerprint``). A change of any of them names another folder, so
+    the labels step labels every config again and compare reads none of the older rows (review G1, finding 1).
+    ``create`` writes the folder's ``version.json`` (the version, when it was made, and the fingerprint) when it has
+    none."""
+    fp = label_fingerprint(meds_root)
+    store = Path(work) / LABELS / label_version(fp)
+    if create and not (store / VERSION).is_file():
+        _write_json(store / VERSION, {"version": store.name, "created": _now(), **fp})
+    return store
+
+
+def label_stamp(store: Path) -> dict:
+    """What the scores file records about the rows it read: their label version, and the packages and Python of its
+    fingerprint."""
+    try:
+        meta = json.loads((Path(store) / VERSION).read_text())
+    except (OSError, ValueError):
+        meta = {}
+    return {"version": Path(store).name, "packages": meta.get("packages"), "python": meta.get("python"),
+            "created": meta.get("created")}
+
+
+def other_label_folders(work: str | Path, store: Path) -> list[str]:
+    """What the labels step does not read in ``work``: the folders of other label versions, and the rows, error
+    marks and attempts of the layout from before label versions (``WORK/rows``, ``errors``, ``attempts``)."""
+    work = Path(work)
+    versions = sorted(p.name for p in (work / LABELS).iterdir() if p.is_dir() and p != store) \
+        if (work / LABELS).is_dir() else []
+    old = [n for n in (ROWS, ERROR_MARKS, ATTEMPTS, ERRORS) if (work / n).exists()]
+    return [f"{LABELS}/{v}" for v in versions] + old
 
 
 # ---------------------------------------------------------------------------
@@ -945,26 +1064,28 @@ def check_attempt(attempt: int, step: str) -> None:
                              "the memory and time, and a config that stops again does not run (analysis plan §9)")
 
 
-def labelled_attempt(work: str | Path, sha: str) -> int:
-    """The highest ``--attempt`` of a labels call that labelled the config in ``work`` (0: none recorded)."""
-    path = Path(work) / ATTEMPTS / f"{sha}.json"
+def labelled_attempt(store: str | Path, sha: str) -> int:
+    """The highest ``--attempt`` of a labels call that labelled the config in the folder of the label version
+    (``label_store``; 0: none recorded)."""
+    path = Path(store) / ATTEMPTS / f"{sha}.json"
     return int(json.loads(path.read_text()).get("attempt", 0)) if path.is_file() else 0
 
 
-def _record_attempt(work: Path, sha: str, attempt: int) -> None:
+def _record_attempt(store: Path, sha: str, attempt: int) -> None:
     """Record, before a labels call labels a config, the call's attempt (the highest one stays): compare --attempt 2
     counts a config that stopped again as not running only after a labels call of attempt 2 labelled it."""
-    _write_json(Path(work) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(work, sha))})
+    _write_json(Path(store) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(store, sha))})
 
 
-def collect_errors(work: str | Path) -> dict[str, dict]:
-    """The error of every config that did not run on every shard, by sha; also written to ``WORK/errors.json``.
+def collect_errors(store: str | Path) -> dict[str, dict]:
+    """The error of every config that did not run on every shard, by sha; also written to ``errors.json`` in the
+    folder of the label version (``label_store``).
 
-    Each labels call writes or removes the error of the configs it ran in ``WORK/errors/<sha>.json``, so array
+    Each labels call writes or removes the error of the configs it ran in ``errors/<sha>.json`` there, so array
     tasks never write one file at once; this gathers them."""
-    marks = Path(work) / ERROR_MARKS
+    marks = Path(store) / ERROR_MARKS
     errors = {p.stem: json.loads(p.read_text()) for p in sorted(marks.glob("*.json"))} if marks.is_dir() else {}
-    _write_json(Path(work) / ERRORS, errors)
+    _write_json(Path(store) / ERRORS, errors)
     return errors
 
 
@@ -999,7 +1120,11 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     stopped again is not labelled again (compare counts it as not running), and a call of attempt 1 (the first job's
     command submitted again, or another round that shares the work folder) does not label it at all. Only a call of
     the repeat's own attempt labels again a config whose error is its own (a broken environment mended, say).
-    Configs that no repeat has labelled are tried again whatever their error, as before."""
+    Configs that no repeat has labelled are tried again whatever their error, as before.
+
+    The rows, error marks and attempts live in the folder of the label version (``label_store``): a change of the
+    labelling code, of ACES or a package it computes with, or of the dataset build starts a new one, in which every
+    config is labelled again (review G1, finding 1); the older folders are not read."""
     check_attempt(attempt, "labels")
     work = _outside_repository(work)
     manifest, configs = read_export(export_dir)
@@ -1007,18 +1132,22 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     shards = sorted_shards(meds_root)
     work.mkdir(parents=True, exist_ok=True)
     _bind_dataset(work, meds_root)
+    store = label_store(work, meds_root, create=True)
+    unread = other_label_folders(work, store)
+    log(f"label version {store.name} ({store})" + (f"; not read: {', '.join(unread)} (rows of other label versions, "
+                                                   "or from before label versions)" if unread else ""))
     jobs, done, held, held_stopped = [], 0, [], 0
     for sha in chosen:
-        recorded = labelled_attempt(work, sha)
+        recorded = labelled_attempt(store, sha)
         if recorded >= 2 and attempt <= recorded:              # the repeat has labelled it: repeated once (plan §9)
-            stopped = labels_stopped(work, sha, shards)
-            if stopped or (attempt < recorded and not all(rows_file(work, sha, sp, sh).is_file()
+            stopped = labels_stopped(store, sha, shards)
+            if stopped or (attempt < recorded and not all(rows_file(store, sha, sp, sh).is_file()
                                                           for sp, sh, _ in shards)):
                 held.append(sha)
                 held_stopped += stopped
                 continue
         for split, shard, fp in shards:
-            out = rows_file(work, sha, split, shard)
+            out = rows_file(store, sha, split, shard)
             if out.is_file():
                 done += 1
             else:
@@ -1030,7 +1159,7 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
             f"({held_stopped} stopped again: compare counts them as not running); analysis plan §9: the labels job is "
             "repeated once")
     for sha in sorted({j[0] for j in jobs}):
-        _record_attempt(work, sha, attempt)
+        _record_attempt(store, sha, attempt)
     t0 = time.perf_counter()
     results = []
     pool = (ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
@@ -1048,8 +1177,8 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
         if err:
             failed[sha].append((split, shard, err, infra))
     for sha in chosen:
-        mark = work / ERROR_MARKS / f"{sha}.json"
-        if all(rows_file(work, sha, s, n).is_file() for s, n, _ in shards):
+        mark = store / ERROR_MARKS / f"{sha}.json"
+        if all(rows_file(store, sha, s, n).is_file() for s, n, _ in shards):
             mark.unlink(missing_ok=True)
         elif failed.get(sha):
             # error_type: the config's own error when a shard failed with one (it decides: the config does not run),
@@ -1058,8 +1187,8 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
             own = [f for f in fails if not f[3]]
             _write_json(mark, {"error_type": (own or fails)[0][2], "n_shards_failed": len(fails),
                                "error_types": sorted({f[2] for f in fails}), "infrastructure": not own})
-    errors = collect_errors(work)
-    out = {"configs": len(chosen), "shards": len(shards), "already_written": done,
+    errors = collect_errors(store)
+    out = {"label_version": store.name, "configs": len(chosen), "shards": len(shards), "already_written": done,
            "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
            "configs_failed": sum(s in errors for s in chosen),
            "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
@@ -1347,15 +1476,18 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     needed = sorted({s for v in per_task.values() for s in v})
     shards = sorted_shards(meds_root)
     _bind_dataset(work, meds_root)
-    errors = collect_errors(work)
-    complete = {s for s in needed if all(rows_file(work, s, sp, sh).is_file() for sp, sh, _ in shards)}
+    store = label_store(work, meds_root)
+    errors = collect_errors(store)
+    complete = {s for s in needed if all(rows_file(store, s, sp, sh).is_file() for sp, sh, _ in shards)}
     stopped = {s for s in needed if s not in complete and (s not in errors or stopped_for_job(errors[s]))}
-    never = [s for s in stopped if s not in errors and labelled_attempt(work, s) == 0]
+    never = [s for s in stopped if s not in errors and labelled_attempt(store, s) == 0]
     if never:                        # no first try yet: a repeat now would be the config's first try
         raise FullScoreError(f"the labels of {len(never)} of the {len(needed)} configs are not complete and no labels "
-                             "call has started on them: run the labels step for them (it resumes) before comparing; "
-                             "if the labels job still runs, wait until it has ended (squeue lists none of its tasks)")
-    twice = {s for s in stopped if labelled_attempt(work, s) >= 2}       # stopped on the repeat too: do not run
+                             f"call has started on them under label version {store.name} (a change of the labelling "
+                             "code, of ACES or a package it computes with, or of the dataset build starts a new one): "
+                             "run the labels step for them (it resumes) before comparing; if the labels job still "
+                             "runs, wait until it has ended (squeue lists none of its tasks)")
+    twice = {s for s in stopped if labelled_attempt(store, s) >= 2}       # stopped on the repeat too: do not run
     pending = stopped - twice
     if pending and attempt == 1:
         raise RepeatNeeded(pending, needed)
@@ -1377,7 +1509,7 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
         n_subjects += pl.scan_parquet(fp).select(pl.col("subject_id").n_unique()).collect().item()
         spans = same_minute_spans(_shard_events(fp))
         spans_all += spans
-        rows = {s: pl.read_parquet(rows_file(work, s, split, shard)) for s in running}
+        rows = {s: pl.read_parquet(rows_file(store, s, split, shard)) for s in running}
         rows_s1 = {s: without_spans(df, spans) for s, df in rows.items()}
         for s in running:
             df = rows[s]
@@ -1420,6 +1552,7 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
     kinds = Counter(sp.kind for sp in spans_all)
     return {
+        "labels": label_stamp(store),
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
         "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"],
                "n_subjects_with_span": len({sp.subject_id for sp in spans_all})},
@@ -1470,6 +1603,7 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
         "attempt": attempt,
         "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
         "withheld": WITHHELD,
+        "labels": raw["labels"],
         "dataset": publish(raw["dataset"]),
         "export": {"batch": manifest["batch"], "batch_path": manifest.get("batch_path"),
                    "git_commit": manifest["git_commit"], "exported_at": manifest.get("exported_at"),
@@ -1682,7 +1816,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     changes = [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2], "demo": o.get("status"),
                 "full": n["status"]} for o, n in zip(rows, new_rows) if o.get("status") != n["status"]]
     source_variant = ((rescore_info(source) or {}).get("variant") or {}).get("same_minute_free")
-    meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "dataset", "export", "s1")}
+    meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "labels", "dataset", "export", "s1")}
     info = {
         "source": _shown(source),
         "applied_at": _now(),
@@ -1924,7 +2058,7 @@ def references_report(doc: dict, scores: Path | None = None, out: Path | None = 
     heldout = bool(manifest.get("heldout") or (doc.get("export") or {}).get("heldout")
                    or (out is not None and "heldout" in Path(out).name)
                    or (manifest.get("task_root") and "heldout" in Path(manifest["task_root"]).parts))
-    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "dataset", "s1", "withheld")}
+    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "labels", "dataset", "s1", "withheld")}
     return {
         "note": REFS_NOTE_HELDOUT if heldout else REFS_NOTE_DEV,
         "format": REFS_FORMAT,

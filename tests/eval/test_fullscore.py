@@ -175,6 +175,11 @@ def synthetic(tmp_path):
     return meds, export, tmp_path / "work"
 
 
+def store(work: Path, meds: Path) -> Path:
+    """The folder of the current label version in ``work``: the rows, error marks and attempts (``fs.label_store``)."""
+    return fs.label_store(work, meds)
+
+
 # ---------------------------------------------------------------------------
 # Pieces
 # ---------------------------------------------------------------------------
@@ -652,11 +657,11 @@ def test_labels_write_each_config_s_rows_per_shard_and_resume(synthetic):
     assert res["configs"] == 7 and res["shards"] == 4 and res["written"] == 24 and res["failed"] == 4
     for name in OUTPUTS:
         for split, shard in SHARDS:
-            df = pl.read_parquet(work / "rows" / sha(name) / split / f"{shard}.parquet")
+            df = pl.read_parquet(store(work, meds) / "rows" / sha(name) / split / f"{shard}.parquet")
             assert df.columns == ["subject_id", "prediction_time", "boolean_value"]
-    assert pl.read_parquet(work / "rows" / sha("duplicate") / "train" / "0.parquet").height == 3
-    assert not (work / "rows" / sha("broken")).exists() or not list((work / "rows" / sha("broken")).rglob("*.parquet"))
-    errors = json.loads((work / "errors.json").read_text())
+    assert pl.read_parquet(store(work, meds) / "rows" / sha("duplicate") / "train" / "0.parquet").height == 3
+    assert not (store(work, meds) / "rows" / sha("broken")).exists() or not list((store(work, meds) / "rows" / sha("broken")).rglob("*.parquet"))
+    errors = json.loads((store(work, meds) / "errors.json").read_text())
     assert errors == {sha("broken"): {"error_type": "ValueError", "n_shards_failed": 4, "error_types": ["ValueError"],
                                       "infrastructure": False}}
     assert not list(work.rglob("*.tmp"))
@@ -665,31 +670,31 @@ def test_labels_write_each_config_s_rows_per_shard_and_resume(synthetic):
     calls.clear()
     assert fs.make_rows(meds, export, work, run=run, log=quiet)["written"] == 0
     assert sorted(calls) == sorted(("broken", s, n) for s, n in SHARDS)
-    (work / "rows" / sha("reference") / "train" / "1.parquet").unlink()
-    (work / "rows" / sha("reference") / "train" / ".1.parquet.123.tmp").write_bytes(b"cut off")
+    (store(work, meds) / "rows" / sha("reference") / "train" / "1.parquet").unlink()
+    (store(work, meds) / "rows" / sha("reference") / "train" / ".1.parquet.123.tmp").write_bytes(b"cut off")
     calls.clear()
     assert fs.make_rows(meds, export, work, run=run, log=quiet, only=[sha("reference")])["written"] == 1
     assert calls == [("reference", "train", "1")]
-    assert (work / "rows" / sha("reference") / "train" / "1.parquet").is_file()
+    assert (store(work, meds) / "rows" / sha("reference") / "train" / "1.parquet").is_file()
 
 
 def test_a_config_that_runs_again_loses_its_error(synthetic):
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("broken")])
-    assert sha("broken") in json.loads((work / "errors.json").read_text())
+    assert sha("broken") in json.loads((store(work, meds) / "errors.json").read_text())
 
     def fixed(cfg, shard):
         return fake_run(cfg.replace("broken", "reference"), shard)
 
     fs.make_rows(meds, export, work, run=fixed, log=quiet, only=[sha("broken")])
-    assert json.loads((work / "errors.json").read_text()) == {}
+    assert json.loads((store(work, meds) / "errors.json").read_text()) == {}
 
 
 def test_array_tasks_each_label_their_slice(synthetic):
     meds, export, work = synthetic
     done = [fs.make_rows(meds, export, work, run=fake_run, log=quiet, part=(i, 3))["configs"] for i in range(3)]
     assert sum(done) == 7
-    assert set(json.loads((work / "errors.json").read_text())) == {sha("broken")}
+    assert set(json.loads((store(work, meds) / "errors.json").read_text())) == {sha("broken")}
     raw = fs.score_configs(meds, export, work)                     # every slice done: compare can run
     assert raw["tasks"]["t1"]["configs"][sha("same_rows")]["equal"] is True
 
@@ -707,6 +712,54 @@ def test_the_export_s_configs_must_match_their_names(synthetic):
     (export / "configs" / f"{sha('reference')}.yaml").write_text("kind: label_flip\n")
     with pytest.raises(fs.FullScoreError, match="does not match"):
         fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+
+
+def test_a_change_of_what_labels_the_rows_labels_every_config_again(synthetic, monkeypatch):
+    """Review G1, finding 1: the rows are kept per label version, the fingerprint of what labels them (the labelling
+    code, ACES and the packages it runs on, the dataset build). The same version reuses every shard; a change of any
+    part labels every config again, compare reads the current version's rows only, and the scores file says which
+    version it read."""
+    meds, export, work = synthetic
+    calls, lines = [], []
+
+    def run(cfg, shard):
+        calls.append(re.search(r"kind: (\w+)", cfg)[1])
+        return fake_run(cfg, shard)
+
+    fs.make_rows(meds, export, work, run=run, log=quiet)
+    assert len(calls) == 7 * 4
+    first = store(work, meds)
+    assert first.parent == work / fs.LABELS and (first / fs.VERSION).is_file()
+    version = json.loads((first / fs.VERSION).read_text())
+    assert version["version"] == first.name and version["packages"]["es-aces"] == "0.8.2"
+    assert set(version["code"]) >= {"fullscore._rows_job", "downstream._as_labels", "downstream._run_aces",
+                                    "tools/aces_runner.py"}
+    calls.clear()                                     # the same version: only the config that failed is tried again
+    assert fs.make_rows(meds, export, work, run=run, log=quiet)["already_written"] == 6 * 4 and set(calls) == {"broken"}
+    assert fs.compare(meds, export, work, work.parent / "s.json", log=quiet)["labels"]["version"] == first.name
+    real = fs._as_labels
+    changes = {
+        "the labelling code": lambda: monkeypatch.setattr(fs, "_as_labels", lambda df: real(df)),
+        "ACES or a package it runs on": lambda: monkeypatch.setattr(
+            fs, "label_packages", lambda: {**version["packages"], "es-aces": "0.8.3"}),
+        "the dataset build": lambda: (meds / "metadata" / "dataset.json").write_text(json.dumps(
+            {**json.loads((meds / "metadata" / "dataset.json").read_text()), "created_at": "2150-02-01T00:00:00"})),
+    }
+    seen = {first.name}
+    for what, change in changes.items():
+        change()
+        new = store(work, meds)
+        assert new.name not in seen, what
+        seen.add(new.name)
+        with pytest.raises(fs.FullScoreError, match=f"label version {new.name}"):
+            fs.score_configs(meds, export, work)                         # the old rows are not read
+        calls.clear()
+        res = fs.make_rows(meds, export, work, run=run, log=lines.append)
+        assert len(calls) == 7 * 4 and res["already_written"] == 0, what
+        assert any(f"label version {new.name}" in line for line in lines), lines
+        doc = fs.compare(meds, export, work, work.parent / "s.json", log=quiet)
+        assert doc["labels"]["version"] == new.name and doc["tasks"]["t1"]["configs"][sha("same_rows")]["equal"]
+    assert sorted(p.name for p in (work / fs.LABELS).iterdir()) == sorted(seen)      # older versions stay, unread
 
 
 # ---------------------------------------------------------------------------
@@ -814,7 +867,7 @@ def test_a_digest_tells_equality_only(synthetic, tmp_path):
 def test_compare_refuses_labels_that_are_not_complete(synthetic):
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
     with pytest.raises(fs.FullScoreError, match="1 of the 7 configs"):
         fs.score_configs(meds, export, work)
 
@@ -956,7 +1009,7 @@ def test_labels_take_a_failure_of_the_job_from_its_cause_and_a_config_s_own_erro
                                                 "adaptive": "late_own"})
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    errors = json.loads((work / "errors.json").read_text())
+    errors = json.loads((store(work, meds) / "errors.json").read_text())
     assert errors[sha("aces_numpy_oom")] == {"error_type": "AcesError(_ArrayMemoryError)", "n_shards_failed": 4,
                                              "error_types": ["AcesError(_ArrayMemoryError)"], "infrastructure": True}
     # out of memory on held_out, the first failed shard in sorted order, and an error of its own on train: its own
@@ -967,8 +1020,9 @@ def test_labels_take_a_failure_of_the_job_from_its_cause_and_a_config_s_own_erro
     assert e.value.configs == [sha("aces_numpy_oom")]                 # "late_own" does not run: no repeat
 
 
-def _attempt(work: Path, name: str) -> dict:
-    return json.loads((work / "attempts" / f"{sha(name)}.json").read_text())
+def _attempt(folder: Path, name: str) -> dict:
+    """The attempt record of a config in the folder of the label version."""
+    return json.loads((folder / "attempts" / f"{sha(name)}.json").read_text())
 
 
 def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_its_own(tmp_path):
@@ -977,7 +1031,7 @@ def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_i
     work = tmp_path / "work"
     res = fs.make_rows(meds, export, work, run=fake_run, log=quiet)
     assert (res["configs"], res["configs_failed"], res["configs_stopped"]) == (8, 7, 5)
-    errors = json.loads((work / "errors.json").read_text())
+    errors = json.loads((store(work, meds) / "errors.json").read_text())
     assert errors[sha("oom")] == {"error_type": "MemoryError", "n_shards_failed": 4, "error_types": ["MemoryError"],
                                   "infrastructure": True}
     assert {k: (errors[sha(k)]["error_type"], errors[sha(k)]["infrastructure"]) for k in JOB_STOPS} == {
@@ -988,13 +1042,13 @@ def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_i
                                    "error_types": ["MemoryError", "ValueError"], "infrastructure": False}
     assert errors[sha("broken")]["infrastructure"] is False
     # every config that had shards to label records the highest attempt of a labels call that labelled it
-    assert all(_attempt(work, n) == {"attempt": 1} for n in STOPPED.values())
+    assert all(_attempt(store(work, meds), n) == {"attempt": 1} for n in STOPPED.values())
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("oom")], attempt=2)
-    assert _attempt(work, "oom") == {"attempt": 2} and _attempt(work, "disk") == {"attempt": 1}
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2} and _attempt(store(work, meds), "disk") == {"attempt": 1}
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    assert _attempt(work, "oom") == {"attempt": 2}
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2}
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("reference")], attempt=2)
-    assert _attempt(work, "reference") == {"attempt": 1}                # nothing left to label: no new attempt
+    assert _attempt(store(work, meds), "reference") == {"attempt": 1}                # nothing left to label: no new attempt
     with pytest.raises(fs.FullScoreError, match="attempt"):
         fs.make_rows(meds, export, work, run=fake_run, log=quiet, attempt=0)
 
@@ -1060,7 +1114,7 @@ def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
     export = write_export(tmp_path / "export", ALL)
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # its array task was killed
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # its array task was killed
     with pytest.raises(fs.RepeatNeeded, match="1 of the 7 configs") as e:
         fs.score_configs(meds, export, work)
     assert e.value.configs == [sha("missing_row")]
@@ -1105,10 +1159,10 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
 
     fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet)     # before the repeat the first job resumes
     assert set(calls) == {*JOB_STOPS, "half", "broken"}
-    assert all(_attempt(work, n) == {"attempt": 1} for n in JOB_STOPS)
+    assert all(_attempt(store(work, meds), n) == {"attempt": 1} for n in JOB_STOPS)
     fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
     twice = ("oom", "aces_oom", "numpy_oom")
-    marks = {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")}
+    marks = {n: (store(work, meds) / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")}
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)          # compare --attempt 1 again
     c = doc["tasks"]["t1"]["configs"]
     for n in twice:
@@ -1121,20 +1175,20 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
     assert set(calls) == {"half", "broken"}                  # errors of their own, never repeated: tried again
     assert (res["configs_not_labelled_again"], res["configs_stopped_twice"], res["configs_failed"]) == (4, 3, 6)
     assert any(line.startswith("not labelled again: 4 configs that the repeat labelled") for line in lines), lines
-    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks   # marks stay
+    assert {n: (store(work, meds) / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks   # marks stay
     calls.clear()
     res = fs.make_rows(meds, export, work, run=recorded(repeat), log=quiet, only=[sha(n) for n in JOB_STOPS],
                        attempt=2)                                                   # the repeat submitted again
     assert set(calls) == {"disk"} and (res["configs_not_labelled_again"], res["configs_stopped_twice"]) == (3, 3)
-    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks
-    assert all(_attempt(work, n) == {"attempt": 2} for n in (*twice, "disk"))
+    assert {n: (store(work, meds) / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks
+    assert all(_attempt(store(work, meds), n) == {"attempt": 2} for n in (*twice, "disk"))
     assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
     # a further try would be outside plan §9, and --attempt 3 is refused: nothing is labelled, nothing recorded
     calls.clear()
     with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
         fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
-    assert not calls and _attempt(work, "oom") == {"attempt": 2}
+    assert not calls and _attempt(store(work, meds), "oom") == {"attempt": 2}
     with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
         fs.score_configs(meds, export, work, attempt=3)
 
@@ -1148,7 +1202,7 @@ def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_
     work, out = tmp_path / "work", tmp_path / "fullscore" / "x" / "full_scores.json"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
     first = fs.compare(meds, export, work, out, log=quiet)
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # an array task killed in a later round
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # an array task killed in a later round
     with pytest.raises(fs.RepeatNeeded):
         fs.compare(meds, export, work, out, log=quiet)
     assert not out.exists() and fs.repeat_path(out).is_file()
@@ -1186,7 +1240,7 @@ def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, m
     monkeypatch.setattr(fs, "make_rows", lambda *a, **k: make_rows(*a, **k, run=fake_run, log=quiet))
     assert fs.main(["labels", *common]) == 0 and not err.exists()
     assert fs.main(compare) == 0 and not err.exists() and out.is_file()
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
     assert fs.main(compare) == 3
     text = err.read_text()
     assert text.startswith("RepeatNeeded: the labels of 1 of the 7 configs stopped for memory, time or the file "
@@ -1480,6 +1534,7 @@ def assert_no_small_counts(doc: dict) -> None:
 def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = True) -> dict:
     """A scores document as compare writes it, with the given entries for the configs of the plain task."""
     return {"format": fs.FORMAT, "created": "2026-12-05T10:00:00", "code_commit": "def5678",
+            "labels": {"version": "0123456789abcdef", "packages": {"es-aces": "0.8.2"}, "python": "3.12"},
             "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "etl_name": "MEDS_transforms",
                         "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 366, "n_subjects": 364627},
             "export": {"batch": manifest["batch"], "git_commit": manifest["git_commit"]},
@@ -1566,6 +1621,7 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     prov = json.loads((out / fs.PROVENANCE).read_text())
     assert prov == info and prov["source"].endswith("dev-x") and prov["rows"] == 6
     assert prov["scores"]["dataset"]["dataset_version"] == "3.1:0.5.0" and prov["scores"]["code_commit"] == "def5678"
+    assert prov["scores"]["labels"]["version"] == "0123456789abcdef"            # the label version the scores read
     assert prov["scores"]["full_data"] is True and fulldata.check(out) is None      # the accepted full build
     assert prov["crosstab"]["fixed"] == {"correct": {"runs_but_wrong": 1, "correct": 1}}
     assert prov["crosstab"]["adaptive"] == {"runs_but_wrong": {"failed": 1}, "failed": {"failed": 1}}

@@ -147,6 +147,15 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   Only the corrected references are new: the work folder keeps every config's rows by sha, so the other configs
   are not run again, and a config that the first round's repeat labelled stays as the repeat left it (a config
   that stopped twice stays not running).
+- **Label versions** (review G1, finding 1). The work folder keeps the rows per label version,
+  `labels/<label version>/`: a fingerprint of what labels them (the labelling code, `tools/aces_runner.py`, the
+  versions of ACES, of the packages it computes with and of Python, and the dataset build: `metadata/dataset.json`
+  and every shard's name and size). Rows are reused only within one version. When any part changes, step 2 labels
+  every config again in a new folder and step 3 reads only that one; its log names the folders it does not read,
+  and the scores file records the version it read (`labels`), which `apply` copies into `fullscore.json`. A
+  change of the scoring code alone (compare, the withholding rules) keeps the version: run step 3 again. The rows
+  of a work folder from before label versions (`rows/`, `errors/`, `attempts/` at its top) are not read: the first
+  labels call labels every config once more. Remove old folders when no scores file needs them any more.
 - To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
   (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset. `apply` takes the
   scores of such a test, but the folder it writes is then a preview, not a result, and apply says so: only scores of
@@ -237,8 +246,9 @@ second references that differ; alternatives that did not run or give the referen
 
 | Path (on C2B2) | Contents | Leaves the cluster? |
 |---|---|---|
-| `$WORK/fullscore-<dataset>/rows/<sha>/<split>/<shard>.parquet` | each config's rows (subject, prediction time, label) | never |
-| `$WORK/fullscore-<dataset>/errors.json`, `errors/`, `attempts/`, `dataset.json` | per config that failed, the exceptions' classes only and whether they were the job's; per config, the highest attempt that labelled it; the dataset's path | never |
+| `$WORK/fullscore-<dataset>/labels/<label version>/rows/<sha>/<split>/<shard>.parquet` | each config's rows (subject, prediction time, label), per label version (below) | never |
+| `$WORK/fullscore-<dataset>/labels/<label version>/errors.json`, `errors/`, `attempts/`, `version.json` | per config that failed, the exceptions' classes only and whether they were the job's; per config, the highest attempt that labelled it; the version's fingerprint | never |
+| `$WORK/fullscore-<dataset>/dataset.json` | the dataset's path, name and version | never |
 | `$WORK/fullscore-<dataset>/.salt` | the digest key (owner-only); written nowhere else | never |
 | `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |

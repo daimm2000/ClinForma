@@ -109,6 +109,7 @@ def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(st
     assert "--only" not in o and opts(guard)["--name"] == ["fullscore-labels-dev-x-77_0"]
     error = f"{tmp}/c/status/fullscore-labels-dev-x-77_0.error.txt"          # a refusal's reason, next to the status
     assert o["--error-file"] == [error] and opts(guard)["--expect"][-1] == error
+    assert opts(guard)["--expect"] == [f"{tmp}/c/work/fullscore-mimiciv_full/{fs.LABELS}", error]   # every version
     guard, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, ONLY="aaaaaaaaaaaa:bbbbbbbbbbbbb", ATTEMPT="2",
                            FS_WORK="/w", SLURM_ARRAY_JOB_ID="9", SLURM_ARRAY_TASK_ID="5", SLURM_ARRAY_TASK_MIN="4",
                            SLURM_ARRAY_TASK_COUNT="2"))
