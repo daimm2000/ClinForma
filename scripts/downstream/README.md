@@ -33,13 +33,27 @@ python -m clinforma.downstream labels --meds-root <FULL_MEDS_ROOT> \
 # 3. MEDS-Tab: code frequencies, tabularization and an XGBoost sweep (10 trials) per definition.
 bash scripts/downstream/run_meds_tab.sh <FULL_MEDS_ROOT> <WORK>/<id> 10
 
-# 4. The aggregate table: rows, positives, prevalence, overlap with the reference, tuning and test AUC.
+# 4. The published table: keys, positives, prevalence, overlap with the reference, tuning and test AUC.
 python -m clinforma.downstream summarize --work <WORK>/<id> --out results/downstream/<id>
 ```
 
-Before committing `results/downstream/<id>/downstream.md` and `downstream.csv`, check that no count in
-them is below 10. Never paste logs, label files or anything else from `<WORK>` into Claude Code or any LLM.
-`labels` refuses a work folder inside the repository.
+`labels` and `summarize` print and write only the published table, withheld where a count is from 1 to 9
+(below); the exact counts stay in `<WORK>/labels_summary.csv`. Never paste logs, label files or anything else
+from `<WORK>` into Claude Code or any LLM. `labels` refuses a work folder inside the repository.
+
+What the published table withholds (analysis plan §3: no count from 1 to 9 leaves the machine, nor anything that
+gives one back or narrows it; the rule of the scores file below, review G1). Its counts are of unique (subject,
+prediction time) keys, a key positive when any of its rows is: "Rows" is a definition's keys, and its rows with
+duplicates are not written (beside its keys they would tell how many rows ACES emitted twice). Per definition the
+table gives back, with the reference's row, the definition's positive and negative keys in the train split and
+outside it, its subjects and its keys beyond one per subject, and the keys only it has, only the reference has, and
+both have with the same label or another. A definition with any of these from 1 to 9 shows "withheld" in every
+count and index (rows, subjects, positives, prevalence, train rows and prevalence, shared keys, Jaccard, label
+agreement); when the reference has one, every definition does. The indices and AUCs are rounded down to three
+decimals; a tuning AUC is withheld when the definition's tuning labels have 1 to 9 positive or negative rows, and
+every test AUC when the reference's held_out labels do. `tests/test_downstream.py` checks the rule as an attacker
+who knows it would, over grids of worlds, and shows that each part of it is needed. Open: that a definition is
+withheld says that one of its counts, or one of the reference's, is from 1 to 9, but not which.
 
 ## What each step writes
 
@@ -48,12 +62,12 @@ them is below 10. Never paste logs, label files or anything else from `<WORK>` i
 | `results/downstream/<id>/configs/`, `manifest.json` | the ACES configs, and the run each came from | yes (step 1, no data) |
 | `<WORK>/raw/<definition>/<split>/<shard>.parquet` | each definition's labels on every shard | no |
 | `<WORK>/tasks/<definition>/<split>/<shard>.parquet` | MEDS-Tab label folders: train and tuning from the definition, held_out from the reference | no |
-| `<WORK>/labels_summary.csv` | per definition: rows, subjects, positives, prevalence, shared keys, Jaccard and label agreement with the reference | via step 4 only |
+| `<WORK>/labels_summary.csv` | per definition, exact: its rows; its keys, subjects and positive keys, also in the train split; the keys the reference has too and those with the reference's label; the rows and positive rows of its tuning and held_out labels | never (step 4 publishes the table above) |
 | `<WORK>/tab_<definition>/` | features, models, sweep results | no |
-| `results/downstream/<id>/downstream.md`, `.csv` | the aggregate table | yes |
+| `results/downstream/<id>/downstream.md`, `.csv` | the published table, withheld where a count is from 1 to 9 | yes |
 
-Overlap is computed on unique (subject, prediction time) keys, because ACES can emit duplicate rows. A
-key counts as positive if any of its rows is.
+Every count of the published table, and the overlap, is computed on unique (subject, prediction time) keys,
+because ACES can emit duplicate rows. A key counts as positive if any of its rows is.
 
 ## Memory and time
 
