@@ -1195,13 +1195,54 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
     assert all(_attempt(store(work, meds), n) == {"attempt": 2} for n in (*twice, "disk"))
     assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
-    # a further try would be outside plan §9, and --attempt 3 is refused: nothing is labelled, nothing recorded
+    assert doc[fs.BEYOND_PLAN] == []                                    # within plan §9: nothing to record
+
+
+def test_a_config_is_labelled_beyond_its_repeat_only_when_asked_with_a_warning_and_a_record(tmp_path):
+    """Decided Dec 4: a process rule warns and stamps instead of refusing. --relabel labels again a config that the
+    repeat left as it left it, and --attempt 3 or more is a further try; each warns, is recorded per config, and the
+    scores file lists it under beyond_plan, which the export's own notes precede."""
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", STOPPED)
+    manifest = json.loads((export / "manifest.json").read_text())
+    (export / "manifest.json").write_text(json.dumps({**manifest, fs.BEYOND_PLAN: ["a note of the export"]}))
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
+    calls, lines = [], []
+
+    def recorded(cfg, shard):
+        calls.append(re.search(r"kind: (\w+)", cfg)[1])
+        return fake_run(cfg, shard)
+
+    res = fs.make_rows(meds, export, work, run=recorded, log=lines.append, only=[sha("oom")], attempt=2)
+    assert not calls and res["configs_not_labelled_again"] == 1               # by default, as the repeat left it
+    assert any("--relabel labels them again" in line for line in lines)
+    lines.clear()
+    res = fs.make_rows(meds, export, work, run=recorded, log=lines.append, only=[sha("oom")], attempt=2,
+                       relabel=True)
+    assert set(calls) == {"oom"} and (res["configs_relabelled"], res["configs_not_labelled_again"]) == (1, 0)
+    assert any(line.startswith("warning: labelled again with --relabel: 1 config that the repeat had labelled")
+               for line in lines), lines
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2, "relabelled": True}
     calls.clear()
-    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
-        fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
-    assert not calls and _attempt(store(work, meds), "oom") == {"attempt": 2}
-    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
-        fs.score_configs(meds, export, work, attempt=3)
+    lines.clear()
+    fs.make_rows(meds, export, work, run=recorded, log=lines.append, only=[sha("disk")], attempt=3)
+    assert set(calls) == {"disk"} and _attempt(store(work, meds), "disk") == {"attempt": 3}
+    assert any(line.startswith("warning: --attempt 3 goes beyond analysis plan §9, which repeats the labels job once")
+               for line in lines), lines
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2, "relabelled": True}            # the record stays
+    lines.clear()
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=lines.append, attempt=3)
+    c = doc["tasks"]["t1"]["configs"]
+    assert c[sha("oom")]["error_type"] == c[sha("disk")]["error_type"] == fs.JOB_STOPPED_TWICE      # stopped again
+    assert doc["attempt"] == 3 and doc[fs.BEYOND_PLAN] == [
+        "a note of the export",
+        "compare ran with --attempt 3: analysis plan §9 repeats the labels job once (--attempt 2)",
+        "the labels of 1 config come from a labels call with --attempt 3 or more (3 at most): analysis plan §9 "
+        "repeats the labels job once",
+        "1 config labelled again with labels --relabel after the repeat: analysis plan §9 repeats the labels job once"]
+    assert any(line.startswith("warning: --attempt 3 goes beyond analysis plan §9") for line in lines), lines
 
 
 def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_aside(tmp_path):
@@ -1271,24 +1312,34 @@ def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, m
     assert not err.exists()
 
 
-def test_an_attempt_other_than_one_or_two_is_refused_with_its_reason_in_the_error_file(tmp_path):
-    """Plan §9: the labels job is repeated once, so --attempt is 1 (the first job) or 2 (its repeat). labels and
-    compare refuse any other (exit code 2), with the reason in --error-file as other refusals; labels labels nothing
-    and records no attempt."""
+def test_an_attempt_below_one_is_refused_and_one_above_two_is_allowed_with_a_warning(tmp_path, monkeypatch,
+                                                                                      capsys):
+    """Plan §9: the labels job is repeated once, so --attempt is 1 (the first job) or 2 (its repeat). Below 1 is no
+    attempt: labels and compare refuse it (exit code 2), with the reason in --error-file as other refusals, and
+    labels labels nothing. Above 2 is a further try beyond the plan, allowed with a warning (decided Dec 4)."""
     assert fs.MAX_ATTEMPT == 2
+    assert fs.check_attempt(1, "labels") is None and fs.check_attempt(2, "compare") is None
+    assert fs.check_attempt(3, "labels").startswith("--attempt 3 goes beyond analysis plan §9")
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", ALL)
     work, out, err = tmp_path / "work", tmp_path / "s" / "full_scores.json", tmp_path / "status" / "job.error.txt"
     common = ["--meds-root", str(meds), "--export", str(export), "--work", str(work), "--error-file", str(err)]
-    for attempt in ("3", "0"):
-        assert fs.main(["labels", *common, "--attempt", attempt]) == 2
-        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first labels job and 2 for its "
-                                          f"repeat, not {attempt}: the labels job is repeated once")
-        assert not work.exists()
-        assert fs.main(["compare", *common, "--out", str(out), "--attempt", attempt]) == 2
-        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first compare and 2 after the "
-                                          f"repeat of the labels job, not {attempt}: the labels job is repeated once")
-        assert not out.exists() and not fs.repeat_path(out).exists()
+    assert fs.main(["labels", *common, "--attempt", "0"]) == 2
+    assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first labels job and 2 for its repeat "
+                                      "(or more, for a try beyond analysis plan §9), not 0")
+    assert not work.exists()
+    assert fs.main(["compare", *common, "--out", str(out), "--attempt", "0"]) == 2
+    assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first compare and 2 after the repeat of "
+                                      "the labels job (or more, for a try beyond analysis plan §9), not 0")
+    assert not out.exists() and not fs.repeat_path(out).exists()
+    make_rows = fs.make_rows
+    monkeypatch.setattr(fs, "make_rows", lambda *a, **k: make_rows(*a, **k, run=fake_run))
+    capsys.readouterr()
+    assert fs.main(["labels", *common, "--attempt", "3"]) == 0 and not err.exists()
+    assert "warning: --attempt 3 goes beyond analysis plan §9" in capsys.readouterr().out
+    assert fs.main(["compare", *common, "--out", str(out), "--attempt", "3"]) == 0
+    doc = json.loads(out.read_text())
+    assert doc["attempt"] == 3 and len(doc[fs.BEYOND_PLAN]) == 2 and "warning: --attempt 3" in capsys.readouterr().out
 
 
 def test_compare_refuses_configs_that_no_labels_call_has_started_on(tmp_path, capsys):

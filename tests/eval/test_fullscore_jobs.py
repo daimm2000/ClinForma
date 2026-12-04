@@ -118,6 +118,11 @@ def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(st
         ["aaaaaaaaaaaa", "bbbbbbbbbbbbb"], ["2"], ["/w"], ["1/2"])
     assert opts(guard)["--name"] == ["fullscore-labels-dev-x-9_1"]
     assert o["--error-file"] == [f"{tmp}/c/status/fullscore-labels-dev-x-9_1.error.txt"]
+    assert "--relabel" not in cmd                                # beyond plan §9 only when asked for
+    _, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, RELABEL="1", ATTEMPT="3"))
+    assert "--relabel" in cmd and opts(cmd)["--attempt"] == ["3"] and "--only" not in opts(cmd)
+    _, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, RELABEL="1", ONLY="aaaaaaaaaaaa"))
+    assert opts(cmd)["--only"] == ["aaaaaaaaaaaa"] and cmd[-1] == "--relabel"
 
 
 def test_the_compare_job_passes_attempt_and_name_and_expects_the_repeat(stubs):

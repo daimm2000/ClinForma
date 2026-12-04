@@ -116,12 +116,14 @@ those configs only (``ONLY`` = their sha prefixes, one array task each, four tim
 With ``--attempt 2`` such a config does not run, with the one error kind ``JobStoppedTwice``; for a reference this
 means apply refuses the batch. compare refuses instead when such a config was not labelled again by a labels call with
 ``--attempt 2`` (the repeat has not run). The scores file records ``attempt``. The job is repeated once whatever is
-submitted again: ``--attempt`` is 1 or 2 (``MAX_ATTEMPT``), and labels and compare refuse any other (exit code 2), so
-a further try is no command of this module; once the repeat has started on a config whose labels stopped again,
-compare counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1
-leaves every config the repeat labelled as the repeat left it. compare refuses, at any ``--attempt``, a config that no
-labels call has started on (no rows, no error mark, no recorded attempt): the labels job has not run for it, or still
-runs.
+submitted again: once the repeat has started on a config whose labels stopped again, compare counts it as not
+running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1 leaves every config the
+repeat labelled as the repeat left it. Beyond the plan, at an explicit request (decided Dec 4: a process rule warns
+and stamps instead of refusing): ``--attempt`` 3 or more (above ``MAX_ATTEMPT``) is a further try, and ``labels
+--relabel`` labels again the configs that the rule leaves; each warns, is recorded per config, and the scores file
+lists it under ``beyond_plan`` (``attempt_notes``), after the notes of the export. An ``--attempt`` below 1 is
+refused. compare refuses, at any ``--attempt``, a config that no labels call has started on (no rows, no error
+mark, no recorded attempt): the labels job has not run for it, or still runs.
 
 A file at compare's ``--out`` is the last compare's: an older one is moved aside when compare starts
 (``<name>.before-<time>.json``), and a repeat file once compare has written scores. ``--error-file FILE`` (labels and
@@ -284,10 +286,16 @@ JOB_STOPPED_TWICE = "JobStoppedTwice"
 first try and again on the repeat with four times the memory and time (a labels call of attempt 2 had started on it):
 the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
 ATTEMPTS = "attempts"
-"""``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config."""
+"""``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config, and
+``relabelled`` once ``labels --relabel`` labelled it again after its repeat."""
 MAX_ATTEMPT = 2
-"""The labels job is repeated once (plan §9): ``--attempt`` is 1 for the first job and 2 for its repeat, and labels and
-compare refuse any other value (``check_attempt``)."""
+"""The labels job is repeated once (plan §9): ``--attempt`` is 1 for the first job and 2 for its repeat. A higher one
+is a further try beyond the plan: labels and compare allow it with a warning, and the scores file records it under
+``beyond_plan`` (``check_attempt``; decided Dec 4: a process rule warns and stamps instead of refusing)."""
+BEYOND_PLAN = "beyond_plan"
+"""The key under which the export's manifest, the scores file and ``fullscore.json`` list, one sentence each, what
+was done beyond the analysis plan at a user's explicit request (a further attempt, a relabel, a later run index before
+the lock, ...): counts only, never a task. ``fulldata.check`` stamps every output of such a folder with them."""
 REPEAT_EXIT = 3
 """The exit code of compare --attempt 1 when the labels job stopped for some configs: no scores file; repeat them."""
 REPEAT_FACTOR = 4
@@ -1123,28 +1131,64 @@ def _rows_job(job: tuple) -> tuple[str, str, str, str | None, bool, float]:
     return sha, shard_path.parent.name, shard_path.stem, err, infra, time.perf_counter() - t0
 
 
-def check_attempt(attempt: int, step: str) -> None:
-    """Refuse an ``--attempt`` other than 1 or 2 (``MAX_ATTEMPT``): the labels job is repeated once, with four times
-    the memory and time, and a config that stops again does not run (plan §9). A further try would be a decision
-    outside the plan, and no command of this module makes it."""
-    if not 1 <= attempt <= MAX_ATTEMPT:
-        which = ("1 for the first labels job and 2 for its repeat" if step == "labels"
-                 else "1 for the first compare and 2 after the repeat of the labels job")
-        raise FullScoreError(f"--attempt is {which}, not {attempt}: the labels job is repeated once, with four times "
-                             "the memory and time, and a config that stops again does not run (analysis plan §9)")
+def check_attempt(attempt: int, step: str) -> str | None:
+    """None for an ``--attempt`` of 1 or 2 (``MAX_ATTEMPT``): the labels job is repeated once, with four times the
+    memory and time, and a config that stops again does not run (plan §9). A higher attempt is a further try beyond
+    the plan: allowed, and the warning returned says so (the scores file records it, ``attempt_notes``). Below 1,
+    FullScoreError."""
+    which = ("1 for the first labels job and 2 for its repeat" if step == "labels"
+             else "1 for the first compare and 2 after the repeat of the labels job")
+    if attempt < 1:
+        raise FullScoreError(f"--attempt is {which} (or more, for a try beyond analysis plan §9), not {attempt}")
+    if attempt > MAX_ATTEMPT:
+        return (f"--attempt {attempt} goes beyond analysis plan §9, which repeats the labels job once ({which}): "
+                f"allowed, and the scores file records it under {BEYOND_PLAN}")
+    return None
+
+
+def attempt_record(store: str | Path, sha: str) -> dict:
+    """What the labels calls recorded of a config in the folder of the label version (``label_store``): the highest
+    ``attempt`` that labelled it, and ``relabelled`` once ``labels --relabel`` labelled it again after its repeat;
+    {} when none is recorded."""
+    path = Path(store) / ATTEMPTS / f"{sha}.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
 
 
 def labelled_attempt(store: str | Path, sha: str) -> int:
     """The highest ``--attempt`` of a labels call that labelled the config in the folder of the label version
     (``label_store``; 0: none recorded)."""
-    path = Path(store) / ATTEMPTS / f"{sha}.json"
-    return int(json.loads(path.read_text()).get("attempt", 0)) if path.is_file() else 0
+    return int(attempt_record(store, sha).get("attempt", 0))
 
 
-def _record_attempt(store: Path, sha: str, attempt: int) -> None:
-    """Record, before a labels call labels a config, the call's attempt (the highest one stays): compare --attempt 2
-    counts a config that stopped again as not running only after a labels call of attempt 2 labelled it."""
-    _write_json(Path(store) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(store, sha))})
+def _record_attempt(store: Path, sha: str, attempt: int, relabelled: bool = False) -> None:
+    """Record, before a labels call labels a config, the call's attempt (the highest one stays), and whether the
+    call labels it again after its repeat (``--relabel``; it stays recorded): compare --attempt 2 counts a config that
+    stopped again as not running only after a labels call of attempt 2 labelled it."""
+    record = {"attempt": max(attempt, labelled_attempt(store, sha))}
+    if relabelled or attempt_record(store, sha).get("relabelled"):
+        record["relabelled"] = True
+    _write_json(Path(store) / ATTEMPTS / f"{sha}.json", record)
+
+
+def attempt_notes(store: str | Path, shas: Iterable[str], attempt: int) -> list[str]:
+    """What the scores file records under ``beyond_plan`` about the labels of ``shas`` and compare's own
+    ``attempt``: a compare of an attempt above ``MAX_ATTEMPT``, configs that a labels call of such an attempt
+    labelled, and configs that ``labels --relabel`` labelled again after their repeat (counts only)."""
+    records = {s: attempt_record(store, s) for s in shas}
+    notes = []
+    if attempt > MAX_ATTEMPT:
+        notes.append(f"compare ran with --attempt {attempt}: analysis plan §9 repeats the labels job once "
+                     f"(--attempt {MAX_ATTEMPT})")
+    further = [int(r["attempt"]) for r in records.values() if int(r.get("attempt", 0)) > MAX_ATTEMPT]
+    if further:
+        notes.append(f"the labels of {_n(len(further), 'config')} come from a labels call with --attempt "
+                     f"{MAX_ATTEMPT + 1} or more ({max(further)} at most): analysis plan §9 repeats the labels job "
+                     "once")
+    again = sum(bool(r.get("relabelled")) for r in records.values())
+    if again:
+        notes.append(f"{_n(again, 'config')} labelled again with labels --relabel after the repeat: analysis plan §9 "
+                     "repeats the labels job once")
+    return notes
 
 
 def collect_errors(store: str | Path) -> dict[str, dict]:
@@ -1178,24 +1222,27 @@ def _bind_dataset(work: Path, meds_root: str | Path) -> None:
 
 
 def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *, only: list[str] | None = None,
-              part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1,
+              part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1, relabel: bool = False,
               run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
     """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
     counts and seconds per config; the rows stay in ``work``. ``attempt`` (1, or 2 for the repeat that compare
-    --attempt 1 asks for; any other is refused, ``check_attempt``) is recorded per config that has shards to label
-    (``WORK/attempts/<sha>.json``).
+    --attempt 1 asks for; a higher one is a further try beyond plan §9, allowed with a warning, ``check_attempt``) is
+    recorded per config that has shards to label (``WORK/attempts/<sha>.json``).
 
     The job is repeated once (plan §9). Once a labels call of attempt 2 (the repeat) has started on a config whose
     labels are not complete, the config is left as the repeat left it (its error mark stays): a config whose labels
     stopped again is not labelled again (compare counts it as not running), and a call of attempt 1 (the first job's
     command submitted again, or another round that shares the work folder) does not label it at all. Only a call of
-    the repeat's own attempt labels again a config whose error is its own (a broken environment mended, say).
-    Configs that no repeat has labelled are tried again whatever their error, as before.
+    the repeat's own attempt labels again a config whose error is its own (a broken environment mended, say), and a
+    call of a higher attempt labels any of them. Configs that no repeat has labelled are tried again whatever their
+    error, as before. ``relabel`` labels the configs that this rule would leave anyway, with a warning: each is
+    recorded as ``relabelled`` and the scores file says how many (``attempt_notes``; decided Dec 4: a process rule
+    warns and stamps instead of refusing).
 
     The rows, error marks and attempts live in the folder of the label version (``label_store``): a change of the
     labelling code, of ACES or a package it computes with, or of the dataset build starts a new one, in which every
     config is labelled again (review G1, finding 1); the older folders are not read."""
-    check_attempt(attempt, "labels")
+    warning = check_attempt(attempt, "labels")
     work = _outside_repository(work)
     manifest, configs = read_export(export_dir)
     chosen = select_configs(configs, only, part)
@@ -1206,16 +1253,21 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     unread = other_label_folders(work, store)
     log(f"label version {store.name} ({store})" + (f"; not read: {', '.join(unread)} (rows of other label versions, "
                                                    "or from before label versions)" if unread else ""))
-    jobs, done, held, held_stopped = [], 0, [], 0
+    if warning:
+        log(f"warning: {warning}")
+    jobs, done, held, held_stopped, again = [], 0, [], 0, set()
     for sha in chosen:
         recorded = labelled_attempt(store, sha)
         if recorded >= 2 and attempt <= recorded:              # the repeat has labelled it: repeated once (plan §9)
             stopped = labels_stopped(store, sha, shards)
             if stopped or (attempt < recorded and not all(rows_file(store, sha, sp, sh).is_file()
                                                           for sp, sh, _ in shards)):
-                held.append(sha)
-                held_stopped += stopped
-                continue
+                if relabel:                                    # asked for: labelled again, and recorded
+                    again.add(sha)
+                else:
+                    held.append(sha)
+                    held_stopped += stopped
+                    continue
         for split, shard, fp in shards:
             out = rows_file(store, sha, split, shard)
             if out.is_file():
@@ -1227,9 +1279,12 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     if held:
         log(f"not labelled again: {_n(len(held), 'config')} that the repeat labelled, left as it left them "
             f"({held_stopped} stopped again: compare counts them as not running); analysis plan §9: the labels job is "
-            "repeated once")
+            "repeated once (--relabel labels them again, beyond the plan, and the scores file records it)")
+    if again:
+        log(f"warning: labelled again with --relabel: {_n(len(again), 'config')} that the repeat had labelled, beyond "
+            f"analysis plan §9, which repeats the labels job once; the scores file records it under {BEYOND_PLAN}")
     for sha in sorted({j[0] for j in jobs}):
-        _record_attempt(store, sha, attempt)
+        _record_attempt(store, sha, attempt, relabelled=sha in again)
     t0 = time.perf_counter()
     results = []
     pool = (ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
@@ -1263,6 +1318,7 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
            "configs_failed": sum(s in errors for s in chosen),
            "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
            "configs_not_labelled_again": len(held), "configs_stopped_twice": held_stopped,
+           "configs_relabelled": len(again),
            "wall_seconds": round(wall, 2), "seconds": {s: round(v, 2) for s, v in seconds.items()}}
     log(timing_line(out))
     return out
@@ -1543,7 +1599,9 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     labels call has started on (no rows, no error mark, no recorded attempt) raises FullScoreError at any attempt: the
     labels job has not run for it, or still runs, and a repeat would be its first try. A config with an error of its
     own on any shard does not run, with that error's kind."""
-    check_attempt(attempt, "compare")
+    warning = check_attempt(attempt, "compare")
+    if warning:
+        log(f"warning: {warning}")
     work = _outside_repository(work)
     manifest, _ = read_export(export_dir)
     per_task = task_configs(manifest)
@@ -1629,6 +1687,7 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digests)
     kinds = Counter(sp.kind for sp in spans_all)
     return {
+        BEYOND_PLAN: attempt_notes(store, needed, attempt),
         "labels": label_stamp(store),
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
         "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"]},
@@ -1677,6 +1736,7 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
         "created": _now(),
         "code_commit": code_commit(),
         "attempt": attempt,
+        BEYOND_PLAN: [*manifest.get(BEYOND_PLAN, []), *raw[BEYOND_PLAN]],
         "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
         "withheld": WITHHELD,
         "labels": raw["labels"],
@@ -2314,8 +2374,13 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
     lab.add_argument("--attempt", type=int, default=1, metavar="N",
-                     help="1, or 2 for the repeat that compare --attempt 1 asks for (recorded per config); any other "
-                          "value is refused (exit code 2): the labels job is repeated once (analysis plan §9)")
+                     help="1, or 2 for the repeat that compare --attempt 1 asks for (recorded per config); 3 or more "
+                          "is a further try beyond analysis plan §9, which repeats the labels job once: allowed with a "
+                          "warning, and the scores file records it")
+    lab.add_argument("--relabel", action="store_true",
+                     help="label again the configs that the repeat has labelled and that analysis plan §9 leaves as "
+                          "the repeat left them (a config that stopped twice, say): beyond the plan, with a warning; "
+                          "each is recorded and the scores file says how many")
     c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
     c.add_argument("--attempt", type=int, default=1, metavar="N",
                    help="1 (default): configs whose labels job stopped for memory, time or the file system give no "
@@ -2360,7 +2425,7 @@ def main(argv: list[str] | None = None) -> int:
             print_export(manifest, args.out)
         elif args.step == "labels":
             make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers,
-                      attempt=args.attempt)
+                      attempt=args.attempt, relabel=args.relabel)
         elif args.step == "compare":
             compare(args.meds_root, args.export, args.work, args.out, attempt=args.attempt, name=args.name)
         elif args.step == "refs":

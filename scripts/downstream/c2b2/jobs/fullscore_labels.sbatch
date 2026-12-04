@@ -19,6 +19,8 @@
 # Optional: ONLY=<sha prefix>[:<sha prefix>...] labels only those configs (the array tasks split them); ATTEMPT=2 marks
 # the repeat of a job that stopped for memory, time or the file system (default 1); FS_WORK=<folder> replaces the work
 # folder. compare --attempt 1 writes the repeat's exact lines (analysis plan §9): do not repeat it by hand.
+# Beyond analysis plan §9, which repeats the job once (each allowed with a warning, and recorded in the scores file):
+# ATTEMPT=3 or more, a further try; RELABEL=1, label again the configs that the repeat left as it left them.
 # The repeat's --mem and --time are four times the values above, read from this file: change them here only.
 # --kill-on-invalid-dep=yes: submitted with a --dependency that can no longer be met, the job is cancelled, not left
 # pending for ever (the README's steps and the repeat submit it without one; the option does nothing then).
@@ -33,6 +35,9 @@ ONLY_ARGS=()
 if [[ -n "${ONLY:-}" ]]; then                     # several prefixes, separated by ":" (sbatch --export splits at ",")
   read -r -a PREFIXES <<< "${ONLY//:/ }"
   ONLY_ARGS=(--only "${PREFIXES[@]}")
+fi
+if [[ "${RELABEL:-0}" == 1 ]]; then               # beyond analysis plan §9: asked for, warned about, recorded
+  ONLY_ARGS+=(--relabel)
 fi
 "$VENVS/cf/bin/python" "$CODE/scripts/downstream/c2b2/guard.py" \
   --name "$JOB_NAME" --expect "$OUT/labels" --expect "$STATUS/$JOB_NAME.error.txt" -- \

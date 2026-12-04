@@ -200,13 +200,17 @@ gives. A config that stops again does not run. Code decides each case:
 - `compare --attempt 2` counts a config that stopped again as not running, with the error kind
   `JobStoppedTwice`. It refuses when the repeat has not labelled such a config. A reference that stopped twice
   leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
-- The job is repeated once, whatever is submitted again. `ATTEMPT` (`--attempt`) is 1 or 2: `labels` and
-  `compare` refuse any other value (exit code 2; the reason is in the error file), so there is no third try. Once
-  the repeat has started on a config that stops again, `compare` counts it as not running at any `--attempt` (no
-  second repeat), and `labels`, from the first job's command or the repeat's, does not label it again: its log says
-  how many configs it left (`not labelled again: ...`). The first job's command (another round that shares the
-  work folder, say) leaves every config the repeat labelled as the repeat left it; the repeat's command submitted
-  again labels again only a config whose error on the repeat was its own (a broken environment mended).
+- The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
+  again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
+  job's command or the repeat's, does not label it again: its log says how many configs it left (`not labelled
+  again: ...`). The first job's command (another round that shares the work folder, say) leaves every config the
+  repeat labelled as the repeat left it; the repeat's command submitted again labels again only a config whose
+  error on the repeat was its own (a broken environment mended).
+- Beyond the plan, only when asked for (decided Dec 4: a process rule warns and stamps instead of refusing):
+  `ATTEMPT=3` (`--attempt 3`) or more is a further try, which labels any such config again, and `RELABEL=1`
+  (`labels --relabel`) labels again the configs that the rule above leaves. Each warns in the log, is recorded per
+  config (`attempts/<sha>.json`: the attempt, `relabelled`), and the scores file lists it under `beyond_plan`. An
+  `--attempt` below 1 is refused (exit code 2).
 - Nothing else is repeated, and no config is labelled again because of its outcome.
 
 ## References only (ROADMAP W5; plan §11 "Task checks", §13 "Downstream experiment")
