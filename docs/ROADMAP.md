@@ -49,16 +49,22 @@ for Howie that are not part of the repo).
    rescored, and the report labels each number by the version that produced it. Kept: hard rule 1, and
    run 0 as a clean first look (this session reads no held-out task or reference output before run 0 is
    scored), because a system revised on held-out results has no held-out result of its own.
+10. **Auditor v2 is an exploratory extra arm, never a change to run 0** (Howie approved, Dec 4). Its
+   inclusion rule was fixed before any validation result (PROGRESS, Decisions, "Auditor v2"); run 0
+   never waits for it (W7a).
+11. **No knowledge graph before run 0** (Dec 4). Michelle's graph is evaluated after the talk, behind a
+   flag, on fresh tasks (PROGRESS, Decisions).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 08:15 | Where |
+| Thing | State on Dec 4, 17:45 | Where |
 |---|---|---|
 | Systems | as run 0 will use them (revisions after run 0 allowed, §1 item 9) | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
-| Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session waits for Howie to paste the message. The freeze message is ready and rehearsed (W4) | `$OUT/heldout_message_2026-12-04_full_data.md`, then `$OUT/heldout_freeze_message.md` |
+| Held-out set | **frozen** Dec 4, about 17:20, after an independent review inside the authoring session (W4 as changed): commit `0b0854a`, tag `heldout-freeze`, `MANIFEST.sha256` sha256 `0aa9326406df8cee02f3086eea567045b14159f8b4ac001a1c699e16df611d6b` (175 lines), 15 task folders, kit `d546941` | main, `eval/tasks/heldout/` (not read by this session before run 0 is scored) |
 | Analysis plan | amended on Dec 4 for full-data scoring, two clarifications of §9, no rigid freeze, and the check against the proposal (the research question in two halves; when the adaptive graph helps); commit `f3a9e1d`, sha256 `92da3be6e8282000baf63017058ef48f47b36371e5440448ba7b8072eec9afe9`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
-| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1). W2c ran as one workflow (Dec 4, 02:45 to 06:10: packages A, B, C each implemented, reviewed and fixed) and is merged into `eval-int` with its 13 cross-package follow-ups: **`0981408`**, pushed, 997 tests pass. W2 done. W3 passed on it (Dec 4, 08:10). W6's merges tried on a copy of main: no conflict **Dec 4, afternoon:** item 14 (A-1 closed) merged: **`22f96f5`**, pushed, 1008 tests pass. G1 run with Opus (Fable has no quota today): 6 reviewers by area, 68 findings, 19 checked by 6 verifiers (none refuted; 3 still important, none of which changes what run 0 records; 2 runner items, rare but cheap, are to be fixed before run 0, and the small-count identity before W5). Fixes on branches `g1-runner`, `g1-analysis`, `g1-refcheck`, `g1-fullscore` and `adaptivity` (when the adaptive graph helps), each reviewed before it is merged. | `$WT/int`, `$WT/w2c-*` |
+| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1). W2c ran as one workflow (Dec 4, 02:45 to 06:10: packages A, B, C each implemented, reviewed and fixed) and is merged into `eval-int` with its 13 cross-package follow-ups: **`0981408`**, pushed, 997 tests pass. W2 done. W3 passed on it (Dec 4, 08:10). W6's merges tried on a copy of main: no conflict **Dec 4, afternoon:** item 14 (A-1 closed) merged: **`22f96f5`**, pushed, 1008 tests pass. G1 run with Opus (Fable has no quota today): 6 reviewers by area, 68 findings, 19 checked by 6 verifiers (none refuted; 3 still important, none of which changes what run 0 records; 2 runner items, rare but cheap, are to be fixed before run 0, and the small-count identity before W5). Fixes on branches `g1-runner`, `g1-analysis`, `g1-refcheck`, `g1-fullscore` and `adaptivity` (when the adaptive graph helps), each reviewed before it is merged. Dec 4, 16:40: `g1-fullscore` done (`65fbe50`, 1060 passed from a neutral path); round 2 of the other four running. |
+| Auditor v2 | design "go" (Dec 4, 16:50); inclusion rule fixed before validation; built and benched by one Opus agent, hard stop Dec 5, 12:00 (W7a) | branch `audit-v2`, `$WT/audit-v2` | `$WT/int`, `$WT/w2c-*` |
 | Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload was deleted after W3 (Dec 4, 05:38; the source is on T7) | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json` |
 | Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
 
@@ -71,11 +77,12 @@ W1 to W3 must be finished before the held-out freeze arrives, so that `eval-free
 | Latest time (EST) | What | Who |
 |---|---|---|
 | done Dec 4, 02:11 | W1: full build accepted | session |
-| Fri Dec 4 | the held-out message is pasted into the authoring session | Howie |
+| done Dec 4 | the held-out messages pasted into the authoring session | Howie |
 | Fri Dec 4, night | W2: integration branch green. W3: rehearsal on a dev batch passed (done: W2 at 08:00, `eval-int` `0981408`; W3 at 05:35 and again at 08:10 on that code) | session |
-| Sat Dec 5, 12:00 | review of the held-out set done; `heldout-freeze` | Howie, authoring session |
-| Sat Dec 5, 16:00 | G1 passed; `eval-freeze`; W5: reference sizes on the full data sent to Howie | session |
-| Sat Dec 5, evening (latest Sun Dec 6, 10:00) | W7: run 0 started | session |
+| done Dec 4, about 17:20 | independent review of the held-out set; `heldout-freeze` | authoring session |
+| Fri Dec 4, night (latest Sat Dec 5, 16:00) | G1's fixes merged; W5: the references on the full data (counts here, the table to Howie); `eval-freeze` | session |
+| Sat Dec 5, 12:00 | auditor v2 tagged and its inclusion rule decided, or out of run 0 (W7a) | session |
+| Fri Dec 4, night, if `/usage` allows (latest Sun Dec 6, 10:00) | W7: run 0 started | session |
 | Sun Dec 6, 15:00 | run 0 scored on the full data; interim analysis | session |
 | Sun Dec 6, 20:00 | slides filled and republished (G2); two rehearsals; backup video | session, Howie |
 | Mon Dec 7, 09:00 | lock of the talk data (plan §2) | fixed |
@@ -198,6 +205,12 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
 
 ### W4. Held-out round and freeze (Howie and the authoring session; this session prepares)
 
+**Done Dec 4, about 17:20, as changed.** Howie did not read the tasks (step 2). An independent review inside
+the authoring session replaced his reading (three fresh-context reviewer subagents, each blocker verified by a
+fresh subagent, the checks run again), then the freeze (`$OUT/heldout_review_and_freeze_message.md`). Howie
+relayed five lines: commit `0b0854a`, manifest sha256 and 175 lines, 15 task folders, kit `d546941`,
+check_frozen = check_after: yes. Checked with git (PROGRESS, M6). The steps below are the original plan.
+
 1. Howie pastes `$OUT/heldout_message_2026-12-04_full_data.md` into the authoring session
    (`pbcopy < …`). He does not say "freeze".
 2. The session works and stops. Howie reads `review.md` and `AUTHORING_LOG.md` in
@@ -230,7 +243,8 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
   references differ on the full data. Before the batch such a defect is corrected by the authoring session
   from aggregate numbers that Howie relays; the set is frozen again under a new tag; plan §16 records it
   (plan §13).
-- **Done when** Howie has the table and has said to go on.
+- **Done when** the counts show no defect; then go on (gates never block, §1 item 9). Howie reads the table
+  when he can.
 
 ### W6. `eval-freeze`
 
@@ -263,6 +277,19 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
 - **Done when** `results/eval/heldout-full/` holds the interim tables and the commit is pushed.
 - If the full-data scoring is not finished on Mon Dec 7 at 09:00, the talk shows no correctness result
   (plan §3): method, live demo, and what was measured without the full data (tokens, questions, time).
+
+### W7a. Auditor v2, an exploratory extra arm (§1 item 10)
+
+1. One Opus agent builds it on branch `audit-v2` (from `eval-int` `22f96f5`), off by default, and benches it
+   on the 8 dev-m8f adaptive runs with a copy of the cache (never main's or run 0's), within its token cap.
+2. It tags `audit-v2-freeze` and evaluates the inclusion rule on the tagged commit; the decision and the
+   bench summary go into PROGRESS and plan §16 before this session opens any run-0 output.
+3. The bench and run 0 never run at once. When run 0 is otherwise ready, it starts; the agent gets
+   "STOP: run 0" and v2 stays out of run 0, unless the bench is already running and needs at most about one
+   more hour (then run 0 starts after it). Hard stop Dec 5, 12:00.
+4. If the rule holds: after the talk, merge `audit-v2` into `eval-int` (plan §16), run the arm paired with
+   run 0's adaptive runs through run 0's cache, before the Dec 12 lock; score changed configs on the full data.
+- **Done when** the rule's verdict is logged, or v2 is out of run 0 and W3 is reported as a limitation.
 
 ### W8. Talk and demo (Dec 7, 15:00 to 15:15)
 
@@ -394,12 +421,11 @@ report's results, discussion and limits.
 
 ## 8. What only Howie can do
 
-1. Now: paste the held-out message into the authoring session (W4.1). Since Dec 4, 02:15 it has a step
-   3e with what the full data's code table shows.
-2. By Sat Dec 5, 12:00: read `review.md` and `AUTHORING_LOG.md`, say "审完了", paste the freeze message,
-   relay the four facts.
+1. Done Dec 4: the held-out rounds, the independent review and the freeze (W4). Keep the authoring session:
+   if W5 finds a defect, Howie relays a message that this session writes.
+2. Before run 0 tonight: look at `/usage`; keep the laptop on and plugged in, lid open, while run 0 runs.
 3. Answered Dec 4: no T7 copy of the built data (§7).
-4. After W5: read the reference sizes, say go.
+4. After W5: read the per-task table when convenient (W5 goes on unless the counts show a defect).
 5. From run 0 to the lock: do not update the `claude` CLI.
 6. Sun Dec 6: backup video, two rehearsals. Mon Dec 7: preflight at 14:30, the talk.
 7. By Dec 8: ask Florent about citing. By Dec 9: the reference-check items, if any.
