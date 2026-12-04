@@ -309,13 +309,17 @@ def test_the_use_slide_compares_no_systems():
     assert not any(k.startswith("acc.single") for k in KEYS)
 
 
-def test_the_guard_refuses_a_banned_word():
+def test_the_guard_warns_of_a_banned_word_and_keeps_the_text():
+    # Howie, Dec 4: a rule of wording warns, naming where and the word; the text is kept as it is
     for word in ("supported", "Supported", "unsupported", "matches", "a tie", "ties", "tied", "same accuracy",
                  "no difference", "No  difference"):
-        with pytest.raises(ValueError):
-            clean(f"the result {word} here", "x")
+        warnings = []
+        assert clean(f"the result {word} here", "x.html", warnings) == f"the result {word} here"
+        assert len(warnings) == 1 and warnings[0].startswith("x.html: ") and "analysis plan §14" in warnings[0]
+        assert repr(BANNED.search(word).group(0)) in warnings[0]
     for word in ("patients", "key-matched", "unmatched key", "matched by their example patient", "entities"):
-        assert clean(word, "x") == word
+        warnings = []
+        assert clean(word, "x", warnings) == word and warnings == []
 
 
 # ------------------------------------------------------------------------------------- writing into the slides
@@ -352,14 +356,17 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, tmp_pa
         assert first[f"{sid}.html"] == (DECK / "slides" / f"{sid}.html").read_text()
 
 
-def test_nothing_is_written_when_a_value_holds_a_banned_word(inp, tmp_path, monkeypatch):
+def test_a_value_with_a_banned_word_is_written_with_a_warning_that_names_the_slide(full, tmp_path, monkeypatch,
+                                                                                       capsys):
     slides = deck_copy(tmp_path)
-    before = (slides / "takeaways.html").read_text()
     import clinforma.eval.slides as sl
     monkeypatch.setattr(sl, "say_p", lambda h: "the claim is supported")
-    with pytest.raises(ValueError, match="analysis plan §14"):
-        write_into(slides, inp)
-    assert (slides / "takeaways.html").read_text() == before
+    assert main([str(full), "--into", str(slides)]) == 0
+    printed = capsys.readouterr()
+    assert "the claim is supported" in (slides / "takeaways.html").read_text()
+    assert "warning: takeaways.html: 'supported' is not used for results (analysis plan §14)" in printed.err
+    assert "warning: the fill sheet: 'supported'" in printed.err
+    assert f"wrote {slides / 'takeaways.html'}" in printed.out
 
 
 def test_an_unknown_key_is_refused(inp):
@@ -497,10 +504,22 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
     refused("error_counts.json is out of date")
     (d / "error_counts.json").unlink()
     assert main([str(d)]) == 0                                          # the sheet says what is missing
-    assert "n/a (run python -m clinforma.eval.errors" in capsys.readouterr().out
-    with pytest.raises(SystemExit):
-        main([str(d), "--into", str(deck_copy(tmp_path))])
-    assert "has no error_counts.json" in capsys.readouterr().err
+    printed = capsys.readouterr()
+    assert "n/a (run python -m clinforma.eval.errors" in printed.out
+    assert "warning: heldout-full has no error_counts.json" in printed.err
+    assert "warning: heldout-full has no error_counts.json" in printed.out        # in the sheet too
+    slides = deck_copy(tmp_path)
+    assert main([str(d), "--into", str(slides)]) == 0                  # Howie, Dec 4: written, marked, and warned
+    printed = capsys.readouterr()
+    assert "warning: heldout-full has no error_counts.json" in printed.err
+    for sid in ("auditor", "cases"):                                    # still a placeholder, filled by a re-run
+        text = (slides / f"{sid}.html").read_text()
+        assert '<span class="ph" data-fill="errors.line">n/a (run python -m clinforma.eval.errors' in text, sid
+        assert '<span data-fill="h1.runs">16</span>' in text or sid == "cases"
+    shutil.copy(full / "error_counts.json", d / "error_counts.json")
+    assert main([str(d), "--into", str(slides)]) == 0
+    assert "warning" not in capsys.readouterr().err
+    assert '<span data-fill="errors.line">10 wrong runs: ' in (slides / "auditor.html").read_text()
 
 
 def _rescored(folder, changes: dict) -> None:
@@ -564,17 +583,32 @@ def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, 
     assert "analysis plan §9" in err and "h03" not in err and "h04" not in err
 
 
-def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):
-    # the rows of a later run come after the analysis (describe and confirm have guards of their own for such a
-    # folder): the slides refuse it before they look at any input
+def test_a_heldout_folder_with_a_later_run_index_gives_run_0_alone_with_a_note(tmp_path, capsys):
+    # Howie, Dec 4: the talk uses run 0 only (plan §2), so the slides read run 0 alone, with a note, instead of
+    # refusing the folder; describe.json and summary.json, which count later rows too, are not read: the slides
+    # make those tables from run 0 themselves
     d = analysed(tmp_path / "heldout-full", rows())
-    later = [dict(r, run_index=1, run_id=r["run_id"] + "-1") for r in rows()]
+    capsys.readouterr()
+    assert main([str(d)]) == 0
+    run0 = capsys.readouterr().out
+    later = [dict(r, run_index=1, run_id=r["run_id"] + "-1", status="failed", correct=False, runs=False,
+                  pre_audit_status="failed", pre_audit_correct=False, repaired=False, seconds=999.0, usd_list=9.0,
+                  demo_status="failed", demo_correct=False, full_equal=False, full_runs=False) for r in rows()]
     with (d / "scores.jsonl").open("a") as f:
         f.write("".join(json.dumps(r) + "\n" for r in later))
-    capsys.readouterr()
-    with pytest.raises(SystemExit):
-        main([str(d)])
-    assert "rows of a run index above 0; the talk uses run 0 only" in capsys.readouterr().err
+    for name in ("describe.json", "summary.json"):
+        (d / name).write_text(json.dumps({"batch": "something else"}))
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    note = ("note: heldout-full holds 24 rows of a run index above 0; the talk uses run 0 only (analysis plan §2): "
+            "the slides read run 0 alone")
+    assert note in printed.out and "warning" not in printed.err
+    def body(text):
+        return [line for line in text.splitlines() if line and not line.startswith("note: ")]
+
+    assert body(printed.out) == body(run0)
+    assert "| use.seconds | 64 s |" in printed.out and "| use.usd | $0.12 |" in printed.out
+    assert not re.search(r"\bh0\d\b", printed.out + printed.err)
 
 
 def _crash_and_gap(task_set: str) -> tuple[list[dict], list[dict]]:
