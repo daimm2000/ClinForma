@@ -542,6 +542,33 @@ def test_cell_state_follows_the_rerun_rule():
     assert failures.MAX_ATTEMPTS == 3
 
 
+def test_an_attempt_counts_when_the_provider_answered_and_the_keyboard_did_not_end_it():
+    assert failures.fresh_replies(_attempt(calls=5, calls_cached=2)) == 3
+    assert failures.fresh_replies(_attempt(calls=3, calls_cached=3)) == 0
+    assert failures.fresh_replies(_attempt(calls=None, calls_cached=None)) == 0     # no trace: nothing is known
+    assert failures.counted(_attempt(calls=1, calls_cached=0))
+    assert not failures.counted(_attempt(calls=0))                                  # the provider was down throughout
+    assert not failures.counted(_attempt(calls=3, calls_cached=3))                  # a rerun that only replayed
+    assert not failures.counted(_attempt(calls=None, calls_cached=None, cls="infra_missing"))
+    assert not failures.counted(_attempt(calls=4, interrupted=True))
+    # what the runner decided and wrote down stands, whatever the other fields say
+    assert not failures.counted(_attempt(calls=4, counted=False)) and failures.counted(_attempt(calls=0, counted=True))
+
+
+def test_a_cell_is_exhausted_by_three_counted_attempts_or_six_in_all():
+    cs, left = failures.cell_state, failures.attempts_left
+    down, answered = _attempt(calls=0), _attempt(calls=3)
+    assert failures.MAX_TOTAL_ATTEMPTS == 6
+    assert left([]) == 3 and left([answered]) == 2 and left([answered] * 3) == 0
+    assert left([down] * 3) == 3 and left([down] * 4) == 2 and left([down] * 5) == 1 and left([down] * 6) == 0
+    assert left([answered, down, down, answered]) == 1 and left([answered, down, down, down, down]) == 1
+    assert cs(False, [down] * 3) == "rerun" and cs(False, [down] * 5) == "rerun"
+    assert cs(False, [down] * 6) == "exhausted"
+    assert cs(False, [answered, down, answered, down]) == "rerun"
+    assert cs(False, [answered, down, answered, down, answered]) == "exhausted"
+    assert cs(False, [down] * 6 + [_attempt(cls="crash_system")]) == "crash_system"
+
+
 # ---------------------------------------------------------------------------------------------- finding the folder
 
 def test_find_run_dir_takes_the_one_new_folder_of_the_cell_in_the_time_window(tmp_path):

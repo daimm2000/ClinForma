@@ -368,6 +368,57 @@ def test_the_last_attempt_is_announced(lab):
     assert "1 queued cells are on their last attempt" in outs[2]
 
 
+NO_REPLY = {"end": "limit", "calls": 0}                 # the provider was down from the first model call on
+REPLAY_ONLY = {"end": "limit", "calls": 3, "cached": 3}  # a rerun that replayed its cached calls and got nothing new
+
+
+def test_attempts_without_a_fresh_model_reply_do_not_use_up_the_cell(make_lab):
+    lab = make_lab(tasks=("t1", "t2"), systems=("single",))
+    lab.plan({"single/t1/r0": [NO_REPLY, NO_REPLY, NO_REPLY, "complete"],
+              "single/t2/r0": [{"end": "limit", "calls": 3}, REPLAY_ONLY, REPLAY_ONLY, REPLAY_ONLY, "complete"]})
+    codes = [lab.run()[0] for _ in range(5)]
+    assert codes == [2, 2, 2, 1, 0]                     # three resumes while the provider was down cost nothing
+    assert [(a["attempt"], a["class"], a["counted"]) for a in lab.of("single", "t1")] == [
+        (1, "infra", False), (2, "infra", False), (3, "infra", False), (4, "complete", True)]
+    assert [(a["attempt"], a["class"], a["counted"]) for a in lab.of("single", "t2")] == [
+        (1, "infra", True), (2, "infra", False), (3, "infra", False), (4, "infra", False), (5, "complete", True)]
+    assert sorted((r["task_id"], r["attempt"]) for r in lab.rows()) == [("t1", 4), ("t2", 5)]
+
+
+def test_an_outage_with_early_resumes_exhausts_no_cell(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3", "t4"), systems=("single", "fixed"))
+    lab.plan({"single/t1/r0": ["complete"], "*": [NO_REPLY]})       # the outage starts after the first cell
+    outs = [lab.run(workers=2)]
+    lab.plan({"*": [NO_REPLY]})
+    outs += [lab.run(workers=2), lab.run(workers=2)]                # two resumes before the provider is back
+    lab.plan({})
+    outs.append(lab.run(workers=2))
+    assert [code for code, _ in outs] == [2, 2, 2, 0]
+    assert not [out for _, out in outs if "exhausted" in out]
+    assert len(lab.rows()) == 8 and "cells: scored 8" in outs[-1][1]
+    assert max(a["attempt"] for a in lab.attempts()) == 4 and not [a for a in lab.attempts() if a["class"] == "infra"
+                                                                   and a["counted"]]
+
+
+def test_a_cell_that_never_gets_a_reply_stops_at_the_limit_on_all_attempts(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    lab.plan({"single/t1/r0": [NO_REPLY]})
+    outs = [lab.run() for _ in range(7)]
+    assert [code for code, _ in outs] == [1, 1, 1, 1, 1, 0, 0]
+    assert len(lab.started()) == 6 == lab.ev.failures.MAX_TOTAL_ATTEMPTS and lab.rows() == []
+    assert "1 queued cells are on their last attempt" in outs[5][1] and "last attempt" not in outs[4][1]
+    assert "0 runs to do" in outs[6][1] and "cells: exhausted 1" in outs[6][1]
+    assert [a["counted"] for a in lab.attempts()] == [False] * 6
+
+
+def test_a_run_that_left_no_folder_is_not_a_counted_attempt(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    lab.plan({"single/t1/r0": ["vanish", "vanish", "vanish", "killed", "complete"]})
+    assert [lab.run()[0] for _ in range(5)] == [1, 1, 1, 1, 0]
+    assert [(a["class"], a["counted"]) for a in lab.attempts()] == [
+        ("infra_missing", False)] * 3 + [("infra_missing", True), ("complete", True)]   # the killed run had replies
+
+
 def test_the_same_error_at_the_same_place_twice_is_a_system_error(lab):
     lab.plan({"single/t1/r0": ["reject"]})
     code, _ = lab.run()                 # single/t1 fails first; the three other cells then get fresh replies
@@ -483,7 +534,7 @@ def test_two_infrastructure_endings_in_a_row_stop_the_batch_with_exit_code_2(mak
     lab.plan({"single/t1/r0": ["limit", "complete"], "single/t2/r0": ["vanish", "complete"]})
     code, out = lab.run()
     assert code == 2
-    assert "provider looks unavailable" in out and "Run the same command again once the provider works" in out
+    assert "provider looks unavailable" in out and "python scripts/preflight.py" in out
     assert f"{lab.out}/attempts.jsonl" in out
     assert lab.started() == ["single/t1/r0/a1", "single/t2/r0/a1"]          # t3 never started
     assert lab.rows() == [] and [a["class"] for a in lab.attempts()] == ["infra", "infra_missing"]
@@ -560,6 +611,7 @@ def test_a_second_ctrl_c_stops_the_running_run_and_that_attempt_does_not_count(m
     assert code == 1 and time.time() - t0 < 30
     [a] = lab.attempts()
     assert (a["class"], a["interrupted"], a["returncode"], a["scored"]) == ("infra_missing", True, -15, False)
+    assert a["counted"] is False
     code, out = lab.run()                                       # no Ctrl-C this time
     assert code == 0 and "2 runs to do: 1 first attempts, 1 reruns" in out
     assert [(a["attempt"], a["class"]) for a in lab.of("single", "t1")] == [(1, "infra_missing"), (2, "complete")]
@@ -1088,8 +1140,8 @@ def test_plan_jobs_queues_new_cells_and_reruns_in_grid_order():
     ev = load_evaluate()
     entries, tasks = ev.parse_systems(["single", "fixed"]), [Path("a"), Path("b")]
     rows = [{"system": "single", "task_id": "a", "run_index": 0}]              # an old row: no label, no attempt
-    attempts = [record("fixed", "a", 0, 1, "infra"), record("single", "b", 0, 1, "infra"),
-                record("single", "b", 0, 2, "infra"), record("single", "b", 0, 3, "infra_missing"),
+    attempts = [record("fixed", "a", 0, 1, "infra"), record("single", "b", 0, 1, "infra", calls=4),
+                record("single", "b", 0, 2, "infra", calls=4), record("single", "b", 0, 3, "infra_missing", calls=2),
                 record("fixed", "b", 0, 1, "crash_system"), record("single", "a", 1, 1, "unscored"),
                 record("fixed", "a", 1, 1, "infra_missing", interrupted=True)]
     jobs, states = ev.plan_jobs(entries, tasks, 2, rows, attempts)
@@ -1102,6 +1154,18 @@ def test_plan_jobs_queues_new_cells_and_reruns_in_grid_order():
     forced, _ = ev.plan_jobs(entries, tasks, 1, rows, attempts, force=True)
     assert [(j.entry.label, j.task_id, j.attempt) for j in forced] == [("single", "a", 1), ("fixed", "a", 2),
                                                                       ("single", "b", 4), ("fixed", "b", 2)]
+
+
+def test_plan_jobs_counts_only_attempts_that_got_a_fresh_reply():
+    ev = load_evaluate()
+    entries, tasks = ev.parse_systems(["single"]), [Path("a"), Path("b"), Path("c")]
+    down = [record("single", "a", 0, n, "infra", calls=0, calls_cached=0) for n in (1, 2, 3)]
+    replayed = [record("single", "b", 0, 1, "infra", calls=3, calls_cached=0)] + [
+        record("single", "b", 0, n, "infra", calls=3, calls_cached=3) for n in (2, 3)]
+    capped = [record("single", "c", 0, n, "infra_missing", calls=None) for n in range(1, 7)]
+    jobs, states = ev.plan_jobs(entries, tasks, 1, [], down + replayed + capped)
+    assert states == {("single", "a", 0): "rerun", ("single", "b", 0): "rerun", ("single", "c", 0): "exhausted"}
+    assert [(j.task_id, j.attempt) for j in jobs] == [("a", 4), ("b", 4)]
 
 
 def test_batch_conflicts_names_what_changed_since_the_first_session():
@@ -1130,7 +1194,8 @@ def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
     assert ev.guidance({"scored": 4}, None, "results/eval/b") == []
     assert ev.guidance({"scored": 3, "rerun": 1}, None, "x") == ["Run the same command again for the cells that are left."]
     [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/b")
-    assert "results/eval/b/attempts.jsonl" in line and "once the provider works" in line
+    assert "results/eval/b/attempts.jsonl" in line
+    assert "python scripts/preflight.py" in line and "live reply" in line       # analysis plan §9
     assert "MAX_USD" in ev.guidance({"new": 2}, "max_usd", "x")[0]
     assert "interrupted" in ev.guidance({"new": 2}, "interrupted", "x")[0]
     lines = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1}, None, "x")

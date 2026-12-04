@@ -1,9 +1,10 @@
 """How one attempt of a batch cell ended, and whether the batch runner may run that cell again.
 
-A cell is one (label, task, run index) of a batch. ``experiments/evaluate.py`` gives a cell up to three attempts.
-Each attempt gets one class, decided by code from the run folder (``results/runs/<run_id>/state.json`` and
-``trace.jsonl``) and the run's log, never from the outcome and never from the score row's ``error`` field: for a
-run that died before any config that field says only "no config" (scorer.py).
+A cell is one (label, task, run index) of a batch. ``experiments/evaluate.py`` gives a cell up to three attempts
+that reached the provider (``counted``), and six attempts in all. Each attempt gets one class, decided by code
+from the run folder (``results/runs/<run_id>/state.json`` and ``trace.jsonl``) and the run's log, never from the
+outcome and never from the score row's ``error`` field: for a run that died before any config that field says
+only "no config" (scorer.py).
 
 Classes
 - ``complete``      scored; the run ended normally (finish, step_cap, audit_pass, repair_cap, no_audit).
@@ -23,7 +24,10 @@ What the runner does with a class
 - ``KEPT``: the score row is appended to scores.jsonl; the cell is settled. A system error counts as an incorrect
   run and is never rerun.
 - ``RERUN``: no score row; the cell is queued again with the same run index and the response cache on, so the
-  rerun replays the calls that were answered and continues the same sample. At most ``MAX_ATTEMPTS`` attempts.
+  rerun replays the calls that were answered and continues the same sample. At most ``MAX_ATTEMPTS`` attempts
+  count: an attempt in which the provider answered no model call (it was down throughout, or the rerun only
+  replayed its cache) does not use up the cell. ``MAX_TOTAL_ATTEMPTS`` bounds all attempts, so that a failure
+  that never reaches the provider still ends.
 - ``NEVER_RERUN``: no score row and no rerun. A system crash counts as an incorrect run. An unscored run is
   re-scored from its saved state, because running it again could draw a different sample.
 
@@ -48,7 +52,8 @@ CLASSES = ("complete", "budget", "system_error", "infra", "crash_system", "infra
 KEPT = ("complete", "budget", "system_error")
 RERUN = ("infra", "infra_missing")
 NEVER_RERUN = ("crash_system", "unscored")
-MAX_ATTEMPTS = 3            # one first attempt and at most two reruns per cell
+MAX_ATTEMPTS = 3            # one first attempt and at most two reruns per cell, among the attempts that count
+MAX_TOTAL_ATTEMPTS = 6      # every attempt of a cell, counted or not (the keyboard's interrupts apart)
 ERROR_CHARS = 500           # how much of a run's error text an attempt record keeps
 _REPLY_CHARS = 400          # a provider's limit message is short; a model's reply about the task is not
 _KEEP_REPLIES = 6           # replies kept per role while reading a trace (validation retries are fewer)
@@ -369,8 +374,7 @@ def provider_answered_since(attempts: Iterable[Mapping], moment: datetime, cell:
             began = datetime.fromisoformat(rec["started"])
         except (KeyError, TypeError, ValueError):
             continue
-        calls, cached = rec.get("calls"), rec.get("calls_cached") or 0
-        if began > moment and calls is not None and calls - cached > 0:
+        if began > moment and fresh_replies(rec) > 0:
             return True
     return False
 
@@ -393,12 +397,39 @@ def repeated_system_failure(attempts: Iterable[Mapping], current: Mapping) -> bo
     return moment is not None and provider_answered_since(attempts, moment, _cell(current))
 
 
+def fresh_replies(rec: Mapping) -> int:
+    """How many model calls of an attempt record the provider answered during that attempt, as opposed to
+    replies replayed from the response cache. 0 when the record has no counts (no trace was found)."""
+    calls = rec.get("calls")
+    return max(calls - (rec.get("calls_cached") or 0), 0) if isinstance(calls, int) else 0
+
+
+def counted(rec: Mapping) -> bool:
+    """True when an attempt uses up one of its cell's ``MAX_ATTEMPTS``: the keyboard did not end it and the
+    provider answered at least one of its model calls.
+
+    An attempt made while the provider is down gets no reply, and a rerun during an outage only replays its
+    cache. Neither says anything about the cell, so neither is held against it (analysis plan §9). What the
+    runner decided when it recorded the attempt (``counted`` in the record) stands.
+    """
+    if isinstance(rec.get("counted"), bool):
+        return rec["counted"]
+    return not rec.get("interrupted") and fresh_replies(rec) > 0
+
+
+def attempts_left(attempts: Iterable[Mapping]) -> int:
+    """How many more attempts a cell may get, given its attempts that the keyboard did not interrupt."""
+    attempts = list(attempts)
+    return max(min(MAX_ATTEMPTS - sum(counted(a) for a in attempts), MAX_TOTAL_ATTEMPTS - len(attempts)), 0)
+
+
 def cell_state(scored: bool, attempts: list[Mapping]) -> str:
     """Where a cell stands: ``scored``, ``new``, ``rerun``, ``crash_system``, ``unscored`` or ``exhausted``.
 
-    ``scored``: it has a score row. ``new``: never attempted. ``rerun``: its last attempt may be run again.
-    ``crash_system`` / ``unscored``: its last attempt has that class and is never rerun. ``exhausted``: it has had
-    ``MAX_ATTEMPTS`` attempts and none was kept (an unresolved infrastructure failure).
+    ``attempts`` are the cell's attempts that the keyboard did not interrupt. ``scored``: it has a score row.
+    ``new``: never attempted. ``rerun``: its last attempt may be run again. ``crash_system`` / ``unscored``: its
+    last attempt has that class and is never rerun. ``exhausted``: none of its attempts was kept and it has none
+    left (``attempts_left``): an unresolved infrastructure failure.
     """
     if scored:
         return "scored"
@@ -407,4 +438,4 @@ def cell_state(scored: bool, attempts: list[Mapping]) -> str:
     last = attempts[-1].get("class")
     if last in NEVER_RERUN:
         return last
-    return "exhausted" if len(attempts) >= MAX_ATTEMPTS else "rerun"
+    return "rerun" if attempts_left(attempts) else "exhausted"

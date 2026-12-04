@@ -14,19 +14,22 @@ What an attempt was is decided by code from its run folder and its log (``clinfo
   place while the provider was working) counts as an incorrect run and is never run again.
 - infra, infra_missing: the provider or the machine failed. No score row is written. A resume runs the cell
   again with the same run index and the response cache on, so the rerun replays the calls that were answered.
-  A cell gets at most three attempts; an attempt that the keyboard interrupted does not count.
+  A cell gets at most three attempts in which the provider answered a model call (``counted`` in the attempt
+  record) and at most six attempts in all; an attempt that the keyboard interrupted is not held against it.
 - crash_system: the run died on an error of the system. No score row and no rerun: an incorrect run.
 - unscored: the run ended but its process died before the score was written. No rerun: score the saved state.
 
 Two infrastructure endings in a row (in completion order) stop the batch: no new run starts and the running ones
-finish. An attempt made while the provider is still down uses up one of its cell's three, so resume only when
-the provider works again. A run that reaches MAX_USD stops the batch in the same way.
+finish. Before the same command resumes it, ``python scripts/preflight.py`` must get a live reply. An attempt
+made while the provider is still down gets no reply, so it does not use up one of its cell's three; it is one of
+the six. A run that reaches MAX_USD stops the batch in the same way.
 
 Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``
 - attempts.jsonl          one line per attempt: cell, attempt number, class, exit status, seconds, run id, log,
-                          start time, how the run ended, and how many of its model calls were replayed from the
-                          response cache of an earlier process (``calls_cached_cross_run``)
+                          start time, how the run ended, how many of its model calls were replayed from the
+                          response cache of an earlier process (``calls_cached_cross_run``), and whether it
+                          uses up one of the cell's three (``counted``)
 - logs/<label>__<task>__r<i>.a<attempt>.log      what the attempt printed; never overwritten (gitignored)
 - scores/<label>__<task>__r<i>.a<attempt>.json   the score file the attempt wrote
 - config.resolved.yaml    the config of the first session, and ``sessions``: one entry per invocation that ran
@@ -290,6 +293,18 @@ def _counts(counts: Mapping, order: Iterable[str] | None = None) -> str:
 # Which attempts to start
 # ---------------------------------------------------------------------------
 
+def attempts_by_cell(attempts: Iterable[dict]) -> dict[tuple, list[dict]]:
+    by_cell: dict[tuple, list[dict]] = defaultdict(list)
+    for rec in attempts:
+        by_cell[cell_of(rec)].append(rec)
+    return by_cell
+
+
+def uninterrupted(attempts: Iterable[dict]) -> list[dict]:
+    """The attempts the keyboard did not end; only these are held against a cell."""
+    return [r for r in attempts if not r.get("interrupted")]
+
+
 def plan_jobs(entries: list[SystemEntry], tasks: list[Path], runs: int, rows: list[dict], attempts: list[dict],
               force: bool = False) -> tuple[list[Job], dict[tuple, str]]:
     """The attempts to start now, and where every cell of the grid stands.
@@ -297,19 +312,18 @@ def plan_jobs(entries: list[SystemEntry], tasks: list[Path], runs: int, rows: li
     The grid goes run index, then task, then system, so the systems stay interleaved and drift over a batch
     reaches all of them alike. A cell is queued when it was never attempted (``new``) or when its last attempt
     may be run again (``rerun``); the other states are those of ``failures.cell_state``. An attempt that the
-    keyboard interrupted does not use up one of the cell's attempts. ``force`` queues every cell.
+    keyboard interrupted is not held against the cell, and one in which the provider answered no model call
+    does not use up one of its three (``failures.counted``). ``force`` queues every cell.
     """
     scored = {cell_of(r) for r in rows}
-    by_cell: dict[tuple, list[dict]] = defaultdict(list)
-    for rec in attempts:
-        by_cell[cell_of(rec)].append(rec)
+    by_cell = attempts_by_cell(attempts)
     jobs, states = [], {}
     for i in range(runs):
         for t in tasks:
             for e in entries:
                 cell = (e.label, t.name, i)
                 mine = by_cell.get(cell, [])
-                state = failures.cell_state(cell in scored, [r for r in mine if not r.get("interrupted")])
+                state = failures.cell_state(cell in scored, uninterrupted(mine))
                 states[cell] = "rerun" if state == "new" and mine else state
                 if force or state in ("new", "rerun"):
                     jobs.append(Job(e, t, t.name, i, attempt=len(mine) + 1))
@@ -398,6 +412,7 @@ class Runner:
                 rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
             if self.forced:
                 rec["forced"] = True
+            rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls == "infra" and row is not None and failures.repeated_system_failure(self.attempts, rec):
                 rec["repeat_of"] = [a for a in self.attempts if cell_of(a) == cell_of(rec)][-1].get("attempt")
                 rec["class"] = cls = "system_error"
@@ -629,14 +644,15 @@ def guidance(count: Mapping[str, int], stop: str | None, where: str) -> list[str
         lines.append("crash_system: the run died on an error of the system; it has no score row and counts as an "
                      "incorrect run.")
     if count.get("exhausted"):
-        lines.append(f"exhausted: {failures.MAX_ATTEMPTS} attempts ended on an infrastructure failure; the cell has no "
-                     "score row.")
+        lines.append(f"exhausted: every attempt ended on an infrastructure failure ({failures.MAX_ATTEMPTS} in which the "
+                     f"provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all); the cell has no score row.")
     if count.get("unscored"):
         lines.append("unscored: the run ended but was not scored; score its saved state. It is never run again.")
     if stop == "provider_unavailable":
-        lines.append(f"Stopped early; the error of each attempt is in {where}/attempts.jsonl. Run the same command "
-                     "again once the provider works: an attempt made before that uses up one of a cell's "
-                     f"{failures.MAX_ATTEMPTS}.")
+        lines.append(f"Stopped early; the error of each attempt is in {where}/attempts.jsonl. Before the same command "
+                     "resumes the batch, `python scripts/preflight.py` must get a live reply. An attempt in which "
+                     f"the provider answers no model call does not use up one of a cell's {failures.MAX_ATTEMPTS}, but a "
+                     f"cell gets no more than {failures.MAX_TOTAL_ATTEMPTS} attempts in all.")
     elif stop == "max_usd":
         lines.append("Stopped at MAX_USD. Raise it in .env, then run the same command again.")
     elif stop == "interrupted":
@@ -718,11 +734,12 @@ def run_batch(a: argparse.Namespace) -> int:
     if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)):
         print(f"cells without a score that are not run again: {_counts(count, ('crash_system', 'exhausted', 'unscored'))}",
               flush=True)
-    used = Counter(cell_of(r) for r in attempts if not r.get("interrupted"))
-    last = sum(used[(j.entry.label, j.task_id, j.run_index)] == failures.MAX_ATTEMPTS - 1 for j in jobs)
+    by_cell = attempts_by_cell(attempts)
+    last = sum(failures.attempts_left(uninterrupted(by_cell.get((j.entry.label, j.task_id, j.run_index), []))) == 1
+               for j in jobs)
     if last and not a.force:
-        print(f"{last} queued cells are on their last attempt ({failures.MAX_ATTEMPTS} per cell): an attempt made while "
-              "the provider is unavailable is used up", flush=True)
+        print(f"{last} queued cells are on their last attempt (a cell gets {failures.MAX_ATTEMPTS} in which the provider "
+              f"answers, and {failures.MAX_TOTAL_ATTEMPTS} in all)", flush=True)
 
     earlier = resolved.get("sessions") or []
     try:
