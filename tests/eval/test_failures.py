@@ -655,6 +655,24 @@ def test_a_crash_without_a_score_row_can_be_the_same_failure_twice():
         assert not failures.repeated_system_failure([first], second)        # nothing shows the provider was up
 
 
+def test_two_failures_in_which_no_model_call_returned_are_never_the_same_failure():
+    # plan §9 asks that "the last model call that returned had the same role in both": without a call that returned
+    # there is no such role, so a provider SDK error at a cell's first call, twice, stays an infrastructure failure
+    # however equal the two messages are (review finding 5)
+    crash = dict(cls="infra", scored=False, stopped="crash", error="UnknownApiResponseError: Failed to parse response "
+                 "as JSON", end_role=None, calls=0)
+    first, second = _attempt(**crash), _attempt(attempt=2, started="2026-12-06T12:00:00", **crash)
+    between = _attempt(("single", "t2", 0), cls="complete", started="2026-12-06T10:05:00", calls=9)
+    assert not failures.same_failure(first, second)
+    assert not failures.repeated_system_failure([first, between], second)
+    returned = {"end_role": "planner", "calls": 2}                          # a call returned in one attempt only
+    assert not failures.same_failure({**first, **returned}, second)
+    assert not failures.same_failure(first, {**second, **returned})
+    # with a call that returned in both, at the same role, it is the same failure
+    assert failures.same_failure({**first, **returned}, {**second, **returned})
+    assert failures.repeated_system_failure([{**first, **returned}, between], {**second, **returned})
+
+
 def test_rejected_limit_messages_are_never_the_same_failure():
     # the validation error says nothing about a limit; the replies it rejected do (``limit_replies``)
     error = "LLMValidationError: planner: no valid reply after 3 attempts: - (root): Invalid JSON: expected value"

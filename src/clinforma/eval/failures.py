@@ -409,8 +409,12 @@ def same_failure(previous: Mapping | None, current: Mapping) -> bool:
     A crash never has a score row (the orchestrator saves the state, then raises again), so a saved state is what
     is asked for (analysis plan §9: infrastructure failures that left a saved state).
 
-    The last condition matters. While a usage limit or an outage lasts, every rerun fails at the same call with
-    the same words; that says nothing about the system and must stay a rerun, not become a failure. A limit
+    The role is that of the last model call that returned (``end_role``; plan §9: "the last model call that returned
+    had the same role in both"). An attempt in which no model call returned has no such role, so it is never the same
+    failure as another: two provider errors at a cell's first call say nothing about the cell's request.
+
+    The condition on the provider matters. While a usage limit or an outage lasts, every rerun fails at the same call
+    with the same words; that says nothing about the system and must stay a rerun, not become a failure. A limit
     message that came back as a reply leaves a validation error whose words do not mention a limit, so the
     record's ``limit_replies`` is looked at too.
     """
@@ -423,7 +427,8 @@ def same_failure(previous: Mapping | None, current: Mapping) -> bool:
     a, b = normalize_error(previous.get("error")), normalize_error(current.get("error"))
     if not a or a != b or unavailable_wording(a):
         return False
-    return previous.get("end_role") == current.get("end_role")
+    role = previous.get("end_role")
+    return role is not None and role == current.get("end_role")
 
 
 def _ended(rec: Mapping) -> datetime | None:

@@ -580,6 +580,19 @@ def test_the_same_crash_at_the_same_place_twice_is_a_system_crash(lab):
     assert code == 0 and "0 runs to do" in out and len(lab.started()) == 6
 
 
+def test_a_provider_crash_before_any_model_call_returned_is_run_again_not_a_system_crash(lab):
+    # no model call returned in either attempt, so they did not end at one role (plan §9): no repeated failure,
+    # however equal the two errors are, although the other cells got fresh replies in between (review finding 5)
+    step = {"end": "crash", "error": "UnknownApiResponseError: Failed to parse response as JSON", "in_model_call": True,
+            "calls": 0}
+    lab.plan({"single/t1/r0": [step, step, "complete"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    assert [(a["class"], a["end_role"], a.get("repeat_of")) for a in lab.of("single", "t1")] == [
+        ("infra", None, None), ("infra", None, None), ("complete", "implementer", None)]
+    [row] = [r for r in lab.rows() if cell(r) == ("single", "t1", 0)]
+    assert (row["attempt"], row["failure_class"]) == (3, "complete")
+
+
 def test_proof_that_the_provider_worked_can_come_from_the_same_session(lab):
     lab.plan({"single/t2/r0": ["reject"]})
     lab.run("--only-tasks", "t2", "--only-systems", "single")       # the failing cell alone
