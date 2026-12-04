@@ -1,0 +1,79 @@
+metadata:
+  description: >-
+    Hyponatremia (sodium below 135 mEq/L) between 24 and 48 h after a hospital admission, predicted 24 h after
+    admission, for adults whose stay lasts at least 48 h without death, who had no low sodium up to the
+    prediction time and who have a sodium measured in the outcome window. Copied from MEDS-DEV
+    tasks/abnormal_lab/blood_chemistry/hyponatremia/first_24h.yaml (commit dbc7365) with the MIMIC-IV predicates
+    (datasets/MIMIC-IV/predicates.yaml) inlined.
+
+predicates:
+  hospital_admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  hospital_discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  birth:
+    code: {regex: "MEDS_BIRTH.*"}
+  death:
+    code: {regex: "MEDS_DEATH.*"}
+  discharge_or_death:
+    expr: or(death, hospital_discharge)
+  sodium_1:
+    code: ICU_CHART//220645//mEq/L
+  sodium_2:
+    code: LAB//RESULT//50983//mEq/L
+  sodium_3:
+    code: LAB//RESULT//52623//mEq/L
+  abnormally_low_sodium_1:
+    code: ICU_CHART//220645//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: False
+  abnormally_low_sodium_2:
+    code: LAB//RESULT//50983//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: False
+  abnormally_low_sodium_3:
+    code: LAB//RESULT//52623//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: False
+  sodium:
+    expr: or(sodium_1, sodium_2, sodium_3)
+  abnormally_low_sodium:
+    expr: or(abnormally_low_sodium_1, abnormally_low_sodium_2, abnormally_low_sodium_3)
+
+trigger: hospital_admission
+
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      abnormally_low_sodium: (None, 0)
+  no_discharge:
+    start: trigger
+    end: start + 48h
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      hospital_admission: (None, 0)
+      discharge_or_death: (None, 0)
+  no_children:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      sodium: (1, None)
+    label: abnormally_low_sodium

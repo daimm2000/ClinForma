@@ -1,0 +1,28 @@
+{
+ "source": "results/eval/dev-audit-v2-changed",
+ "rescored_at": "2026-12-04T18:28:30",
+ "git_commit": "2a0499d",
+ "heldout": false,
+ "task_root": null,
+ "only_labels": null,
+ "variant": {
+  "same_minute_free": false,
+  "excluded_demo_spans": []
+ },
+ "source_rows": 15,
+ "left_out": 0,
+ "duplicate_rows": 0,
+ "runs": null,
+ "runs_from": null,
+ "left_out_runs": 0,
+ "left_out_after_lock": 0,
+ "rows": 15,
+ "rescored": 15,
+ "missing_run": 0,
+ "changed": {},
+ "changed_by_label": {},
+ "verdict_changes": [],
+ "runs_without_row": 0,
+ "report": true,
+ "report_waits_for_lock": false
+}

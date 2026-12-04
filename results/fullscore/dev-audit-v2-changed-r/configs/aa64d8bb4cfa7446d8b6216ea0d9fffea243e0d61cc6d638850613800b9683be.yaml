@@ -1,0 +1,34 @@
+predicates:
+  icu_admission: {code: {regex: "^ICU_ADMISSION//.*"}}
+  icu_discharge: {code: {regex: "^ICU_DISCHARGE//.*"}}
+  hospital_discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  death: {code: MEDS_DEATH}
+trigger: icu_admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  early_hospital_discharge:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      hospital_discharge: (None, 0)
+  gap:
+    start: trigger
+    end: start + 48h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      death: (None, 0)
+      icu_discharge: (None, 0)
+  target:
+    start: input.end
+    end: start -> icu_discharge
+    start_inclusive: False
+    end_inclusive: True
+    label: death

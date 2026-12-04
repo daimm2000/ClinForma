@@ -1,0 +1,40 @@
+metadata:
+  description: >-
+    In-ICU mortality predicted 24 h after ICU admission, with a 24 h gap: stays with a death, ICU discharge
+    or another ICU admission in the first 48 h are excluded; the label is death before the first ICU
+    discharge after the gap. Copied from MEDS-DEV tasks/mortality/in_icu/first_24h.yaml (commit dbc7365) with
+    the MIMIC-IV predicates (datasets/MIMIC-IV/predicates.yaml) inlined.
+
+predicates:
+  icu_admission:
+    code: {regex: "^ICU_ADMISSION//.*"}
+  icu_discharge:
+    code: {regex: "^ICU_DISCHARGE//.*"}
+  death:
+    code: {regex: "MEDS_DEATH.*"}
+  discharge_or_death:
+    expr: or(icu_discharge, death)
+
+trigger: icu_admission
+
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  gap:
+    start: trigger
+    end: start + 48h
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      icu_admission: (None, 0)
+      discharge_or_death: (None, 0)
+  target:
+    start: gap.end
+    end: start -> discharge_or_death
+    start_inclusive: False
+    end_inclusive: True
+    label: death

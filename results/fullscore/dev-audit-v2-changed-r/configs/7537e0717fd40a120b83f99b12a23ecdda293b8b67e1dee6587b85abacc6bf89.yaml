@@ -1,0 +1,51 @@
+predicates:
+  admission: {code: {regex: "^HOSPITAL_ADMISSION//.*"}}
+  discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  death: {code: MEDS_DEATH}
+  birth: {code: MEDS_BIRTH}
+  sodium_serum_any: {code: LAB//RESULT//50983//mEq/L}
+  sodium_icu_any: {code: ICU_CHART//220645//mEq/L}
+  sodium_any:
+    expr: or(sodium_serum_any, sodium_icu_any)
+  sodium_serum_low:
+    code: LAB//RESULT//50983//mEq/L
+    value_max: 135
+    value_max_inclusive: False
+  sodium_icu_low:
+    code: ICU_CHART//220645//mEq/L
+    value_max: 135
+    value_max_inclusive: False
+  hyponatremia:
+    expr: or(sodium_serum_low, sodium_icu_low)
+trigger: admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  adult:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  in_hospital_48h:
+    start: trigger
+    end: start + 48h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      discharge: (None, 0)
+      death: (None, 0)
+      admission: (None, 1)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      sodium_any: (1, None)
+    label: hyponatremia
