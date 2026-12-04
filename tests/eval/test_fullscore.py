@@ -421,18 +421,51 @@ def three_runs(tmp_path: Path, name: str = "heldout-x") -> Path:
 LOCKED_R2 = {"locked_at": "2026-12-10T08:00:00-05:00", "condition": "settled", "R": 2}
 
 
-def test_export_of_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, capsys):
-    # plan §2 and ROADMAP W9: no full-data scoring of run index 1 or 2 before the lock; as rescore, run index 0
-    # alone (--runs 1) until then
+def test_export_of_a_heldout_batch_with_later_runs_keeps_run_index_0_before_the_lock_unless_asked(tmp_path, runs,
+                                                                                                 capsys):
+    # plan §2 and ROADMAP W9: no full-data scoring of run index 1 or 2 before the lock. Decided Dec 4 (review G1,
+    # rigid rule f): run index 0 alone stays the default, without a refusal; --later-runs exports the later run
+    # indices too, beyond the plan, with a warning, and the manifest records it (the scores file copies it)
     held = three_runs(tmp_path)
-    assert fs.main(["export", str(held), "--out", str(tmp_path / "e0")]) == 2
-    err = capsys.readouterr().err
-    assert "not locked yet" in err and "--runs 1" in err and "an export" in err
-    assert not (tmp_path / "e0").exists()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e0")]) == 0
+    m = json.loads((tmp_path / "e0" / "manifest.json").read_text())
+    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and len(m["runs"]) == 3
+    assert m[fs.BEYOND_PLAN] == [] and m["run_limit_rule"] == fs.LIMIT_BEFORE_LOCK
+    shown = capsys.readouterr().out
+    assert "note: run index 0 alone: before the lock" in shown and "--later-runs" in shown
     assert fs.main(["export", str(held), "--out", str(tmp_path / "e2"), "--runs", "2"]) == 2
+    err = capsys.readouterr().err
+    assert "not locked yet" in err and "run index 0 alone" in err and "--later-runs" in err
+    assert not (tmp_path / "e2").exists()
     assert fs.main(["export", str(held), "--out", str(tmp_path / "e1"), "--runs", "1"]) == 0
     m = json.loads((tmp_path / "e1" / "manifest.json").read_text())
-    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and len(m["runs"]) == 3
+    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and m[fs.BEYOND_PLAN] == []
+    capsys.readouterr()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "eall"), "--later-runs"]) == 0
+    m = json.loads((tmp_path / "eall" / "manifest.json").read_text())
+    assert m["run_limit"] is None and {r["run_index"] for r in m["runs"]} == {0, 1, 2} and len(m["runs"]) == 9
+    note = ("the export holds the configs of run index 1 and 2 of a held-out batch before its confirmatory data were "
+            "locked (export --later-runs): analysis plan §2 scores them on the full data only after the lock")
+    assert m[fs.BEYOND_PLAN] == [note] and m["run_limit_rule"] == fs.LIMIT_LATER_RUNS
+    assert f"warning: {note}" in capsys.readouterr().out
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e2l"), "--runs", "2", "--later-runs"]) == 0
+    m = json.loads((tmp_path / "e2l" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and {r["run_index"] for r in m["runs"]} == {0, 1} and m[fs.BEYOND_PLAN] == [note]
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e00"), "--runs", "0", "--later-runs"]) == 2
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))         # after the lock the flag changes nothing
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "elock"), "--later-runs"]) == 0
+    m = json.loads((tmp_path / "elock" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and m[fs.BEYOND_PLAN] == [] and m["run_limit_rule"] == "lock.json"
+
+
+def test_the_flag_for_later_runs_scores_them_beyond_the_plan_and_every_step_says_so(tmp_path, runs):
+    # the export's note reaches the scores file (compare copies the manifest's beyond_plan first)
+    held = three_runs(tmp_path)
+    m = fs.export(held, tmp_path / "e", later_runs=True)
+    meds, work = fake_meds(tmp_path / "meds"), tmp_path / "work"
+    fs.make_rows(meds, tmp_path / "e", work, run=lambda cfg, shard: frame(REFERENCE_ROWS), log=quiet)
+    doc = fs.compare(meds, tmp_path / "e", work, tmp_path / "s.json", log=quiet)
+    assert doc[fs.BEYOND_PLAN] == m[fs.BEYOND_PLAN] and len(doc[fs.BEYOND_PLAN]) == 1
 
 
 def test_export_of_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
@@ -2174,12 +2207,44 @@ def test_apply_to_a_heldout_batch_with_later_runs_keeps_run_index_0_until_the_lo
     assert {r["run_index"] for r in read_rows(out)} == {0}
     info = json.loads((out / fs.PROVENANCE).read_text())
     assert (info["rows"], info["run_limit"], info["left_out"]) == (3, 1, 6)
-    assert info["run_limit_rule"].startswith("before the lock")
+    assert info["run_limit_rule"].startswith("before the lock") and info[fs.BEYOND_PLAN] == []
     assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0]
     assert yaml.safe_load((out / "config.resolved.yaml").read_text())["runs"] == 1
     assert not (out / "lock.json").exists()
     shown = capsys.readouterr().out
     assert "6 rows at or above run index 1 left out (before the lock" in shown
+    assert "apply --later-runs reads them too, beyond analysis plan §2" in shown
+
+
+def test_apply_with_later_runs_reads_them_before_the_lock_with_a_warning_and_a_stamp(tmp_path, runs, capsys):
+    """Decided Dec 4 (review G1, rigid rule f): apply --later-runs keeps the run indices the export holds before the
+    lock too, beyond analysis plan §2: it warns, fullscore.json records the step (beyond_plan), and every tool
+    stamps the folder; its tables still wait for the lock (lock.needs_lock)."""
+    held, scores = _all_runs_scored(tmp_path, runs)
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out), "--later-runs"]) == 0
+    assert {r["run_index"] for r in read_rows(out)} == {0, 1, 2}
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["run_limit"], info["left_out"]) == (9, None, 0)
+    assert info["run_limit_rule"] == fs.LIMIT_LATER_RUNS
+    note = ("the score rows of run index 1 and 2 of a held-out batch (6 rows) were read before its confirmatory data "
+            "were locked (apply --later-runs): analysis plan §2 reads them only after the lock")
+    assert info[fs.BEYOND_PLAN] == [note]
+    assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0, 1, 2]
+    shown = capsys.readouterr().out
+    assert f"warning: {note}" in shown
+    assert fulldata.check(out, demo_preview=True) == "\n".join([fulldata.BEYOND_PLAN_STAMP, f"- {note}"])
+    from clinforma.eval import lock as data_lock
+    assert data_lock.needs_lock(out, heldout=True)                 # the tables of the folder wait for the lock
+    assert info["report"] == fs.REPORT_WAITS and not (out / "summary.json").exists()
+    assert f"wrote scores.jsonl and {fs.PROVENANCE}; the report (summary.json, table.md) waits for the lock" in shown
+    # a locked batch: R decides, and the flag adds nothing
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))
+    out2 = tmp_path / "eval" / "heldout-x-full2"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out2), "--later-runs"]) == 0
+    info = json.loads((out2 / fs.PROVENANCE).read_text())
+    assert (info["run_limit"], info["run_limit_rule"], info[fs.BEYOND_PLAN]) == (2, fs.LIMIT_LOCK, [])
+    assert info["report"] == fs.REPORT_WRITTEN and (out2 / "summary.json").is_file()
 
 
 def test_apply_to_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):

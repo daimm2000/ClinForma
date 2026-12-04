@@ -146,6 +146,14 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   verdicts come from `equal_s1`, and its overlap on the full data (plan §11) is not recorded.
 - **S2a** reads, per row, `full_equal_alternatives` (and `_s1`): the keys of the task's alternatives whose rows
   equal the final config's rows on the full data.
+- **Run indices** (plan §2, ROADMAP W9): once the batch's `lock.json` gives R, `export` and `apply` take the run
+  indices below R. Before the lock, a held-out batch that holds run index 1 or 2 gives run index 0 alone, the
+  default of both (export says so; `export --runs 2` is refused with a hint). Beyond the plan, at your request
+  (decided Dec 4: a process rule warns and stamps instead of refusing): `export --later-runs` exports run index 1
+  and 2 too, with a warning, and the manifest and the scores file list it under `beyond_plan`; `apply
+  --later-runs` reads their score rows too, with a warning, `fullscore.json` lists it under `beyond_plan`, every
+  tool stamps the folder, and the folder gets no report (`summary.json`, `table.md`) and no table until the lock:
+  apply again once the batch is locked. Once the lock gives R, the flag changes nothing.
 - **S3** (corrected references): rescore with `--task-root`, export that batch, and run steps 2 and 3 again.
   Only the corrected references are new: the work folder keeps every config's rows by sha, so the other configs
   are not run again, and a config that the first round's repeat labelled stays as the repeat left it (a config
