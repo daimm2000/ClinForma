@@ -107,12 +107,14 @@ JOB=$(sbatch --parsable \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch)
 
-# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok).
+# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok). Submitted without
+#    --dependency, wait first until `squeue -j <array job id>` lists no task of the array.
 sbatch --dependency=afterok:${JOB%%;*} \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
 #    Exit code 0 (the status file's exit_code): copy the scores file (aggregates only) to the Mac.
 #    Exit code 3: the labels job stopped for some configs; see "When the labels job stops".
+#    Exit code 2: compare refused, e.g. configs that no labels call has started on (step 2 has not run for them).
 scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
 
 # 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual.
@@ -127,7 +129,8 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   equal the final config's rows on the full data.
 - **S3** (corrected references): rescore with `--task-root`, export that batch, and run steps 2 and 3 again.
   Only the corrected references are new: the work folder keeps every config's rows by sha, so the other configs
-  are not run again.
+  are not run again, and a config that stopped twice in the first round stays not running (it is not repeated
+  again).
 - To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
   (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
@@ -148,7 +151,10 @@ gives. A config that stops again does not run. Code decides each case:
 - A shard with neither rows nor an error record means that its array task was killed for memory or time: also a
   failure of the job. Such a task ends as OUT_OF_MEMORY or TIMEOUT, so the compare job of step 3 never starts
   (`afterok`: Slurm shows the reason DependencyNeverSatisfied, or cancels it): cancel it if it is still pending
-  (`scancel <job id>`) and submit step 3 again without `--dependency`.
+  (`scancel <job id>`), wait until `squeue -j <array job id>` lists no task of the array, and submit step 3 again
+  without `--dependency`.
+- `compare` refuses (exit code 2), at any attempt, a config that no labels call has started on (no rows, no
+  error record, no recorded attempt): step 2 has not run for it, or still runs. A repeat would be its first try.
 - `compare --attempt 1` (the default) with any such config writes no scores file and exits with code 3. It writes
   the repeat next to the scores file, as `full_scores.repeat.sh` (the status file lists it under `outputs`): the
   labels job again for those configs only (`ONLY`: their sha prefixes; one array task each; `--mem` and `--time`
@@ -158,6 +164,11 @@ gives. A config that stops again does not run. Code decides each case:
 - `compare --attempt 2` counts a config that stopped again as not running, with the error kind
   `JobStoppedTwice`. It refuses when the repeat has not labelled such a config. A reference that stopped twice
   leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
+- The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
+  again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
+  job's command or the repeat's, does not label it again: its log says how many configs it left
+  (`not labelled again: ...`). Only a higher `ATTEMPT` would label them again: a further try outside the plan,
+  which the report would have to state.
 - Nothing else is repeated, and no config is labelled again because of its outcome.
 
 ## References only (ROADMAP W5; plan §11 "Task checks", §13 "Downstream experiment")

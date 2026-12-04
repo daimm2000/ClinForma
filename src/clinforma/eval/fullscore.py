@@ -84,7 +84,11 @@ those configs only (``ONLY`` = their sha prefixes, one array task each, four tim
 ``--time``, ``ATTEMPT=2``), then the compare job with ``--attempt 2`` once that array has ended, finished or not.
 With ``--attempt 2`` or more such a config does not run, with the one error kind ``JobStoppedTwice``; for a
 reference this means apply refuses the batch. compare refuses instead when such a config was not labelled again by a
-labels call with ``--attempt 2`` or more (the repeat has not run). The scores file records ``attempt``.
+labels call with ``--attempt 2`` or more (the repeat has not run). The scores file records ``attempt``. The job is
+repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again, compare
+counts it as not running at any ``--attempt``, and labels does not label it again (only a higher ``--attempt`` would:
+a further try, outside the plan). compare refuses, at any ``--attempt``, a config that no labels call has started on
+(no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
 
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
 config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
@@ -204,9 +208,9 @@ file system (OSError and its subclasses, TimeoutError among them)."""
 _INFRASTRUCTURE_NAMES = frozenset(n for n, c in vars(builtins).items()
                                   if isinstance(c, type) and issubclass(c, INFRASTRUCTURE))
 JOB_STOPPED_TWICE = "JobStoppedTwice"
-"""The error kind compare writes, from attempt 2 on, for a config whose labels job stopped for memory, time or the file
-system on the first try and again on the repeat with four times the memory and time: the config does not run (plan
-§9). A reference with this kind leaves its task unscored (apply refuses)."""
+"""The error kind compare writes for a config whose labels job stopped for memory, time or the file system on the
+first try and again on the repeat with four times the memory and time (a labels call of attempt 2 or more had started
+on it): the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
 ATTEMPTS = "attempts"
 """``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config."""
 REPEAT_EXIT = 3
@@ -391,6 +395,15 @@ def stopped_for_job(mark: dict) -> bool:
     if "infrastructure" in mark:
         return bool(mark["infrastructure"])
     return infrastructure_kind(mark.get("error_type", ""))
+
+
+def labels_stopped(work: str | Path, sha: str, shards: list[tuple[str, str, Path]]) -> bool:
+    """Whether a config's labels stopped for the job: a shard has no rows, and the config has no error mark (its
+    array task was killed) or one that records a failure of the job only (``stopped_for_job``)."""
+    if all(rows_file(Path(work), sha, sp, sh).is_file() for sp, sh, _ in shards):
+        return False
+    mark = Path(work) / ERROR_MARKS / f"{sha}.json"
+    return not mark.is_file() or stopped_for_job(json.loads(mark.read_text()))
 
 
 def code_commit() -> str:
@@ -777,7 +790,12 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
               run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
     """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
     counts and seconds per config; the rows stay in ``work``. ``attempt`` (2 for the repeat that compare --attempt 1
-    asks for) is recorded per config that has shards to label (``WORK/attempts/<sha>.json``)."""
+    asks for) is recorded per config that has shards to label (``WORK/attempts/<sha>.json``).
+
+    The job is repeated once (plan §9): a config whose labels stopped for memory, time or the file system after a
+    labels call of attempt 2 or more had started on it is not labelled again (its error mark stays; compare counts it
+    as not running), unless ``attempt`` is higher than the recorded one, a further try outside the plan. Configs with
+    an error of their own are tried again, as before."""
     if attempt < 1:
         raise FullScoreError("--attempt is 1 for the first labels job and 2 for its repeat")
     work = _outside_repository(work)
@@ -786,8 +804,12 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     shards = sorted_shards(meds_root)
     work.mkdir(parents=True, exist_ok=True)
     _bind_dataset(work, meds_root)
-    jobs, done = [], 0
+    jobs, done, twice = [], 0, []
     for sha in chosen:
+        recorded = labelled_attempt(work, sha)
+        if recorded >= 2 and attempt <= recorded and labels_stopped(work, sha, shards):
+            twice.append(sha)
+            continue
         for split, shard, fp in shards:
             out = rows_file(work, sha, split, shard)
             if out.is_file():
@@ -796,6 +818,9 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
                 jobs.append((sha, configs[sha], str(fp), str(out), run))
     log(f"{_n(len(chosen), 'config')} x {_n(len(shards), 'shard')}: {done} already written, {len(jobs)} to run "
         f"({workers} at a time)")
+    if twice:
+        log(f"not labelled again: {_n(len(twice), 'config')} whose labels stopped on the repeat too (analysis plan §9: "
+            "the labels job is repeated once; compare counts them as not running)")
     for sha in sorted({j[0] for j in jobs}):
         _record_attempt(work, sha, attempt)
     t0 = time.perf_counter()
@@ -830,6 +855,7 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
            "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
            "configs_failed": sum(s in errors for s in chosen),
            "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
+           "configs_stopped_twice": len(twice),
            "wall_seconds": round(wall, 2), "seconds": {s: round(v, 2) for s, v in seconds.items()}}
     log(timing_line(out))
     return out
@@ -1098,10 +1124,13 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
 
     Only ``compare`` writes it, with small counts as a range. A config whose labels stopped for memory, time or the
     file system only (its error mark says so, or a shard has neither rows nor an error mark: its array task was
-    killed) is a failure of the job, not of the config (plan §9, "Scoring on the full data"). With ``attempt`` 1
-    that raises RepeatNeeded: no result. From attempt 2 on such a config does not run, with the error kind
-    ``JOB_STOPPED_TWICE``, once a labels call of attempt 2 or more has labelled it (else FullScoreError: run the
-    repeat first). A config with an error of its own on any shard does not run, with that error's kind."""
+    killed) is a failure of the job, not of the config (plan §9, "Scoring on the full data"). The job is repeated
+    once: once a labels call of attempt 2 or more has labelled such a config, it does not run, with the error kind
+    ``JOB_STOPPED_TWICE``, whatever ``attempt`` is. Before that, ``attempt`` 1 raises RepeatNeeded (no result) and a
+    later attempt FullScoreError (run the repeat first). A config that no labels call has started on (no rows, no
+    error mark, no recorded attempt) raises FullScoreError at any attempt: the labels job has not run for it, or still
+    runs, and a repeat would be its first try. A config with an error of its own on any shard does not run, with
+    that error's kind."""
     if attempt < 1:
         raise FullScoreError("--attempt is 1 for the first compare and 2 after the repeat of the labels job")
     work = _outside_repository(work)
@@ -1114,11 +1143,17 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     errors = collect_errors(work)
     complete = {s for s in needed if all(rows_file(work, s, sp, sh).is_file() for sp, sh, _ in shards)}
     stopped = {s for s in needed if s not in complete and (s not in errors or stopped_for_job(errors[s]))}
-    if stopped and attempt == 1:
-        raise RepeatNeeded(stopped, needed)
-    not_again = [s for s in stopped if labelled_attempt(work, s) < 2]
-    if not_again:
-        raise FullScoreError(f"{len(not_again)} of the {len(stopped)} configs whose labels stopped for memory, time or "
+    never = [s for s in stopped if s not in errors and labelled_attempt(work, s) == 0]
+    if never:                        # no first try yet: a repeat now would be the config's first try
+        raise FullScoreError(f"the labels of {len(never)} of the {len(needed)} configs are not complete and no labels "
+                             "call has started on them: run the labels step for them (it resumes) before comparing; "
+                             "if the labels job still runs, wait until it has ended (squeue lists none of its tasks)")
+    twice = {s for s in stopped if labelled_attempt(work, s) >= 2}       # stopped on the repeat too: do not run
+    pending = stopped - twice
+    if pending and attempt == 1:
+        raise RepeatNeeded(pending, needed)
+    if pending:
+        raise FullScoreError(f"{len(pending)} of the {len(stopped)} configs whose labels stopped for memory, time or "
                              "the file system were not labelled again by a labels call with --attempt 2: run the "
                              "repeat that compare --attempt 1 wrote next to the scores file before compare --attempt "
                              f"{attempt}")

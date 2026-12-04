@@ -860,6 +860,79 @@ def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
     c = fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"]
     assert c[sha("missing_row")] == {"reference": False, "runs": False, "error_type": fs.JOB_STOPPED_TWICE}
     assert c[sha("label_flip")]["runs"] is True and c[sha("broken")]["error_type"] == "ValueError"
+    # the killed repeat submitted again does not label it a third time, and compare --attempt 1 asks for no repeat
+    res = fs.make_rows(meds, export, work, run=killed, log=quiet, only=[sha("missing_row")], attempt=2)
+    assert (res["configs_stopped_twice"], res["written"], res["failed"]) == (1, 0, 0)
+    assert fs.score_configs(meds, export, work)["tasks"]["t1"]["configs"][sha("missing_row")]["error_type"] == (
+        fs.JOB_STOPPED_TWICE)
+
+
+def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
+    """Plan §9: the labels job is repeated once. A config whose labels stopped on the repeat too is not labelled again
+    by a labels call of the first attempt or of the repeat's (the same commands submitted again, or another round that
+    shares the work folder), and compare counts it as not running whatever its --attempt."""
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", STOPPED)
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+
+    def repeat(cfg, shard):              # four times the memory and time: "slow" finishes, the others stop again
+        return fake_run(cfg.replace("slow", "reference"), shard)
+
+    fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
+    twice = ("oom", "aces_oom", "numpy_oom", "disk")
+    marks = {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in twice}
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)          # compare --attempt 1 again
+    c = doc["tasks"]["t1"]["configs"]
+    for n in twice:
+        assert c[sha(n)] == {"reference": False, "runs": False, "error_type": fs.JOB_STOPPED_TWICE}, n
+    assert c[sha("slow")]["equal"] is True and doc["attempt"] == 1
+    assert not fs.repeat_path(tmp_path / "s.json").exists()
+    calls, lines = [], []
+
+    def run(cfg, shard):
+        calls.append(re.search(r"kind: (\w+)", cfg)[1])
+        return fake_run(cfg, shard)
+
+    res = fs.make_rows(meds, export, work, run=run, log=lines.append)               # the first job submitted again
+    assert set(calls) == {"half", "broken"}                  # errors of their own are tried again, as before
+    assert res["configs_stopped_twice"] == 4 and res["configs_failed"] == 6
+    assert any(line.startswith("not labelled again: 4 configs whose labels stopped on the repeat too")
+               for line in lines), lines
+    calls.clear()
+    res = fs.make_rows(meds, export, work, run=run, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
+    assert calls == [] and res["configs_stopped_twice"] == 4                       # the repeat submitted again
+    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in twice} == marks        # the marks stay
+    assert all(_attempt(work, n) == {"attempt": 2} for n in twice)
+    assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
+        fs.JOB_STOPPED_TWICE)
+    # a further try is a decision outside plan §9: only an explicitly higher --attempt labels such a config again
+    fs.make_rows(meds, export, work, run=run, log=quiet, only=[sha("oom")], attempt=3)
+    assert set(calls) == {"oom"} and _attempt(work, "oom") == {"attempt": 3}
+
+
+def test_compare_refuses_configs_that_no_labels_call_has_started_on(tmp_path, capsys):
+    """A config without rows, without an error mark and without a recorded attempt was never labelled (the labels
+    job has not run for it, or still runs): compare refuses, at any --attempt, instead of asking for a repeat that would
+    be its first try."""
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL)
+    work, out = tmp_path / "work", tmp_path / "fullscore" / "x" / "full_scores.json"
+    argv = ["compare", "--meds-root", str(meds), "--export", str(export), "--work", str(work), "--out", str(out)]
+    for attempt in (1, 2):
+        with pytest.raises(fs.FullScoreError, match="labels of 7 of the 7 configs are not complete and no labels call "
+                                                    "has started on them") as e:
+            fs.compare(meds, export, work, out, log=quiet, attempt=attempt)
+        assert not isinstance(e.value, fs.RepeatNeeded)
+        assert fs.main([*argv, "--attempt", str(attempt)]) == 2
+        assert "no labels call has started on them" in capsys.readouterr().err
+    assert not out.exists() and not fs.repeat_path(out).exists()
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet, part=(0, 3))         # one array task of three has run
+    with pytest.raises(fs.FullScoreError, match="labels of 4 of the 7 configs are not complete and no labels"):
+        fs.score_configs(meds, export, work)
+    for i in (1, 2):
+        fs.make_rows(meds, export, work, run=fake_run, log=quiet, part=(i, 3))
+    assert fs.score_configs(meds, export, work)["tasks"]["t1"]["configs"][sha("broken")]["error_type"] == "ValueError"
 
 
 def test_a_reference_that_stops_twice_leaves_the_batch_unscored(tmp_path, batch):
