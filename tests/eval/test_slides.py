@@ -129,7 +129,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
             "| not testable |",
             "| H2 · must-ask answers received (key-matched): fixed, adaptive − single | fixed +50 points on every "
             "task; adaptive +50 points on every task | 5–0 and 5–0 | k = 5 and 5; 6 needed | not testable |\n"
-            "| H2 · questions under an unmatched key | single 8, fixed 0, adaptive 0 |  |  |  |\n| H3 ·",
+            "| H2 · questions under an unmatched key | single 5, fixed 0, adaptive 0 (in the runs H2 compares) |  |  "
+            "|  |\n| H3 ·",
             "| H3 · tokens: adaptive / fixed | 0.41 of the tokens (0.40 to 0.41) | 8–0 | p = 0.0078 "
             "| rejected in the claimed direction |",
             "| H3 · correctness: adaptive − fixed | 0 points (−38 to +38) | 1–1 | non-inferiority "
@@ -164,7 +165,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     # plan §14: the questions under an unmatched key beside the must-ask answers received, on every slide with H2
     assert ("| say.H2 | fixed minus single +50 points on every task, split 5–0; adaptive minus single +50 points on "
             "every task, split 5–0; 5 and 5 tasks with a difference, fewer than 6 cannot be tested; questions under an "
-            "unmatched key: single 8, fixed 0, adaptive 0 | questions-cost, takeaways | confirm_interim.json: "
+            "unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0 | questions-cost, takeaways | "
+            "confirm_interim.json: "
             "hypotheses.H2, and unmatched_questions per system |") in md
     assert "- H3: interim, run 1 of 3: 0.41 of the tokens" in md          # confirm's own sentences, for the speaker
     assert "| errors.line | 10 wrong runs: run failed 0 · " in md and "not analysed (no saved state) 10" in md
@@ -224,10 +226,11 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
              comparisons={"fixed": dict(inp.conf["hypotheses"]["H2"]["comparisons"]["fixed"], p=0.01),
                           "adaptive": dict(inp.conf["hypotheses"]["H2"]["comparisons"]["adaptive"], p=0.2)})
     assert say_h2(one, labels).startswith("only one comparison was rejected: ")
-    # the counts of questions under an unmatched key go beside H2 whatever its verdict, from the same analysis: at
-    # the end of its sentence, and in the claims table in a row of their own right under it
+    # the counts of questions under an unmatched key go beside H2 whatever its verdict, from the same analysis and
+    # over the same runs (single asked one on each of the 8 tasks, 5 of them underspecified): at the end of its
+    # sentence, and in the claims table in a row of their own right under it, each saying whose runs they count
     unmatched = unmatched_counts(inp.conf)
-    assert unmatched == "questions under an unmatched key: single 8, fixed 0, adaptive 0"
+    assert unmatched == "questions under an unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0"
     for verdict in ("not testable", "not rejected", "contradicted", "rejected in the claimed direction",
                     "rejected, condition not met", "rejected, condition not computed"):
         h = _h(inp, "H2", verdict=verdict, p=0.04, level=0.05)
@@ -235,12 +238,13 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
     table = claim_rows(inp.conf)
     assert [r[0] for r in table[2:4]] == ["H2 · must-ask answers received (key-matched): fixed, adaptive − single",
                                           "H2 · questions under an unmatched key"]
-    assert table[3] == ["H2 · questions under an unmatched key", "single 8, fixed 0, adaptive 0"]
+    assert table[3] == ["H2 · questions under an unmatched key",
+                        "single 5, fixed 0, adaptive 0 (in the runs H2 compares)"]
     lost = json.loads(json.dumps(inp.conf))
     lost["secondary"]["recall"]["systems"]["fixed"]["runs_without_unmatched_count"] = 2
     del lost["secondary"]["recall"]["systems"]["adaptive"]
-    assert unmatched_counts(lost) == ("questions under an unmatched key: single 8, fixed 0 (2 runs not recorded), "
-                                      "adaptive n/a")
+    assert unmatched_counts(lost) == ("questions under an unmatched key in the runs H2 compares: single 5, fixed 0 "
+                                      "(2 runs not recorded), adaptive n/a")
     for name in ("P", "H1", "H2", "H3"):
         for verdict in ("not testable", "not rejected", "contradicted", "rejected in the claimed direction",
                         "rejected, condition not met", "rejected, condition not computed"):
@@ -329,8 +333,8 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, tmp_pa
     assert cor.count('<div class="chart"') == 1 and 'class="frame' not in cor and cor.count("<table") == 2
     assert cor.count('style="table-layout:fixed"') == 2 and "chart-note" not in cor     # the chart has its title
     assert '<td>+50 points (+2 to +75)</td><td>4–0</td><td>k = 4; 6 needed</td><td>not testable</td>' in cor
-    assert ('<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 8, fixed 0, '
-            'adaptive 0</td></tr>') in cor
+    assert ('<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 5, fixed 0, '
+            'adaptive 0 (in the runs H2 compares)</td></tr>') in cor
     assert "<td>8–" + WORD_JOINER + "0</td>" in first["correctness.html"]            # a split is not broken
     assert '<span data-fill="tasks.counting">8 tasks count</span>' in cor
     assert ('<tr><td class="rowh">Single agent</td><td>50% (17–83%)</td><td>8 of 16</td><td>154k</td>'

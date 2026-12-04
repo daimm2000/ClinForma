@@ -386,6 +386,27 @@ def test_clarification_is_the_per_task_mean_over_the_runs_of_h2():
     assert recall["rule"] == cf.CLARIFICATION_RULE
 
 
+def test_the_unmatched_key_counts_are_taken_over_the_runs_of_h2_only():
+    """Plan §14: the unmatched-key counts stand beside the key-matched recall, so they count the same runs: not a
+    fully specified task's, not an underspecified task H2 leaves out, not a run without a recall."""
+    rows = [row(lab, "u", recall=0.5, n_unmatched=1) for lab in (S, X, A)]                  # H2's task
+    rows += [row(lab, "full", n_unmatched=2) for lab in (S, X, A)]                          # fully specified
+    rows += [row(S, "gone", recall=0.5, n_unmatched=4), row(X, "gone", recall=0.5, n_unmatched=4),
+             row(A, "gone", n_unmatched=4, must_ask=["k1"])]                               # adaptive has no recall
+    rows += [row(lab, "u", 1, recall=0.5 if lab != S else None, n_unmatched=8, must_ask=["k1"]) for lab in (S, X, A)]
+    sel = cf.select(rows, runs=2)
+    clar = cf.clarification(sel, None)
+    assert clar["n_tasks"] == 1
+    # single: run 0 of "u" only (its run 1 has no recall); fixed and adaptive: both runs of "u"
+    assert [clar["systems"][lab]["unmatched_questions"] for lab in (S, X, A)] == [1, 9, 9]
+    assert [clar["systems"][lab]["runs_without_unmatched_count"] for lab in (S, X, A)] == [0, 0, 0]
+    rec = cf.analyse(rows, runs=2)["secondary"]["recall"]["systems"]
+    assert [rec[lab]["unmatched_questions"] for lab in (S, X, A)] == [1, 9, 9]
+    no_count = [dict(r, n_unmatched=None) if r["task_id"] == "u" and r["run_index"] == 0 else r for r in rows]
+    clar = cf.clarification(cf.select(no_count, runs=2), None)
+    assert [clar["systems"][lab]["runs_without_unmatched_count"] for lab in (S, X, A)] == [1, 1, 1]
+
+
 def test_tokens_medians_and_quartiles_per_run():
     rows = [row(S, "a", tokens=100), row(X, "a", tokens=200), row(A, "a", tokens=100),
             row(S, "a", 1, tokens=300), row(X, "a", 1, tokens=400), row(A, "a", 1, tokens=300)]

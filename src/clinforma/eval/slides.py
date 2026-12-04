@@ -415,12 +415,16 @@ def say_h1(h: dict) -> str:
 
 
 UNMATCHED = "questions under an unmatched key"
+H2_RUNS = "in the runs H2 compares"
+"""The scope of the counts beside H2: the questions-cost table counts every question of every scored run
+(``describe``), and these count the runs whose key-matched recall H2 compares (``confirm.clarification``)."""
 
 
 def unmatched_by_system(conf: dict) -> str:
     """The questions under an unmatched key per system, over the runs H2 compares (``confirm``'s
-    ``secondary.recall``): "single 8, fixed 0, adaptive 0". Plan §14 puts them beside the must-ask answers received
-    (key-matched): in the claims table in a row of their own under H2, and at the end of the H2 sentence."""
+    ``secondary.recall``, counted by ``confirm.clarification``): "single 5, fixed 0, adaptive 0". Plan §14 puts them
+    beside the must-ask answers received (key-matched): in the claims table in a row of their own under H2, and at
+    the end of the H2 sentence, each saying whose runs they count (``H2_RUNS``)."""
     systems = (((conf.get("secondary") or {}).get("recall") or {}).get("systems")) or {}
     parts = []
     for s in SYSTEMS:
@@ -432,8 +436,8 @@ def unmatched_by_system(conf: dict) -> str:
 
 
 def unmatched_counts(conf: dict) -> str:
-    """The same, named: "questions under an unmatched key: single 8, fixed 0, adaptive 0"."""
-    return f"{UNMATCHED}: {unmatched_by_system(conf)}"
+    """The same, named: "questions under an unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0"."""
+    return f"{UNMATCHED} {H2_RUNS}: {unmatched_by_system(conf)}"
 
 
 def say_h2(h: dict, labels: dict, unmatched: str | None = None) -> str:
@@ -566,7 +570,7 @@ def correctness_row(h3: dict) -> list[str]:
 def claim_rows(conf: dict) -> list[list[str]]:
     h = conf["hypotheses"]
     rows = [claim_row(name, h[name], conf["labels"]) for name in MEMBERS]
-    rows.insert(MEMBERS.index("H2") + 1, [CLAIM_LABELS["H2 unmatched"], unmatched_by_system(conf)])
+    rows.insert(MEMBERS.index("H2") + 1, [CLAIM_LABELS["H2 unmatched"], f"{unmatched_by_system(conf)} ({H2_RUNS})"])
     return rows + [correctness_row(h["H3"])]
 
 

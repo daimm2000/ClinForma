@@ -689,9 +689,10 @@ def clarification(sel: Selection, coverage: Mapping[Cell, Mapping] | None) -> di
     and decisions asked about (patient-grounded recall, from ``coverage``), each the mean over underspecified tasks
     of the per-task mean (§6), over the runs of H2 (``CLARIFICATION_RULE``); and the unscorable questions of those
     same runs (§5: H2's condition is computed on the same tasks and runs, with unscorable questions counted against
-    the claim, and their number is reported per system). Each measure gives its number of tasks: a task where one
-    system lacks the value is left out of that measure. Without ``coverage`` the patient-grounded recall and the
-    unscorable questions are None.
+    the claim, and their number is reported per system). The questions under unmatched keys, which stand beside the
+    key-matched recall (§14), are counted in the same runs, with the runs whose row does not count them. Each measure
+    gives its number of tasks: a task where one system lacks the value is left out of that measure. Without
+    ``coverage`` the patient-grounded recall and the unscorable questions are None.
     """
     means = _recall_means(sel)[0]
     one = _recall_means(sel, "recall_one_key")[0]
@@ -709,6 +710,8 @@ def clarification(sel: Selection, coverage: Mapping[Cell, Mapping] | None) -> di
                                {"mean": _mean([m[lab] for m in patient.values()]), "n_tasks": len(patient)}),
             "unscorable_questions": (sum(u for u in unscorable if isinstance(u, int))
                                      if any(isinstance(u, int) for u in unscorable) else None),
+            "unmatched_questions": sum(r.unmatched or 0 for r in runs),
+            "runs_without_unmatched_count": sum(1 for r in runs if r.unmatched is None),
         }
     return out
 
@@ -739,8 +742,8 @@ def _secondary(sel: Selection, h3: dict, coverage: Mapping[Cell, Mapping] | None
         low, high = an.accuracy_interval(vals)
         c = clar["systems"][lab]
         sys_ = {"mean": _mean(vals), "low": low, "high": high,
-                "unmatched_questions": sum(r.unmatched or 0 for r in sel.of(lab)),
-                "runs_without_unmatched_count": sum(1 for r in sel.of(lab) if r.unmatched is None),
+                "unmatched_questions": c["unmatched_questions"],                 # in the runs of H2 (§14)
+                "runs_without_unmatched_count": c["runs_without_unmatched_count"],
                 "runs": c["runs"], "must_ask_key": c["recall_must_ask_key"]}
         if pmeans is not None:
             pv = [m[lab] for m in pmeans.values()]
@@ -1125,7 +1128,8 @@ def markdown(res: Mapping, title: str = "") -> str:
                  f"{', '.join(map(str, d['table']))} |")
     rec = sec["recall"]
     L += ["", f"Must-ask answers received (key-matched), over {rec['n_tasks']} underspecified tasks: "
-              f"{rec.get('rule', CLARIFICATION_RULE)}. Unscorable questions are counted in the same runs.", "",
+              f"{rec.get('rule', CLARIFICATION_RULE)}. Unscorable questions and questions under unmatched keys are "
+              "counted in the same runs.", "",
           "| System | Mean | 95% interval (Wilson, n = tasks) | Under the must-ask key alone | "
           "Questions under unmatched keys | Decisions asked about (by example patient) | Unscorable questions |",
           "|---|---|---|---|---|---|---|"]
