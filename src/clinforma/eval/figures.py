@@ -119,7 +119,8 @@ def fig_questions_cost(summary: dict, path: Path, title: str = "") -> Path:
     labels = summary["labels"]
     col = colors(labels)
     fig, axes = plt.subplots(1, 3, figsize=(9.6, 0.5 * len(labels) + 1.5), sharey=True)
-    panels = [("recall", "Clarification recall", True), ("precision", "Clarification precision", True),
+    # plan §14 names key-matched recall "must-ask answers received (key-matched)"; the panel title is the short form
+    panels = [("recall", "Answers received (key-matched)", True), ("precision", "Clarification precision", True),
               ("tokens", "Tokens per run (median, IQR)", False)]
     for ax, (key, name, pct) in zip(axes, panels):
         for i, lab in enumerate(labels):

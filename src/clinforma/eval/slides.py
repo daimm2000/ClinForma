@@ -30,8 +30,12 @@ INK, GRID, BASELINE = "#171A21", "#D8D4CA", "#9A958A"
 AUDITED = ("fixed", "adaptive")  # the systems with the independent auditor
 WIDTH = 856  # chart column on the slides: 1664 - 760 (table column) - 48 (gap)
 BAR = 24  # bar thickness cap
+RECEIVED = "Must-ask answers received (key-matched)"  # plan §14: the name of key-matched recall
+RECEIVED_SHORT = "Received (key-matched)"  # the same, where a chart title or a table header has no room
 NOTES = {"correctness": "Share of tasks correct per system. Lines: Wilson 95% intervals.",
-         "questions-cost": "Recall: the share of the open decisions a task needs that the system asked about. Lines: interquartile range of the tokens per task."}
+         "questions-cost": f"{RECEIVED_SHORT}: must-ask answers received (key-matched), the share of a task's "
+                           "must-ask decisions whose sentence a logged answer contains. Lines: interquartile range "
+                           "of the tokens per task."}
 
 
 def pct(x: float) -> str:
@@ -78,6 +82,11 @@ def _tasks(n: int) -> str:
     return f"{n} task" if n == 1 else f"{n} tasks"
 
 
+def _unmatched(s: dict) -> str:
+    """Questions under an unmatched key, out of all questions (plan §14: given beside the answers received)."""
+    return "n/a" if s.get("unmatched") is None else f"{s['unmatched']} of {s.get('questions_total', 'n/a')}"
+
+
 def _count(share: float, n: int) -> int:
     return 0 if share is None or math.isnan(share) else round(share * n)
 
@@ -113,11 +122,12 @@ def fill_sheet(summary: dict, title: str = "") -> str:
                        f"only {y} on {p['only_y']}; {_tasks(p['tasks'])} in all)")
     out.append("")
 
-    out += ["## questions-cost", "", "| System | Recall | Precision | Median tokens | $ / task |", "|---|---|---|---|---|"]
+    out += ["## questions-cost", "", f"| System | {RECEIVED} | Questions under an unmatched key | Precision "
+            "| Median tokens | $ / task |", "|---|---|---|---|---|---|"]
     for lab in labs:
         s = sy[lab]
-        out.append(f"| {_name(lab)} | {pct(s['recall'])} | {pct(s['precision'])} | {ktok(s['tokens_median'])} "
-                   f"| ${s['usd_list_mean']:.2f} |")
+        out.append(f"| {_name(lab)} | {pct(s['recall'])} | {_unmatched(s)} | {pct(s['precision'])} "
+                   f"| {ktok(s['tokens_median'])} | ${s['usd_list_mean']:.2f} |")
     if "adaptive" in sy and "fixed" in sy:
         out += ["", f"- H3, adaptive vs fixed: correct {corr('adaptive')} vs {corr('fixed')}; median tokens "
                     f"{ktok(sy['adaptive']['tokens_median'])} vs {ktok(sy['fixed']['tokens_median'])}"]
@@ -211,7 +221,8 @@ def _nice(vmax: float) -> tuple[float, float]:
 
 
 def chart_questions_cost(summary: dict) -> str:
-    """Two small multiples sharing the rows: clarification recall (0-100%) and median tokens with the IQR."""
+    """Two small multiples sharing the rows: must-ask answers received, key-matched (0-100%; titled with the short
+    name, which the note under the chart spells out), and median tokens with the IQR."""
     labs, sy = _labels(summary), summary["systems"]
     label_w, pitch, top = 196, 100, 80
     a0, a1 = 216.0, 486.0  # recall panel
@@ -229,7 +240,7 @@ def chart_questions_cost(summary: dict) -> str:
     ticks_b = [step * i for i in range(int(round(tmax / step)) + 1)]
     marks = [_vline(ra(v), 50, rows_end, BASELINE if v == 0 else GRID) for v in (0, 0.5, 1)]
     marks += [_vline(rb(v), 50, rows_end, BASELINE if v == 0 else GRID) for v in ticks_b]
-    pins = [_pin("chart-title", "Clarification recall", a0, 0, a1 - a0 + 20),
+    pins = [_pin("chart-title", RECEIVED_SHORT, a0, 0, a1 - a0 + 20),
             _pin("chart-title", "Median tokens (IQR)", b0, 0, b1 - b0 + 20)]
     for i, lab in enumerate(labs):
         s, yc, col = sy[lab], top + pitch * i, COLOR.get(lab, OTHER)
@@ -240,9 +251,9 @@ def chart_questions_cost(summary: dict) -> str:
         pins.append(_pin("chart-cat", _name(lab), 0, yc - 15, label_w))
     pins += _ticks([0, 0.5, 1], lambda v: f"{100 * v:.0f}%", ra, rows_end + 12)
     pins += _ticks(ticks_b, lambda v: "0" if v == 0 else ktok(v), rb, rows_end + 12)
-    desc = "; ".join(f"{_name(lab)}: recall {pct(sy[lab]['recall'])}, median tokens {ktok(sy[lab]['tokens_median'])} "
+    desc = "; ".join(f"{_name(lab)}: received {pct(sy[lab]['recall'])}, median tokens {ktok(sy[lab]['tokens_median'])} "
                      f"(IQR {ktok(sy[lab]['tokens_q1'])} to {ktok(sy[lab]['tokens_q3'])})" for lab in labs)
-    return _host(int(rows_end + 52), f"Clarification recall and median tokens per system: {desc}.", marks, pins)
+    return _host(int(rows_end + 52), f"{RECEIVED} and median tokens per system: {desc}.", marks, pins)
 
 
 def _table(head: list[tuple[str, int]], rows: list[list[str]]) -> str:
@@ -264,7 +275,8 @@ def table_questions_cost(summary: dict) -> str:
     sy = summary["systems"]
     rows = [[_name(lab), pct(sy[lab]["recall"]), pct(sy[lab]["precision"]), ktok(sy[lab]["tokens_median"]),
              f"${sy[lab]['usd_list_mean']:.2f}"] for lab in _labels(summary)]
-    return _table([("System", 30), ("Recall", 17), ("Precision", 19), ("Median tokens", 19), ("$ / task", 15)], rows)
+    return _table([("System", 30), (RECEIVED_SHORT, 17), ("Precision", 19), ("Median tokens", 19), ("$ / task", 15)],
+                  rows)
 
 
 _COLUMN = re.compile(r'<div class="frame res-chart">.*?</div>\n'

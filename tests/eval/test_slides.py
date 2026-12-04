@@ -56,7 +56,9 @@ def test_fill_sheet_has_every_slide_value():
     assert "- [tokens]: 80k · [$]: $0.20 · [s]: 40 s" in md
     assert "| Single agent | 1/3 | 6–79% | 1 | 1 |" in md
     assert "- adaptive vs single: p = 1.000 (only adaptive correct on 1 task, only single on 0; 3 tasks in all)" in md
-    assert "| Adaptive graph | 100% | 50% | 80k | $0.20 |" in md
+    assert "| System | Must-ask answers received (key-matched) | Questions under an unmatched key |" in md
+    assert "| Adaptive graph | 100% | n/a | 50% | 80k | $0.20 |" in md      # rows without n_unmatched
+    assert "recall" not in md.lower()
     assert "- H3, adaptive vs fixed: correct 2/3 vs 2/3; median tokens 80k vs 120k" in md
     assert ("- repaired 2/3 · regressed 1/3 · correct before the audit 3/6, after it 4/6" in md)
 
@@ -74,6 +76,15 @@ def test_charts_are_one_svg_with_few_pinned_labels():
         for name in ("Single agent", "Fixed workflow", "Adaptive graph"):
             assert f">{name}</p>" in html
         assert "#257DE0" in html and "#F47230" in html and "#00B894" in html
+
+
+def test_the_questions_cost_slide_uses_the_plan_s_name_for_key_matched_recall():
+    html = chart_questions_cost(SUMMARY) + table_questions_cost(SUMMARY)
+    assert ">Received (key-matched)</p>" in html and "<th style=\"width:17%\">Received (key-matched)</th>" in html
+    assert 'aria-label="Must-ask answers received (key-matched) and median tokens' in html
+    assert "recall" not in html.lower()
+    unmatched = summarize([row("single", "a", "correct", n_questions=3, n_unmatched=1)], order=["single"])
+    assert "| Single agent | 100% | 1 of 3 |" in fill_sheet(unmatched)
 
 
 def test_bar_lengths_follow_the_values():
