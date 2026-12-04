@@ -25,6 +25,12 @@ SAMPLING = (PLAIN / "alternatives" / "cohort.sampling.yaml").read_text()       #
 HF_REF = (HF / "reference.yaml").read_text()
 CENSORING = (HF / "alternatives" / "outcome.censoring.yaml").read_text()   # changes 3 hidden and 3 demo patients
 SYSTEMS = ("single", "fixed", "adaptive")
+# plain without its in-hospital death exclusion, and without stays shorter than a day: 1 hidden patient (a row only
+# this config has) and demo patients of two kinds (rows only the reference has, rows only this config has)
+TWO_KINDS = REF.replace("    has:\n      died_in_hospital: (None, 0)\n  target:", "  target:").replace(
+    "windows:\n", "windows:\n  min_stay:\n    start: trigger\n    end: start + 1d\n    start_inclusive: True\n"
+                  "    end_inclusive: True\n    has:\n      discharge: (None, 0)\n")
+assert TWO_KINDS.count("min_stay") == 1 and "died_in_hospital: (None, 0)" not in TWO_KINDS
 
 
 @pytest.fixture
@@ -113,9 +119,9 @@ def test_a_task_gives_every_differing_hidden_patient_and_one_demo_patient_per_ki
     for source in ("hidden", "demo"):
         counts = entry["differing"][source]
         assert counts["total"] == len(diff[source]) == sum(counts[k] for k in rc.KINDS)
-    # at most one demo patient per kind, in the kinds' order, each the one with the fewest events shown
+    # at most one demo patient per kind, each the one with the fewest events shown
     kinds_present = [k for k in rc.KINDS if entry["differing"]["demo"][k]]
-    assert [i["kind"] for i in demo] == kinds_present and 1 <= len(demo) <= 4 < len(diff["demo"])
+    assert sorted(i["kind"] for i in demo) == sorted(kinds_present) and 1 <= len(demo) <= 4 < len(diff["demo"])
     shown_counts = rc.shown_event_counts(diff["demo"], [REF, SAMPLING])
     kinds = rc.kinds_of(te, rc.config_rows(te, SAMPLING))
     assert sorted(kinds["hidden"]) == diff["hidden"] and sorted(kinds["demo"]) == diff["demo"]
@@ -211,6 +217,61 @@ def test_the_order_of_a_and_b_comes_from_the_seed(tmp_path, runs):
     assert letters["a"] == letters["b"]
     assert (tmp_path / "a" / "items.md").read_text() == (tmp_path / "b" / "items.md").read_text()
     assert letters["a"] != letters["c"] and set(letters["a"]) == {"A", "B"}
+
+
+@pytest.mark.demo_data
+def test_items_name_no_task_folder_and_the_judge_gets_a_copy_of_each_spec(tmp_path, runs):
+    # the task folder holds reference.yaml and timelines.yaml, which say which labelling is the reference's
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    _batch(tmp_path, runs, [REF, SAMPLING, SAMPLING], task_set=str(tasks))
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks))
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    md = (out / "items.md").read_text()
+    for folder in (tasks, tasks.resolve(), DEV, DEV.resolve()):
+        assert str(folder) not in md
+    assert "eval/tasks" not in md and "timelines" not in md
+    names = (PLAIN.name, HF.name)
+    assert sorted(p.name for p in (out / "specs").iterdir()) == sorted(f"{t}.yaml" for t in names)
+    for t in names:
+        assert (out / "specs" / f"{t}.yaml").read_bytes() == (tasks / t / "hidden_spec.yaml").read_bytes()
+        assert f"specs/{t}.yaml" in md
+
+
+@pytest.mark.demo_data
+def test_the_order_of_a_task_s_patients_follows_neither_their_kinds_nor_their_source(tmp_path, runs):
+    # the kinds' order is public (plan §13): items in that order would tell which labelling is the reference's
+    batch = _batch(tmp_path, runs, [REF, TWO_KINDS, TWO_KINDS])
+    orders = set()
+    for seed in range(12):
+        out = tmp_path / f"seed{seed}"
+        assert rc.main([str(batch), "--out", str(out), "--seed", str(seed)]) == 0
+        patients = [i for i in _key(out)["items"] if i["source"] != "config"]
+        assert sorted(i["source"] for i in patients) == ["demo", "demo", "hidden"]
+        orders.add(tuple(i["kind"] if i["source"] == "demo" else "hidden" for i in patients))
+    assert {tuple(k for k in o if k != "hidden") for o in orders} == {("reference_only", "systems_only"),
+                                                                      ("systems_only", "reference_only")}
+    assert {o.index("hidden") for o in orders} == {0, 1, 2}
+
+
+@pytest.mark.demo_data
+def test_without_seed_each_check_draws_a_fresh_seed_that_only_key_json_holds(tmp_path, runs, capsys):
+    # a seed written in the script, or shown, would let anyone draw the letters again
+    batch = _batch(tmp_path, runs, [REF, SAMPLING, SAMPLING])
+    seeds = []
+    for name in ("a", "b"):
+        capsys.readouterr()
+        assert rc.main([str(batch), "--out", str(tmp_path / name)]) == 0
+        printed = capsys.readouterr()
+        seed = _key(tmp_path / name)["seed"]
+        assert isinstance(seed, int)
+        for text in (printed.out, printed.err, (tmp_path / name / "items.md").read_text(),
+                     (tmp_path / name / "answers.json").read_text()):
+            assert str(seed) not in text
+        seeds.append(seed)
+    assert seeds[0] != seeds[1]
+    assert not hasattr(rc, "DEFAULT_SEED")
 
 
 def test_the_out_folder_must_be_new_or_empty(tmp_path, runs):

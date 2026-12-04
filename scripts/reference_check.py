@@ -1,7 +1,7 @@
 """The reference check of the analysis plan (§13, "Corrections of the tasks"): items for a blind judge, then the
 corrected copy of the task set that his answers call for (S3, §8).
 
-    python scripts/reference_check.py results/eval/<batch> --out DIR [--runs 0] [--seed 20261209] [--task-root DIR]
+    python scripts/reference_check.py results/eval/<batch> --out DIR [--runs 0] [--seed N] [--task-root DIR]
     python scripts/reference_check.py --apply DIR/answers.json --copy-to NEW_DIR
 
 **Which tasks are looked at.** A task is looked at when the final configs of at least two systems on run index
@@ -25,19 +25,33 @@ The demo patient shown for a kind is the one with the fewest events shown in its
 tie. A task therefore gives its differing hidden patients and at most four demo patients.
 
 **Items.** An item shows the task, the patient's events and the patient's two labellings, the reference's and the
-systems', as A and B in an order drawn from ``random.Random(--seed)``. It names no system, shows no score and no kind,
-and leaves out a hidden patient's note and probed decision points, because they say which labelling the author
-meant. It shows no value of ``hidden_spec.yaml``: the judge opens that file himself. A hidden patient's events are
-shown in full. A demo patient has thousands, so its item shows the static events and those whose code a predicate of
-the reference or of the agreeing configs tests, and ``events/<item>.csv`` holds every event.
+systems', as A and B. It names no system, shows no score and no kind, and leaves out a hidden patient's note and
+probed decision points, because they say which labelling the author meant. It shows no value of
+``hidden_spec.yaml``: the judge opens it himself, as ``specs/<task_id>.yaml``, a copy in ``--out``. No item names the
+task folder, whose ``reference.yaml`` and ``timelines.yaml`` say which labelling is the reference's. A hidden
+patient's events are shown in full. A demo patient has thousands, so its item shows the static events and those whose
+code a predicate of the reference or of the agreeing configs tests, and ``events/<item>.csv`` holds every event.
 
-It writes into ``--out`` (a new or empty folder): ``items.md`` for the judge; ``answers.json``, one entry per item,
-null until the judge writes "A", "B" or "unsure"; and ``key.json``, which the judge does not open. ``key.json`` holds,
-per item, which letter is the reference's labelling and both labellings; per task, the agreeing systems, the config
-a correction takes, how many patients differed per source and kind and which were shown; and where the task set
-lives. When the agreeing systems' configs are different texts with the same rows, the correction takes the first in
-the order single, fixed, adaptive (then any other label), and ``config_texts_differ`` records it. The terminal shows
-counts only (tasks looked at, items written), whatever the batch.
+**Blinding.** Nothing in an item may tell which letter is the reference's. ``random.Random(seed)`` draws the order of
+each task's patients, so that it follows neither their kinds (whose order is public) nor their source, and then, item
+by item, the letter of the reference's labelling. The seed is ``--seed``, or by default a fresh one
+(``secrets.randbits(64)``): a seed written in the script would let anyone draw the letters again. Only ``key.json``
+records it; the terminal and ``items.md`` never show it. What stays: one demo patient is shown per kind, and a
+patient's kind is the first that applies (plan §13). A judge who reasons from these public rules can sometimes infer
+a letter: a demo patient on whom each side has a row the other lacks is of the first kind, so another demo patient of
+the task on whom only one side has such a row is of the second, and the same holds for the two label-change kinds.
+And ``timelines.yaml`` holds one row per hidden patient and prediction time, so a labelling with two rows at one
+prediction time of a hidden patient is the systems'. Both need deliberate reasoning about the rules, and closing
+either would hide what plan §13 shows.
+
+It writes into ``--out`` (a new or empty folder): ``items.md`` for the judge; ``specs/`` with the copies of the
+specs; ``answers.json``, one entry per item, null until the judge writes "A", "B" or "unsure"; and ``key.json``,
+which the judge does not open. ``key.json`` holds the seed; per item, which letter is the reference's labelling and
+both labellings; per task, the agreeing systems, the config a correction takes, how many patients differed per source
+and kind and which were shown; and where the task set lives. When the agreeing systems' configs are different texts
+with the same rows, the correction takes the first in the order single, fixed, adaptive (then any other label), and
+``config_texts_differ`` records it. The terminal shows counts only (tasks looked at, items written), whatever the
+batch.
 
 **--apply.** Reads the answers and the ``key.json`` next to them. A task is corrected only when the judge picked the
 systems' labelling on every item of it; "unsure", the reference's letter or no answer on any item leaves the whole
@@ -61,6 +75,7 @@ import hashlib
 import io
 import json
 import random
+import secrets
 import shutil
 import sys
 import tempfile
@@ -88,7 +103,6 @@ from clinforma.spec import Timelines
 from clinforma.tools.aces_runner import run_aces_df
 from clinforma.tools.timelines import build_timeline
 
-DEFAULT_SEED = 20261209
 SOURCES = ("hidden", "demo")
 SYSTEMS = ("single", "fixed", "adaptive")
 KINDS = ("reference_only", "systems_only", "reference_1_systems_0", "reference_0_systems_1")
@@ -340,9 +354,15 @@ def labelling(rows: Counter) -> list[list]:
             for _ in range(n)]
 
 
-def make_items(cases: list[Case], seed: int = DEFAULT_SEED) -> tuple[list[dict], dict[str, dict]]:
-    """The items of every case (hidden patients by id, then the demo patients in ``KINDS`` order), with the
-    reference's labelling under a letter drawn from ``random.Random(seed)``, and what key.json records per task."""
+def fresh_seed() -> int:
+    """A seed for the A/B letters and the order of the items that nobody can know before key.json holds it."""
+    return secrets.randbits(64)
+
+
+def make_items(cases: list[Case], seed: int) -> tuple[list[dict], dict[str, dict]]:
+    """The items of every case, with what key.json records per task. ``random.Random(seed)`` draws the order of a
+    task's patients (so that it follows neither their kinds nor their source) and then, item by item, the letter of
+    the reference's labelling."""
     rng = random.Random(seed)
     items: list[dict] = []
     tasks: dict[str, dict] = {}
@@ -355,6 +375,7 @@ def make_items(cases: list[Case], seed: int = DEFAULT_SEED) -> tuple[list[dict],
         demo_pick = pick_demo(kinds["demo"], shown_event_counts(sorted(kinds["demo"]), filter_configs))
         chosen = [("hidden", sid, kinds["hidden"][sid]) for sid in sorted(kinds["hidden"])]
         chosen += [("demo", sid, kind) for kind, sid in demo_pick.items()]
+        rng.shuffle(chosen)                # the kinds' order is public (plan §13): an item's place must not tell it
         ids = []
         for source, sid, kind in chosen:
             i = 0 if source == "demo" else 1
@@ -401,10 +422,16 @@ def _shown_labelling(rows: list[list]) -> list[str]:
     return [f"- prediction time {t}: label {'true' if lab else 'false'}" for t, lab in rows]
 
 
+def spec_copy(task_id: str) -> str:
+    """Where the judge finds a task's ``hidden_spec.yaml``: a copy in the ``--out`` folder. The task folder also holds
+    ``reference.yaml`` and ``timelines.yaml``, which tell the reference's labelling, so no item names it."""
+    return f"specs/{task_id}.yaml"
+
+
 def item_markdown(item: dict, out: Path, filter_configs: list[str]) -> list[str]:
     """One item for the judge; a demo patient's every event goes to ``out/events/<id>.csv``."""
     task = _load(str(Path(item["folder"]).resolve()))
-    lines = [f"## {item['id']}", "", f"Task: `{item['task_id']}` (its `hidden_spec.yaml` is in `{item['folder']}`)", ""]
+    lines = [f"## {item['id']}", "", f"Task `{item['task_id']}`; its definition: `{spec_copy(item['task_id'])}`.", ""]
     if item["source"] == "hidden":
         p = next(p for p in task.timelines.patients if p.subject_id == item["subject_id"])
         events = [(e.time, e.code, e.value, e.text) for e in p.events]
@@ -427,10 +454,15 @@ def item_markdown(item: dict, out: Path, filter_configs: list[str]) -> list[str]
 
 def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict) -> None:
     out.mkdir(parents=True, exist_ok=True)
+    if tasks:
+        (out / "specs").mkdir(exist_ok=True)
+    for task_id, entry in tasks.items():
+        shutil.copyfile(Path(entry["folder"]) / "hidden_spec.yaml", out / spec_copy(task_id))
     md = ["# Which labelling follows the task's definition?", "",
-          f"{len(items)} item(s) from {len(tasks)} task(s). For each item, open the task's `hidden_spec.yaml` and "
-          "decide which of the two labellings of the patient follows it. Write \"A\", \"B\" or \"unsure\" for the "
-          "item in `answers.json`, next to this file. Do not open `key.json`.", ""]
+          f"{len(items)} item(s) from {len(tasks)} task(s). For each item, open the task's definition, "
+          "`specs/<task>.yaml` next to this file (a copy of its `hidden_spec.yaml`), and decide which of the two "
+          "labellings of the patient follows it. Write \"A\", \"B\" or \"unsure\" for the item in `answers.json`, "
+          "next to this file. Do not open `key.json`, nor the task folders: they would tell which is which.", ""]
     for item in items:
         md += item_markdown(item, out, tasks[item["task_id"]]["filter_configs"])
     (out / "items.md").write_text("\n".join(md))
@@ -634,7 +666,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("batch", nargs="?", help="a batch folder, e.g. results/eval/heldout")
     ap.add_argument("--out", help="a new or empty folder for items.md, answers.json and key.json")
     ap.add_argument("--runs", type=int, default=0, help="the run index whose final configs are compared (default 0)")
-    ap.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"the seed of the A/B order (default {DEFAULT_SEED})")
+    ap.add_argument("--seed", type=int, help="the seed of the A/B letters and of the order of the items (default: a "
+                                             "fresh one; key.json records it, and nothing else shows it)")
     ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (default: as the batch was scored)")
     ap.add_argument("--apply", metavar="ANSWERS", help="write the corrected copy of the task set that answers.json "
                                                        "calls for")
@@ -662,11 +695,12 @@ def main(argv: list[str] | None = None) -> int:
     folders = folders_of(rows, args.runs, root)
     heldout = is_heldout(rows, batch) or any("heldout" in f.resolve().parts for f in folders.values())
     parents = sorted({str(f.resolve().parent) for f in folders.values()})
+    seed = args.seed if args.seed is not None else fresh_seed()
     try:
         with library_messages_silenced(True):
             cases, counts = select(rows, args.runs, root, spans)
-            items, tasks = make_items(cases, args.seed)
-            write_items(out, items, tasks, {"batch": str(batch), "run_index": args.runs, "seed": args.seed,
+            items, tasks = make_items(cases, seed)
+            write_items(out, items, tasks, {"batch": str(batch), "run_index": args.runs, "seed": seed,
                                             "excluded_demo_spans": [sp.to_json() for sp in sorted(spans)],
                                             "heldout": heldout,
                                             "task_set": parents[0] if len(parents) == 1 else None,
