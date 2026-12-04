@@ -12,8 +12,9 @@ from the same hidden spec all repeat it.
 ``late_code_windows`` runs the config and compares times sample by sample. It reports three forms:
 
 - a ``has`` constraint on such a predicate, in a window that ends after the prediction time. On the window
-  that carries the label, a ``has`` on the label predicate's own codes is not looked at, because an outcome
-  may be defined by later codes; any other ``has`` there selects samples like a ``has`` anywhere else;
+  that carries the label, a ``has`` on the label predicate itself, or on a predicate it is built from, is
+  not looked at, because an outcome may be defined by later codes; any other ``has`` there selects samples
+  like a ``has`` anywhere else;
 - a window bounded by an event of such a predicate (``start -> p``, ``end <- p``), when that event comes
   after the prediction time: the sample is dropped when the event never comes;
 - a trigger on such a predicate, when it comes after the prediction time.
@@ -174,7 +175,7 @@ def late_code_windows(config_yaml: str, data_path: str | Path) -> list[LateWindo
     if late.get(cfg.trigger.predicate):
         out.append(LateWindow("trigger", cfg.trigger.predicate, rows, after("trigger"), kind="trigger"))
     for wname, w in cfg.windows.items():
-        # has constraints; on the label window, only those on other codes than the label predicate's own
+        # has constraints; on the label window, not those on the label predicate or on a predicate it is built from
         names = [p for p in (w.has or {}) if late.get(p)]
         if w.label:
             own = set(late.get(w.label, []))

@@ -203,15 +203,27 @@ H01:
   type: readmission                 # mortality | readmission | abnormal_lab | post_discharge_mortality | icu_stay
   clinical_areas: [cardiology, nephrology]   # areas the eligibility criteria and the outcome draw on
   resembles_guide_example: false    # same trigger, outcome and cohort concept as this guide's worked example
+  changed_after_first_pass: unchanged   # unchanged | request | definition
   defaults:                         # every must_ask key: is the hidden answer the common default?
     outcome.boundary: non-default
     cohort.sampling: default
 ```
 
-The common default is what a careful analyst would assume without asking. This file fixes, before any
-system runs, the groups the results are reported by, and it cannot change after the tasks are frozen, so
-check it with `check_task ... --tasks tasks.yaml` (§5). A fully specified task has no `defaults`. The worked
-examples in this guide (the heart-failure readmission values, patient 9101001, the config in §4) come from a
+The common default is what a careful analyst would assume without asking. A fully specified task has no
+`defaults`.
+
+`changed_after_first_pass` says what changed after the task first passed `check_task`:
+- `definition`: the cohort, the outcome, the prediction time or the list of must-ask decisions changed (a
+  `value` in `hidden_spec.yaml` changed its meaning, or `must_ask.yaml` gained or lost a decision);
+- `request`: nothing of that kind changed, but the wording of `request.md` did;
+- `unchanged`: neither.
+
+Keys added for a decision that already existed (One decision, several keys), aliases, patients, notes and
+corrections of `reference.yaml` do not count as a change.
+
+This file fixes, before any system runs, the groups the results are reported by, and it cannot change
+after the tasks are frozen, so check it with `check_task ... --tasks tasks.yaml` (§5). The worked examples
+in this guide (the heart-failure readmission values, patient 9101001, the config in §4) come from a
 development task: do not reuse them as a task.
 
 ### mutation_waivers.yaml
@@ -386,25 +398,28 @@ any check fails. It takes about a second per task. Its checks, in order:
    Three forms are reported: a `has` constraint on such codes in a window that ends after the prediction
    time; a window that runs to an event of such codes (`start -> <predicate>`) that comes after the
    prediction time; and a trigger on such codes that comes after the prediction time. Predict at
-   discharge, or test the codes only up to the prediction time. Only codes of earlier admissions then
-   count, and the codes in `timelines.yaml` stay at their discharge times. On the window that carries the
-   `label`, a `has` constraint on the label predicate's own codes is not checked, because an outcome may
-   be defined by later codes; any other `has` constraint there is. A window that only requires the record
-   to continue (§4, trap 3) should use ACES's built-in `_ANY_EVENT: (1, None)`, which this check ignores;
-   a pattern over several code families that include these codes is reported. If the reference is meant
-   to look past the prediction time, give the reason in `notes.md`. To run this check on any config:
-   `$PY -m clinforma.eval.timing <config.yaml>`.
+   discharge, or test the codes only up to the prediction time. Only codes of stays already discharged by
+   then count (for a prediction made during a stay, the codes of earlier admissions), and the codes in
+   `timelines.yaml` stay at their discharge times. On the window that carries the `label`, a `has`
+   constraint on the label predicate itself, or on a predicate it is built from, is not checked, because
+   an outcome may be defined by later codes; any other `has` constraint there is. A window that only
+   requires the record to continue (§4, trap 3) should use ACES's built-in `_ANY_EVENT: (1, None)`, which
+   this check ignores; a pattern over several code families that include these codes is reported. If the
+   reference is meant to look past the prediction time, give the reason in `notes.md`. To run this check
+   on any config: `$PY -m clinforma.eval.timing <config.yaml>`.
 
 With `--tasks tasks.yaml`, `check_task` also checks the task set's file against the folders given: every
 folder has one entry and every entry a folder; `type` is one of the five listed in §2; `clinical_areas` is
-a list with at least one area; `resembles_guide_example` is true or false; and `defaults` lists exactly the
-task's `must_ask` keys, each `default` or `non-default`. It prints the number of tasks per type and the
-number of must-ask decisions with a non-default answer:
+a list with at least one area; `resembles_guide_example` is true or false; `changed_after_first_pass` is
+`unchanged`, `request` or `definition`; and `defaults` lists exactly the task's `must_ask` keys, each
+`default` or `non-default`. It prints the number of tasks per type, the number of must-ask decisions with a
+non-default answer, and the number of tasks per kind of change:
 
 ```
 check_task tasks.yaml: PASS
   4 tasks: 1 abnormal_lab, 1 mortality, 2 readmission
   4 underspecified, 0 fully specified; 10 must-ask decisions, 6 with a non-default answer
+  changed after the first pass: 4 unchanged
 ```
 
 A task is finished when `check_task` prints PASS and no warning, or when `notes.md` gives the reason for

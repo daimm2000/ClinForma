@@ -3,6 +3,7 @@ hf_readmission_30d:
   type: readmission
   clinical_areas: [cardiology]
   resembles_guide_example: true     # it is the guide's worked example
+  changed_after_first_pass: unchanged
   defaults:
     codes.heart_failure: default
     outcome.boundary: default
@@ -11,6 +12,7 @@ readmission_30d_plain:
   type: readmission
   clinical_areas: [general medicine]
   resembles_guide_example: false
+  changed_after_first_pass: unchanged
   defaults:
     cohort.sampling: non-default
     outcome.boundary: non-default
@@ -18,6 +20,7 @@ meds_dev_mortality_in_icu:
   type: mortality
   clinical_areas: [critical care]
   resembles_guide_example: false
+  changed_after_first_pass: unchanged
   defaults:
     timing.gap: non-default
     cohort.sampling: default
@@ -25,6 +28,7 @@ meds_dev_hyponatremia:
   type: abnormal_lab
   clinical_areas: [nephrology, laboratory medicine]
   resembles_guide_example: false
+  changed_after_first_pass: unchanged
   defaults:
     cohort.exclusion.prior_hyponatremia: non-default
     cohort.inclusion.sodium_measured: non-default

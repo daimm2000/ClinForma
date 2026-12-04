@@ -20,9 +20,9 @@ Checks, in order:
 8. codes recorded at discharge (diagnoses, ICD procedures, DRG, HCPCS): warn when the reference selects
    samples by them after the prediction time (``eval/timing.py``).
 With ``--tasks tasks.yaml`` it also checks the task set's file (``check_task_set``): one entry per task
-folder given, with a known type, clinical areas, the guide-example flag and a default / non-default label
-for every must_ask key. The results are reported by these groups, and the file cannot change after the
-tasks are frozen.
+folder given, with a known type, clinical areas, the guide-example flag, what changed after the task's first
+pass, and a default / non-default label for every must_ask key. The results are reported by these groups,
+and the file cannot change after the tasks are frozen.
 Exit code 1 when any check fails. Warnings do not change the exit code.
 """
 
@@ -477,9 +477,9 @@ def _check_late_codes(reference_yaml: str, rep: CheckReport, tl_path: Path) -> N
         rep.warnings.append(
             f"{what} {counts}. Diagnosis, ICD-procedure, DRG and HCPCS codes carry their admission's discharge time, "
             "so they are not in the record yet when the prediction is made (guide §4, trap 1; demo_vocab.md §2). "
-            "Predict at discharge, or test the codes only up to the prediction time (only codes of earlier "
-            "admissions then count; do not move the codes in timelines.yaml). If this is meant to look past the "
-            "prediction time, say why in notes.md")
+            "Predict at discharge, or test the codes only up to the prediction time (only codes of stays already "
+            "discharged by then count; do not move the codes in timelines.yaml). If this is meant to look past "
+            "the prediction time, say why in notes.md")
 
 
 def _demo_path() -> Path:
@@ -503,7 +503,9 @@ def _demo_patients_changed(mutant_yaml: str, ref_demo) -> int:
 
 TASK_TYPES = ("mortality", "readmission", "abnormal_lab", "post_discharge_mortality", "icu_stay")
 DEFAULT_LABELS = ("default", "non-default")
-TASK_SET_FIELDS = ("type", "clinical_areas", "resembles_guide_example", "defaults")
+# What changed after a task first passed check_task, strongest first (guide §2, "tasks.yaml").
+TASK_CHANGES = ("definition", "request", "unchanged")
+TASK_SET_FIELDS = ("type", "clinical_areas", "resembles_guide_example", "changed_after_first_pass", "defaults")
 
 
 @dataclass
@@ -515,6 +517,7 @@ class TaskSetReport:
     errors: list[str] = field(default_factory=list)
     n_tasks: int = 0
     by_type: dict[str, int] = field(default_factory=dict)
+    by_change: dict[str, int] = field(default_factory=dict)
     n_underspecified: int = 0
     n_must_ask: int = 0
     n_non_default: int = 0
@@ -530,6 +533,8 @@ class TaskSetReport:
             lines.append(f"  {self.n_tasks} tasks: {types}")
             lines.append(f"  {self.n_underspecified} underspecified, {self.n_tasks - self.n_underspecified} fully "
                          f"specified; {self.n_must_ask} must-ask decisions, {self.n_non_default} with a non-default answer")
+            changes = ", ".join(f"{self.by_change[c]} {c}" for c in TASK_CHANGES if self.by_change.get(c))
+            lines.append(f"  changed after the first pass: {changes or 'not given'}")
         lines += [f"  ERROR: {e}" for e in self.errors]
         return "\n".join(lines)
 
@@ -538,7 +543,8 @@ def check_task_set(tasks_yaml: str | Path, folders: list[str | Path]) -> TaskSet
     """Check a task set's ``tasks.yaml`` against the task folders it describes (guide §2, "tasks.yaml").
 
     Every folder needs exactly one entry and every entry a folder. An entry holds a known ``type``, a
-    non-empty list of ``clinical_areas``, a true or false ``resembles_guide_example``, and under ``defaults``
+    non-empty list of ``clinical_areas``, a true or false ``resembles_guide_example``, a
+    ``changed_after_first_pass`` of ``unchanged``, ``request`` or ``definition``, and under ``defaults``
     exactly the task's must_ask keys, each ``default`` or ``non-default``. Only ``must_ask.yaml`` is read
     from each folder; ``check_task`` checks the rest.
     """
@@ -589,6 +595,12 @@ def check_task_set(tasks_yaml: str | Path, folders: list[str | Path]) -> TaskSet
             rep.fail(f"{task_id}: clinical_areas must be a list with at least one area, for example [cardiology]")
         if not isinstance(entry.get("resembles_guide_example"), bool):
             rep.fail(f"{task_id}: resembles_guide_example must be true or false")
+        change = entry.get("changed_after_first_pass")
+        if isinstance(change, str) and change in TASK_CHANGES:
+            rep.by_change[change] = rep.by_change.get(change, 0) + 1
+        else:
+            rep.fail(f"{task_id}: changed_after_first_pass {change!r} is not one of "
+                     f"{', '.join(reversed(TASK_CHANGES))}")
         defaults = entry.get("defaults") or {}
         if not isinstance(defaults, dict):
             rep.fail(f"{task_id}: defaults must map each must_ask key to default or non-default")

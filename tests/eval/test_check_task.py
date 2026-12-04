@@ -402,7 +402,7 @@ def test_warns_when_discharge_time_codes_are_tested_past_the_prediction_time(tmp
     assert found["demo_rows"] == 81 and found["demo_after"] == 71 and found["hidden_after"] > 0
     (warning,) = [w for w in rep.warnings if w.startswith("window hf_history tests heart_failure")]
     assert "ends after the prediction time in 71 of 81 demo rows and " in warning and "trap 1" in warning
-    assert "only codes of earlier admissions then count; do not move the codes in timelines.yaml" in warning
+    assert "only codes of stays already discharged by then count; do not move the codes in timelines.yaml" in warning
 
 
 @pytest.mark.demo_data
@@ -498,8 +498,24 @@ def test_dev_tasks_yaml_is_valid(capsys):
     assert rep.ok, rep.to_text()
     assert rep.n_tasks == 4 and rep.by_type == {"abnormal_lab": 1, "mortality": 1, "readmission": 2}
     assert (rep.n_underspecified, rep.n_must_ask, rep.n_non_default) == (4, 10, 6)
+    assert rep.by_change == {"unchanged": 4}
     text = rep.to_text()
     assert "PASS" in text and "4 tasks" in text and "10 must-ask decisions, 6 with a non-default answer" in text
+    assert text.splitlines()[-1] == "  changed after the first pass: 4 unchanged"
+
+
+def test_tasks_yaml_counts_what_changed_after_the_first_pass(tmp_path):
+    from clinforma.eval.check_task import check_task_set
+
+    def edit(d):
+        d["hf_readmission_30d"]["changed_after_first_pass"] = "definition"
+        d["readmission_30d_plain"]["changed_after_first_pass"] = "request"
+        d["meds_dev_hyponatremia"]["changed_after_first_pass"] = "definition"
+    path, folders = _task_set(tmp_path, edit)
+    rep = check_task_set(path, folders)
+    assert rep.ok, rep.errors
+    assert rep.by_change == {"definition": 2, "request": 1, "unchanged": 1}
+    assert rep.to_text().splitlines()[-1] == "  changed after the first pass: 2 definition, 1 request, 1 unchanged"
 
 
 def _drop(key):
@@ -526,6 +542,12 @@ def _defaults(task, fn):
     (_set("hf_readmission_30d", "clinical_areas", []), "hf_readmission_30d: clinical_areas"),
     (_set("hf_readmission_30d", "clinical_areas", "cardiology"), "hf_readmission_30d: clinical_areas"),
     (_set("hf_readmission_30d", "resembles_guide_example", "no"), "hf_readmission_30d: resembles_guide_example"),
+    (_set("hf_readmission_30d", "changed_after_first_pass", "yes"),
+     "hf_readmission_30d: changed_after_first_pass 'yes' is not one of unchanged, request, definition"),
+    (_set("hf_readmission_30d", "changed_after_first_pass", False),
+     "hf_readmission_30d: changed_after_first_pass False is not one of unchanged, request, definition"),
+    (lambda d: d["hf_readmission_30d"].pop("changed_after_first_pass"),
+     "hf_readmission_30d: changed_after_first_pass None is not one of unchanged, request, definition"),
     (_defaults("hf_readmission_30d", lambda x: x.pop("outcome.boundary")), "missing: outcome.boundary"),
     (_defaults("hf_readmission_30d", lambda x: x.update({"cohort.sampling": "default"})), "not a must_ask key: cohort.sampling"),
     (_defaults("hf_readmission_30d", lambda x: x.update({"outcome.boundary": "usual"})), "'default' or 'non-default'"),
@@ -559,7 +581,7 @@ def test_tasks_yaml_fully_specified_task_needs_no_defaults(tmp_path):
     (t / "must_ask.yaml").write_text("[]\n")
     (tmp_path / "tasks.yaml").write_text(
         "readmission_30d_plain:\n  type: readmission\n  clinical_areas: [general medicine]\n"
-        "  resembles_guide_example: false\n")
+        "  resembles_guide_example: false\n  changed_after_first_pass: unchanged\n")
     rep = check_task_set(tmp_path / "tasks.yaml", [t])
     assert rep.ok, rep.errors
     assert (rep.n_tasks, rep.n_underspecified, rep.n_must_ask) == (1, 0, 0)
