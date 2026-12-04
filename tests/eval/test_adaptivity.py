@@ -1,3 +1,5 @@
+import pytest
+
 from clinforma.agents.questions import NO_PREFERENCE, AskedQuestion
 from clinforma.agents.schemas import QuestionDraft
 from clinforma.audit import AuditReport
@@ -404,3 +406,151 @@ def test_the_paired_table_lists_the_tasks_where_adaptive_and_fixed_differ():
     assert cand["received_only_fixed"] == ["outcome.censoring"] and cand["received_only_adaptive"] == []
     assert pt["totals"]["adaptive"] == {"pairs": 3, "unpaired": 0, "adaptive_only_correct": 1, "fixed_only_correct": 0,
                                         "differ_in_received": 1, "differ_in_covered": 0, "candidate_tasks": 1}
+
+
+# ---------------------------------------------------------------------------
+# The command: a batch folder in, adaptivity.md and adaptivity.json out
+# ---------------------------------------------------------------------------
+
+import json  # noqa: E402
+
+from clinforma.eval import fulldata  # noqa: E402
+
+SECRET_WORDS = ("hf_readmission_30d", "readmission_30d_plain", "outcome.boundary", "codes.heart_failure")
+
+
+def batch_runs(idx=0):
+    hf = "hf_readmission_30d"
+    qs = [asked("outcome.boundary", "planner"), asked("codes.heart_failure", "cardiology")]
+    everyone = ["cardiology", "critical_care", "lab", "nephrology", "pharmacy"]
+    return [mk_run("adaptive", hf, idx, called=["cardiology"], questions=qs, received=["codes.heart_failure",
+                                                                                         "outcome.boundary"],
+                   fields=[("codes.heart_failure", "cardiology"), ("outcome.boundary", "user")],
+                   by_role={**ROLES, "specialist:cardiology": 30}),
+            mk_run("fixed", hf, idx, status="runs_but_wrong", called=everyone, questions=qs[:1],
+                   received=["outcome.boundary"], fields=[("codes.heart_failure", "cardiology")],
+                   by_role={**ROLES, "specialist:cardiology": 30, "specialist:lab": 40}),
+            mk_run("single", hf, idx, called=None, questions=qs[:1], received=["outcome.boundary"],
+                   by_role={"single": 90}, reports=()),
+            mk_run("adaptive", "readmission_30d_plain", idx, called=[], received=[]),
+            mk_run("fixed", "readmission_30d_plain", idx, called=everyone, received=[])]
+
+
+def write_batch(tmp_path, monkeypatch, name, runs, *, full=False, traces=None):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = tmp_path / name
+    batch.mkdir()
+    rows = []
+    for r in runs:
+        row = {**r.row, "task_set": "dev"}
+        if full:
+            row["full_equal"] = row["status"] == "correct"
+        rows.append(row)
+        folder = tmp_path / "runs" / row["run_id"]
+        folder.mkdir(parents=True)
+        r.state.save(folder)
+        for rec in (traces or {}).get(row["run_id"], []):
+            with open(folder / "trace.jsonl", "a") as fh:
+                fh.write(json.dumps(rec) + "\n")
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if full:
+        (batch / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
+    return batch
+
+
+def test_a_development_batch_gives_every_section_marked_as_a_demo_preview(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "dev-x", batch_runs())
+    assert ad.main([str(batch)]) == 0
+    md, js = (batch / ad.ADAPTIVITY_MD).read_text(), json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    assert md.startswith(fulldata.PREVIEW_STAMP) and list(js)[0] == "preview"
+    for head in ("## a. Which specialists took part", "## b. What was exchanged", "## c. Audit-driven consultation",
+                 "## d. The cost of skipping", "## e. Adaptive and fixed side by side"):
+        assert head in md
+    assert "hf_readmission_30d" in md and "Candidates for when the adaptive graph helps" in md
+    assert js["produced_by"]["format"] == ad.FORMAT and "commit" in js["produced_by"]
+    assert js["paired"]["totals"]["adaptive"]["adaptive_only_correct"] == 1
+    assert js["selection"]["totals"]["adaptive"]["relevant_called"] == 1
+    out = capsys.readouterr().out
+    assert out.startswith(fulldata.PREVIEW_STAMP) and f"wrote {batch / ad.ADAPTIVITY_MD}" in out
+
+
+def test_a_heldout_batch_not_scored_on_the_full_data_is_refused_and_its_preview_gives_counts_only(
+        tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "heldout-x", batch_runs())
+    assert ad.main([str(batch)]) == ad.EXIT_REFUSED
+    assert not (batch / ad.ADAPTIVITY_MD).exists() and "refused" in capsys.readouterr().err
+    assert ad.main([str(batch), "--demo-preview"]) == 0
+    md, text = (batch / ad.ADAPTIVITY_MD).read_text(), (batch / ad.ADAPTIVITY_JSON).read_text()
+    out = capsys.readouterr()
+    for word in SECRET_WORDS:
+        assert word not in md and word not in text and word not in out.out + out.err
+    assert md.startswith(fulldata.PREVIEW_STAMP) and json.loads(text)["counts_only"] is True
+    assert "counts only" in md and "| adaptive |" in md
+
+
+def test_a_heldout_batch_scored_on_the_full_data_gives_its_tables_per_task(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "heldout-x-full", batch_runs(), full=True)
+    assert ad.main([str(batch)]) == 0
+    md = (batch / ad.ADAPTIVITY_MD).read_text()
+    assert not md.startswith(fulldata.PREVIEW_STAMP) and "hf_readmission_30d" in md
+    assert "on full MIMIC-IV" in md and json.loads((batch / ad.ADAPTIVITY_JSON).read_text())["full_data"] is True
+
+
+def test_a_heldout_batch_before_its_lock_is_described_with_a_warning_and_a_stamp(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "heldout-y-full", batch_runs(0) + batch_runs(1), full=True)
+    assert ad.main([str(batch)]) == 0
+    err = capsys.readouterr().err
+    md, js = (batch / ad.ADAPTIVITY_MD).read_text(), json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    assert "warning:" in err and "lock.json" in err
+    assert md.startswith(ad.PROCESS_STAMP) and js["process_warnings"] and js["n_rows"] == 10
+
+
+def test_runs_keeps_the_run_indices_below_n(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "dev-y", batch_runs(0) + batch_runs(1))
+    assert ad.main([str(batch), "--runs", "1"]) == 0
+    js = json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    assert (js["n_rows"], js["runs_limit"], js["rows_beyond_runs"]) == (5, 1, 5)
+    assert "--runs 1" in (batch / ad.ADAPTIVITY_MD).read_text()
+
+
+def test_a_heldout_batch_that_fails_shows_only_the_type_of_the_error(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "heldout-z", batch_runs())
+
+    def boom(*a, **k):
+        raise ValueError("hf_readmission_30d broke")
+
+    monkeypatch.setattr(ad, "adaptivity_batch", boom)
+    assert ad.main([str(batch), "--demo-preview"]) == 1
+    err = capsys.readouterr().err
+    assert "ValueError" in err and "hf_readmission_30d" not in err
+
+
+def test_the_command_runs_on_a_copy_of_a_development_batch(tmp_path, monkeypatch, capsys):
+    from clinforma.eval.rows import load_rows
+    from clinforma.paths import runs_dir
+
+    m8f = REPO_ROOT / "results" / "eval" / "dev-m8f"
+    rows = load_rows(m8f)
+    if not all((runs_dir() / r["run_id"] / "state.json").is_file() for r in rows):
+        pytest.skip("the saved development runs are not in this checkout (results/runs)")
+    batch = tmp_path / "dev-m8f"
+    batch.mkdir()
+    for name in ("scores.jsonl", "config.resolved.yaml"):
+        (batch / name).write_text((m8f / name).read_text())
+    assert ad.main([str(batch)]) == 0
+    js = json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    assert js["n_rows"] == 24 and js["n_without_state"] == 0
+    assert js["selection"]["totals"]["adaptive"]["runs_recorded"] == 8
+    assert js["paired"]["totals"]["adaptive"]["pairs"] == 8
+    assert set(js["exchange"]["fixed"]["roles"]) >= {"planner", "implementer", "auditor", "specialist:lab"}
+
+
+def test_repaired_and_regressed_say_when_the_rows_do_not_record_the_status_before_the_audit(tmp_path, monkeypatch):
+    runs = batch_runs()
+    del runs[0].row["pre_audit_status"]                     # a row scored before the field existed
+    batch = write_batch(tmp_path, monkeypatch, "dev-z", runs)
+    assert ad.main([str(batch)]) == 0
+    md = (batch / ad.ADAPTIVITY_MD).read_text()
+    assert "| adaptive | 2 | 2 | 2 | 0 | 0 | 0 | 0 (1 not recorded) | 0 (1 not recorded) |" in md
+    assert "| System | Task | Runs | Audit rounds | Failing patient results | Reviews not recorded |" in md
+    assert "| adaptive | hf_readmission_30d | 1 | 1 | 0 | 0 |" in md

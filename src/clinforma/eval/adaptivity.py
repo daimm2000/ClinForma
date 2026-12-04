@@ -1,24 +1,67 @@
 """When the adaptive graph helps: a descriptive analysis of one batch (the proposal's research question).
 
-The proposal asks whether selectively involving the relevant specialty agents makes the translation more correct
-and more efficient, and names three adaptive aspects: which specialists participate, what information they
-exchange, and when audit feedback requires further consultation.
+    python -m clinforma.eval.adaptivity results/eval/<name> [--runs N] [--demo-preview]
+
+writes ``adaptivity.json`` and ``adaptivity.md`` into the batch folder and prints the Markdown. The proposal asks
+whether selectively involving the relevant specialty agents makes the translation more correct and more efficient,
+and names three adaptive aspects: which specialists take part, what they exchange, and when audit feedback asks
+for further consultation. One table each, then two that set the adaptive graph beside the fixed workflow:
+
+- a, ``selection_table``: for each adaptive run, the specialists it called (``triage.called``) against those the
+  task needs, by a fixed rule on the task's own files (``relevance``: the code families of the reference's
+  predicates, and its thresholds); per task and in total the relevant ones called and not called, those called
+  without need, and the runs that called 0, 1, or 2 or more;
+- b, ``exchange_table``: per system and role (triage, planner, each specialist, implementer, auditor, the single
+  agent, and the user's answers), the fields of the final spec it set, the questions it asked, how many received a
+  must-ask answer (key-matched, as the scorer reads received) or were filed under an unmatched key, and its tokens;
+- c, ``audit_table``: audit rounds, failing patients, the auditor's verdicts by class and where the adaptive graph
+  sent them, the consultations of field owners and whether they asked the user, the questions of the repair rounds,
+  the fixed workflow's review issues, and repaired and regressed runs (as describe's gate table counts them);
+- d, ``skip_table``: for each adaptive run and the fixed run of the same task and run index, the fixed run's
+  tokens on the specialists the adaptive run skipped, and what it got from them that the adaptive run lacks;
+- e, ``paired_table``: the two runs side by side (correct, specialists, questions, must-ask answers, decisions
+  asked about, tokens) and the tasks where they differ in correctness or in the decisions asked about, the
+  candidates for when the adaptive graph helps.
+
+Descriptive only: counts and no test (analysis plan §11). Everything comes from the score rows, the runs' saved
+states and traces (``results/runs/<run_id>``), the task folders, and ``coverage.jsonl`` when the folder has it.
+
+Correctness is the one every other table uses (``fulldata.check``, plan §3): in a folder that ``fullscore apply``
+wrote, every status is the full data's and nothing is stamped. Any other folder holds correctness on the demo data
+and the hidden patients: its outputs start with ``fulldata.PREVIEW_STAMP`` (``"preview"`` is the JSON's first
+key), and a held-out one is refused (exit 3; the message names the commands that score it on the full data)
+unless ``--demo-preview`` is given. A held-out batch prints counts only until it is scored on the full data
+(CLAUDE.md hard rule 2): the preview of one gives the totals per system and role and names no task, key, question
+or code (``counts_only``), and draws no figure; an error then shows only its type. Once ``lock.json`` gives R, run
+indices R and above are left out (``lock.confirmatory_rows``); ``--runs N`` leaves out run indices N and above. The
+lock is a process rule: a held-out batch with run indices above 0 and no lock is analysed all the same, with a
+warning on stderr and ``PROCESS_STAMP`` with the reason on its outputs (``process_warnings``). The outputs name the
+version of this analysis and the commit that produced them (``produced_by``).
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import sys
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 import yaml
 
 from clinforma.agents.profiles import load_profiles
 from clinforma.eval import describe as ds
-from clinforma.eval.check_task import TaskFolder
+from clinforma.eval import fulldata
+from clinforma.eval import lock as data_lock
+from clinforma.eval.check_task import TaskFolder, load_task
+from clinforma.eval.errors import scored_against
+from clinforma.eval.provenance import git_state
+from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info, stamped, stamped_json
 from clinforma.eval.scorer import SPECIALIST_ROLE, received_in_answers, role_tokens, trace_file
+from clinforma.paths import REPO_ROOT
 from clinforma.spec import default_owner, is_valid_key, match_key, parse_key
 from clinforma.state import RunState
 
@@ -734,3 +777,442 @@ def paired_table(facts: list[RunFacts], labels: list[str]) -> dict:
                        "differ_in_covered": sum("covered" in p["differs"] for p in mine),
                        "candidate_tasks": sum(c["label"] == lab for c in candidates)}
     return {"fixed_label": fixed, "pairs": pairs_out, "candidates": candidates, "totals": totals}
+
+
+# ---------------------------------------------------------------------------
+# One batch: what the command reads
+# ---------------------------------------------------------------------------
+
+
+FORMAT = "clinforma-adaptivity/1"
+"""The version of this analysis that ``adaptivity.json`` and ``adaptivity.md`` are labelled with
+(``produced_by``); a change to what a table counts gives it a new number."""
+ADAPTIVITY_JSON = "adaptivity.json"
+ADAPTIVITY_MD = "adaptivity.md"
+EXIT_REFUSED = 3                    # refused before anything was read or written (fulldata.check)
+PROCESS_STAMP = ("PROCESS WARNING: built although a process rule asks to wait (a process rule warns and stamps its "
+                 "output instead of refusing); the lines below say which.")
+
+
+def produced_by() -> dict:
+    """What produced the output: the command, ``FORMAT`` and the repository's commit (``provenance.git_state``)."""
+    return {"tool": "python -m clinforma.eval.adaptivity", "format": FORMAT, **git_state(REPO_ROOT)}
+
+
+def _heldout(batch: Path, rows: list[dict]) -> bool:
+    return is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
+
+
+def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
+    """Every table of one batch, as plain data (the content of ``adaptivity.json`` before a held-out batch's
+    ``counts_only``). The rows are the confirmatory ones once ``lock.json`` gives R (``lock.confirmatory_rows``, as
+    describe takes them), and with ``runs`` only the run indices below it. Saved states and traces come from
+    ``results/runs`` (``describe.load_state``, ``scorer.trace_file``), the task folders from the rows' task set or
+    the rescoring's task root (``errors.scored_against``), the decisions asked about from ``coverage.jsonl`` when
+    the folder has it."""
+    batch = Path(batch)
+    rows = load_rows(batch)
+    if not rows:
+        raise ValueError(f"no rows in {batch / 'scores.jsonl'}")
+    every = len(rows)
+    rows, lock_r = data_lock.confirmatory_rows(batch, rows)
+    beyond_lock = every - len(rows)
+    kept = rows if runs is None else [r for r in rows if r.get("run_index", 0) < runs]
+    beyond_runs, rows = len(rows) - len(kept), kept
+    if not rows:
+        raise ValueError(f"no rows left in {batch / 'scores.jsonl'} (lock R = {lock_r}, --runs {runs})")
+    labels = ds.label_order(batch, rows)
+    runs_ = [ds.Run(r, ds.load_state(r.get("run_id"))) for r in rows]
+    root, _ = scored_against(batch)
+    folders = ds.task_folders(rows, root)
+    loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
+    relevance = {t: task_relevance(task) for t, task in sorted(loaded.items())}
+    cov = ds.read_coverage(batch / ds.COVERAGE)
+    measures = {lab: token_measure([r.row for r in runs_ if r.label == lab]) for lab in labels}
+    traces = [read_trace(r.state) for r in runs_]
+    facts = [run_facts(r, loaded.get(r.task_id), t, measures[r.label], cov) for r, t in zip(runs_, traces)]
+    return {
+        "produced_by": produced_by(),
+        "batch": batch.name,
+        "heldout": _heldout(batch, rows),
+        "full_data": fulldata.scored_on_full_data(batch, rows),
+        "labels": labels,
+        "systems": {lab: next(r.system for r in runs_ if r.label == lab) for lab in labels},
+        "n_rows": len(rows),
+        "lock_r": lock_r,
+        "rows_beyond_lock": beyond_lock,
+        "runs_limit": runs,
+        "rows_beyond_runs": beyond_runs,
+        "n_tasks": len(folders),
+        "n_without_state": sum(r.state is None for r in runs_),
+        "n_without_trace": sum(r.state is not None and t is None and r.system != "single"
+                               for r, t in zip(runs_, traces)),
+        "tasks_not_found": sorted(set(folders) - set(loaded)),
+        "coverage": ds.COVERAGE if cov is not None else None,
+        "token_measure": measures,
+        "relevance": relevance,
+        "selection": selection_table(facts, labels, relevance),
+        "exchange": exchange_table(facts, labels),
+        "audit": audit_table(facts, labels),
+        "skipping": skip_table(facts, labels),
+        "paired": paired_table(facts, labels),
+    }
+
+
+def counts_only(desc: dict) -> dict:
+    """The analysis as a held-out batch that is not scored on the full data shows it (CLAUDE.md hard rule 2; a
+    held-out batch prints counts only until run 0 is scored): the totals per system and per role, and no task, key,
+    question or code. A copy: ``desc`` is not changed."""
+    out = {k: v for k, v in desc.items() if k not in ("relevance", "tasks_not_found")}
+    out["counts_only"] = True
+    out["n_tasks_not_found"] = len(desc.get("tasks_not_found") or [])
+    out["selection"] = {"totals": desc["selection"]["totals"]}
+    out["audit"] = {"totals": desc["audit"]["totals"]}
+    out["skipping"] = {"fixed_label": desc["skipping"]["fixed_label"], "totals": desc["skipping"]["totals"]}
+    out["paired"] = {"fixed_label": desc["paired"]["fixed_label"], "totals": desc["paired"]["totals"]}
+    return out
+
+
+def process_warnings(batch: Path, heldout: bool, rows: list[dict]) -> list[str]:
+    """The process rules this batch is built against (each warns and stamps the output; none refuses): the lock
+    of the confirmatory data (plan §2, ``lock.needs_lock``)."""
+    out = []
+    if data_lock.needs_lock(batch, heldout, rows):
+        out.append("The lock (analysis plan §2): " + data_lock.lock_first(batch) + " Built anyway: this output "
+                   "includes the run indices above 0.")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Markdown
+# ---------------------------------------------------------------------------
+
+RULE_TEXT = (
+    "A task needs a specialist when a code of its reference config's predicates is of the specialist's domain: the "
+    "code families its profile names (ICU stays, procedures and infusions: critical care; lab and chart "
+    "measurements: lab; medications: pharmacy; creatinine: nephrology too) and the ICD diagnosis and procedure codes "
+    "of each domain (heart: cardiology; kidney failure and dialysis: nephrology; sepsis and ventilation: critical "
+    "care). A threshold (a value bound in the reference, or a `codes.<concept>.threshold` key in the hidden spec) "
+    "needs the lab specialist, its owner in the frozen key list. Admission, discharge, death and demographic codes "
+    "are the planner's. *Called*: what triage recorded (`triage.called`: the specialists it selected and the owners "
+    "of the concepts it found).")
+
+
+def _names(items: list[str] | None, none: str = "none") -> str:
+    return "not recorded" if items is None else ", ".join(items) or none
+
+
+def _count(n: int | None) -> str:
+    return "not recorded" if n is None else str(n)
+
+
+def _with_missing(n: int, missing: int) -> str:
+    """A count, and how many runs could not be counted because their rows or traces do not say."""
+    return f"{n} ({missing} not recorded)" if missing else str(n)
+
+
+def _intro(desc: dict) -> list[str]:
+    labels = desc["labels"]
+    data = ("Correct means correct on full MIMIC-IV and the hidden patients: the folder's full-data verdicts, as in "
+            "every other table." if desc["full_data"] else
+            "Correct means correct on the 100 demo patients and the hidden patients: a development preview, not a "
+            "result (analysis plan §3).")
+    out = [f"{desc['n_rows']} scored runs; systems: {', '.join(labels)}. The proposal's question is whether "
+           "involving only the relevant specialty agents makes the translation more correct and cheaper; its three "
+           "adaptive parts are which specialists take part (a), what they exchange (b) and when the audit asks for "
+           "more consultation (c). Then what skipping cost (d), and the adaptive and fixed runs side by side (e). "
+           "Descriptive only: counts, no test (analysis plan §11). " + data]
+    if desc.get("counts_only"):
+        out[0] += (" Held-out batch not scored on the full data: counts only (CLAUDE.md hard rule 2): no task, key, "
+                   "question or code is named, and no value is given per task.")
+    notes = []
+    r, beyond = desc.get("lock_r"), desc.get("rows_beyond_lock") or 0
+    if r is not None:
+        notes.append(f"R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2); {beyond} "
+                     "score rows left out.")
+    if desc.get("runs_limit") is not None:
+        notes.append(f"--runs {desc['runs_limit']}: run indices {desc['runs_limit']} and above left out "
+                     f"({desc['rows_beyond_runs']} score rows).")
+    if desc["n_without_state"]:
+        notes.append(f"{desc['n_without_state']} runs have no saved state (results/runs): what they called, "
+                     "exchanged and reviewed is not recorded.")
+    if desc["n_without_trace"]:
+        notes.append(f"{desc['n_without_trace']} fixed or adaptive runs have no trace: for those with a repair "
+                     "round, the round of each question and the reviews are not recorded.")
+    n_missing = desc.get("n_tasks_not_found", len(desc.get("tasks_not_found") or []))
+    if n_missing:
+        notes.append(f"{n_missing} task folders were not found: their runs have no relevant specialists, matched "
+                     "keys or must-ask answers here.")
+    if desc.get("coverage") is None:
+        notes.append(f"No {ds.COVERAGE} in the folder: decisions asked about (by example patient) are not given "
+                     "(python -m clinforma.eval.coverage writes it).")
+    for lab, m in desc["token_measure"].items():
+        if m != "spent":
+            notes.append(f"{lab}: tokens as metered, with the replays within a run (the rows lack the spent "
+                         "measure of analysis plan §3; rescore the batch to get it).")
+    return out + [""] + [f"- {n}" for n in notes] + ([""] if notes else [])
+
+
+def _selection_md(desc: dict, counts: bool) -> list[str]:
+    sel = desc["selection"]
+    out = ["## a. Which specialists took part (adaptive graph)", "", RULE_TEXT, ""]
+    if not sel["totals"]:
+        return out + ["No adaptive runs.", ""]
+    rows = [[lab, f"{t['runs_recorded']} of {t['runs']}", t["relevant"], t["relevant_called"], t["missed"],
+             t["not_relevant"], f"{t['runs_all_relevant_called']} of {t['runs_scored']}",
+             " / ".join(str(t["n_called"][b]) for b in N_CALLED)] for lab, t in sel["totals"].items()]
+    out += ds._table(["System", "Runs with a triage record", "Relevant specialists (summed over runs)",
+                      "Relevant, called", "Relevant, not called", "Called, not relevant",
+                      "Runs that called every relevant one", "Runs calling 0 / 1 / 2 or more"], rows)
+    no_rel = sum(t["tasks_without_relevance"] for t in sel["totals"].values())
+    if no_rel:
+        out += [f"{no_rel} tasks have no relevant set (no task folder, or a reference that cannot be read): their "
+                "runs give only the number called.", ""]
+    if counts:
+        n = max((t["n_unmapped_codes"] for t in sel["totals"].values()), default=0)
+        return out + [f"Codes no rule covers: {n}.", ""]
+    rows = []
+    for e in sel["tasks"]:
+        called = "; ".join(f"r{r['run_index']}: {_names(r['called'])}" for r in e["runs"])
+        rows.append([e["label"], e["task_id"], _names(e["relevant"]) if e["relevant"] is not None else "unknown",
+                     called, e["relevant_called"], e["missed"], e["not_relevant"],
+                     " / ".join(str(e["n_called"][b]) for b in N_CALLED)])
+    out += ds._table(["System", "Task", "Relevant (the rule)", "Called, per run", "Relevant, called",
+                      "Relevant, not called", "Called, not relevant", "Runs calling 0 / 1 / 2 or more"], rows)
+    why = {}
+    for t, rel in (desc.get("relevance") or {}).items():
+        parts = [f"{p} ({', '.join(f'`{c}`' for c in reasons)})" for p, reasons in (rel.get("because") or {}).items()]
+        if rel.get("unmapped"):
+            parts.append("no rule for " + ", ".join(f"`{c}`" for c in rel["unmapped"]))
+        if rel.get("error"):
+            parts.append(rel["error"])
+        why[t] = "; ".join(parts) or "no specialist (planner's codes only)"
+    if why:
+        out += ["Why each task needs them:", ""] + [f"- {t}: {w}" for t, w in why.items()] + [""]
+    return out
+
+
+def _exchange_md(desc: dict) -> list[str]:
+    out = ["## b. What was exchanged", "",
+           "Per role: the fields of the final spec whose value it set (`decided_by`; *user*: set by an answer, "
+           "*triage*: stated in the request), the questions it asked, how many of them received a must-ask answer "
+           "(key-matched: the answer carries the decision's sentence, as the scorer reads received) and how many "
+           "were filed under a key that matched no hidden-spec key, and its tokens per run (over the runs whose "
+           "tokens count: not those that ended in a system failure or got no reply, analysis plan §3).", ""]
+    for lab, e in desc["exchange"].items():
+        left = ", ".join(f"{k.replace('_', ' ')} {n}" for k, n in e["left_out_of_tokens"].items() if n)
+        out += [f"**{lab}**: {e['runs']} runs, {e['runs_with_state']} with a saved state; tokens "
+                f"({desc['token_measure'].get(lab)}) over {e['token_runs']} runs"
+                + (f"; left out of the tokens: {left}" if left else "") + ".", ""]
+        rows = []
+        for role, r in e["roles"].items():
+            model = role != "user"
+            rows.append([role, r["fields"], r["questions"], r["received"], r["unmatched"],
+                         ds._num(r["tokens_per_run"], "{:,.0f}") if model else "–",
+                         f"{r['runs_with_calls']} of {e['token_runs']}" if model else "–"])
+        out += ds._table(["Role", "Fields in the final spec", "Questions asked",
+                          "With a must-ask answer (key-matched)", "Under an unmatched key", "Tokens per run (mean)",
+                          "Runs with calls"], rows)
+        unscored = sum(r["unscored"] for r in e["roles"].values())
+        if unscored:
+            out += [f"{unscored} questions of runs whose task folder was not found are not matched or scored.", ""]
+    return out
+
+
+def _audit_md(desc: dict, counts: bool) -> list[str]:
+    au = desc["audit"]
+    out = ["## c. Audit-driven consultation", "",
+           "The auditor writes its patients from the spec and runs the config on them. In the adaptive graph it "
+           "then classifies each failing patient: a config bug goes back to the implementer, an expectation error is "
+           "corrected by the auditor (once per patient), and a spec ambiguity goes to the owner of the field (the "
+           "planner or a specialist), who is consulted again and may ask the user. The fixed workflow sends every "
+           "failure to the implementer and has every specialist review the config. *Repaired*: not correct before "
+           "the audit, correct after; *regressed*: the reverse (as the auditor-as-a-gate table counts them). Traces "
+           "written before Dec 3, 13:21 hold no review record: those runs' verdicts are not recorded.", ""]
+    if not au["totals"]:
+        return out + ["No fixed or adaptive runs.", ""]
+    rows = [[lab, t["runs"], t["audited"], t["rounds"], t["rounds_not_run"], t["failing"], t["runs_with_repair"],
+             _with_missing(t["repaired"], t["change_not_recorded"]),
+             _with_missing(t["regressed"], t["change_not_recorded"])] for lab, t in au["totals"].items()]
+    out += ds._table(["System", "Runs", "Audited", "Audit rounds", "Rounds whose config failed on the patients",
+                      "Failing patient results", "Runs with a repair round", "Repaired", "Regressed"], rows)
+    systems = desc["systems"]
+    rows = []
+    for lab, t in au["totals"].items():
+        if systems.get(lab) != "adaptive":
+            continue
+        asked = str(t["consultations_asked"]) + (f" ({t['consultations_asked_unknown']} not known)"
+                                                 if t["consultations_asked_unknown"] else "")
+        rows.append([lab, t["reviews_not_recorded"], " / ".join(str(t["verdicts"][c]) for c in (*VERDICT_CLASSES,
+                                                                                               "other")),
+                     " / ".join(str(t["routes"][r]) for r in ROUTES[:4]),
+                     f"{t['consultations_planner']} / {t['consultations_specialist']}", asked,
+                     t["verdicts_led_to_question"],
+                     _with_missing(t["repair_questions"], t["runs_repair_questions_unknown"])
+                     + f", {t['repair_received']} with a must-ask answer"])
+    if rows:
+        out += ds._table(["System", "Runs whose reviews are not recorded",
+                          "Verdicts: config bug / spec ambiguity / expectation error / other",
+                          "Sent to: implementer / auditor / planner / specialist",
+                          "Consultations: planner / specialist", "Consultations that asked the user",
+                          "Verdicts whose owner then asked", "Repair-round questions"], rows)
+    rows = [[lab, t["reviews_not_recorded"], t["review_issues"],
+             ", ".join(f"{r} {n}" for r, n in sorted(t["review_issues_by_role"].items())) or "none"]
+            for lab, t in au["totals"].items() if systems.get(lab) == "fixed"]
+    if rows:
+        out += ds._table(["System", "Runs whose reviews are not recorded", "Review issues of the specialists",
+                          "By specialist"], rows)
+    if counts:
+        return out
+    rows = [[e["label"], e["task_id"], e["runs"], e["rounds"], e["failing"], e["reviews_not_recorded"],
+             " / ".join(str(e["verdicts"][c]) for c in VERDICT_CLASSES), e["routes"]["specialist"],
+             e["consultations_asked"], _with_missing(e["repair_questions"], e["runs_repair_questions_unknown"]),
+             e["review_issues"], _with_missing(e["repaired"], e["change_not_recorded"]),
+             _with_missing(e["regressed"], e["change_not_recorded"])] for e in au["tasks"]]
+    out += ds._table(["System", "Task", "Runs", "Audit rounds", "Failing patient results", "Reviews not recorded",
+                      "Verdicts: config bug / spec ambiguity / expectation error", "Sent to a specialist",
+                      "Consultations that asked", "Repair-round questions", "Review issues", "Repaired",
+                      "Regressed"], rows)
+    return out
+
+
+def _skipping_md(desc: dict, counts: bool) -> list[str]:
+    sk = desc["skipping"]
+    out = ["## d. The cost of skipping", "",
+           "Each adaptive run beside the fixed run of the same task and run index. *Skipped*: the specialists the "
+           "adaptive run did not call (the fixed workflow calls every one). The tokens the fixed run spent on them, "
+           "and whether it got from them something the adaptive run lacks: a field of the final spec (no field under "
+           "a matching key), a question (no question under a matching key), or a must-ask answer (a decision the "
+           "adaptive run did not receive).", ""]
+    if not sk["totals"]:
+        return out + ["No fixed and adaptive runs to pair.", ""]
+    rows = [[lab, t["pairs"], f"{t['fixed_tokens_on_skipped']:,} "
+             f"({ds._num(t['fixed_tokens_on_skipped_per_pair'], '{:,.0f}')} per pair)", t["pairs_field_lacking"],
+             t["pairs_question_lacking"], t["pairs_decision_lacking"]] for lab, t in sk["totals"].items()]
+    out += ds._table(["Adaptive label", "Pairs", "Fixed tokens on the skipped specialists",
+                      "Pairs: a field from them the adaptive run lacks", "... a question", "... a must-ask answer"],
+                     rows)
+    if counts:
+        return out
+    rows = []
+    for e in sk["tasks"]:
+        fields = sorted({k for p in e["pairs"] for k in p.get("fields_lacking") or []})
+        questions = sorted({k for p in e["pairs"] for k in p.get("questions_lacking") or []})
+        rows.append([e["label"], e["task_id"], e["n_pairs"], _names(e["skipped"]),
+                     ds._num(e["fixed_tokens_on_skipped_per_pair"], "{:,.0f}"),
+                     f"{e['pairs_field_lacking']}" + (f" ({', '.join(f'`{k}`' for k in fields)})" if fields else ""),
+                     f"{e['pairs_question_lacking']}" + (f" ({', '.join(f'`{k}`' for k in questions)})"
+                                                         if questions else ""),
+                     _names(e["decisions_lacking"])])
+    out += ds._table(["Adaptive label", "Task", "Pairs", "Skipped (in any pair)", "Fixed tokens on them per pair",
+                      "Pairs: a field the adaptive run lacks", "Pairs: a question", "Must-ask answers only through "
+                      "them"], rows)
+    return out
+
+
+def _paired_md(desc: dict, counts: bool) -> list[str]:
+    pt = desc["paired"]
+    out = ["## e. Adaptive and fixed side by side", "",
+           "Per task and run index: correct, the specialists called, the questions, the must-ask answers received "
+           "(key-matched) and, with coverage.jsonl, the decisions asked about (by example patient), and tokens. "
+           "*Differs*: what differs between the two runs.", ""]
+    if not pt["totals"]:
+        return out + ["No fixed and adaptive runs to pair.", ""]
+    rows = [[lab, t["pairs"], t["adaptive_only_correct"], t["fixed_only_correct"], t["differ_in_received"],
+             t["differ_in_covered"], t["candidate_tasks"]] for lab, t in pt["totals"].items()]
+    out += ds._table(["Adaptive label", "Pairs", "Only the adaptive run correct", "Only the fixed run correct",
+                      "Differ in must-ask answers received", "Differ in decisions asked about (by example patient)",
+                      "Candidate tasks"], rows)
+    if counts:
+        return out
+    rows = []
+    for p in pt["pairs"]:
+        a, f = p["adaptive"], p["fixed"]
+        rows.append([p["task_id"], f"r{p['run_index']}", a["status"], _names(a["called"]), _count(a["questions"]),
+                     _names(a["received"]), ds._num(a["tokens"], "{:,}"), f["status"], _count(f["questions"]),
+                     _names(f["received"]), ds._num(f["tokens"], "{:,}"), ", ".join(p["differs"]) or "–"])
+    out += ds._table(["Task", "Run", "Adaptive", "Specialists called", "Questions", "Must-ask answers received",
+                      "Tokens", "Fixed", "Questions", "Must-ask answers received", "Tokens", "Differs"], rows)
+    out += ["### Candidates for when the adaptive graph helps", "",
+            "Tasks with a pair that differs in correctness or in the decisions asked about: where to look, not a "
+            "finding.", ""]
+    if not pt["candidates"]:
+        return out + ["None: every pair agrees.", ""]
+    for c in pt["candidates"]:
+        parts = [f"only the adaptive run correct in {c['adaptive_only_correct']}, only the fixed run in "
+                 f"{c['fixed_only_correct']} of {c['pairs']} pairs"]
+        for key, words in (("received_only_adaptive", "must-ask answers only the adaptive run received"),
+                           ("received_only_fixed", "only the fixed run received"),
+                           ("covered_only_adaptive", "decisions only the adaptive run asked about (by example patient)"),
+                           ("covered_only_fixed", "only the fixed run asked about")):
+            if c[key]:
+                parts.append(f"{words}: {', '.join(f'`{k}`' for k in c[key])}")
+        out.append(f"- {c['task_id']} ({c['label']}): " + "; ".join(parts) + ".")
+    return out + [""]
+
+
+def markdown(desc: dict) -> str:
+    """``adaptivity.md``: what is printed, behind the process warnings; ``main`` puts the preview stamp first."""
+    counts = bool(desc.get("counts_only"))
+    out = [f"# When the adaptive graph helps: {desc['batch']}", ""] + _intro(desc)
+    out += _selection_md(desc, counts) + _exchange_md(desc) + _audit_md(desc, counts)
+    out += _skipping_md(desc, counts) + _paired_md(desc, counts)
+    by = desc.get("produced_by") or {}
+    commit = by.get("commit")
+    out.append(f"Produced by `{by.get('tool')}` ({by.get('format')}) "
+               + (f"at commit {commit[:12]}" + (" with uncommitted changes" if by.get("dirty") else "")
+                  if commit else "outside a git checkout") + ".")
+    text = "\n".join(out).rstrip() + "\n"
+    warnings = desc.get("process_warnings") or []
+    return "\n".join([PROCESS_STAMP, *(f"- {w}" for w in warnings), "", text]) if warnings else text
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m clinforma.eval.adaptivity", description=__doc__.split("\n\n")[0])
+    ap.add_argument("batch", help="a batch folder, e.g. results/eval/<name>")
+    ap.add_argument("--runs", type=int, metavar="N", help="only run indices below N")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="analyse a held-out folder that is not scored on the full data, as a preview: counts only, "
+                         "and the files and the output start with the preview stamp (analysis plan §3)")
+    args = ap.parse_args(argv)
+    batch = Path(args.batch)
+    if not (batch / "scores.jsonl").is_file():
+        ap.error(f"no scores.jsonl in {batch}")
+    if args.runs is not None and args.runs < 1:
+        ap.error("--runs takes a number of 1 or more")
+    rows = load_rows(batch)
+    heldout = _heldout(batch, rows)
+    try:
+        stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:          # names folders and commands only
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    counts = heldout and not fulldata.scored_on_full_data(batch, rows)
+    warnings = process_warnings(batch, heldout, rows)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    try:
+        with library_messages_silenced(heldout):
+            desc = adaptivity_batch(batch, args.runs)
+    except Exception as e:
+        if not heldout:
+            raise
+        print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch",
+              file=sys.stderr)
+        return 1
+    desc = {"process_warnings": warnings, **(counts_only(desc) if counts else desc)}
+    desc = stamped_json(desc, stamp)
+    (batch / ADAPTIVITY_JSON).write_text(json.dumps(desc, indent=1, default=str) + "\n")
+    md = stamped(markdown(desc), stamp)
+    (batch / ADAPTIVITY_MD).write_text(md)
+    print(md, end="")
+    print(f"wrote {batch / ADAPTIVITY_MD} and {batch / ADAPTIVITY_JSON}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
