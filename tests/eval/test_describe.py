@@ -763,6 +763,31 @@ def test_describe_counts_the_runs_confirm_counts(tmp_path, monkeypatch, capsys):
         assert (acc[lab]["runs"], acc[lab]["failed"]) == (desc["outcome"][lab]["runs"], desc["outcome"][lab]["failed"])
 
 
+def test_a_crashed_cell_without_a_state_counts_in_the_outcome_and_the_gate_only(tmp_path, monkeypatch):
+    """A crashed cell whose saved state is gone is a failed run (plan §9), and nothing else of it is known: it counts
+    in the outcome and the gate, and in none of the tables of what a run did (questions, cost, routing), as
+    report.summarize_label counts such a cell."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    more = dict(tokens_spent_by_role={"planner": 1000}, calls=3, n_questions=2, n_unmatched=0)
+    rows = [_row(lab, t, **more) for lab in labs for t in ("a", "b") if (lab, t) != ("fixed", "b")]
+    batch = tmp_path / "dev-crash"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    crash = {"label": "fixed", "task_id": "b", "run_index": 0, "attempt": 1, "class": "crash_system", "run_id": "gone"}
+    (batch / "attempts.jsonl").write_text(json.dumps(crash) + "\n")
+    desc = describe.describe_batch(batch, aces=False)
+    fixed = desc["outcome"]["fixed"]
+    assert (fixed["runs"], fixed["failed"], fixed["system_failures"]) == (2, 1, 1)
+    assert desc["gate"]["fixed"]["before_after"]["failed"]["failed"] == 1
+    cost = desc["cost"]["fixed"]
+    assert (cost["runs"], cost["measure"], cost["runs_without_a_call"], cost["tokens"]["n"]) == (1, "spent", 0, 1)
+    clar = desc["clarification"]["fixed"]
+    assert clar["runs_underspecified"] + clar["runs_fully_specified"] == 1
+    assert (clar["questions"], clar["unmatched"]["missing"]) == (2, 0)
+    assert desc["cost"]["single"]["runs"] == 2 and desc["selection"]["crash_without_state"] == 1
+
+
 def test_runs_below_one_describes_run_zero_alone(tmp_path, monkeypatch):
     """The slides read a folder that holds later run indices as run 0 alone (plan §2): describe_batch with
     ``runs_below`` 1 reads the rows of run 0 only, and counts the runs of run 0 that confirm counts."""

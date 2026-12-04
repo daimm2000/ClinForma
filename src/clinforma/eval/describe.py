@@ -961,10 +961,13 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
 
     The tables count the runs that confirm counts (``confirm.counted_rows``, plan §2 and §9): run indices below R,
     the task and run index pairs that every system has, and a crashed cell as a failed run; ``selection`` says how
-    many were left out. ``runs_below`` gives R (1: run index 0 alone, as the slides read a folder that holds later
-    run indices): only the rows below it are read. By default R is the R of ``lock.json``, else the largest R whose
-    cells are all settled. ``n_rows`` counts the rows of scores.jsonl read (below the lock's R, and below
-    ``runs_below``)."""
+    many were left out. A crashed cell without a saved state (``confirm.crash_placeholder``) counts in the outcome,
+    the gate, the groups and the other metrics, and in none of the tables of what a run did (questions, cost,
+    routing, decisions), whose values it does not have, as ``report.summarize_label`` counts it.
+
+    ``runs_below`` gives R (1: run index 0 alone, as the slides read a folder that holds later run indices): only the
+    rows below it are read. By default R is the R of ``lock.json``, else the largest R whose cells are all settled.
+    ``n_rows`` counts the rows of scores.jsonl read (below the lock's R, and below ``runs_below``)."""
     batch = Path(batch)
     rows = load_rows(batch)
     if not rows:
@@ -983,6 +986,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         raise ValueError("no task keeps a run index for all three systems (analysis plan §9)")
     labels = label_order(batch, rows)
     runs = [Run(r, load_state(r.get("run_id"))) for r in counted.rows]
+    real = [r for r in runs if not r.row.get("no_row")]        # without crash placeholders: nothing of them is known
     root, _ = scored_against(batch)
     folders = task_folders(counted.rows, root)
     loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
@@ -1010,10 +1014,10 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "rows_missing_fields": _missing_fields([r for r in counted.rows if not r.get("no_row")]),
         "outcome": outcome_table(runs, labels),
         "gate": gate,
-        "clarification": clarification_table(runs, labels, tasks, cov, s2_reason),
+        "clarification": clarification_table(real, labels, tasks, cov, s2_reason),
         "clarification_per_task": clarification_per_task(batch, rows, cov, runs_below),
-        "cost": cost_table(runs, labels),
-        "routing": routing_table(runs, tasks),
+        "cost": cost_table(real, labels),
+        "routing": routing_table(real, tasks),
         "groups": groups_table(runs, labels, tasks),
         "decisions": None,
         "other": other_table(runs, labels, gate),
@@ -1031,7 +1035,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         showing = {(t, k): v for t, task in loaded.items() for k, v in showing_patients(task).items()}
         failing = {r.row["run_id"]: failing_patients(loaded[r.task_id], r.state.final_config)
                    for r in runs if r.state is not None and r.task_id in loaded and r.row.get("run_id")}
-        desc["decisions"] = decision_table(runs, labels, tasks, showing, failing, with_keys=not heldout)
+        desc["decisions"] = decision_table(real, labels, tasks, showing, failing, with_keys=not heldout)
     return desc
 
 
