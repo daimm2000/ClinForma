@@ -1,12 +1,53 @@
 # Batch evaluation (brief §5.6): every entry of `systems` x every task in `task_set` x `runs` run indices.
 #   python experiments/evaluate.py --config experiments/config.yaml
-# Re-running resumes: runs already in results/eval/<name>/scores.jsonl are skipped (use --force to redo them).
+#
+# A cell is one (system, task, run index). Running the same command again resumes:
+# - a cell with a row in results/eval/<name>/scores.jsonl is done (--force runs every cell again; refused for held-out);
+# - a cell whose attempt ended on an infrastructure failure (a provider limit or outage, a timeout, a killed process)
+#   gets no score row and is run again with the same run index and the response cache on: at most 3 attempts in
+#   which the provider answered a model call, and at most 6 attempts in all;
+# - a run that died on an error of the system is not run again and counts as an incorrect run;
+# - a run that ended but was not scored (its process died while scoring) is not run again either:
+#   `python experiments/evaluate.py --score-unscored results/eval/<name>` scores its saved state and adds the row.
+# Two infrastructure endings in a row stop the batch (exit code 2). Resume with the same command once
+# `python scripts/preflight.py` gets a live reply: an attempt made while the provider is still down gets no reply
+# and does not use up one of the cell's three, but it is one of the six.
+#
+# One runner per batch folder: while a runner, or a run it started, is at work (.runner.lock), a second one is
+# refused.
+#
+# Written to results/eval/<name>/:
+#   scores.jsonl          one row per kept attempt (with `attempt` and `failure_class`)
+#   attempts.jsonl        one line per attempt: its class, exit status, run id, log, start time, cached and fresh
+#                         calls, and whether it uses up one of the cell's three (`counted`)
+#   logs/<label>__<task>__r<i>.a<attempt>.log     never overwritten (gitignored)
+#   config.resolved.yaml  this config as first run, plus one `sessions` entry per invocation that ran jobs
+#                         (model, claude CLI version, git commit, response cache, held-out checks). The top-level
+#                         `runs` stays the first session's; the largest `runs` of `sessions` is the batch's
+#   snapshots/runs<n>/    the report as it stood before `runs` was raised above n
+#   summary.json, table.md, fig_*   the table counts score rows only. summary.json also gets `cells` (per label the
+#                         planned cells by state) and table.md a line when a planned cell has no score row, when a
+#                         system_error row is scored correct, or when rows come from reruns
+# Exit codes: 0 every cell is settled; 1 cells are left (run the same command again) or the batch stopped at MAX_USD
+# or on Ctrl-C; 2 the provider looks unavailable (resume later, after preflight); 3 refused before anything ran.
+#
+# The response cache is .cache/llm unless CLINFORMA_CACHE_DIR is set in the process environment (in .env it has no
+# effect). A formal batch, its reruns and its ablation must use the same cache folder; set DISABLE_AUTOUPDATER=1 so
+# that the claude CLI does not change during the batch.
+#
 # Optional `after: <name>`: start a run only once results/eval/<name> has scored the same system, task and run index.
-# Held-out tasks: stdout shows aggregate scores only.
+# Held-out tasks: the batch starts only if the task folder matches its MANIFEST.sha256, the systems' code equals git
+# tag system-freeze and the task-authoring kit equals git tag heldout-freeze. Stdout shows counts and aggregate
+# scores only. A folder that holds a held-out batch is refused for any other task set.
+# No report: from the first session that names more `runs` than the batch's first session had (`--runs 3` after
+# run index 0), a held-out batch builds no summary.json, table.md or figure and shows only how many cells are
+# settled (analysis plan §2). `--table results/eval/<name>` is then refused; after the confirmatory lock,
+# `--table results/eval/<name> --after-lock` builds the tables once. `--no-report` skips the report in any session.
 
 name: dev                     # results go to results/eval/<name>/
 task_set: dev                 # dev | heldout | a path to a folder of task folders
-runs: 1                       # run indices 0 .. runs-1 (the LLM response cache key includes the run index)
+runs: 1                       # run indices 0 .. runs-1 (the LLM response cache key includes the run index);
+                              # a later session may raise it (`--runs 3`): the earlier report is snapshotted first
 workers: 2                    # runs in parallel; each run is its own process
 
 # Shared by every system (CLAUDE.md hard rule 4: same model, tools, token cap and question cap).
