@@ -89,10 +89,20 @@ one type share a template, so those intervals are approximate (§6).
 
 All are computed by the evaluation code as of `eval-freeze`, against the frozen task folders.
 
+**The data a run is scored on.** The systems work on the public MIMIC-IV demo (100 patients); credentialed
+data never reaches a model. A run is scored on full MIMIC-IV 3.1 in MEDS, built with the ETL version of the
+demo (`MIMIC_IV_MEDS` 0.5.0). A script on the cluster runs the reference and the run's config on every
+shard and writes aggregates only (`eval/fullscore.py`): per config whether its rows equal the reference's,
+the numbers of rows, of rows only one side has and of rows whose label differs, and two overlap indices.
+Every count from 1 to 9 leaves the cluster as "1-9". Equality is decided on the whole data set. The result
+on the demo data is a development preview. It is never reported as a result; one table sets it beside the
+full-data result (§11). If the full-data scoring of run 0 is not finished at the first lock (§2), the talk
+reports no correctness result.
+
 | Outcome | Definition |
 |---|---|
-| Correct | The final config gives the reference's rows on the demo data and the expected rows on every hidden patient (rows are compared as multisets of patient, prediction time and label). |
-| Failed | The run has no final config, its final config does not run, or it ended in a system failure (§9). A failed run is not correct. |
+| Correct | The final config gives the reference's rows on the full data and the expected rows on every hidden patient (rows are compared as multisets of patient, prediction time and label). |
+| Failed | The run has no final config, its final config does not run on the full data or on the hidden patients, or it ended in a system failure (§9). A failed run is not correct. |
 | Runs but wrong | The final config runs and is not correct. |
 | Must-ask answers received (key-matched recall) | Per run on an underspecified task: the share of must-ask decisions whose sentence the run received, under any key that carries the sentence. Received is read from the logged answers: the answer text contains the decision's sentence. |
 | Decisions asked about (patient-grounded recall) | Per run on an underspecified task: the share of must-ask decisions *covered* by a question. A question covers a decision when the question's own example patient gets different rows from `reference.yaml` and from that decision's `alternatives/<key>.yaml`. It ignores the key the question was filed under. A question whose example patient cannot be built or run covers nothing. |
@@ -291,12 +301,13 @@ workflow.
 Fixed now. They do not change whether a claim is supported.
 
 - **S1. Without the same-minute artefact.** ACES merges events that share a timestamp. Two faithful
-  configs that are built differently can then give different rows for a demo patient who has a hospital
-  discharge and a hospital admission, or an ICU discharge and an ICU admission, at the same minute. The
-  demo data have one such patient (subject 10002930, one minute). S1 rescores every run with that
-  patient's rows whose prediction time lies between the admission of the stay that ends at that minute and
-  the discharge of the stay that starts at it, removed from both the reference's rows and the config's
-  rows. The patient's other rows stay. Runs whose verdict changes are listed.
+  configs that are built differently can then give different rows for a patient who has a hospital
+  discharge and a hospital admission, or an ICU discharge and an ICU admission, at the same minute (the
+  demo data have one such patient). S1 rescores every run on the full data with such a patient's rows
+  whose prediction time lies between the admission of the stay that ends at that minute and the discharge
+  of the stay that starts at it, removed from both the reference's rows and the config's rows. The
+  patient's other rows stay. The scoring job finds the spans shard by shard and gives their number. Runs
+  whose verdict changes are counted.
 - **S2. Key matching, in both directions.** The simulated user answers by key. A question filed under a
   key the task author did not foresee gets "No preference" (an answer lost). A question filed under a
   must-ask key gets that key's whole sentence, also when the question did not test the decision (an answer
@@ -306,7 +317,10 @@ Fixed now. They do not change whether a claim is supported.
     rows to explain). The run has at least one lost
     decision: a must-ask decision that one of its questions covered (§3) and whose sentence it did not
     receive. And every hidden patient on which its rows differ from the expected rows, and every demo
-    patient on which they differ from the reference's rows, shows a lost decision.
+    patient on which they differ from the reference's rows, shows a lost decision. On the full data only
+    whole row sets can be compared, so there the run's rows must equal the reference's or those of
+    `alternatives/<K>.yaml` for one lost decision K (the scoring job also runs every alternative). A run
+    that lost two decisions at once is therefore not counted.
   - *S2b* counts as incorrect every correct run that possibly won. The run received the sentence of a
     must-ask decision with a non-default answer (`tasks.yaml`) only through questions that do not cover
     that decision.
@@ -350,6 +364,12 @@ billing, CLI); and another cell got a fresh model reply between the two attempts
 attempts that end one after the other are both infrastructure failures. Before the same command resumes
 it, `python scripts/preflight.py` must get a live reply. Nobody stops a single run by hand. `--force` is
 refused on a held-out batch. No run is repeated because of its outcome.
+
+**Scoring on the full data.** The scoring job records only the type of an error. A config that runs on
+the demo data and stops on the full data with a memory, time-limit or file-system error is a failure of
+the job, not of the run: the job is repeated with more memory or time, and the run's outcome is what the
+finished job gives. Any other error means that the config does not run, and the run is failed. If a
+reference does not run on the full data the batch is not scored: this is a defect of the task (§13).
 
 **Settled and unresolved cells.** A cell is *settled* when it has a scored attempt, when it ended in a
 system failure, or when it is unresolved. A cell is *unresolved* when it is still an infrastructure
@@ -413,7 +433,15 @@ Reported whatever they show, with counts and no tests.
   carrying key) and against correct on the hidden patients that show it. Group membership is a function of
   the frozen task set (`tasks.yaml`, `must_ask.yaml`, the reference's rows on the demo data), computed by
   the analysis code.
-- **Task checks.** Before any system output exists: for each must-ask decision, how many hidden and demo
+- **Demo preview against the full data.** Per system, the runs by their status on the demo data and
+  hidden patients against their status on the full data and hidden patients; and, among the runs that the
+  demo data would call correct, the share that are correct on the full data. This is the only place where
+  a demo-based status appears.
+- **Overlap on the full data.** For the runs that run but are wrong: the Jaccard index of the rows and of
+  the patient and prediction-time keys, the share of shared keys with the same label, and the banded
+  numbers of rows that only one side has. Per system: the median, and the number of runs at 0.99 or above.
+- **Task checks.** Before any system output exists: each reference's numbers of rows and of positive rows
+  on the full data; for each must-ask decision, how many hidden and demo
   patients its other answer changes; the discharge-time code check on every reference; the keys that carry
   each must-ask sentence; agreement of the two references. After the batch: the discharge-time code check
   on every final config. These print counts only.
@@ -446,19 +474,23 @@ value of choosing questions, or anything about the single agent.
     by the rule below, and is used only through `rescore --task-root` for S3 (§8). A defect in
     `hidden_spec.yaml`, in the request or in a note is reported as a limitation and changes no score.
   - *Which tasks are looked at, by Dec 9.* Each task on which at least two systems' run-0 final configs
-    give the same rows on the demo data and on the hidden patients, and those rows differ from the
-    reference's. Howie judges patients of that task against `hidden_spec.yaml`: every hidden patient on
+    give the same rows on the full data and on the hidden patients (the scoring job gives a keyed digest
+    of every config's rows), and those rows differ from the reference's. Howie judges patients of that task against `hidden_spec.yaml`: every hidden patient on
     which the two labellings differ, and one demo patient for each kind of difference. The kinds are, in
     this order: a row only the reference has; a row only the systems' config has; the same row with
     label 1 in the reference and 0 in the systems' config; the reverse. A patient's kind is the first
     that applies to it. The demo patient shown for a kind is the one with the fewest events shown, the
     lowest subject id on a tie. A script shows him each patient's events and the two labellings as A and
-    B in random order, with no system name and no score.
+    B in random order, with no system name and no score. Because a difference may show on the full data
+    only, each task also has one item with the two configs side by side as A and B, the parts that differ
+    marked, and the banded numbers of rows on the full data that only A, or only B, has.
   - *What is corrected.* A task is corrected only when he picks the systems' labelling on every patient
     shown for it; "unsure" or the reference's labelling on any of them leaves the task as it is. The
     corrected copy takes the agreeing systems' config as `reference.yaml` and that config's rows as the
     expected rows of the hidden patients. This changes the reference on every differing patient of the
-    task, also on those he did not see. The script writes the copy; nobody edits it by hand. No
+    task, also on those he did not see. The script writes the copy; nobody edits it by hand. On the full
+    data no new run is needed: under S3 a run is correct on a corrected task when its rows have the
+    agreeing config's digest and it gives the corrected expected rows on the hidden patients. No
     correction is proposed in any other way or after Dec 9. If he has not judged by then, S3 is not run
     and the report says so.
   - This trigger does not treat the systems alike: the two multi-agent systems share most of their parts
@@ -554,6 +586,19 @@ departs from earlier project documents.
   the agreeing systems' config; S3 repeats the tables that depend on correctness. S2a is limited to runs
   that run but are wrong. In the coverage measures a question whose patient cannot be built counts as
   unscorable, and a decision that `tasks.yaml` does not list counts as non-default in S2b.
+- Dec 4, later the same day, before any held-out run and before the held-out tasks were frozen: **runs are
+  scored on full MIMIC-IV instead of the demo data** (§3, "The data a run is scored on"). The proposal and
+  the brief defined correctness on the demo data and the hidden patients. Reason: 100 patients cannot
+  carry a reported result; a config that agrees with the reference on them can still differ on the data
+  it is meant for. With it: S1 moves to the full data; S2a gets its full-data condition; the reference
+  check is triggered by agreement on the full data and shows the configs side by side; two descriptive
+  tables are added (demo preview against the full data, overlap on the full data); the floor on demo rows
+  that had been considered for five held-out tasks is not applied, and the reference's sizes on the full
+  data are reported before the batch instead. What had been seen: the development results of the header,
+  and how the development runs write code sets (patterns for ICD families, exact codes for laboratory
+  items, as the references do). The tooling for S3 on the full data (the trigger from the digests and the
+  corrected scoring) is completed after `eval-freeze`; it implements the rule of §13 and changes no other
+  result.
 
 ## 17. Limits known in advance
 
@@ -565,4 +610,12 @@ departs from earlier project documents.
   before the first task was written.
 - The task authors and the evaluated systems are models of one provider. All three systems use the same
   model, so this cannot favour one of them, but it may make the tasks easier or harder for all.
+- The systems and the task authors saw only the codes of the 100 demo patients. On the full data a code
+  predicate meets codes that do not occur in the demo data. A config that lists codes where the reference
+  uses a pattern, or the reverse, then differs from the reference and is counted as wrong, for all three
+  systems alike. The authors were told to write code sets as `hidden_spec.yaml` defines them, not as the
+  demo data happen to contain them; a reference can still miss codes that only the full data have.
+- Equality on the full data is strict: one differing row makes a run wrong. The overlap table (§11) shows
+  how far the wrong runs are from the reference.
+- The demo data are MIMIC-IV 2.2 and the full data MIMIC-IV 3.1, built with one ETL version.
 - Fifteen tasks: §7 says what can and cannot be shown.
