@@ -3,7 +3,8 @@
 \subsection{Data}\label{sec:data}
 We use the public MIMIC-IV demo, version 2.2~\cite{johnson2023mimicivdemo}, from PhysioNet~\cite{goldberger2000physionet,pollard2026physionet}, converted to MEDS with the
 MIMIC\_IV\_MEDS pipeline, version 0.5.0~\cite{mimicivmeds}. It holds 100 patients, 275 hospital admissions, 140
-ICU stays, 1,025,796 events and 10,286 distinct codes. Two properties of these data shaped the tasks. Diagnosis
+ICU stays and 1,025,796 events, which use 10,286 of the 11,292 codes in its code metadata. Two properties of these
+data shaped the tasks. Diagnosis
 codes carry the discharge time of their admission, so a diagnosis from the current stay is not known before
 discharge, and using it at admission would leak future data. And no patient is readmitted on day 30: of the 53
 discharges of living patients that are followed by a readmission within 30 days, the latest readmission comes
@@ -11,9 +12,10 @@ discharges of living patients that are followed by a readmission within 30 days,
 
 The systems see only these 100 patients and their codes. Every run is scored on full
 MIMIC-IV~\cite{johnson2023mimiciv}, version 3.1, converted to MEDS with the same pipeline version
-(Section~\ref{sec:problem}). A person runs the scoring script on a computing cluster; only aggregate numbers
-leave it, and the full data never reaches a language model. The downstream experiment uses the same data
-(Section~\ref{sec:downstream}). Of the demo's codes, 96 do not occur in the full data: the unit of fluid-output
+(Section~\ref{sec:problem}). The scoring jobs run on a computing cluster. Claude Code submits them and reads
+only their status files and aggregate outputs, so no patient-level data and no row-level output reaches a
+language model; only aggregate numbers leave the cluster. The downstream experiment runs the same way on the same
+data (Section~\ref{sec:downstream}). Of the demo's 11,292 codes, 96 do not occur in the full data: the unit of fluid-output
 events and of infusion amounts is written \texttt{ml} in the demo and \texttt{mL} in the full data, and two
 language values and one transfer code differ.
 
@@ -82,10 +84,18 @@ All systems use \key{claude-sonnet-5-5}~\cite{claudesonnet55,claudesonnet55card}
 interface~\cite{claudecode}, with effort level \emph{low}. The interface cannot set a temperature, so one fixed
 effort level takes the place of the fixed temperature we planned. Each run records the model, the prompt hashes,
 the caps and the git commit. We ran each system once per held-out task on December 6 and three times per task for
-this report, never reusing cached model replies. We report accuracy with Wilson 95\%
-intervals~\cite{wilson1927}. We compare two systems with an exact sign test on the tasks where exactly one of
-them is correct, and we report cost as medians with interquartile ranges. Because the three runs of one task are
-not independent, we also give per-task means with a bootstrap interval over tasks. Two ablations of the adaptive
+this report, never reusing cached model replies. Each of the four claims is tested with an exact two-sided
+sign-flip permutation test over tasks on its per-task values; tasks whose value is zero drop out, so a claim needs at least six tasks with a non-zero
+value before its test can reject, and a claim with fewer is reported as not testable. Holm's step-down
+procedure holds the family-wise error rate at .05 over the testable claims. The accuracy of a system is the mean
+over tasks of its share of correct runs, with a Wilson 95\% interval~\cite{wilson1927} whose $n$ is the number of
+tasks. A difference in correctness is the difference of those means; its 95\% interval is centred on it, with
+the widths of Newcombe's interval for paired proportions on the tasks' majority outcomes, and the split of the
+tasks that differ is given with it. Recall is given per system with a Wilson interval over the underspecified
+tasks and per difference with a $t$ interval; tokens as the adaptive-to-fixed ratio of geometric means with a
+$t$ interval on the per-task differences of mean log tokens, and per system as medians with interquartile
+ranges. Because the runs of one task are not independent, we use no interval or test over runs and no
+bootstrap over tasks. Two ablations of the adaptive
 system test its parts. In the first, the simulated user answers every question with ``No preference; use the
 usual definition'', so the system runs unchanged but learns nothing from its questions. We had planned a question
 cap of 0 instead, but that variant does not run: the planner must cover every open key it owns with a question or

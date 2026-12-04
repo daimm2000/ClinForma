@@ -4,8 +4,8 @@ All numbers in this section come from the held-out tasks: \ph{N} tasks, three ru
 (\ph{3N} runs per system). Development results appear only in Table~\ref{tab:iterations}.
 
 \begin{table*}[t]
-\caption{Held-out results, three runs per system and task. Correct: whole-task correct runs with a Wilson 95\%
-interval; \ph{per-task means with a bootstrap interval over tasks}. Repaired: wrong before the audit and right
+\caption{Held-out results, three runs per system and task. Correct: the mean over tasks of the share of
+whole-task correct runs, with a Wilson 95\% interval whose $n$ is the number of tasks. Repaired: wrong before the audit and right
 after, out of runs wrong before the audit. Regressed: right before and wrong after, out of runs right before.
 Received: must-ask answers received (key-matched), on the underspecified tasks. Tokens: median per run with
 the interquartile range. Dollars: list-price equivalent per run.}
@@ -26,17 +26,19 @@ Adaptive & \ph{k/n (lo--hi)} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{x/y} 
 \end{table*}
 
 \subsection{Whole-Task Correctness}
-\ph{Correct runs per system with intervals (Table~\ref{tab:results}, Figure~\ref{fig:correctness}); runs-but-wrong
-and failure rates; paired sign tests (single vs.\ fixed, single vs.\ adaptive, fixed vs.\ adaptive) with $p$;
-agreement across runs: tasks solved in 3, 2, 1 and 0 of 3 runs. H3, correctness part: adaptive minus fixed
-with its interval, and the non-inferiority check.}
+\ph{Accuracy per system with its interval and the number of tasks (Table~\ref{tab:results},
+Figure~\ref{fig:correctness}); runs-but-wrong and failure rates; P: adaptive minus single in mean correctness with
+its interval and split, its sign-flip test and the verdict after Holm; the other two differences in mean
+correctness with their intervals and splits, descriptive; agreement across runs: tasks solved in 3, 2, 1 and 0 of 3
+runs. H3, correctness part: adaptive minus fixed with its interval, and the non-inferiority check.}
 
 \begin{figure}[t]
 \centering
-\resultfig{fig_correctness}{Figure: correctness per system with Wilson 95\% intervals}
-\Description{One row per system: the share of whole-task correct runs as a dot, its Wilson 95\% interval as a
-horizontal line, and the count of correct runs beside it.}
-\caption{Whole-task correctness on the held-out tasks, with Wilson 95\% intervals.}
+\resultfig{fig_correctness}{Figure: correctness per system with Wilson 95\% intervals over tasks}
+\Description{One row per system: the mean over tasks of the share of whole-task correct runs as a dot, its Wilson
+95\% interval with n the number of tasks as a horizontal line, and the number of tasks beside it.}
+\caption{Whole-task correctness on the held-out tasks: the mean over tasks of the share of correct runs, with
+Wilson 95\% intervals whose $n$ is the number of tasks.}
 \label{fig:correctness}
 \end{figure}
 
