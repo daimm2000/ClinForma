@@ -360,7 +360,10 @@ Code classifies every attempt of a cell from the run's saved state, trace and lo
 
 **Reruns.** Only the class decides. A rerun uses the same run index with the response cache on, so it
 continues the same sample. A cell gets at most two reruns; an attempt in which no model call returned a
-reply does not count towards the two. A rerun is a *repeated failure* only if all of these hold: it and
+reply does not count towards the two (a reply is one the provider sent during that attempt: a reply the
+response cache replays, or a usage-limit message, is not one), and this holds for the first attempt too.
+A cell that has had six attempts in all, counted or not, gets no further attempt and is unresolved: this
+ends a loop in which one cell keeps failing without a reply while other cells get replies. A rerun is a *repeated failure* only if all of these hold: it and
 the attempt before it are infrastructure failures that left a saved state; the last model call that
 returned had the same role in both; the two error messages are equal once request ids and times are
 removed; the message does not say that the provider was unavailable (limit, timeout, network, login,
@@ -615,6 +618,10 @@ departs from earlier project documents.
   compared on the full data before the batch (§11, task checks), because they can agree on 100 patients
   and differ beyond them; and a config whose scoring job stops twice for memory or time is counted as not
   running (§9), so that the rule ends.
+- Dec 4, before any held-out run, written when the batch runner's review was merged: two sentences of §9
+  that the code already followed. What counts as a reply for the rule that an attempt without one does not
+  count (a reply the provider sent; not a cached one, not a limit message; the first attempt included); and
+  the cap of six attempts in all per cell, after which the cell is unresolved.
 - Dec 4, after the full data were built and before any held-out run: the code tables of the demo and of
   the full data were compared (code strings only). §17 states what was found. The message to the
   authoring session for its last round, not yet sent at that time, got these facts, so that no reference
