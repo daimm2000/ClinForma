@@ -65,11 +65,14 @@ one type share a template, so those intervals are approximate (§6).
   question's key matches, and "No preference; use the usual definition." when no key matches. The task
   author writes a must-ask decision's sentence under every key the question could be filed under
   (`docs/task_authoring.md` §2), so a question under any of these keys receives it.
-- **Evaluation code.** Frozen at the tag `eval-freeze` before the batch. After that tag, scores change
-  only by rescoring saved runs with `python -m clinforma.eval.rescore`, never by rerunning a system.
+- **Evaluation code.** Tagged `eval-freeze` before the batch. The tag records the code that scores the
+  batch first; it is not a lock (§16, Dec 4). A later change is recorded in §16 with its date, its reason
+  and the results that had been seen. Scores then change by rescoring saved runs with
+  `python -m clinforma.eval.rescore`, without rerunning a system, and the report gives the numbers before
+  and after any change that moves a reported result.
 - **Analysis code.** The tests, intervals, Holm step, sensitivity analyses and group tables of §5 to §11
-  are code in `src/clinforma/eval/`, committed with unit tests before `eval-freeze` and covered by that
-  tag. The numbers in the talk and in the report come from this code only. Each per-task value is held as
+  are code in `src/clinforma/eval/`, committed with unit tests before `eval-freeze`; a later change follows the
+  rule above. The numbers in the talk and in the report come from this code only. Each per-task value is held as
   an exact fraction. The unit tests include the vectors of §5 and §6.
 
 **Two data locks.**
@@ -507,8 +510,9 @@ value of choosing questions, or anything about the single agent.
     and are the pair most likely to agree, and a correction can only add correct runs. This is why the
     corrected tables are a sensitivity analysis and the frozen ones decide. The report gives the number of
     tasks looked at and corrected.
-- **Defects in the evaluation code** found after `eval-freeze` are fixed only by an amendment (§16) that
-  states which results had been seen. All runs are rescored and both tables are reported.
+- **Defects in the evaluation code** are fixed when they are found, also after `eval-freeze`. §16 records
+  each fix and the results that had been seen; all runs are rescored, and where a reported number moves
+  the report gives both.
 - **Order of work after run 0.** Failure classes and reruns; S1 rescoring; the reference check above; the
   simulated-user spot-check (20 questions from `scripts/sample_questions.py` with its default seed; a wrong
   answer is reported and changes no score); error categories; cases by the rule above.
@@ -626,6 +630,18 @@ departs from earlier project documents.
   the full data were compared (code strings only). §17 states what was found. The message to the
   authoring session for its last round, not yet sent at that time, got these facts, so that no reference
   depends on a spelling that only the demo has.
+- Dec 4, before any held-out run and before the held-out tasks were frozen (Howie): **no rigid freeze.**
+  The first attempt is rarely the last: the evaluation code, and the systems after run 0, will be revised
+  as results come in, and good results and sound conclusions come first. Where this plan says frozen,
+  never or only, or sets a deadline, it states the default and what is confirmatory, not a prohibition. A
+  departure is allowed; it is recorded here with its date, its reason and the results that had been seen,
+  and the report labels the numbers it produces. Anything decided after seeing results is exploratory, as
+  above. `eval-freeze` records the code that scores run 0 first (§2, §13). Run 0 stays a clean first look:
+  the systems are as tagged `system-freeze`, and the session that develops them sees no held-out task
+  before run 0 is scored. A system revised after seeing held-out results is reported as revised: its
+  numbers on these tasks are not held-out results, and a held-out claim about it needs tasks it was not
+  revised on. Where the code refuses in order to enforce a process rule (the lock, the cutoff), it is
+  changed to warn and to stamp its output.
 
 ## 17. Limits known in advance
 
