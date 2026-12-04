@@ -1,0 +1,323 @@
+import json
+import shutil
+
+import pytest
+import yaml
+
+from clinforma.agents.questions import NO_PREFERENCE
+from clinforma.eval import coverage
+from clinforma.eval.check_task import load_task
+from clinforma.paths import REPO_ROOT
+
+DEV = REPO_ROOT / "eval" / "tasks" / "dev"
+HF = DEV / "hf_readmission_30d"          # must-ask: codes.heart_failure (non-default), outcome.boundary (default),
+MUST = ["codes.heart_failure", "outcome.boundary", "outcome.censoring"]   # outcome.censoring (non-default)
+
+
+def _events(task_folder, subject_id):
+    """A hidden patient's events, in the shape of a question's example patient."""
+    task = load_task(task_folder)
+    p = next(p for p in task.timelines.patients if p.subject_id == subject_id)
+    return [{"time": e.time, "code": e.code, "value": e.value} for e in p.events]
+
+
+DAY30 = _events(HF, 9000101)        # readmitted exactly 30 days after discharge: only outcome.boundary changes it
+DIES = _events(HF, 9000107)         # dies 20 days after discharge: only outcome.censoring changes it
+NOBODY = [{"time": "2080-01-01 00:00", "code": "MEDS_BIRTH", "value": None}]   # no admission: no row from any config
+UNKNOWN = [{"time": "2150-01-01 00:00", "code": "NOT//A//CODE", "value": None}]
+
+
+def _note(key, folder=HF):
+    return load_task(folder).hidden_spec.fields[key].note
+
+
+def _q(key, events, answer=None):
+    return {"draft": {"key": key, "question": "?", "alternatives": ["a", "b"], "patient": {"note": "n", "events": events},
+                      "outcomes": []}, "asked_by": "x", "answer": answer if answer is not None else NO_PREFERENCE}
+
+
+def _row(system="fixed", status="correct", run_id="r1", task_id=HF.name, **kw):
+    return {"task_id": task_id, "system": system, "run_id": run_id, "run_index": 0, "status": status,
+            "task_set": "dev", **kw}
+
+
+def _state(questions, final_config=None, system="fixed"):
+    return {"system": system, "questions": questions, "final_config": final_config}
+
+
+@pytest.fixture
+def hf():
+    return coverage.task_coverage(HF)
+
+
+@pytest.fixture
+def tasks(tmp_path):
+    """A copy of the dev task set (with its tasks.yaml) that a test may change."""
+    root = tmp_path / "tasks"
+    shutil.copytree(DEV, root)
+    return root
+
+
+@pytest.mark.demo_data
+def test_a_question_covers_the_decisions_whose_alternative_changes_its_patient(hf):
+    assert hf.must == MUST and hf.left_out == {}
+    day30 = coverage.patient_coverage(hf, DAY30)
+    assert day30.built and day30.ran and day30.has_row and not day30.unscorable
+    assert day30.covers == {"outcome.boundary"}
+    assert coverage.patient_coverage(hf, DIES).covers == {"outcome.censoring"}
+
+
+@pytest.mark.demo_data
+def test_every_hidden_patient_covers_the_decisions_it_shows(hf):
+    task = hf.task
+    for p in task.timelines.patients:
+        events = [{"time": e.time, "code": e.code, "value": e.value} for e in p.events]
+        assert coverage.patient_coverage(hf, events).covers == hf.shows.get(p.subject_id, set()), p.subject_id
+    assert 9000101 in hf.shows and "outcome.boundary" in hf.shows[9000101]
+    # demo patients show decisions too (the boundary and the censoring change demo rows)
+    assert any(sid >= 10_000_000 for sid in hf.shows)
+
+
+@pytest.mark.demo_data
+def test_a_patient_without_a_row_is_unscorable_and_one_that_cannot_be_built_covers_nothing(hf):
+    nobody = coverage.patient_coverage(hf, NOBODY)
+    assert nobody.built and nobody.ran and not nobody.has_row and nobody.unscorable and nobody.covers == set()
+    bad = coverage.patient_coverage(hf, UNKNOWN)
+    assert not bad.built and not bad.ran and bad.unscorable and bad.covers == set()
+    empty = coverage.patient_coverage(hf, [])
+    assert not empty.built and empty.covers == set()
+
+
+@pytest.mark.demo_data
+def test_patient_recall_counts_the_decisions_covered_by_any_question(hf):
+    rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.boundary", DAY30, _note("outcome.boundary")),
+                                                    _q("cohort.sampling", DIES)]))
+    assert rec["covered"] == ["outcome.boundary", "outcome.censoring"]
+    assert rec["patient_recall"] == pytest.approx(2 / 3) and rec["patient_recall_h2"] == pytest.approx(2 / 3)
+    assert rec["n_questions"] == 2 and rec["n_unscorable"] == 0 and rec["n_filed_not_covering"] == 0
+    assert rec["received"] == ["outcome.boundary"]
+    for k in ("label", "system", "task_id", "run_index", "run_id", "lost", "won", "s2a", "s2b"):
+        assert k in rec
+
+
+@pytest.mark.demo_data
+def test_a_question_filed_under_a_decision_whose_patient_does_not_cover_it(hf):
+    # filed under the boundary, but its patient only shows the censoring decision
+    rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.boundary", DIES, _note("outcome.boundary"))]))
+    assert rec["covered"] == ["outcome.censoring"] and rec["n_filed_not_covering"] == 1
+    # an unscorable question is not counted there: its patient has no row
+    rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.boundary", NOBODY, _note("outcome.boundary"))]))
+    assert rec["n_filed_not_covering"] == 0 and rec["n_unscorable"] == 1
+
+
+@pytest.mark.demo_data
+def test_unscorable_questions_count_for_the_single_agent_only_in_the_h2_variant(hf):
+    qs = [_q("outcome.boundary", NOBODY, _note("outcome.boundary")), _q("outcome.window", NOBODY),
+          _q("codes.heart_failure", UNKNOWN, _note("codes.heart_failure"))]
+    single = coverage.run_coverage(_row(system="single"), hf, _state(qs, system="single"))
+    fixed = coverage.run_coverage(_row(system="fixed"), hf, _state(qs))
+    for rec in (single, fixed):
+        assert rec["covered"] == [] and rec["patient_recall"] == 0 and rec["n_unscorable"] == 3
+        assert rec["n_unbuilt"] == 1
+    # the single agent's unscorable questions cover the decisions their keys carry (outcome.window carries none)
+    assert single["covered_h2"] == ["codes.heart_failure", "outcome.boundary"]
+    assert single["patient_recall_h2"] == pytest.approx(2 / 3)
+    assert fixed["covered_h2"] == [] and fixed["patient_recall_h2"] == 0
+    # an ablation label of the single agent follows the system's rule
+    abl = coverage.run_coverage(_row(system="single", label="single-x"), hf, _state(qs, system="single"))
+    assert abl["label"] == "single-x" and abl["patient_recall_h2"] == pytest.approx(2 / 3)
+
+
+@pytest.mark.demo_data
+def test_received_is_read_from_the_logged_answers(tasks):
+    spec_file = tasks / HF.name / "hidden_spec.yaml"
+    spec = yaml.safe_load(spec_file.read_text())
+    # the boundary's sentence also filed under another key, as authors are asked to do
+    spec["fields"]["outcome.window"]["note"] += " " + spec["fields"]["outcome.boundary"]["note"]
+    spec_file.write_text(yaml.safe_dump(spec, sort_keys=False))
+    tc = coverage.task_coverage(tasks / HF.name)
+    window_answer = spec["fields"]["outcome.window"]["note"]
+    rec = coverage.run_coverage(_row(), tc, _state([_q("outcome.window", DAY30, window_answer)]))
+    assert rec["received"] == ["outcome.boundary"] and rec["covered"] == ["outcome.boundary"] and rec["lost"] == []
+    assert rec["questions"][0]["carries"] == ["outcome.boundary"]
+    # the answer decides, not the key: a withheld answer (no-answers ablation) delivers nothing
+    rec = coverage.run_coverage(_row(), tc, _state([_q("outcome.boundary", DAY30, NO_PREFERENCE)]))
+    assert rec["received"] == [] and rec["lost"] == ["outcome.boundary"]
+    # case and spacing do not matter, as in eval/decisions.py
+    shouted = "  " + spec["fields"]["outcome.censoring"]["note"].upper()
+    rec = coverage.run_coverage(_row(), tc, _state([_q("outcome.censoring", DIES, shouted)]))
+    assert rec["received"] == ["outcome.censoring"]
+
+
+@pytest.mark.demo_data
+def test_lost_and_s2a(hf):
+    alt = {k: (HF / "alternatives" / f"{k}.yaml").read_text() for k in MUST}
+    asked_lost = [_q("outcome.day30", DAY30)]                  # an unmatched key: "No preference", boundary covered
+    # wrong only where the boundary decides: every differing patient shows the lost decision
+    rec = coverage.run_coverage(_row(status="runs_but_wrong"), hf, _state(asked_lost, alt["outcome.boundary"]))
+    assert rec["lost"] == ["outcome.boundary"] and rec["s2a"] is True
+    assert rec["n_patients_differing"] > 0 and rec["n_patients_differing"] == rec["n_patients_explained"]
+    # wrong on the censoring, which was not lost
+    rec = coverage.run_coverage(_row(status="runs_but_wrong"), hf, _state(asked_lost, alt["outcome.censoring"]))
+    assert rec["lost"] == ["outcome.boundary"] and rec["s2a"] is False
+    assert rec["n_patients_explained"] < rec["n_patients_differing"]
+    # nothing lost: the answer came
+    got = [_q("outcome.boundary", DAY30, _note("outcome.boundary"))]
+    rec = coverage.run_coverage(_row(status="runs_but_wrong"), hf, _state(got, alt["outcome.boundary"]))
+    assert rec["lost"] == [] and rec["s2a"] is False
+    # a correct run is never s2a, and a failed run has no rows to explain
+    rec = coverage.run_coverage(_row(status="correct"), hf, _state(asked_lost, hf.task.reference_yaml))
+    assert rec["lost"] == ["outcome.boundary"] and rec["s2a"] is False
+    rec = coverage.run_coverage(_row(status="failed"), hf, _state(asked_lost, None))
+    assert rec["s2a"] is False
+
+
+@pytest.mark.demo_data
+def test_won_and_s2b(hf):
+    censoring = _note("outcome.censoring")
+    # the censoring sentence (non-default) came through a question whose patient does not test it
+    rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.censoring", DAY30, censoring)]))
+    assert rec["received"] == ["outcome.censoring"] and rec["won"] == ["outcome.censoring"] and rec["s2b"] is True
+    # also through a question that does test it: not won
+    rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.censoring", DAY30, censoring),
+                                                    _q("outcome.censoring", DIES, censoring)]))
+    assert rec["won"] == [] and rec["s2b"] is False
+    # a default answer (outcome.boundary) is never won
+    rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.boundary", DIES, _note("outcome.boundary"))]))
+    assert rec["won"] == [] and rec["s2b"] is False
+    # a wrong run can have won decisions, but s2b is for correct runs
+    rec = coverage.run_coverage(_row(status="runs_but_wrong"), hf, _state([_q("outcome.censoring", DAY30, censoring)]))
+    assert rec["won"] == ["outcome.censoring"] and rec["s2b"] is False
+
+
+@pytest.mark.demo_data
+def test_a_decision_without_a_running_alternative_is_left_out(tasks):
+    (tasks / HF.name / "alternatives" / "outcome.censoring.yaml").unlink()
+    (tasks / HF.name / "alternatives" / "codes.heart_failure.yaml").write_text("predicates: {}\ntrigger: nothing\n")
+    tc = coverage.task_coverage(tasks / HF.name)
+    assert tc.must == ["outcome.boundary"]
+    assert set(tc.left_out) == {"outcome.censoring", "codes.heart_failure"}
+    assert "no alternatives" in tc.left_out["outcome.censoring"]
+    assert "does not run" in tc.left_out["codes.heart_failure"]
+    rec = coverage.run_coverage(_row(), tc, _state([_q("outcome.boundary", DAY30, _note("outcome.boundary")),
+                                                    _q("outcome.censoring", DIES, _note("outcome.censoring"))]))
+    assert rec["covered"] == ["outcome.boundary"] and rec["patient_recall"] == 1.0
+    assert rec["left_out"] == ["codes.heart_failure", "outcome.censoring"]
+    # received is about the answers, so it keeps every must-ask decision; lost and won only the ones left in
+    assert rec["received"] == ["outcome.boundary", "outcome.censoring"] and rec["won"] == []
+
+
+@pytest.mark.demo_data
+def test_a_fully_specified_task_has_no_patient_recall(tasks):
+    (tasks / HF.name / "must_ask.yaml").write_text("[]\n")
+    tc = coverage.task_coverage(tasks / HF.name)
+    rec = coverage.run_coverage(_row(), tc, _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))]))
+    assert rec["patient_recall"] is None and rec["patient_recall_h2"] is None and rec["covered"] == []
+    assert rec["s2a"] is False and rec["s2b"] is False
+
+
+@pytest.mark.demo_data
+def test_aces_runs_are_cached_per_task_and_patient(monkeypatch):
+    calls = []
+    real = coverage.run_aces_df
+
+    def counting(config, path):
+        calls.append(str(path))
+        return real(config, path)
+
+    monkeypatch.setattr(coverage, "run_aces_df", counting)
+    coverage.clear_cache()
+    tc = coverage.task_coverage(HF)
+    per_task = len(calls)
+    assert coverage.task_coverage(HF) is tc and len(calls) == per_task
+    st = _state([_q("outcome.boundary", DAY30), _q("outcome.censoring", DAY30)])
+    coverage.run_coverage(_row(), tc, st)
+    first = len(calls) - per_task
+    assert first == 1 + len(MUST)                 # one patient: the reference and each alternative, once
+    coverage.run_coverage(_row(run_id="r2"), tc, st)
+    assert len(calls) - per_task == first
+
+
+# ------------------------------------------------------------------------------------------------- the command
+
+
+@pytest.fixture
+def runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    return tmp_path / "runs"
+
+
+def _save(runs, run_id, state):
+    (runs / run_id).mkdir(parents=True)
+    (runs / run_id / "state.json").write_text(json.dumps(state))
+
+
+def _batch(folder, rows):
+    folder.mkdir()
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return folder
+
+
+@pytest.mark.demo_data
+def test_main_writes_one_line_per_run_and_shows_a_heldout_batch_as_counts(tmp_path, tasks, runs, capsys):
+    (tasks / HF.name / "alternatives" / "outcome.censoring.yaml").unlink()
+    _save(runs, "r1", _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))], system="single"))
+    _save(runs, "r2", _state([_q("outcome.day30", NOBODY)]))
+    rows = [_row(system="single", run_id="r1", task_set=str(tasks)),
+            _row(system="fixed", run_id="r2", status="runs_but_wrong", task_set=str(tasks))]
+    for name, shown in (("dev-x", True), ("heldout-x", False)):
+        batch = _batch(tmp_path / name, rows)
+        assert coverage.main([str(batch)]) == 0
+        out = capsys.readouterr()
+        recs = [json.loads(line) for line in (batch / coverage.OUTPUT).read_text().splitlines()]
+        assert [r["run_id"] for r in recs] == ["r1", "r2"]
+        assert recs[0]["covered"] == ["outcome.boundary"] and recs[1]["n_unscorable"] == 1
+        printed = out.out + out.err
+        assert "single" in printed and "fixed" in printed and "left out" in printed
+        if shown:                                   # a dev batch names the decision it left out, and its task
+            assert HF.name in printed and "outcome.censoring" in printed
+        else:
+            for secret in (HF.name, "hf_readmission", "outcome.", "codes.", "MEDS_BIRTH", "No preference"):
+                assert secret not in printed, secret
+
+
+@pytest.mark.demo_data
+def test_main_takes_the_task_folders_from_task_root(tmp_path, tasks, runs, capsys):
+    (tasks / HF.name / "alternatives" / "outcome.censoring.yaml").unlink()
+    _save(runs, "r1", _state([_q("outcome.censoring", DIES, _note("outcome.censoring"))]))
+    batch = _batch(tmp_path / "dev-x", [_row(run_id="r1")])          # task_set dev: the repository's folders
+    assert coverage.main([str(batch)]) == 0
+    assert json.loads((batch / coverage.OUTPUT).read_text())["covered"] == ["outcome.censoring"]
+    (batch / coverage.OUTPUT).unlink()
+    assert coverage.main([str(batch), "--task-root", str(tasks)]) == 0
+    rec = json.loads((batch / coverage.OUTPUT).read_text())
+    assert rec["covered"] == [] and rec["left_out"] == ["outcome.censoring"]
+    capsys.readouterr()
+
+
+def test_main_stops_when_a_run_has_no_saved_state(tmp_path, runs, capsys):
+    batch = _batch(tmp_path / "dev-x", [_row(run_id="gone")])
+    with pytest.raises(SystemExit):
+        coverage.main([str(batch)])
+    assert "no saved state" in capsys.readouterr().err
+    assert not (batch / coverage.OUTPUT).exists()
+
+
+@pytest.mark.demo_data
+def test_allow_missing_writes_a_record_that_claims_nothing(tmp_path, runs, capsys):
+    _save(runs, "r1", _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))]))
+    batch = _batch(tmp_path / "dev-x", [_row(run_id="gone"), _row(run_id="r1", system="single")])
+    assert coverage.main([str(batch), "--allow-missing"]) == 0
+    recs = [json.loads(line) for line in (batch / coverage.OUTPUT).read_text().splitlines()]
+    assert recs[0]["state_missing"] is True and recs[0]["patient_recall"] is None and recs[0]["s2a"] is None
+    assert recs[1]["state_missing"] is False and recs[1]["patient_recall"] == pytest.approx(1 / 3)
+    assert "1 run" in capsys.readouterr().out
+
+
+def test_summary_notes_a_wrong_run_whose_config_now_matches_the_reference():
+    rec = {"label": "fixed", "system": "fixed", "task_id": "t", "run_index": 0, "status": "runs_but_wrong",
+           "state_missing": False, "n_questions": 1, "n_unscorable": 0, "n_unbuilt": 0, "n_filed_not_covering": 0,
+           "left_out": [], "lost": ["outcome.boundary"], "won": [], "s2a": False, "s2b": False,
+           "n_patients_differing": 0, "patient_recall": 1.0, "patient_recall_h2": 1.0}
+    assert "rescore the batch first" in coverage.summary([rec], counts_only=True)
+    assert "rescore" not in coverage.summary([dict(rec, n_patients_differing=3)], counts_only=True)
