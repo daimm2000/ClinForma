@@ -360,3 +360,22 @@ def test_a_heldout_check_and_apply_print_counts_only(tmp_path, runs, capsys):
     assert "tasks corrected: 1 of 1" in text
     for secret in (HF.name, "hf_readmission", "patient 9", *SYSTEMS):
         assert secret not in text, secret
+
+
+@pytest.mark.demo_data
+def test_a_batch_rescored_with_s1_leaves_the_rows_in_its_spans_out(tmp_path, runs):
+    from clinforma.eval.scorer import Span
+
+    te = rc.prepared(HF)
+    demo = rc.differing_subjects(te, rc.config_rows(te, CENSORING))["demo"]
+    assert demo
+    spans = [Span(sid, datetime(1900, 1, 1), datetime(2300, 1, 1)) for sid in demo]   # every row of those patients
+    batch = _batch(tmp_path, runs, [HF_REF, CENSORING, CENSORING], task=HF)
+    variant = {"same_minute_free": True, "excluded_demo_spans": [sp.to_json() for sp in spans]}
+    (batch / "rescore.json").write_text(json.dumps({"task_root": None, "variant": variant}))
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    key = _key(out)
+    assert key["excluded_demo_spans"] == [sp.to_json() for sp in sorted(spans)]
+    assert {i["source"] for i in key["items"]} == {"hidden"}
+    assert key["tasks"][HF.name]["differing"]["demo"]["total"] == 0

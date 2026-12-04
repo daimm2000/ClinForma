@@ -1,5 +1,6 @@
 import json
 import shutil
+from datetime import datetime
 
 import pytest
 import yaml
@@ -7,6 +8,7 @@ import yaml
 from clinforma.agents.questions import NO_PREFERENCE
 from clinforma.eval import coverage
 from clinforma.eval.check_task import load_task
+from clinforma.eval.scorer import Span
 from clinforma.paths import REPO_ROOT
 
 DEV = REPO_ROOT / "eval" / "tasks" / "dev"
@@ -324,18 +326,30 @@ def test_summary_notes_a_wrong_run_whose_config_now_matches_the_reference():
 
 
 @pytest.mark.demo_data
-def test_a_rescored_batch_is_read_with_the_task_folders_and_demo_subjects_it_was_scored_with(tmp_path, tasks, runs,
-                                                                                               capsys):
+def test_a_rescored_batch_is_read_with_the_task_folders_and_spans_it_was_scored_with(tmp_path, tasks, runs, capsys,
+                                                                                      monkeypatch):
     (tasks / HF.name / "alternatives" / "codes.heart_failure.yaml").unlink()
     _save(runs, "r1", _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))]))
     batch = _batch(tmp_path / "dev-x", [_row(run_id="r1")])
     strict = coverage.task_coverage(tasks / HF.name)
     demo_shown = sorted(s for s in strict.shows if s >= 10_000_000)
     assert demo_shown                                   # the censoring changes demo patients
-    variant = {"excluded_demo_subjects": demo_shown[:1]}
+    span = Span(demo_shown[0], datetime(1900, 1, 1), datetime(2300, 1, 1))     # every row of that subject
+    variant = {"same_minute_free": True, "excluded_demo_spans": [span.to_json()]}
     (batch / "rescore.json").write_text(json.dumps({"task_root": str(tasks), "variant": variant}))
+    seen, real = [], coverage.task_coverage
+
+    def spy(folder, exclude_demo_spans=None):
+        seen.append(list(exclude_demo_spans or []))
+        return real(folder, exclude_demo_spans)
+
+    monkeypatch.setattr(coverage, "task_coverage", spy)
     assert coverage.main([str(batch)]) == 0
+    assert seen and all(s == [span] for s in seen)
     assert json.loads((batch / coverage.OUTPUT).read_text())["left_out"] == ["codes.heart_failure"]
-    without = coverage.task_coverage(tasks / HF.name, demo_shown[:1])
+    # the span's rows are left out of the demo comparisons; a span that holds none of them changes nothing
+    without = real(tasks / HF.name, [span])
     assert demo_shown[0] not in without.shows and set(without.shows) == set(strict.shows) - {demo_shown[0]}
+    elsewhere = real(tasks / HF.name, [Span(demo_shown[0], datetime(1900, 1, 1), datetime(1900, 1, 2))])
+    assert elsewhere.shows == strict.shows
     capsys.readouterr()

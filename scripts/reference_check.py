@@ -9,7 +9,8 @@ corrected copy of the task set that his answers call for (S3, §8).
 reference's. The reference's rows are those of ``reference.yaml`` on the demo data and the expected rows of
 ``timelines.yaml`` on the hidden patients: the rows a run is scored against. A config that is missing, or does not
 run, has no rows and agrees with nothing. The batch is read one row per run (``eval/rows.py``) and the way it was
-scored (``rescore.json``: its task folders and the demo subjects left out); ``--task-root DIR`` takes the task
+scored (``rescore.json``: its task folders, and the S1 spans whose demo rows were left out, which are then left
+out of the demo rows of the reference and of every config here too); ``--task-root DIR`` takes the task
 folders from ``DIR/<task_id>``.
 
 **Which patients are shown.** Every hidden patient on which the two labellings differ, and one demo patient for each
@@ -64,6 +65,7 @@ import shutil
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -80,7 +82,7 @@ from clinforma.eval.compare import row_counter
 from clinforma.eval.coverage import by_subject, subjects_differing
 from clinforma.eval.errors import scored_against, task_folder
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
-from clinforma.eval.scorer import TaskEval, prepare, without_subjects
+from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import REPO_ROOT, demo_data_path, runs_dir
 from clinforma.spec import Timelines
 from clinforma.tools.aces_runner import run_aces_df
@@ -111,9 +113,10 @@ def _load(folder: str) -> TaskFolder:
     return load_task(folder)
 
 
-def prepared(folder: str | Path, exclude_demo_subjects=None) -> TaskEval:
-    """The scorer's view of a task: the reference's demo rows, the hidden patients' file and their expected rows."""
-    key = (str(Path(folder).resolve()), tuple(sorted(exclude_demo_subjects or ())))
+def prepared(folder: str | Path, exclude_demo_spans: Iterable[Span] | None = None) -> TaskEval:
+    """The scorer's view of a task: the reference's demo rows (without the rows in ``exclude_demo_spans``, S1), the
+    hidden patients' file and their expected rows."""
+    key = (str(Path(folder).resolve()), tuple(sorted(set(exclude_demo_spans or ()))))
     if key not in _PREPARED:
         _PREPARED[key] = prepare(_load(key[0]), list(key[1]) or None)
     return _PREPARED[key]
@@ -130,7 +133,7 @@ def config_rows(te: TaskEval, config: str | None) -> Rows | None:
     key = (id(te), hashlib.sha256(config.encode()).hexdigest())
     if key not in _ROWS:
         try:
-            demo = without_subjects(row_counter(run_aces_df(config, demo_data_path())), te.excluded)
+            demo = without_spans(row_counter(run_aces_df(config, demo_data_path())), te.excluded)
             hidden = row_counter(run_aces_df(config, te.hidden_path))
         except Exception:
             _ROWS[key] = None
@@ -301,7 +304,7 @@ def folders_of(rows: list[dict], run_index: int, task_root: Path | None) -> dict
 
 
 def select(rows: list[dict], run_index: int = 0, task_root: Path | None = None,
-           exclude_demo_subjects=None) -> tuple[list[Case], dict]:
+           exclude_demo_spans: Iterable[Span] | None = None) -> tuple[list[Case], dict]:
     """The tasks looked at among the rows of one run index, and counts: tasks with rows of that run index, and
     runs without a saved state (their configs count as missing)."""
     by_task: dict[str, dict[str, dict]] = {}
@@ -311,7 +314,7 @@ def select(rows: list[dict], run_index: int = 0, task_root: Path | None = None,
     folders = folders_of(rows, run_index, task_root)
     cases, no_state = [], 0
     for task_id in sorted(by_task):
-        te = prepared(folders[task_id], exclude_demo_subjects)
+        te = prepared(folders[task_id], exclude_demo_spans)
         configs = {}
         for label, r in by_task[task_id].items():
             if not (runs_dir() / str(r.get("run_id")) / "state.json").is_file():
@@ -653,7 +656,7 @@ def main(argv: list[str] | None = None) -> int:
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         ap.error(f"--out {out} exists and is not empty; give a new folder")
     rows = load_rows(batch)
-    root, excluded = scored_against(batch)
+    root, spans = scored_against(batch)
     if args.task_root:
         root = Path(args.task_root)
     folders = folders_of(rows, args.runs, root)
@@ -661,10 +664,11 @@ def main(argv: list[str] | None = None) -> int:
     parents = sorted({str(f.resolve().parent) for f in folders.values()})
     try:
         with library_messages_silenced(True):
-            cases, counts = select(rows, args.runs, root, excluded)
+            cases, counts = select(rows, args.runs, root, spans)
             items, tasks = make_items(cases, args.seed)
             write_items(out, items, tasks, {"batch": str(batch), "run_index": args.runs, "seed": args.seed,
-                                            "excluded_demo_subjects": sorted(excluded), "heldout": heldout,
+                                            "excluded_demo_spans": [sp.to_json() for sp in sorted(spans)],
+                                            "heldout": heldout,
                                             "task_set": parents[0] if len(parents) == 1 else None,
                                             "task_sets": parents})
     except Exception as e:

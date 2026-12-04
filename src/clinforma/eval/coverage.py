@@ -40,8 +40,10 @@ in the analysis. A patient that cannot be built or run gets no row from any conf
 data or on the hidden patients, is left out of ``covered``, of both recalls and of S2 for every system, and the
 summary counts it. ``received`` keeps it: it is read from the answers alone.
 
-A rescored batch is read the way it was scored (``errors.scored_against``: its task folders and the demo subjects
-left out of the demo comparison); ``--task-root DIR`` takes every task folder from ``DIR/<task_id>`` instead.
+A rescored batch is read the way it was scored (``errors.scored_against``: its task folders, and the S1 spans whose
+demo rows the demo comparison left out, plan §8). Those rows are left out of every demo comparison here too: of the
+patients that show a decision and of the patients a final config gets wrong. ``--task-root DIR`` takes every task
+folder from ``DIR/<task_id>`` instead.
 
 The ACES runs are cached in the process: per task, the reference's and the alternatives' rows on the demo data and
 the hidden patients; per task and example patient, the rows of every config; per task and final config, the patients
@@ -72,7 +74,7 @@ from clinforma.eval.compare import row_counter
 from clinforma.eval.decisions import carriers, carries
 from clinforma.eval.errors import scored_against, task_folder
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
-from clinforma.eval.scorer import TaskEval, prepare, without_subjects
+from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import demo_data_path, runs_dir
 from clinforma.spec import match_key
 from clinforma.tools.aces_runner import run_aces_df
@@ -185,13 +187,14 @@ def read_defaults(folder: Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in defaults.items()} if isinstance(defaults, dict) else {}
 
 
-def task_coverage(folder: str | Path, exclude_demo_subjects: Iterable[int] | None = None) -> TaskCoverage:
+def task_coverage(folder: str | Path, exclude_demo_spans: Iterable[Span] | None = None) -> TaskCoverage:
     """Load a task and run its reference and alternatives on the demo data and the hidden patients (cached).
 
-    ``exclude_demo_subjects`` leaves those demo subjects out of every demo comparison, as the scorer's variant does.
+    ``exclude_demo_spans`` leaves the demo rows in those spans (S1, plan §8) out of every demo comparison, as the
+    scorer's variant does.
     """
     folder = Path(folder)
-    excluded = frozenset(int(s) for s in exclude_demo_subjects or ())
+    excluded = frozenset(exclude_demo_spans or ())
     key = (str(folder.resolve()), excluded, _fingerprint(folder))
     if key in _TASKS:
         return _TASKS[key]
@@ -209,7 +212,7 @@ def task_coverage(folder: str | Path, exclude_demo_subjects: Iterable[int] | Non
             continue
         config = f.read_text()
         try:
-            demo = without_subjects(row_counter(run_aces_df(config, demo_data_path())), excluded)
+            demo = without_spans(row_counter(run_aces_df(config, demo_data_path())), excluded)
         except Exception:
             left_out[k] = "the alternatives file does not run on the demo data"
             continue
@@ -271,7 +274,7 @@ def differing_patients(tc: TaskCoverage, config: str | None) -> set[int] | None:
     ck = hashlib.sha256(config.encode()).hexdigest()
     if ck not in tc._configs:
         try:
-            demo = without_subjects(row_counter(run_aces_df(config, demo_data_path())), tc.te.excluded)
+            demo = without_spans(row_counter(run_aces_df(config, demo_data_path())), tc.te.excluded)
             hidden = row_counter(run_aces_df(config, tc.te.hidden_path))
         except Exception:
             tc._configs[ck] = None
@@ -380,7 +383,7 @@ def folder_of(row: dict, task_root: Path | None) -> Path:
 
 
 def coverage_rows(rows: list[dict], task_root: str | Path | None = None,
-                  exclude_demo_subjects: Iterable[int] | None = None, allow_missing: bool = False) -> list[dict]:
+                  exclude_demo_spans: Iterable[Span] | None = None, allow_missing: bool = False) -> list[dict]:
     """One record per row, in order. Raises CoverageError when a run's saved state is missing, unless
     ``allow_missing``: such a run then gets the record of ``unanalysed``."""
     root = Path(task_root) if task_root is not None else None
@@ -394,7 +397,7 @@ def coverage_rows(rows: list[dict], task_root: str | Path | None = None,
         if sf is None:
             out.append(unanalysed(r))
             continue
-        tc = task_coverage(folder_of(r, root), exclude_demo_subjects)
+        tc = task_coverage(folder_of(r, root), exclude_demo_spans)
         out.append(run_coverage(r, tc, json.loads(sf.read_text())))
     return out
 
@@ -467,14 +470,14 @@ def main(argv: list[str] | None = None) -> int:
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
     rows = load_rows(batch)
-    root, excluded = scored_against(batch)
+    root, spans = scored_against(batch)
     if args.task_root:
         root = Path(args.task_root)
     counts_only = (is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
                    or any("heldout" in folder_of(r, root).resolve().parts for r in rows))
     try:
         with library_messages_silenced(True):        # ACES warnings quote configs; failures still raise
-            records = coverage_rows(rows, root, excluded, allow_missing=args.allow_missing)
+            records = coverage_rows(rows, root, spans, allow_missing=args.allow_missing)
     except CoverageError as e:
         ap.error(str(e))
     except Exception as e:
@@ -486,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     (batch / OUTPUT).write_text("".join(json.dumps(r) + "\n" for r in records))
     print(summary(records, counts_only), end="")
     folders = {folder_of(r, root) for r, rec in zip(rows, records) if not rec["state_missing"]}
-    n = sum(len(task_coverage(f, excluded).defaults_missing) for f in folders)     # cached: no ACES run
+    n = sum(len(task_coverage(f, spans).defaults_missing) for f in folders)     # cached: no ACES run
     if n:
         print(f"note: {n} analysed must-ask decision(s) are not marked default or non-default in tasks.yaml; "
               "S2b counts them as non-default")
