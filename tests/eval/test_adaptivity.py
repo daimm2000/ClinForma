@@ -581,3 +581,15 @@ def test_runs_1_keeps_a_heldout_batch_before_its_lock_within_the_rule(tmp_path, 
     md, js = (batch / ad.ADAPTIVITY_MD).read_text(), json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
     assert "warning:" not in capsys.readouterr().err
     assert not md.startswith(ad.PROCESS_STAMP) and js["process_warnings"] == [] and js["n_rows"] == 5
+
+
+def test_runs_without_a_saved_state_are_named_beside_the_counts_they_are_missing_from(tmp_path, monkeypatch, capsys):
+    runs = batch_runs()
+    batch = write_batch(tmp_path, monkeypatch, "dev-v", runs)
+    (tmp_path / "runs" / runs[1].row["run_id"] / "state.json").unlink()        # the fixed run of hf
+    assert ad.main([str(batch)]) == 0
+    md = (batch / ad.ADAPTIVITY_MD).read_text()
+    assert "| fixed | 2 (1 without a saved state) | 1 | 1 |" in md                 # section c
+    assert "| adaptive | 2 (1 not recorded) |" in md                              # section d: the pair
+    js = json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    assert js["audit"]["totals"]["fixed"]["runs_repair_questions_unknown"] == 1

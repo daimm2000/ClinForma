@@ -614,7 +614,7 @@ def _audit_counts(rs: list[RunFacts]) -> dict:
     issues = [i for f in rec for i in f.audit["issues"]]
     change = Counter(repair_change(f.run) for f in rs)
     return {
-        "runs": len(rs), "runs_with_state": len(with_audit),
+        "runs": len(rs), "runs_with_state": len(with_audit), "runs_without_state": len(rs) - len(with_audit),
         "audited": sum(f.audit["rounds"] > 0 for f in with_audit),
         "rounds": sum(f.audit["rounds"] for f in with_audit),
         "rounds_not_run": sum(f.audit["rounds_not_run"] for f in with_audit),
@@ -632,7 +632,7 @@ def _audit_counts(rs: list[RunFacts]) -> dict:
         "verdicts_led_to_question": sum(v["asked"] is True for v in verdicts),
         "repair_questions": len(rq),
         "repair_received": sum(bool(q["received"]) for q in rq),
-        "runs_repair_questions_unknown": len(with_audit) - len(known),
+        "runs_repair_questions_unknown": len(rs) - len(known),
         "review_issues": len(issues),
         "review_issues_by_role": dict(Counter(i["role"] for i in issues)),
         "repaired": change["repaired"], "regressed": change["regressed"],
@@ -913,6 +913,12 @@ def _with_missing(n: int, missing: int) -> str:
     return f"{n} ({missing} not recorded)" if missing else str(n)
 
 
+def _runs_cell(t: dict) -> str:
+    """Runs, and how many of them have no saved state, so that the counts beside them are over the others."""
+    n = t["runs_without_state"]
+    return f"{t['runs']} ({n} without a saved state)" if n else str(t["runs"])
+
+
 def _intro(desc: dict) -> list[str]:
     labels = desc["labels"]
     data = ("Correct means correct on full MIMIC-IV and the hidden patients: the folder's full-data verdicts, as in "
@@ -1034,7 +1040,7 @@ def _audit_md(desc: dict, counts: bool) -> list[str]:
            "written before Dec 3, 13:21 hold no review record: those runs' verdicts are not recorded.", ""]
     if not au["totals"]:
         return out + ["No fixed or adaptive runs.", ""]
-    rows = [[lab, t["runs"], t["audited"], t["rounds"], t["rounds_not_run"], t["failing"], t["runs_with_repair"],
+    rows = [[lab, _runs_cell(t), t["audited"], t["rounds"], t["rounds_not_run"], t["failing"], t["runs_with_repair"],
              _with_missing(t["repaired"], t["change_not_recorded"]),
              _with_missing(t["regressed"], t["change_not_recorded"])] for lab, t in au["totals"].items()]
     out += ds._table(["System", "Runs", "Audited", "Audit rounds", "Rounds whose config failed on the patients",
@@ -1067,7 +1073,7 @@ def _audit_md(desc: dict, counts: bool) -> list[str]:
                           "By specialist"], rows)
     if counts:
         return out
-    rows = [[e["label"], e["task_id"], e["runs"], e["rounds"], e["failing"], e["reviews_not_recorded"],
+    rows = [[e["label"], e["task_id"], _runs_cell(e), e["rounds"], e["failing"], e["reviews_not_recorded"],
              " / ".join(str(e["verdicts"][c]) for c in VERDICT_CLASSES), e["routes"]["specialist"],
              e["consultations_asked"], _with_missing(e["repair_questions"], e["runs_repair_questions_unknown"]),
              e["review_issues"], _with_missing(e["repaired"], e["change_not_recorded"]),
@@ -1089,7 +1095,7 @@ def _skipping_md(desc: dict, counts: bool) -> list[str]:
            "adaptive run did not receive).", ""]
     if not sk["totals"]:
         return out + ["No fixed and adaptive runs to pair.", ""]
-    rows = [[lab, t["pairs"], f"{t['fixed_tokens_on_skipped']:,} "
+    rows = [[lab, _with_missing(t["pairs"], t["pairs_not_recorded"]), f"{t['fixed_tokens_on_skipped']:,} "
              f"({ds._num(t['fixed_tokens_on_skipped_per_pair'], '{:,.0f}')} per pair)", t["pairs_field_lacking"],
              t["pairs_question_lacking"], t["pairs_decision_lacking"]] for lab, t in sk["totals"].items()]
     out += ds._table(["Adaptive label", "Pairs", "Fixed tokens on the skipped specialists",
@@ -1101,7 +1107,8 @@ def _skipping_md(desc: dict, counts: bool) -> list[str]:
     for e in sk["tasks"]:
         fields = sorted({k for p in e["pairs"] for k in p.get("fields_lacking") or []})
         questions = sorted({k for p in e["pairs"] for k in p.get("questions_lacking") or []})
-        rows.append([e["label"], e["task_id"], e["n_pairs"], _names(e["skipped"]),
+        rows.append([e["label"], e["task_id"], _with_missing(e["n_pairs"], e["pairs_not_recorded"]),
+                     _names(e["skipped"]),
                      ds._num(e["fixed_tokens_on_skipped_per_pair"], "{:,.0f}"),
                      f"{e['pairs_field_lacking']}" + (f" ({', '.join(f'`{k}`' for k in fields)})" if fields else ""),
                      f"{e['pairs_question_lacking']}" + (f" ({', '.join(f'`{k}`' for k in questions)})"
