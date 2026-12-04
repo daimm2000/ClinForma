@@ -478,7 +478,8 @@ def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, Tas
     return out
 
 
-def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, dict] | None) -> dict:
+def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, dict] | None,
+                           runs_below: int | None = None) -> dict:
     """The clarification measures as the confirmatory analysis computes them, on the runs it uses: one definition
     (``confirm.clarification``), so that the two reports give the same numbers (plan §3, §4, §6, §11).
 
@@ -495,13 +496,12 @@ def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, d
     labels = tuple(next(iter(by_system[s])) for s in cf.SYSTEMS if len(by_system.get(s, ())) == 1)
     if sorted(by_system, key=str) != sorted(cf.SYSTEMS) or len(set(labels)) != len(cf.SYSTEMS):
         return {"computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
-    inputs = cf.read_batch(batch, labels)
+    inputs = cf.read_batch(batch, labels, interim=runs_below == 1)
     lock_r = data_lock.lock_r(batch)
-    runs = lock_r or cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved)
+    runs = runs_below or lock_r or cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved)
     sel = cf.select(inputs.rows, labels, runs, inputs.crashed, inputs.unresolved)
-    return {"computed": True, "runs": runs,
-            "runs_rule": "R of the lock" if lock_r else "largest R whose cells are all settled",
-            **cf.jsonable(cf.clarification(sel, coverage))}
+    rule = "given" if runs_below else "R of the lock" if lock_r else "largest R whose cells are all settled"
+    return {"computed": True, "runs": runs, "runs_rule": rule, **cf.jsonable(cf.clarification(sel, coverage))}
 
 
 # ---------------------------------------------------------------------------
@@ -955,21 +955,36 @@ def failing_patients(task: TaskFolder, final_config: str | None) -> set[int] | N
     return {int(s) for s in ev.hidden_diffs} if ev.runs else None
 
 
-def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: bool = True) -> dict:
-    """Every table of one batch, as plain data (the content of ``describe.json``)."""
+def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: bool = True,
+                   runs_below: int | None = None) -> dict:
+    """Every table of one batch, as plain data (the content of ``describe.json``).
+
+    The tables count the runs that confirm counts (``confirm.counted_rows``, plan §2 and §9): run indices below R,
+    the task and run index pairs that every system has, and a crashed cell as a failed run; ``selection`` says how
+    many were left out. ``runs_below`` gives R (1: run index 0 alone, as the slides read a folder that holds later
+    run indices): only the rows below it are read. By default R is the R of ``lock.json``, else the largest R whose
+    cells are all settled. ``n_rows`` counts the rows of scores.jsonl read (below the lock's R, and below
+    ``runs_below``)."""
     batch = Path(batch)
     rows = load_rows(batch)
     if not rows:
         raise ValueError(f"no rows in {batch / 'scores.jsonl'}")
     every = len(rows)
     rows, lock_r = data_lock.confirmatory_rows(batch, rows)     # plan §2: run indices R and above are not used
+    beyond_lock = every - len(rows)
+    if runs_below is not None:
+        rows = [r for r in rows if cell(r)[2] < runs_below]
     if not rows:
-        raise ValueError(f"no rows below R = {lock_r} of {batch / data_lock.LOCK}")
+        raise ValueError(f"no rows below R = {lock_r} of {batch / data_lock.LOCK}" if lock_r else
+                         f"no rows below run index {runs_below} in {batch / 'scores.jsonl'}")
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
+    counted = cf.counted_rows(batch, runs=runs_below)          # plan §9: the runs that confirm counts
+    if not counted.rows:
+        raise ValueError("no task keeps a run index for all three systems (analysis plan §9)")
     labels = label_order(batch, rows)
-    runs = [Run(r, load_state(r.get("run_id"))) for r in rows]
+    runs = [Run(r, load_state(r.get("run_id"))) for r in counted.rows]
     root, _ = scored_against(batch)
-    folders = task_folders(rows, root)
+    folders = task_folders(counted.rows, root)
     loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
     sets = {f.parent: read_tasks_yaml(f) for f in folders.values()}
     tasks = {t: task_info(task, sets[folders[t].parent].get(t), reference_rows=aces) for t, task in loaded.items()}
@@ -984,17 +999,19 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "heldout": heldout,
         "labels": labels,
         "n_rows": len(rows),
+        "n_counted": len(counted.rows),
+        "selection": counted.record(heldout),
         "lock_r": lock_r,
-        "rows_beyond_lock": every - len(rows),
+        "rows_beyond_lock": beyond_lock,
         "n_without_state": sum(r.state is None for r in runs),
         "tasks_not_found": sorted(set(folders) - set(loaded)),
         "tasks_yaml": bool(any(sets.values())),
         "coverage": str(cov_path.name) if cov is not None else None,
-        "rows_missing_fields": _missing_fields(rows),
+        "rows_missing_fields": _missing_fields([r for r in counted.rows if not r.get("no_row")]),
         "outcome": outcome_table(runs, labels),
         "gate": gate,
         "clarification": clarification_table(runs, labels, tasks, cov, s2_reason),
-        "clarification_per_task": clarification_per_task(batch, rows, cov),
+        "clarification_per_task": clarification_per_task(batch, rows, cov, runs_below),
         "cost": cost_table(runs, labels),
         "routing": routing_table(runs, tasks),
         "groups": groups_table(runs, labels, tasks),
@@ -1072,10 +1089,15 @@ def _runs(items: list[list]) -> str:
 
 def markdown(desc: dict) -> str:
     labels = desc["labels"]
+    counted = desc.get("n_counted", desc["n_rows"])
     out = [f"# Descriptive tables: {desc['batch']}", "",
-           f"{desc['n_rows']} scored runs, systems: {', '.join(labels)}. Counts only; no test is made here "
-           "(docs/analysis_plan.md §11)." + (HELDOUT_NOTE if desc["heldout"] else ""), ""]
+           f"{counted} runs counted, as confirm counts them, from {desc['n_rows']} score rows; systems: "
+           f"{', '.join(labels)}. Counts only; no test is made here (docs/analysis_plan.md §11)."
+           + (HELDOUT_NOTE if desc["heldout"] else ""), ""]
     notes = []
+    chosen = cf.selection_note(desc.get("selection"))
+    if chosen:
+        notes.append(chosen)
     r, beyond = desc.get("lock_r"), desc.get("rows_beyond_lock") or 0
     if r is not None and (r < data_lock.MAX_RUNS or beyond):
         notes.append(f"R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2); {beyond} score "

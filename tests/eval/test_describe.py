@@ -663,9 +663,11 @@ def test_describe_and_confirm_give_the_same_clarification_measures(tmp_path, mon
         assert d["unscorable_questions"] == c["unscorable_questions"] and d["runs"] == c["runs"]
     single = per_task["systems"]["single"]
     assert single["recall_any_key"]["mean_exact"] == "5/8"      # (3/4 + 1 + 0 + 3/4) / 4 over tasks
-    assert desc["clarification"]["single"]["recall_any_key"]["mean"] == 0.5     # per run, every scored run: kept
-    assert single["unscorable_questions"] == 7                  # runs of H2; every scored run gives 11
-    assert desc["clarification"]["single"]["coverage"]["unscorable"]["sum"] == 11
+    # per run, over the runs confirm counts (run index 2 of t00 is beyond R = 2): 4 of 7 runs with a recall
+    assert desc["clarification"]["single"]["recall_any_key"]["mean"] == pytest.approx(4 / 7)
+    assert single["unscorable_questions"] == 7                  # runs of H2; every counted run gives 10
+    assert desc["clarification"]["single"]["coverage"]["unscorable"]["sum"] == 10
+    assert desc["selection"]["rows_beyond_r"] == 3 and desc["n_counted"] == 30 and desc["n_rows"] == 33
     md, cmd = (batch / describe.DESCRIBE_MD).read_text(), (batch / "confirm.md").read_text()
     assert "| single | 7 | 62.5% (4 tasks) | 31.2% (4 tasks) | 37.5% (4 tasks) | 7 |" in md
     assert "| single | 62.5% |" in cmd and "| 31.2% (4 tasks) |" in cmd and "| 37.5% (" in cmd and " | 7 |" in cmd
@@ -712,6 +714,73 @@ def test_after_a_lock_with_r_below_3_the_tables_hold_the_run_indices_below_r(tmp
     assert sum(o["runs"] for o in desc["outcome"].values()) == 30
     assert "R = 2 (lock.json): run indices 2 and above are not used (analysis plan §2); 3 score rows left out." in (
         describe.markdown(desc))
+
+
+def _row(lab, task, status="correct", i=0, **kw):
+    r = {"system": lab, "label": lab, "task_id": task, "run_index": i, "run_id": f"{lab}-{task}-{i}", "status": status,
+         "correct": status == "correct", "runs": status != "failed", "recall": None, "must_ask": [], "n_questions": 0,
+         "tokens_spent": 1000, "usd_list": 0.01, "audited": True, "pre_audit_status": status, "task_set": "no-tasks"}
+    r.update(kw)
+    return r
+
+
+def test_describe_counts_the_runs_confirm_counts(tmp_path, monkeypatch, capsys):
+    """Plan §9: a task and run index pair without a cell of every system is out of every table, and so is a task that
+    keeps no run index; a crashed cell is a failed run, failed before and after the audit; the description records
+    how many were left out, and confirm counts the same runs."""
+    from clinforma.eval import confirm
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, "a") for lab in labs] + [_row("single", "b"), _row("fixed", "b", "runs_but_wrong")]
+    rows += [_row("single", "c", "runs_but_wrong"), _row("adaptive", "c")]
+    batch = tmp_path / "dev-selection"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    attempts = [{"label": "adaptive", "task_id": "b", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": "fixed", "task_id": "c", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "gone"}]
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    desc = describe.describe_batch(batch, aces=False)
+    sel = desc["selection"]
+    assert (sel["runs"], sel["dropped_pairs"], sel["left_out_tasks"], sel["rows_dropped"]) == (1, 1, 1, 2)
+    assert (sel["crash_from_state"], sel["crash_without_state"], sel["runs_counted"]) == (0, 1, 6)
+    assert sel["dropped"] == [["b", 0, ["adaptive"]]] and sel["left_out"] == ["b"]
+    assert desc["n_rows"] == 7 and desc["n_counted"] == 6
+    assert {lab: desc["outcome"][lab]["runs"] for lab in labs} == {"single": 2, "fixed": 2, "adaptive": 2}
+    fixed = desc["outcome"]["fixed"]
+    assert (fixed["correct"], fixed["runs_but_wrong"], fixed["failed"], fixed["system_failures"]) == (1, 0, 1, 1)
+    assert desc["gate"]["fixed"]["before_after"]["failed"]["failed"] == 1        # failed before and after the audit
+    assert "rows_missing_fields" in desc and "audited" not in desc["rows_missing_fields"]
+    md = describe.markdown(desc)
+    assert "6 runs counted, as confirm counts them, from 7 score rows" in md
+    assert ("1 task and run index pair without a cell of every system dropped (2 rows): b run 0 (no cell for "
+            "adaptive)") in md and "1 task left out: b" in md
+    assert "1 crashed cell counted as a failed run (0 scored from its saved state, 1 without one" in md
+    assert confirm.main([str(batch), "--interim"]) == 0
+    capsys.readouterr()
+    acc = json.loads((batch / "confirm_interim.json").read_text())["secondary"]["accuracy"]
+    for lab in labs:
+        assert (acc[lab]["runs"], acc[lab]["failed"]) == (desc["outcome"][lab]["runs"], desc["outcome"][lab]["failed"])
+
+
+def test_runs_below_one_describes_run_zero_alone(tmp_path, monkeypatch):
+    """The slides read a folder that holds later run indices as run 0 alone (plan §2): describe_batch with
+    ``runs_below`` 1 reads the rows of run 0 only, and counts the runs of run 0 that confirm counts."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, t) for lab in labs for t in ("a", "b")]
+    rows += [_row(lab, t, "failed", i=1, usd_list=9.0) for lab in labs for t in ("a", "b")]
+    batch = tmp_path / "dev-two-runs"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    both = describe.describe_batch(batch, aces=False)
+    assert both["n_rows"] == 12 and both["selection"]["runs"] == 2 and both["outcome"]["fixed"]["failed"] == 2
+    run0 = describe.describe_batch(batch, aces=False, runs_below=1)
+    assert (run0["n_rows"], run0["n_counted"], run0["rows_beyond_lock"]) == (6, 6, 0)
+    assert (run0["selection"]["runs"], run0["selection"]["runs_rule"]) == (1, "given")
+    assert {lab: (run0["outcome"][lab]["runs"], run0["outcome"][lab]["failed"]) for lab in labs} == dict.fromkeys(
+        labs, (2, 0))
+    assert run0["cost"]["fixed"]["usd_list"]["mean"] == pytest.approx(0.01)
 
 
 def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, monkeypatch):

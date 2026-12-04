@@ -203,6 +203,43 @@ def test_a_crashed_cell_of_a_full_data_folder_is_not_scored_on_the_demo_data(tmp
     assert res["crashed_from_state"][X] == 1 and res["crashed_before_unknown"][X] == 1
 
 
+def test_counted_rows_are_the_cells_confirm_keeps_with_a_crashed_cell_as_a_failed_run(tmp_path, monkeypatch):
+    """describe and errors count the runs confirm counts (plan §9): a dropped task and run index pair and a task
+    that keeps no run index are out, a crashed cell is a failed run (failed before and after the audit when its
+    saved state is gone), and how many were left out is recorded (counts only for a held-out batch)."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = batch({"a": (1, 1, 1), "b": (0, 1, 1), "c": (1, 0, 1)})
+    rows = [r for r in rows if (r["label"], r["task_id"]) not in ((A, "b"), (X, "c"))]
+    attempts = [{"label": A, "task_id": "b", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": X, "task_id": "c", "run_index": 0, "attempt": 1, "class": "crash_system", "run_id": "gone"}]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    counted = cf.counted_rows(b)
+    assert counted.computed and counted.runs == 1 and counted.dropped == [("b", 0, (A,))]
+    assert counted.left_out == ["b"]
+    assert sorted(cf.cell(r) for r in counted.rows) == sorted((lab, t, 0) for t in ("a", "c") for lab in (S, X, A))
+    crash = next(r for r in counted.rows if r.get("no_row"))
+    assert cf.cell(crash) == (X, "c", 0) and crash["system"] == X and crash["task_set"] == "dev"
+    run = cf.run_from_row(crash)
+    assert (run.correct, run.status, run.before, run.system_failure) == (False, "failed", "failed", True)
+    assert (counted.rows_read, counted.rows_dropped, counted.rows_beyond_r) == (7, 2, 0)
+    assert (counted.crash_from_state, counted.crash_without_state) == (0, 1)
+    rec = counted.record(heldout=True)
+    assert (rec["dropped_pairs"], rec["left_out_tasks"], rec["runs_counted"]) == (1, 1, 6)
+    assert "dropped" not in rec and "left_out" not in rec                      # counts only: no task named
+    assert counted.record(heldout=False)["left_out"] == ["b"]
+    # one run index: run 0 alone is read
+    later = batch({"a": (0, 0, 0), "b": (0, 0, 0), "c": (0, 0, 0)}, 1)
+    b2 = _write(tmp_path / "dev-y", rows + later, attempts=attempts)
+    two = cf.counted_rows(b2)
+    assert two.runs == 2 and len(two.rows) == 15 and not two.left_out      # b keeps run index 1
+    one = cf.counted_rows(b2, runs=1)
+    assert len(one.rows) == 6 and all(cf.cell(r)[2] == 0 for r in one.rows) and one.left_out == ["b"]
+    # a batch without one label per system: its rows as read, not selected
+    ablation = _write(tmp_path / "dev-z", rows + [dict(r, label="adaptive-x") for r in rows if r["label"] == A])
+    other = cf.counted_rows(ablation)
+    assert not other.computed and other.reason == cf.NOT_ONE_LABEL and len(other.rows) == 9
+
+
 def test_a_system_error_row_is_failed_and_not_correct():
     r = cf.run_from_row(row(A, "a", correct=True, failure_class="system_error"))
     assert (r.correct, r.status, r.system_failure) == (False, "failed", True)

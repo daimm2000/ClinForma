@@ -70,7 +70,7 @@ import math
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
@@ -1381,6 +1381,131 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
         cov = [c for c in cov if keep(cell(c))]
     return Inputs(rows + crash, crashed - named - {cell(r) for r in crash}, (open_ | named), unscored, sessions, cov,
                   skipped, not_scored)
+
+
+NOT_ONE_LABEL = "the batch does not have one label per system single, fixed and adaptive"
+
+
+def batch_labels(rows: Iterable[Mapping]) -> tuple[str, str, str] | None:
+    """The label of each system single, fixed and adaptive among the rows, in that order; None unless the rows hold
+    those three systems with exactly one label each (an ablation batch has more: ``NOT_ONE_LABEL``)."""
+    by_system: dict = defaultdict(set)
+    for r in rows:
+        by_system[r.get("system")].add(cell(r)[0])
+    if set(by_system) != set(SYSTEMS) or any(len(by_system[s]) != 1 for s in SYSTEMS):
+        return None
+    labels = tuple(next(iter(by_system[s])) for s in SYSTEMS)
+    return labels if len(set(labels)) == len(SYSTEMS) else None
+
+
+def crash_placeholder(c: Cell, system: str | None, task_set: str | None) -> dict:
+    """A crashed cell whose saved state is gone, as a row (plan §9): failed and not correct, and failed before and
+    after the audit, as confirm counts it (``_missing_run``); nothing else of the run is known. ``no_row`` marks
+    it, as it marks the records of ``report.crashed_runs``."""
+    return {"label": c[0], "system": system or c[0], "task_id": c[1], "run_index": c[2], "task_set": task_set,
+            "run_id": None, "status": FAILED, "correct": False, "runs": False, "failure_class": "crash_system",
+            "no_row": True, "audited": True, "pre_audit_status": FAILED}
+
+
+@dataclass
+class Counted:
+    """The runs that every analysis of a batch counts: the cells the confirmatory analysis keeps, as rows
+    (``counted_rows``). ``describe`` and ``errors`` read them, so that their tables count the runs confirm counts."""
+
+    rows: list[dict]                 # the kept rows, those scored from crashed cells' states, crash placeholders
+    computed: bool = True            # False: NOT_ONE_LABEL, and ``rows`` are the batch's rows as read
+    reason: str | None = None
+    runs: int | None = None          # R
+    runs_rule: str | None = None
+    rows_read: int = 0               # rows of scores.jsonl read
+    rows_beyond_r: int = 0           # ... with a run index of R or more
+    rows_dropped: int = 0            # ... of a dropped task and run index pair or of a task left out
+    dropped: list = field(default_factory=list)          # (task, run index, labels without a cell)
+    left_out: list = field(default_factory=list)         # tasks that keep no run index
+    crash_from_state: int = 0        # crashed cells counted by the row scored from their saved state
+    crash_without_state: int = 0     # crashed cells counted by a placeholder (``crash_placeholder``)
+
+    def record(self, heldout: bool) -> dict:
+        """What describe.json and error_counts.json say of the runs they count; counts only for a held-out batch."""
+        out = {"computed": self.computed, "reason": self.reason, "runs": self.runs, "runs_rule": self.runs_rule,
+               "runs_counted": len(self.rows), "rows_read": self.rows_read, "rows_beyond_r": self.rows_beyond_r,
+               "rows_dropped": self.rows_dropped, "dropped_pairs": len(self.dropped),
+               "left_out_tasks": len(self.left_out), "crash_from_state": self.crash_from_state,
+               "crash_without_state": self.crash_without_state}
+        if not heldout:
+            out["dropped"] = [[t, i, list(m)] for t, i, m in self.dropped]
+            out["left_out"] = list(self.left_out)
+        return out
+
+
+def counted_rows(batch: str | Path, *, runs: int | None = None) -> Counted:
+    """The runs that every analysis of the batch counts, selected as ``confirm`` selects its cells (plan §2, §9): run
+    indices below R (``runs``; else the R of ``lock.json`` once the batch is locked; else the largest R whose cells
+    are all settled, ``choose_runs``); only the task and run index pairs that every system has (a dropped pair, and
+    a task that keeps no run index, are out); and a crashed cell as a failed, incorrect run: the row scored from its
+    saved state (``crash_rows``), else a placeholder that is failed before and after the audit
+    (``crash_placeholder``). With ``runs`` 1 run index 0 alone is read. A batch without one label per system (an
+    ablation) gives its rows below the lock's R as they are, with ``computed`` False."""
+    batch = Path(batch)
+    below, lock_r = data_lock.confirmatory_rows(batch, load_rows(batch))
+    labels = batch_labels(below)
+    if labels is None:
+        rows = [r for r in below if runs is None or cell(r)[2] < runs]
+        return Counted(rows, computed=False, reason=NOT_ONE_LABEL, runs=runs or lock_r, rows_read=len(below),
+                       rows_beyond_r=len(below) - len(rows))
+    inputs = read_batch(batch, labels, interim=runs == 1)
+    if runs is not None:
+        r_, rule = runs, "given"
+    elif lock_r:
+        r_, rule = lock_r, "R of the lock"
+    else:
+        r_, rule = choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), \
+            "largest R whose cells are all settled"
+    sel = select(inputs.rows, labels, r_, inputs.crashed, inputs.unresolved)
+    kept = {r.cell for rs in sel.cells.values() for r in rs}
+    rows = [r for r in inputs.rows if cell(r) in kept]
+    open_ = kept - {cell(r) for r in rows}                  # kept without a row: crashed cells without a state
+    system = dict(zip(labels, SYSTEMS))
+    sets = {r.get("task_id"): r.get("task_set") for r in below if r.get("task_set")}
+    rows += [crash_placeholder(c, system.get(c[0]), sets.get(c[1]))
+             for c in sorted(open_, key=lambda c: (str(c[0]), str(c[1]), c[2]))]
+    read = inputs.score_rows
+    beyond = sum(1 for r in read if cell(r)[2] >= r_)
+    counted = sum(1 for r in rows if not r.get(CRASH_FROM_STATE) and not r.get("no_row"))
+    return Counted(rows, runs=r_, runs_rule=rule, rows_read=len(read), rows_beyond_r=beyond,
+                   rows_dropped=len(read) - beyond - counted, dropped=list(sel.dropped), left_out=list(sel.left_out),
+                   crash_from_state=sum(1 for r in rows if r.get(CRASH_FROM_STATE)), crash_without_state=len(open_))
+
+
+def _count(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def selection_note(sel: dict | None) -> str | None:
+    """How the runs were chosen, from ``Counted.record``, for describe.md and error_analysis.md; None without a
+    record (a file made before the selection existed). Task ids appear only where the record lists them."""
+    if not sel:
+        return None
+    if not sel["computed"]:
+        return (f"Every row is counted, not the cells confirm keeps: {sel['reason']} (an ablation batch), so no "
+                "task and run index pair is dropped.")
+    parts = [f"The runs that confirm counts (analysis plan §2, §9): R = {sel['runs']} ({sel['runs_rule']})"]
+    if sel["rows_beyond_r"]:
+        parts.append(f"{_count(sel['rows_beyond_r'], 'row')} of run index {sel['runs']} or more left out")
+    if sel["dropped_pairs"]:
+        listed = ": " + "; ".join(f"{t} run {i} (no cell for {', '.join(m)})" for t, i, m in sel["dropped"]) \
+            if sel.get("dropped") else ""
+        parts.append(f"{_count(sel['dropped_pairs'], 'task and run index pair')} without a cell of every system dropped "
+                     f"({_count(sel['rows_dropped'], 'row')}){listed}")
+    if sel["left_out_tasks"]:
+        listed = ": " + ", ".join(sel["left_out"]) if sel.get("left_out") else ""
+        parts.append(f"{_count(sel['left_out_tasks'], 'task')} left out{listed}")
+    crashed = sel["crash_from_state"] + sel["crash_without_state"]
+    if crashed:
+        parts.append(f"{_count(crashed, 'crashed cell')} counted as {'a failed run' if crashed == 1 else 'failed runs'} "
+                     f"({sel['crash_from_state']} scored from {'its' if crashed == 1 else 'their'} saved state, "
+                     f"{sel['crash_without_state']} without one, failed before and after the audit)")
+    return "; ".join(parts) + "."
 
 
 def _parse_cell(text: str) -> Cell:
