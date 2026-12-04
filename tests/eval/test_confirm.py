@@ -107,6 +107,14 @@ def test_a_system_error_row_is_failed_and_not_correct():
     assert (r.correct, r.status, r.system_failure) == (False, "failed", True)
 
 
+def test_the_list_price_leaves_out_the_replays_within_the_run_and_old_rows_keep_the_metered_price():
+    """H3's list price reads ``usd_list_spent`` (without the replies the run's cache replayed), as the token measure
+    reads ``tokens_spent``; a row scored before that field existed falls back to ``usd_list``."""
+    assert cf.run_from_row(row(A, "a", usd_list=0.04, usd_list_spent=0.02)).usd == 0.02
+    assert cf.run_from_row(row(A, "a", usd_list=0.04)).usd == 0.04
+    assert cf.run_from_row(row(A, "a", usd_list=0.04, usd_list_spent=None)).usd == 0.04
+
+
 # --- per-task values ----------------------------------------------------------------------------------------
 
 def test_p_is_the_exact_share_of_correct_runs_adaptive_minus_single_with_two_runs():

@@ -307,6 +307,22 @@ def test_cost_table():
     assert a["specialists_per_task"]["mean"] == 0.5 and a["runs_without_a_call"] == 1
 
 
+def test_calls_model_seconds_and_price_leave_out_the_replays_within_the_run():
+    """``calls_spent``, ``llm_seconds_spent`` and ``usd_list_spent`` are read as confirm reads them; a row scored
+    before they existed gives its metered values, and the rows that did are counted."""
+    runs = [
+        run("fixed", "t1", 0, "correct", calls=10, calls_spent=6, llm_seconds=90.0, llm_seconds_spent=50.0,
+            usd_list=0.3, usd_list_spent=0.2, audited=False),
+        run("fixed", "t2", 0, "correct", calls=4, llm_seconds=30.0, usd_list=0.1, audited=False),     # an older row
+    ]
+    c = describe.cost_table(runs, ["fixed"])["fixed"]
+    assert (c["calls"]["mean"], c["llm_seconds"]["mean"]) == (5.0, 40.0)
+    assert c["usd_list"]["mean"] == pytest.approx(0.15) and c["usd_list"]["total"] == pytest.approx(0.3)
+    assert c["cost_rows_metered"] == 1
+    o = describe.other_table(runs, ["fixed"])["fixed"]
+    assert o["usd_list"]["total"] == pytest.approx(0.3)
+
+
 # ---------------------------------------------------------------------------
 # Routing
 # ---------------------------------------------------------------------------

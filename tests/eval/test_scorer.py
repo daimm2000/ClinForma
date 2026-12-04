@@ -17,6 +17,7 @@ from clinforma.eval.mutation import mutants
 from clinforma.eval.scorer import (
     SPECIALIST_ROLE,
     Score,
+    _cache_fields,
     cache_use,
     clarification,
     evaluate_config,
@@ -340,6 +341,38 @@ def test_cache_use_reads_what_the_llm_client_writes(tmp_path):
     assert use.tokens_replayed_within_run == a.usage.tokens and use.llm_retries == 0
 
 
+class _Priced(FakeBackend):
+    """A backend whose every reply costs 0.01 dollars at list price and 7 model seconds."""
+
+    def call(self, *a, **k):
+        reply = super().call(*a, **k)
+        reply.usage.usd_list, reply.usage.seconds = 0.01, 7.0
+        return reply
+
+
+def test_spent_cost_leaves_out_the_replays_within_the_run_as_tokens_spent_does(tmp_path):
+    """A reply replayed from the cache inside the run is metered again with its first call's price, seconds and call
+    count; ``usd_list_spent``, ``calls_spent`` and ``llm_seconds_spent`` leave it out, as ``tokens_spent`` does."""
+    schema = {"title": "Reply", "type": "object"}
+    client = LLMClient(LLMConfig(provider="fake", model="fake"), trace=Trace(tmp_path / "run"),
+                       cache_root=tmp_path / "cache", backend=_Priced([{"x": 1}, {"x": 2}]), retry_delays=())
+    client.call_raw("implementer", "system", "prompt A", schema)
+    client.call_raw("implementer", "system", "prompt A", schema)   # the same request again: a replay within the run
+    client.call_raw("implementer", "system", "prompt B", schema)
+    usage = client.budget.to_dict()
+    tot = usage["total"]
+    assert (tot["calls"], tot["usd_list"], tot["seconds"]) == (3, pytest.approx(0.03), pytest.approx(21.0))
+    use = cache_use(tmp_path / "run" / "trace.jsonl")
+    assert use.usd_replayed_within_run == pytest.approx(0.01) and use.seconds_replayed_within_run == pytest.approx(7.0)
+    fields = _cache_fields(use, tot, role_tokens(usage))
+    assert fields["calls_spent"] == 2
+    assert fields["usd_list_spent"] == pytest.approx(0.02) and fields["llm_seconds_spent"] == pytest.approx(14.0)
+    assert fields["tokens_spent"] == tot["tokens"] - use.tokens_replayed_within_run
+    # without a trace the spent cost is unknown, not the metered cost
+    none = _cache_fields(None, tot, role_tokens(usage))
+    assert (none["calls_spent"], none["usd_list_spent"], none["llm_seconds_spent"]) == (None, None, None)
+
+
 def test_trace_file_prefers_the_run_folder_and_falls_back_to_the_runs_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
     st = RunState(run_id="r9", system="single", request="q", spec=TaskSpec(request="q"))
@@ -364,10 +397,12 @@ def test_score_reports_cache_use_tokens_spent_and_tokens_by_role(task, tmp_path)
     # the auditor's replay is taken off the auditor; the specialist's reply came from an earlier process
     assert s.tokens_spent_by_role == {"auditor": 100, "specialist:lab": 40}
     assert sum(s.tokens_spent_by_role.values()) == s.tokens_spent
+    assert s.calls_spent == 2 and s.usd_list_spent == 0.0 and s.llm_seconds_spent == 0.0
     # without a trace the cache use is unknown, not zero
     s = score_run(task, state(task, task.reference_yaml, usage=usage))
     assert (s.calls_cached, s.calls_cached_within_run, s.calls_cached_cross_run, s.tokens_replayed_within_run,
-            s.tokens_spent, s.llm_retries, s.tokens_spent_by_role) == (None,) * 7
+            s.tokens_spent, s.llm_retries, s.tokens_spent_by_role, s.calls_spent, s.usd_list_spent,
+            s.llm_seconds_spent) == (None,) * 10
     assert s.tokens == 240 and s.tokens_by_role == {"auditor": 200, "specialist:lab": 40}
 
 

@@ -116,7 +116,7 @@ class Run:
     before: str | None              # status before the audit; None when the row does not record it
     recall: Fraction | None         # key-matched recall, exact
     tokens: float | None            # tokens_spent; None when the run has no token value
-    usd: float | None               # list price
+    usd: float | None               # list price: usd_list_spent, else (a row scored before it existed) usd_list
     system_failure: bool = False
     at_cap: bool = False            # stopped at the token cap
     unmatched: int | None = None    # questions under an unmatched key
@@ -139,6 +139,17 @@ def _positive(x) -> float | None:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 else None
 
 
+SPENT = {"usd_list": "usd_list_spent", "calls": "calls_spent", "llm_seconds": "llm_seconds_spent"}
+
+
+def spent(row: Mapping, field: str):
+    """A cost field of a row without the replays within the run (``scorer._cache_fields``: ``usd_list_spent``,
+    ``calls_spent``, ``llm_seconds_spent``), as ``tokens_spent`` leaves them out of the tokens; a row scored before
+    that field existed, or whose trace could not be read, gives the metered field."""
+    value = row.get(SPENT[field])
+    return row.get(field) if value is None else value
+
+
 def run_from_row(row: Mapping, failure_classes: Sequence[str] = SYSTEM_FAILURE_CLASSES) -> Run:
     """The analysis's view of a score row (plan §3, §9)."""
     label, task, ri = cell(row)
@@ -159,7 +170,7 @@ def run_from_row(row: Mapping, failure_classes: Sequence[str] = SYSTEM_FAILURE_C
         before = pre if pre in STATUSES else FAILED          # first audited config not saved: failed before
     unmatched = row.get("n_unmatched")
     return Run(label, task, ri, correct, status, before, exact(row.get("recall")), _positive(row.get("tokens_spent")),
-               _positive(row.get("usd_list")), failure,
+               _positive(spent(row, "usd_list")), failure,
                row.get("stopped") == "budget" or row.get("failure_class") == "budget",
                unmatched if isinstance(unmatched, int) else None, recall_one_key=exact(row.get("recall_one_key")))
 

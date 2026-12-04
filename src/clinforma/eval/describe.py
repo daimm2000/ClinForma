@@ -530,9 +530,20 @@ def _n_specialists(row: dict) -> int | None:
     return None if by_role is None else sum(1 for role, n in by_role.items() if role.startswith(SPECIALIST) and n > 0)
 
 
+def _usd_list(rs: list[Run]) -> dict:
+    """The list-price dollars per run and in total, without the replays within a run (``confirm.spent``)."""
+    usd = [cf.spent(r.row, "usd_list") for r in rs]
+    return {**_quantiles(usd), "total": sum(x or 0.0 for x in usd)}
+
+
 def cost_table(runs: list[Run], labels: list[str]) -> dict:
     """Per label: tokens per run and their split into specialist calls and the rest, specialists called per task,
-    model and wall-clock seconds, calls and list-price dollars, as far as the rows hold them."""
+    model and wall-clock seconds, calls and list-price dollars, as far as the rows hold them.
+
+    Calls, model seconds and list-price dollars leave out the replies the run's cache replayed for a request the same
+    run had already made (``calls_spent``, ``llm_seconds_spent``, ``usd_list_spent``, read as confirm reads them,
+    ``confirm.spent``); a row without them (scored before they existed, or its trace unread) gives its metered
+    values, and ``cost_rows_metered`` counts those rows."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         measure = _token_measure(rs)
@@ -560,15 +571,23 @@ def cost_table(runs: list[Run], labels: list[str]) -> dict:
                                      "min": min(task_means) if task_means else None,
                                      "max": max(task_means) if task_means else None,
                                      "tasks": len(task_means), "runs_missing": missing_specialists},
-            "llm_seconds": _quantiles(r.row.get("llm_seconds") for r in rs),
+            "llm_seconds": _quantiles(cf.spent(r.row, "llm_seconds") for r in rs),
             "seconds": _quantiles(r.row.get("seconds") for r in rs),
-            "calls": _quantiles(r.row.get("calls") for r in rs),
-            "usd_list": {**_quantiles(r.row.get("usd_list") for r in rs),
-                         "total": sum(r.row.get("usd_list") or 0.0 for r in rs)},
+            "calls": _quantiles(cf.spent(r.row, "calls") for r in rs),
+            "usd_list": _usd_list(rs),
+            "cost_rows_metered": sum(any(r.row.get(f) is None for f in cf.SPENT.values()) for r in rs),
             "runs_at_token_cap": sum(r.row.get("stopped") == "budget" for r in rs),
             "runs_without_a_call": sum(not r.row.get("calls") for r in rs),
         }
     return out
+
+
+def _metered_note(cost: dict, labels: list[str]) -> str:
+    """How many runs give their metered calls, model seconds and dollars (a row scored before the fields without
+    the replays existed); empty when none does."""
+    n = sum(cost[lab].get("cost_rows_metered", 0) for lab in labels)
+    return (f" ({n} run{'s' if n != 1 else ''} scored before that split, or without a readable trace, give "
+            f"{'their' if n != 1 else 'its'} metered values)") if n else ""
 
 
 # ---------------------------------------------------------------------------
@@ -773,8 +792,7 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
             "jaccard": _stat(r.row.get("jaccard") for r in rs if r.row.get("runs") and not overlap_withheld(r.row)),
             "jaccard_withheld": sum(bool(r.row.get("runs")) and overlap_withheld(r.row) for r in rs),
             "seconds": _quantiles(r.row.get("seconds") for r in rs),
-            "usd_list": {**_quantiles(r.row.get("usd_list") for r in rs),
-                         "total": sum(r.row.get("usd_list") or 0.0 for r in rs)},
+            "usd_list": _usd_list(rs),
             "usd_billed_total": sum(r.row.get("usd_billed") or 0.0 for r in rs),
         }
     return out
@@ -1203,8 +1221,10 @@ def markdown(desc: dict) -> str:
                    "Runs without a call"], rows)
     out += ["Token measure `spent`: the plan's measure (§3), without the replies the run's cache returned for a "
             "request the same run had already made; `metered`: every reply as metered (rows scored before the split "
-            "per role existed). Model seconds add up the model calls, which run in parallel in the adaptive graph's "
-            "proposals and in sequence in the fixed workflow.", ""]
+            "per role existed). Model seconds, calls and dollars leave out the same replays"
+            + _metered_note(desc["cost"], labels)
+            + ". Model seconds add up the model calls, which run in parallel in the adaptive graph's proposals and "
+            "in sequence in the fixed workflow.", ""]
 
     # Routing
     out += ["## Routing (adaptive runs)", ""] + _routing_markdown(desc["routing"])
