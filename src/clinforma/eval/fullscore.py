@@ -4,12 +4,15 @@ stays a development preview).
 
     # 1. development Mac, no data: every distinct config of a batch, once, with a manifest
     python -m clinforma.eval.fullscore export results/eval/<batch> --out results/fullscore/<batch> [--runs N]
+    #    or, references only (no batch): the references, second references and alternatives of a task root
+    python -m clinforma.eval.fullscore export --tasks eval/tasks/<set> --out <folder outside the repository>
+    #    (steps 2 and 3 as below; then, on the Mac: python -m clinforma.eval.fullscore refs --scores <FILE> --out <DIR>)
     # 2. cluster: every config on every shard (resumable; one slice of the configs per Slurm array task)
     python -m clinforma.eval.fullscore labels --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
-        [--workers N] [--only SHA ...] [--slice I/N]
-    # 3. cluster: aggregates only
+        [--workers N] [--only SHA ...] [--slice I/N] [--attempt N] [--error-file FILE]
+    # 3. cluster: aggregates only (exit code 3: the labels job stopped for some configs; run the repeat it wrote)
     python -m clinforma.eval.fullscore compare --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
-        --out <FILE>
+        --out <FILE> [--attempt N] [--name NAME] [--error-file FILE]
     # 4. development Mac: a copy of the batch whose verdicts come from the full data
     python -m clinforma.eval.fullscore apply results/eval/<batch> --scores <FILE> --out results/eval/<batch>-full [--s1]
 
@@ -17,25 +20,47 @@ stays a development preview).
 (``errors.scored_against``: a rescored batch's ``--task-root``). For every run it takes the final config and the
 first audited config (what the scorer scores for ``pre_audit_status``; none for a run that was never audited, whose
 pre-audit config is its final one, or whose first audited config was not saved), and for every task its
-``reference.yaml``. Each distinct text is written once, as ``configs/<sha256 of the text>.yaml``; ``manifest.json``
-names the batch, the task folders, the code commit and, per run, the sha of each config (null: none).
+``reference.yaml`` and ``alternatives/<K>.yaml`` for every must-ask key K of its ``must_ask.yaml`` (a task without the
+folder has none). The folder's other files are no alternatives (``check_task`` warns about them and never checks
+them): their names are listed per task as ``alternatives_other``, and hidden files are skipped. A task folder whose
+``must_ask.yaml`` cannot be read is refused. Each distinct text is written once, as ``configs/<sha256 of the
+text>.yaml``; ``manifest.json`` names the batch, the task folders, the code commit, per task the sha of its reference
+and of each alternative by key, and per run the sha of each config (null: none).
+
+**export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
+no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
+``reference.yaml``, its ``reference_g.yaml`` (the second reference) when there is one, and its alternatives. The
+manifest has no runs, ``references_only`` true, ``second_reference`` per task (null: none), and ``heldout`` when a
+part of DIR's path is named heldout. A held-out root's export holds its configs and names its tasks: it is refused
+inside the repository.
 
 **labels** runs every distinct config on every shard of the dataset and keeps the rows of each under
 ``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
 already written is skipped and a shard is written to a temporary file first, so the step resumes where it stopped.
 ``--slice I/N`` takes every N-th config of the sorted shas from the I-th on, and ``--only`` the configs whose sha
-starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kind of
-its error only (the exception's class; never its message, which can quote data values) in ``WORK/errors/<sha>.json``;
-``WORK/errors.json`` gathers them. A config that fails is tried again by the next ``labels`` call.
+starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kinds of
+its errors only (the exception's class; never its message, which can quote data values) in
+``WORK/errors/<sha>.json``: ``error_types`` (every kind), ``n_shards_failed``, ``infrastructure`` (every failed shard
+failed for memory, time or the file system: a MemoryError, an OSError or a subclass of either, TimeoutError included,
+also inside ACES's error; ``infrastructure_error``) and ``error_type`` (the config's own error when a shard failed with
+one, else the first kind). ``WORK/errors.json`` gathers them. A config that fails is tried again by the next
+``labels`` call. ``--attempt N`` (2 for the repeat below) is recorded, the highest one, for every config the call
+labels, in ``WORK/attempts/<sha>.json``.
 
 **compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
 of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
-and positives; a digest of its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
+and positives, overall and per split (``splits``: train, tuning and held_out, the split folder of the shard);
+whether its rows have one label only (``one_label``: rows, and no positive or no negative among them); a digest of
+its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
 only the reference has, only the config has, and the label changes between them; the Jaccard index of the two row
 multisets (``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys
 (``jaccard_keys``); and the share of shared keys with the same label (``label_agreement``, a key positive when any of
 its rows is). The same again under S1, with ``_s1`` appended: the rows whose prediction time lies in a same-minute
-span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides.
+span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides. The task's
+alternatives are configs of the task like the others. Per task ``alternatives`` gives one entry per key (its sha;
+whether it ran, else its error kind; rows, subjects, positives; whether its rows equal the reference's, also under
+S1), and every config that ran gets ``equal_alternatives`` and ``equal_alternatives_s1``: the sorted keys of the
+alternatives that ran and whose rows equal the config's (by digest). S2a reads them on the full data (plan §8).
 
 - Rows are multisets of (subject, prediction time, label). At one (subject, prediction time) equal rows cancel; what
   is left on the two sides is paired one to one, each pair a label change, and a row without a partner is a row
@@ -45,10 +70,38 @@ span of their subject (``scorer.same_minute_spans``, computed per shard) are lef
   else.
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
+- A count that others would give back by addition is withheld (``withhold``, plan §3): when a config has a
+  per-split count from 1 to 9, its tuning and held_out counts are null (train stays), and a total whose train
+  count is 10 or more and whose part outside train is from 1 to 9 is the range of its values ("2001-2009"); when a
+  kind of S1 span has 1 to 9 spans, neither kind is written. Not closed: the identities between the row counts and the comparison counts, and what an
+  index tells about small row sets (``floor3``).
+
+Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
+does not run (``error_type``: that kind). A config whose labels stopped for memory, time or the file system only, or
+that has a shard with neither rows nor an error mark (its array task was killed for memory or time), is a failure of
+the job, not of the config. With ``--attempt 1`` (the default) compare then writes no scores file and exits with code
+3; it prints the number of such configs and the exact lines of the repeat, and writes them to
+``<scores file without .json>.repeat.sh`` (``guard.py`` keeps the job's stdout private): the labels job again for
+those configs only (``ONLY`` = their sha prefixes, one array task each, four times the job script's ``--mem`` and
+``--time``, ``ATTEMPT=2``), then the compare job with ``--attempt 2`` once that array has ended, finished or not.
+With ``--attempt 2`` or more such a config does not run, with the one error kind ``JobStoppedTwice``; for a
+reference this means apply refuses the batch. compare refuses instead when such a config was not labelled again by a
+labels call with ``--attempt 2`` or more (the repeat has not run). The scores file records ``attempt``. The job is
+repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again, compare
+counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of a lower attempt
+leaves every config the repeat labelled as the repeat left it (only a higher ``--attempt`` labels such configs again:
+a further try, outside the plan). compare refuses, at any ``--attempt``, a config that no labels call has started on
+(no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
+
+A file at compare's ``--out`` is the last compare's: an older one is moved aside when compare starts
+(``<name>.before-<time>.json``), and a repeat file once compare has written scores. ``--error-file FILE`` (labels and
+compare) receives the message of a refusal (exit code 2) or of the repeat (exit code 3), which names counts, folders
+and config shas only: ``guard.py`` keeps the job's output private.
 
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
-config, ``rescore.json`` when the batch has one, the report, and ``fullscore.json`` (where the scores came from, and
-per system the demo-based status against the full-data status). Every row keeps its demo-based values under new
+config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
+report, and ``fullscore.json`` (where the scores came from, and per system the demo-based status against the
+full-data status). Every row keeps its demo-based values under new
 names (``demo_correct``, ``demo_status``, ``demo_runs``, ``demo_jaccard``, ``demo_pre_audit_status``,
 ``demo_pre_audit_correct``, ``demo_repaired``, ``demo_regressed``; ``demo_equal`` keeps its name) and gets the
 full-data comparison (``full_*``). Then ``correct`` is: the config runs on the full data and on the hidden patients,
@@ -56,22 +109,40 @@ every hidden patient passes (``hidden_pass``), and ``full_equal`` (``--s1``: ``f
 correct, runs_but_wrong, or failed (no final config, or one that does not run on the full data or on the hidden
 patients); ``runs`` and ``jaccard`` are the full data's; ``pre_audit_status`` and ``pre_audit_correct`` follow the same
 rule for the pre-audit config, and ``repaired`` and ``regressed`` follow from them. So ``confirm`` and ``describe``
-read full-data correctness from the new folder unchanged.
+read full-data correctness from the new folder unchanged. ``full_equal_alternatives`` and
+``full_equal_alternatives_s1`` are the final config's ``equal_alternatives``: a list when it ran on the full data,
+None when there is none, it did not run, or the scores file has no alternatives for the task (an older export).
+``fullscore.json`` gives the number of alternatives that did not run on the full data, per task for a development
+batch and in total for a held-out one, and the runs whose status changed (``status_changes``: label, task and run
+index; for a held-out batch an empty list, so that the file names no task) and their number
+(``status_changes_count``).
+
+**refs** (development Mac) reads a scores file only and writes ``references.json`` and ``references.md``, whose first
+lines say who may read them (a held-out set's per-task values are for Howie): per task the reference's size (rows,
+subjects, positives, positives in the train split, share positive from the published counts, rows S1 leaves out,
+one label only); whether ``reference_g.yaml`` exists, runs and gives the reference's rows, and if not the banded rows
+only one side has and the label changes (also under S1); per alternative whether it runs and gives the reference's
+rows. Such an alternative is flagged: its other answer changes no row on the full data. The terminal shows totals
+only for a held-out set (references that ran and did not, with no rows, with one label only; second references that
+differ; alternatives that do not run or give the reference's rows), and the tables too for development tasks.
 
 apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
-configs that changed since the export, a config without a score, and a reference that did not run on the full data.
+configs, references or alternatives that changed since the export, a config without a score, and a reference that
+did not run on the full data.
 For a held-out batch only counts are printed.
 """
 
 from __future__ import annotations
 
 import argparse
+import builtins
 import hashlib
 import hmac
 import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -85,8 +156,9 @@ from pathlib import Path
 
 import polars as pl
 import yaml
+from pydantic import TypeAdapter
 
-from clinforma.downstream import _as_labels, _Inline, _run_aces, data_shards
+from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
 from clinforma.eval.rescore import (
@@ -101,9 +173,10 @@ from clinforma.eval.rescore import (
     saved_state,
     task_dir,
 )
-from clinforma.eval.rows import RESCORE_INFO, cell, read_rows, load_rows, rescore_info
+from clinforma.eval.rows import RESCORE_INFO, cell, is_heldout, read_rows, load_rows, rescore_info
 from clinforma.eval.scorer import SAME_MINUTE_PAIRS, Span, first_audited_config, same_minute_spans, was_audited
 from clinforma.paths import REPO_ROOT, runs_dir
+from clinforma.spec import MustAskItem
 from clinforma.state import RunState
 from clinforma.tools.aces_runner import AcesError
 
@@ -113,12 +186,51 @@ MANIFEST, CONFIGS = "manifest.json", "configs"
 ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
 PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
+LOCK = "lock.json"
+"""The record of the lock of the confirmatory data (analysis plan §2) in a batch folder: apply copies it."""
+SECOND_REFERENCE = "reference_g.yaml"
+"""A task's second reference, written apart from ``hidden_spec.yaml`` (``eval/second_reference.py``)."""
+REFS_FORMAT = "clinforma-fullscore-refs/1"
+REFS_JSON, REFS_MD = "references.json", "references.md"
+REFS_NOTE_HELDOUT = ("For Howie: held-out per-task values. No model session reads this file before run 0 is scored on "
+                     "the full data (ROADMAP W5); the authoring session never does.")
+REFS_NOTE_DEV = "Development tasks: per-task values on the full data; no held-out task."
+"""The first line of ``references.md`` and ``references.json``: who may read them."""
 
 KEY = ["subject_id", "prediction_time"]
 TRIPLE = [*KEY, "boolean_value"]
 SPAN_CODES = tuple(code for _, leave, enter in SAME_MINUTE_PAIRS for code in (leave, enter))
-STRUCTURAL = frozenset({"n_shards"})
+STRUCTURAL = frozenset({"n_shards", "attempt"})
 """Whole numbers of the scores file that count no patient and no row: written exactly, whatever their size."""
+SIZES = ("n_rows", "n_subjects", "n_positive")
+"""A config's size counts, written overall and per split."""
+KEPT_SPLIT = "train"
+"""The split whose counts stay when ``withhold_splits`` withholds the others: plan §13 picks the downstream task by
+its reference's positive labels in the train split."""
+SPAN_KINDS = ("n_spans_hospital", "n_spans_icu")
+WITHHELD = ("A count from 1 to 9 that other counts would give back by addition is not written: when a config has a "
+            "per-split count from 1 to 9, its tuning and held_out counts are null, and a total whose train count is "
+            "10 or more and whose part outside train is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); "
+            "when a kind of S1 span has 1 to 9 spans, neither kind is written (null).")
+"""What the scores file says, under ``withheld``, about the counts it withholds (``withhold``)."""
+
+INFRASTRUCTURE = (MemoryError, OSError)
+"""Errors of the scoring job, not of the config (plan §9, "Scoring on the full data"): memory, and the operating and
+file system (OSError and its subclasses, TimeoutError among them)."""
+_INFRASTRUCTURE_NAMES = frozenset(n for n, c in vars(builtins).items()
+                                  if isinstance(c, type) and issubclass(c, INFRASTRUCTURE))
+JOB_STOPPED_TWICE = "JobStoppedTwice"
+"""The error kind compare writes for a config whose labels job stopped for memory, time or the file system on the
+first try and again on the repeat with four times the memory and time (a labels call of attempt 2 or more had started
+on it): the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
+ATTEMPTS = "attempts"
+"""``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config."""
+REPEAT_EXIT = 3
+"""The exit code of compare --attempt 1 when the labels job stopped for some configs: no scores file; repeat them."""
+REPEAT_FACTOR = 4
+"""The repeat gets four times the labels job's memory and time (plan §9)."""
+JOBS = REPO_ROOT / "scripts" / "downstream" / "c2b2" / "jobs"
+LABELS_JOB, COMPARE_JOB = JOBS / "fullscore_labels.sbatch", JOBS / "fullscore_compare.sbatch"
 
 REQUIRED = ("audited", "hidden_runs", "hidden_pass", "pre_audit_hidden_runs", "pre_audit_hidden_pass")
 """The row fields apply needs: the hidden patients' result of the final and the pre-audit config apart from the demo's
@@ -134,6 +246,22 @@ STATUSES = ("correct", "runs_but_wrong", "failed")
 class FullScoreError(Exception):
     """A step cannot run as asked. The message gives counts, folders and config shas only: never a row of data,
     and never a task name, so it can be shown for any batch."""
+
+
+class RepeatNeeded(FullScoreError):
+    """compare --attempt 1 found configs whose labels job stopped for memory, time or the file system: a failure of
+    the job, not of the config (plan §9). No scores file is written; the labels job is repeated once for them with
+    four times the memory and time, then compare runs with --attempt 2. ``configs``: their shas, sorted; ``needed``:
+    every config the export names; ``commands`` and ``path``: the repeat, once ``compare`` has written it."""
+
+    def __init__(self, configs: Iterable[str], needed: Iterable[str]):
+        self.configs, self.needed = sorted(configs), sorted(needed)
+        self.commands: list[str] = []
+        self.path: Path | None = None
+        super().__init__(f"the labels of {len(self.configs)} of the {len(self.needed)} configs stopped for memory, "
+                         "time or the file system: a failure of the job, not of the configs (analysis plan §9). "
+                         "Repeat the labels job once for them with four times the memory and time, then run compare "
+                         "--attempt 2")
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +280,88 @@ def small(n: int | None) -> int | str | None:
     return SMALL if 1 <= n <= 9 else n
 
 
+def band(lo: int, hi: int) -> str:
+    """A count known only to lie from ``lo`` to ``hi``, as the scores file writes it: "1-9" (SMALL) for a small
+    count, "2001-2009" for a total that ``withhold_splits`` writes as a range."""
+    return f"{lo}-{hi}"
+
+
+def _is_small(n) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 9
+
+
+def withhold_splits(entry: dict) -> dict:
+    """A config entry (exact counts) whose per-split counts cannot give a count from 1 to 9 back by addition
+    (plan §3: every count from 1 to 9 leaves the cluster as "1-9"). A copy: the raw entry is not changed.
+
+    The counts of the three splits add up to the total, so one banded cell next to exact ones would be their
+    difference, and an exact total next to an exact train count would give the rows of tuning and held_out
+    together. When any per-split count of the config (rows, subjects or positives) is from 1 to 9:
+
+    - the tuning and held_out counts of all three sizes are withheld (None), whatever their values, so that a
+      withheld cell does not tell whether it was the small one; all three sizes together, because one size bounds
+      another split by split (positives and subjects never exceed rows);
+    - the train counts stay, banded as usual (plan §13 picks the downstream task by its reference's positives in
+      train);
+    - a total stays exact, unless its train count is exact and the rest (tuning and held_out) is from 1 to 9: then
+      it is written as the range of its values, train + 1 to train + 9 (``band``).
+
+    An exact total minus an exact train count is then 0 or at least 10, and every split pair that sums to it is
+    possible, so neither the small cell nor any sum of cells can be told (tests/eval/test_fullscore_withheld.py
+    checks every case of up to 45 rows, as an attacker who knows this rule). Inequalities between sizes (positives
+    and subjects never exceed rows) can still narrow a band in contrived cases, and the identities between sizes and
+    comparison counts are not closed here (``floor3``)."""
+    splits = entry.get("splits")
+    if not splits or not any(_is_small(v) for counts in splits.values() for v in counts.values()):
+        return entry
+    out = {**entry, "splits": {sp: dict(c) if sp == KEPT_SPLIT else {f: None for f in c} for sp, c in splits.items()}}
+    for f in SIZES:
+        kept = (splits.get(KEPT_SPLIT) or {}).get(f, 0)
+        rest = entry[f] - kept
+        if not _is_small(kept) and 1 <= rest <= 9 and entry[f] >= 10:
+            out[f] = band(kept + 1, kept + 9)
+    return out
+
+
+def withhold_span_kinds(s1: dict) -> dict:
+    """The S1 span counts with neither kind written (None) when a kind has 1 to 9 spans: the two kinds add up to the
+    number of spans, which stays (plan §3). A copy."""
+    if not any(_is_small(s1.get(k)) for k in SPAN_KINDS):
+        return s1
+    return {**s1, **{k: None for k in SPAN_KINDS}}
+
+
+def withhold(tasks: dict) -> dict:
+    """The raw tasks with ``withhold_splits`` applied to every config; an alternative's entry repeats its config's
+    sizes as they are written, never the exact ones. A copy: the raw result keeps its exact counts."""
+    out = {}
+    for t, task in tasks.items():
+        configs = {s: withhold_splits(e) for s, e in task["configs"].items()}
+        out[t] = {**task, "configs": configs}
+        if "alternatives" in task:
+            out[t]["alternatives"] = {k: {**a, **{f: configs[a["sha"]][f] for f in SIZES}} if a.get("runs") else dict(a)
+                                      for k, a in task["alternatives"].items()}
+    return out
+
+
+def floor3(num: int, den: int) -> float:
+    """``num / den`` rounded down to three decimals, computed in whole numbers so that no float error moves it.
+
+    The overlap indices (``jaccard_rows``, ``jaccard_keys``, ``label_agreement`` and their ``_s1`` forms) leave the
+    cluster this way. Why: small counts are banded ("1-9"), and an exact index next to an exact row count would give
+    the small count back (with 5,000 rows, 0.9992 says that 4 rows differ). Rounded down, never to nearest, so that
+    an index is 1.0 only when the two sets are equal.
+
+    What three decimals do not hide (plan §3 lists these numbers; not closed here): one step of 0.001 spans about
+    n / 2,000 rows of a union of n rows, so below about 20,000 rows the index, with the two exact row counts, narrows
+    a small count and below about 2,000 rows can give it exactly; on larger sets a step that ends inside the band
+    still tells on which side the count lies. And two identities hold between published counts: the rows of a
+    config minus the reference's equal the rows only the config has minus those only the reference has, and the
+    same holds under S1 with the rows S1 leaves out; with both row counts exact, one banded side next to an exact
+    other side is given back."""
+    return (num * 1000 // den) / 1000
+
+
 def error_type(e: BaseException) -> str:
     """The kind of a failure, never its message (a message can quote data values): the exception's class, and for
     ACES's own error (``AcesError`` wraps what ACES raised) the wrapped class too, e.g. ``AcesError(KeyError)``."""
@@ -164,6 +374,48 @@ def error_type(e: BaseException) -> str:
         if inner:
             return f"{name}({inner})"
     return name
+
+
+def infrastructure_kind(kind: str) -> bool:
+    """True when a recorded error kind (``error_type``) names a failure of the job by its name: a built-in
+    MemoryError or OSError or one of their built-in subclasses, bare or inside ACES's error (``AcesError(...)``). Used
+    for error marks written before the labels step recorded ``infrastructure`` itself, and for the runner's own
+    errors, which carry the kind in their message only."""
+    m = re.fullmatch(r"([A-Za-z_]\w*)(?:\(([A-Za-z_]\w*)\))?", kind or "")
+    return bool(m) and any(n in _INFRASTRUCTURE_NAMES for n in m.groups() if n)
+
+
+def infrastructure_error(e: BaseException) -> bool:
+    """True when a failure on the full data is the job's, not the config's (plan §9, "Scoring on the full data"): the
+    exception, or one it was raised from (``raise ... from``: ``AcesError`` wraps what ACES raised), is a MemoryError
+    or an OSError, subclasses included (numpy's and pyarrow's memory errors, TimeoutError, a full disk). Such a
+    config is labelled again once with four times the memory and time; any other error means the config does not
+    run. Decided where the exception is caught, because a subclass is known only from the exception itself."""
+    seen, x = set(), e
+    while x is not None and id(x) not in seen:
+        if isinstance(x, INFRASTRUCTURE):
+            return True
+        seen.add(id(x))
+        x = x.__cause__
+    return infrastructure_kind(error_type(e))
+
+
+def stopped_for_job(mark: dict) -> bool:
+    """Whether a config's error mark (``WORK/errors/<sha>.json``) records a failure of the job only: every shard
+    that failed failed for memory, time or the file system. An older mark, without ``infrastructure``, is read from
+    its kind."""
+    if "infrastructure" in mark:
+        return bool(mark["infrastructure"])
+    return infrastructure_kind(mark.get("error_type", ""))
+
+
+def labels_stopped(work: str | Path, sha: str, shards: list[tuple[str, str, Path]]) -> bool:
+    """Whether a config's labels stopped for the job: a shard has no rows, and the config has no error mark (its
+    array task was killed) or one that records a failure of the job only (``stopped_for_job``)."""
+    if all(rows_file(Path(work), sha, sp, sh).is_file() for sp, sh, _ in shards):
+        return False
+    mark = Path(work) / ERROR_MARKS / f"{sha}.json"
+    return not mark.is_file() or stopped_for_job(json.loads(mark.read_text()))
 
 
 def code_commit() -> str:
@@ -197,12 +449,33 @@ def _has_config(text: str | None) -> bool:
     return bool(text and text.strip())
 
 
-def _write_json(path: Path, obj) -> None:
-    """Write JSON atomically: a reader sees the old file or the new one, never half of one."""
+def _write_text(path: Path, text: str) -> None:
+    """Write a file atomically: a reader sees the old file or the new one, never half of one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    tmp.write_text(json.dumps(obj, indent=1) + "\n")
+    tmp.write_text(text)
     os.replace(tmp, path)
+
+
+def _write_json(path: Path, obj) -> None:
+    """Write JSON atomically (``_write_text``)."""
+    _write_text(path, json.dumps(obj, indent=1) + "\n")
+
+
+def move_aside(path: str | Path) -> Path | None:
+    """Rename a file to ``<name>.before-<time><suffix>`` (``-2``, ``-3``, ... when that name is taken), so that a later
+    step never finds it where its own output goes and nothing is written over; None when there is no file."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    stem, suffix = (path.name[:-len(path.suffix)], path.suffix) if path.suffix else (path.name, "")
+    base = f"{stem}.before-{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+    target, n = path.with_name(base + suffix), 1
+    while target.exists():
+        n += 1
+        target = path.with_name(f"{base}-{n}{suffix}")
+    os.rename(path, target)
+    return target
 
 
 def _outside_repository(work: str | Path) -> Path:
@@ -226,9 +499,62 @@ def rows_file(work: Path, sha: str, split: str, shard: str) -> Path:
 # Export (development Mac, no data)
 # ---------------------------------------------------------------------------
 
+def must_ask_keys(folder: Path) -> list[str] | None:
+    """The must-ask keys of a task folder, read from ``must_ask.yaml`` as ``check_task`` reads it; None when the file
+    is missing or cannot be read (``check_task`` names the problem)."""
+    try:
+        text = (Path(folder) / "must_ask.yaml").read_text(encoding="utf-8")
+        items = TypeAdapter(list[MustAskItem]).validate_python(yaml.safe_load(text) or [])
+    except Exception:
+        return None
+    return [m.key for m in items]
+
+
+def alternative_files(folder: Path, keys: Iterable[str]) -> tuple[dict[str, Path], list[str]]:
+    """``alternatives/<K>.yaml`` by K for each must-ask key K in ``keys`` that has one, and the names of the folder's
+    other entries, sorted. A hidden entry is neither (a dotfile, such as the ``._<K>.yaml`` macOS writes next to a
+    file copied to another file system); an entry not named <must-ask key>.yaml is no alternative: ``check_task``
+    warns about it and never checks it (docs/task_authoring.md)."""
+    alts, keys = Path(folder) / "alternatives", set(keys)
+    if not alts.is_dir():
+        return {}, []
+    taken, other = {}, []
+    for p in sorted(alts.iterdir()):
+        if p.name.startswith("."):
+            continue
+        if p.suffix == ".yaml" and p.stem in keys and p.is_file():
+            taken[p.stem] = p
+        else:
+            other.append(p.name)
+    return taken, other
+
+
+def alternative_texts(folder: Path, keys: Iterable[str] | None = None) -> dict[str, str]:
+    """A task's alternatives: ``alternatives/<K>.yaml`` by its key K, for each must-ask key K (``keys``, else the
+    folder's ``must_ask.yaml``) that has one, sorted; none without the folder. Each is ``reference.yaml`` with one
+    must-ask decision answered the other way (docs/task_authoring.md). Other files are no alternatives
+    (``alternative_files``)."""
+    if keys is None:
+        keys = must_ask_keys(folder)
+        if keys is None:
+            raise FullScoreError("1 task folder whose must_ask.yaml is missing or cannot be read: run python -m "
+                                 "clinforma.eval.check_task on it")
+    return {k: p.read_text(encoding="utf-8") for k, p in alternative_files(folder, keys)[0].items()}
+
+
+def _must_ask(folders: Iterable[Path]) -> dict[Path, list[str]]:
+    """The must-ask keys of every task folder; FullScoreError (a count, no task named) when one cannot be read."""
+    keys = {f: must_ask_keys(f) for f in folders}
+    bad = sum(k is None for k in keys.values())
+    if bad:
+        raise FullScoreError(f"{_n(bad, 'task folder')} whose must_ask.yaml is missing or cannot be read: run "
+                             "python -m clinforma.eval.check_task on it, as on every task folder")
+    return keys
+
+
 def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str, dict], dict[str, str]]:
-    """Per run its configs' shas, per task its reference's, and every text by sha. Raises FullScoreError when a run
-    has no saved state or a task folder no reference."""
+    """Per run its configs' shas, per task its reference's and its alternatives', and every text by sha. Raises
+    FullScoreError when a run has no saved state or a task folder no reference."""
     lost = sum(saved_state(r.get("run_id")) is None for r in rows)
     if lost:
         raise FullScoreError(f"{_n(lost, 'row')} without a saved run under {runs_dir()}: its configs are unknown")
@@ -240,13 +566,17 @@ def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str,
     missing = sum(not (next(iter(f)) / "reference.yaml").is_file() for f in folders.values())
     if missing:
         raise FullScoreError(f"{_n(missing, 'task folder')} without a reference.yaml (or not found)")
+    keys = _must_ask(next(iter(f)) for f in folders.values())
     texts: dict[str, str] = {}
     tasks: dict[str, dict] = {}
     for task_id in sorted(folders):
         folder = next(iter(folders[task_id]))
         ref = (folder / "reference.yaml").read_text(encoding="utf-8")
-        texts[config_sha(ref)] = ref
-        tasks[task_id] = {"folder": _shown(folder), "reference": config_sha(ref)}
+        alts = alternative_texts(folder, keys[folder])
+        texts.update({config_sha(t): t for t in (ref, *alts.values())})
+        tasks[task_id] = {"folder": _shown(folder), "reference": config_sha(ref),
+                          "alternatives": {k: config_sha(t) for k, t in alts.items()},
+                          "alternatives_other": alternative_files(folder, keys[folder])[1]}
     runs = []
     for r in rows:
         state = RunState.load(saved_state(r["run_id"]))
@@ -309,27 +639,121 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
     return manifest
 
 
+def task_folders(root: str | Path) -> list[Path]:
+    """The task folders of a task root, sorted: every folder in it that holds ``request.md``. This is the rule of the
+    batch runner (``experiments/evaluate.py``, ``task_dirs``), so both read the same tasks from one root."""
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if p.is_dir() and (p / "request.md").exists())
+
+
+def task_root_heldout(root: str | Path) -> bool:
+    """True when a task root holds held-out tasks: a part of its path is named heldout (as ``rows.is_heldout`` reads a
+    task set), before or after symlinks are resolved."""
+    path = Path(root).absolute()
+    return "heldout" in path.parts or is_heldout([{"task_set": str(path)}])
+
+
+def export_references(task_root: str | Path, out: str | Path) -> dict:
+    """References-only mode (ROADMAP W5; plan §11, task checks; plan §13, downstream experiment): every task folder of
+    ``task_root`` gives its ``reference.yaml``, its ``reference_g.yaml`` (the second reference, when present) and its
+    alternatives; no batch. The manifest has no runs and records whether the root holds held-out tasks. ``labels``
+    and ``compare`` work on it as on a batch's export.
+
+    The export of a held-out root holds the held-out configs and names the tasks, so it is refused inside the
+    repository: it goes to the cluster and is never committed."""
+    root, out = Path(task_root), Path(out)
+    folders = task_folders(root)
+    if not folders:
+        raise FullScoreError(f"no task folder (a folder with request.md) in {root}")
+    heldout = task_root_heldout(root)
+    if heldout and REPO_ROOT.resolve() in (out.resolve(), *out.resolve().parents):
+        raise FullScoreError("the export of a held-out task root holds its configs and names its tasks: give an --out "
+                             "outside the repository")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
+    missing = sum(not (f / "reference.yaml").is_file() for f in folders)
+    if missing:
+        raise FullScoreError(f"{_n(missing, 'task folder')} without a reference.yaml")
+    keys = _must_ask(folders)
+    texts: dict[str, str] = {}
+    tasks: dict[str, dict] = {}
+    for folder in folders:
+        ref = (folder / "reference.yaml").read_text(encoding="utf-8")
+        g = folder / SECOND_REFERENCE
+        second = g.read_text(encoding="utf-8") if g.is_file() else None
+        alts = alternative_texts(folder, keys[folder])
+        texts.update({config_sha(t): t for t in (ref, *alts.values(), *([second] if second is not None else []))})
+        tasks[folder.name] = {"folder": _shown(folder), "reference": config_sha(ref),
+                              "second_reference": config_sha(second) if second is not None else None,
+                              "alternatives": {k: config_sha(t) for k, t in alts.items()},
+                              "alternatives_other": alternative_files(folder, keys[folder])[1]}
+    manifest = {
+        "format": FORMAT,
+        "batch": None,
+        "batch_path": None,
+        "references_only": True,
+        "git_commit": code_commit(),
+        "exported_at": _now(),
+        "heldout": heldout,
+        "run_limit": None,
+        "task_root": _shown(root),
+        "tasks": tasks,
+        "runs": [],
+    }
+    write_export(out, manifest, texts)
+    return manifest
+
+
 def task_configs(manifest: dict) -> dict[str, list[str]]:
-    """Per task, the shas of its configs: the reference's, and every run's final and pre-audit config."""
-    out = {t: {v["reference"]} for t, v in manifest["tasks"].items()}
+    """Per task, the shas of its configs: the reference's, the second reference's and the alternatives' (when the
+    export took them), and every run's final and pre-audit config."""
+    out = {t: {v["reference"], *(v.get("alternatives") or {}).values(),
+               *([v["second_reference"]] if v.get("second_reference") else [])}
+           for t, v in manifest["tasks"].items()}
     for r in manifest["runs"]:
         out.setdefault(r["task_id"], set()).update(s for s in (r["final"], r["pre_audit"]) if s)
     return {t: sorted(s) for t, s in sorted(out.items())}
 
 
 def print_export(manifest: dict, out: str | Path) -> None:
-    """Counts; for a development batch also one line per task."""
+    """Counts; for development tasks also one line per task."""
     per_task = task_configs(manifest)
     shas = {s for v in per_task.values() for s in v}
+    tasks = manifest["tasks"].values()
+    parts = [_n(len(tasks), "reference")]
+    if manifest.get("references_only"):
+        parts.append(_n(sum(bool(v.get("second_reference")) for v in tasks), "second reference"))
+    parts.append(_n(sum(len(v.get("alternatives") or {}) for v in tasks), "alternative"))
+    if not manifest.get("references_only"):
+        parts.append("the runs' configs")
     print(f"exported {_n(len(manifest['tasks']), 'task')}, {_n(len(manifest['runs']), 'run')} and "
-          f"{_n(len(shas), 'distinct config')} to {out}")
+          f"{_n(len(shas), 'distinct config')} to {out} ({', '.join(parts[:-1])} and {parts[-1]})")
+    other = {t: v.get("alternatives_other") or [] for t, v in manifest["tasks"].items()}
+    n_other = sum(len(v) for v in other.values())
+    if n_other:
+        print(f"{n_other} other {'file' if n_other == 1 else 'files'} in alternatives/ left out: not named "
+              "<must-ask key>.yaml for a key of the task's must_ask.yaml (check_task warns about them)")
     if manifest["heldout"]:
         return
-    print("\n| Task | Reference | Runs | Distinct configs | Final configs with the reference's text |\n|---|---|---|---|---|")
+    for task_id, names in other.items():
+        if names:
+            print(f"  {task_id}: {', '.join(names)}")
+    if manifest.get("references_only"):
+        print("\n| Task | Reference | Second reference | Alternatives |\n|---|---|---|---|")
+        for task_id, v in manifest["tasks"].items():
+            print(f"| {task_id} | {v['reference'][:12]} | {(v.get('second_reference') or 'none')[:12]} | "
+                  f"{', '.join(v.get('alternatives') or {}) or 'none'} |")
+        return
+    print("\n| Task | Reference | Alternatives | Runs | Distinct configs | Final configs with the reference's text |\n"
+          "|---|---|---|---|---|---|")
     for task_id, shas_ in per_task.items():
         ref = manifest["tasks"][task_id]["reference"]
+        n_alt = len(manifest["tasks"][task_id].get("alternatives") or {})
         runs = [r for r in manifest["runs"] if r["task_id"] == task_id]
-        print(f"| {task_id} | {ref[:12]} | {len(runs)} | {len(shas_)} | {sum(r['final'] == ref for r in runs)} |")
+        print(f"| {task_id} | {ref[:12]} | {n_alt} | {len(runs)} | {len(shas_)} | "
+              f"{sum(r['final'] == ref for r in runs)} |")
 
 
 # ---------------------------------------------------------------------------
@@ -386,22 +810,34 @@ def select_configs(shas: Iterable[str], only: list[str] | None = None,
     return shas
 
 
-def _rows_job(job: tuple) -> tuple[str, str, str, str | None, float]:
-    """Label one shard with one config, written atomically. Returns (sha, split, shard, error type or None,
-    seconds): never data, never an error message."""
+def _rows_job(job: tuple) -> tuple[str, str, str, str | None, bool, float]:
+    """Label one shard with one config, written atomically. Returns (sha, split, shard, error type or None, whether
+    the error is the job's (``infrastructure_error``), seconds): never data, never an error message."""
     sha, config, shard_path, out, run = job
     t0 = time.perf_counter()
     shard_path, out = Path(shard_path), Path(out)
     tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
-    err = None
+    err, infra = None, False
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         _as_labels(run(config, shard_path)).write_parquet(tmp)
         os.replace(tmp, out)
     except Exception as e:  # a failure on the full data: its kind only
-        err = error_type(e)
+        err, infra = error_type(e), infrastructure_error(e)
         tmp.unlink(missing_ok=True)
-    return sha, shard_path.parent.name, shard_path.stem, err, time.perf_counter() - t0
+    return sha, shard_path.parent.name, shard_path.stem, err, infra, time.perf_counter() - t0
+
+
+def labelled_attempt(work: str | Path, sha: str) -> int:
+    """The highest ``--attempt`` of a labels call that labelled the config in ``work`` (0: none recorded)."""
+    path = Path(work) / ATTEMPTS / f"{sha}.json"
+    return int(json.loads(path.read_text()).get("attempt", 0)) if path.is_file() else 0
+
+
+def _record_attempt(work: Path, sha: str, attempt: int) -> None:
+    """Record, before a labels call labels a config, the call's attempt (the highest one stays): compare --attempt 2
+    counts a config that stopped again as not running only after a labels call of attempt 2 or more labelled it."""
+    _write_json(Path(work) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(work, sha))})
 
 
 def collect_errors(work: str | Path) -> dict[str, dict]:
@@ -434,18 +870,37 @@ def _bind_dataset(work: Path, meds_root: str | Path) -> None:
 
 
 def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *, only: list[str] | None = None,
-              part: tuple[int, int] | None = None, workers: int = 1,
+              part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1,
               run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
     """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
-    counts and seconds per config; the rows stay in ``work``."""
+    counts and seconds per config; the rows stay in ``work``. ``attempt`` (2 for the repeat that compare --attempt 1
+    asks for) is recorded per config that has shards to label (``WORK/attempts/<sha>.json``).
+
+    The job is repeated once (plan §9). Once a labels call of attempt 2 or more (the repeat) has started on a config
+    whose labels are not complete, the config is left as the repeat left it (its error mark stays): a config whose
+    labels stopped again is not labelled again (compare counts it as not running), and a call of a lower attempt (the
+    first job's command submitted again, or another round that shares the work folder) does not label it at all. Only
+    a call of the repeat's own attempt labels again a config whose error is its own (a broken environment mended,
+    say), and a call of a higher attempt any such config: a further try, outside the plan. Configs that no repeat has
+    labelled are tried again whatever their error, as before."""
+    if attempt < 1:
+        raise FullScoreError("--attempt is 1 for the first labels job and 2 for its repeat")
     work = _outside_repository(work)
     manifest, configs = read_export(export_dir)
     chosen = select_configs(configs, only, part)
     shards = sorted_shards(meds_root)
     work.mkdir(parents=True, exist_ok=True)
     _bind_dataset(work, meds_root)
-    jobs, done = [], 0
+    jobs, done, held, held_stopped = [], 0, [], 0
     for sha in chosen:
+        recorded = labelled_attempt(work, sha)
+        if recorded >= 2 and attempt <= recorded:              # the repeat has labelled it: repeated once (plan §9)
+            stopped = labels_stopped(work, sha, shards)
+            if stopped or (attempt < recorded and not all(rows_file(work, sha, sp, sh).is_file()
+                                                          for sp, sh, _ in shards)):
+                held.append(sha)
+                held_stopped += stopped
+                continue
         for split, shard, fp in shards:
             out = rows_file(work, sha, split, shard)
             if out.is_file():
@@ -454,6 +909,12 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
                 jobs.append((sha, configs[sha], str(fp), str(out), run))
     log(f"{_n(len(chosen), 'config')} x {_n(len(shards), 'shard')}: {done} already written, {len(jobs)} to run "
         f"({workers} at a time)")
+    if held:
+        log(f"not labelled again: {_n(len(held), 'config')} that the repeat labelled, left as it left them "
+            f"({held_stopped} stopped again: compare counts them as not running); analysis plan §9: the labels job is "
+            "repeated once")
+    for sha in sorted({j[0] for j in jobs}):
+        _record_attempt(work, sha, attempt)
     t0 = time.perf_counter()
     results = []
     pool = (ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
@@ -464,23 +925,30 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
             if len(results) % 50 == 0 or len(results) == len(jobs):
                 log(f"ran {len(results)}/{len(jobs)} config-shard pairs")
     wall = time.perf_counter() - t0
-    failed: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    failed: dict[str, list[tuple[str, str, str, bool]]] = defaultdict(list)
     seconds: dict[str, float] = defaultdict(float)
-    for sha, split, shard, err, secs in results:
+    for sha, split, shard, err, infra, secs in results:
         seconds[sha] += secs
         if err:
-            failed[sha].append((split, shard, err))
+            failed[sha].append((split, shard, err, infra))
     for sha in chosen:
         mark = work / ERROR_MARKS / f"{sha}.json"
         if all(rows_file(work, sha, s, n).is_file() for s, n, _ in shards):
             mark.unlink(missing_ok=True)
         elif failed.get(sha):
-            _write_json(mark, {"error_type": sorted(failed[sha])[0][2], "n_shards_failed": len(failed[sha])})
+            # error_type: the config's own error when a shard failed with one (it decides: the config does not run),
+            # else the job's; infrastructure: every failed shard failed for memory, time or the file system
+            fails = sorted(failed[sha])
+            own = [f for f in fails if not f[3]]
+            _write_json(mark, {"error_type": (own or fails)[0][2], "n_shards_failed": len(fails),
+                               "error_types": sorted({f[2] for f in fails}), "infrastructure": not own})
     errors = collect_errors(work)
     out = {"configs": len(chosen), "shards": len(shards), "already_written": done,
            "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
-           "configs_failed": sum(s in errors for s in chosen), "wall_seconds": round(wall, 2),
-           "seconds": {s: round(v, 2) for s, v in seconds.items()}}
+           "configs_failed": sum(s in errors for s in chosen),
+           "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
+           "configs_not_labelled_again": len(held), "configs_stopped_twice": held_stopped,
+           "wall_seconds": round(wall, 2), "seconds": {s: round(v, 2) for s, v in seconds.items()}}
     log(timing_line(out))
     return out
 
@@ -490,12 +958,121 @@ def timing_line(res: dict) -> str:
     per_config = sorted(res["seconds"].values())
     ran = res["written"] + res["failed"]
     line = (f"labels: {res['written']} shard files written, {res['failed']} failed, {res['already_written']} already "
-            f"there; {res['configs_failed']} of {_n(res['configs'], 'config')} did not run on every shard; "
+            f"there; {res['configs_failed']} of {_n(res['configs'], 'config')} did not run on every shard "
+            f"({res.get('configs_stopped', 0)} for memory, time or the file system only); "
             f"wall {res['wall_seconds']:.1f} s")
     if per_config:
         line += (f"; per config {sum(per_config) / len(per_config):.2f} s on average (min {per_config[0]:.2f}, "
                  f"max {per_config[-1]:.2f}), per config-shard pair {sum(per_config) / ran:.2f} s")
     return line
+
+
+# ---------------------------------------------------------------------------
+# The repeat of a labels job that stopped (plan §9, "Scoring on the full data")
+# ---------------------------------------------------------------------------
+
+def job_resources(script: str | Path) -> tuple[str, str]:
+    """The ``--mem`` and ``--time`` values of a job script's ``#SBATCH`` lines."""
+    found = {}
+    for line in Path(script).read_text().splitlines():
+        m = re.match(r"#SBATCH\s+--(mem|time)=(\S+)", line.strip())
+        if m:
+            found[m[1]] = m[2]
+    missing = [f"--{k}" for k in ("mem", "time") if k not in found]
+    if missing:
+        raise FullScoreError(f"{script} has no #SBATCH line for {' and '.join(missing)}")
+    return found["mem"], found["time"]
+
+
+def scale_memory(mem: str, factor: int = REPEAT_FACTOR) -> str:
+    """A Slurm ``--mem`` value (a whole number with K, M, G or T; megabytes without a unit) times ``factor``."""
+    m = re.fullmatch(r"(\d+)([KMGTkmgt]?)", mem.strip())
+    if not m:
+        raise ValueError(f"{mem!r} is not a Slurm --mem value")
+    return f"{int(m[1]) * factor}{m[2]}"
+
+
+def scale_time(limit: str, factor: int = REPEAT_FACTOR) -> str:
+    """A Slurm ``--time`` value (minutes, minutes:seconds, hours:minutes:seconds, days-hours, days-hours:minutes or
+    days-hours:minutes:seconds) times ``factor``, written hours:minutes:seconds, with days- from one day on."""
+    m = re.fullmatch(r"(?:(\d+)-)?(\d+)(?::(\d+))?(?::(\d+))?", limit.strip())
+    if not m:
+        raise ValueError(f"{limit!r} is not a Slurm --time value")
+    days, a, b, c = m.groups()
+    if days is not None:                                      # days-hours[:minutes[:seconds]]
+        secs = int(days) * 86400 + int(a) * 3600 + int(b or 0) * 60 + int(c or 0)
+    elif c is not None:                                       # hours:minutes:seconds
+        secs = int(a) * 3600 + int(b) * 60 + int(c)
+    else:                                                     # minutes[:seconds]
+        secs = int(a) * 60 + int(b or 0)
+    d, rest = divmod(secs * factor, 86400)
+    h, rest = divmod(rest, 3600)
+    return (f"{d}-" if d else "") + f"{h:02d}:{rest // 60:02d}:{rest % 60:02d}"
+
+
+def sha_prefixes(shas: Iterable[str], among: Iterable[str], length: int = 12) -> list[str]:
+    """For each sha, sorted, its shortest prefix of at least ``length`` characters that names it alone among
+    ``among`` (what ``labels --only`` takes)."""
+    among = sorted(set(among))
+    out = []
+    for s in sorted(set(shas)):
+        n = length
+        while sum(x.startswith(s[:n]) for x in among) > 1:
+            n += 1
+        out.append(s[:n])
+    return out
+
+
+def repeat_path(scores: str | Path) -> Path:
+    """Where compare --attempt 1 writes the repeat: next to the scores file, ``<name>.repeat.sh`` for
+    ``<name>.json`` (the compare job script names it the same way)."""
+    scores = Path(scores)
+    stem = scores.name[:-len(".json")] if scores.name.endswith(".json") else scores.name
+    return scores.with_name(f"{stem}.repeat.sh")
+
+
+def repeat_commands(configs: list[str], needed: Iterable[str], *, meds_root: str | Path, export_dir: str | Path,
+                    work: str | Path, scores: str | Path, name: str, labels_job: Path = LABELS_JOB,
+                    compare_job: Path = COMPARE_JOB) -> list[str]:
+    """The exact lines that repeat the labels job once for ``configs`` (plan §9): one array task per config, with
+    four times the ``--mem`` and ``--time`` of the labels job script, ``ONLY`` set to the configs' sha prefixes and
+    ``ATTEMPT=2``; then the compare job with ``--attempt 2`` (``ATTEMPT=2``). The compare job waits until every task
+    of the array has ended, finished or stopped again (``afterany``): with ``afterok`` a task stopped again would
+    leave it waiting for ever, and a config that stops again must be counted as not running."""
+    mem, limit = job_resources(labels_job)
+    env = (f"ALL,NAME={name},EXPORT_DIR={Path(export_dir).resolve()},MEDS_ROOT={Path(meds_root).resolve()},"
+           f"FS_WORK={Path(work).resolve()}")
+    only = ":".join(sha_prefixes(configs, needed))
+    return [f"JOB=$(sbatch --parsable --mem={scale_memory(mem)} --time={scale_time(limit)} "
+            f"--array=0-{len(configs) - 1} {shlex.quote(f'--export={env},ONLY={only},ATTEMPT=2')} "
+            f"{shlex.quote(str(labels_job))})",
+            f"sbatch --dependency=afterany:${{JOB%%;*}} "
+            f"{shlex.quote(f'--export={env},SCORES={Path(scores).resolve()},ATTEMPT=2')} "
+            f"{shlex.quote(str(compare_job))}"]
+
+
+def write_repeat(path: Path, need: RepeatNeeded) -> Path:
+    """The repeat as a bash file (``guard.py`` keeps the job's stdout private, so the lines must be readable
+    elsewhere): counts, sha prefixes, resources and paths only."""
+    lines = ["#!/bin/bash",
+             f"# The repeat of the full-data labels job (analysis plan §9, \"Scoring on the full data\"), written by "
+             f"compare --attempt 1 at {_now()}:",
+             f"# the labels of {_n(len(need.configs), 'config')} stopped for memory, time or the file system. Run it "
+             f"once on C2B2: bash {path}",
+             "# It labels them again with four times the memory and time, one array task per config, then runs "
+             "compare --attempt 2,",
+             "# which counts a config that stops again as not running.",
+             "set -euo pipefail",
+             *need.commands]
+    _write_text(path, "\n".join(lines) + "\n")
+    return path
+
+
+def repeat_message(need: RepeatNeeded) -> str:
+    """What compare --attempt 1 prints when the labels job stopped: the number of configs and the repeat's lines."""
+    return "\n".join([f"compare --attempt 1 wrote no scores file: {need}.",
+                      f"The repeat for these {_n(len(need.configs), 'config')} (also in {need.path}; run it once):",
+                      *need.commands])
 
 
 # ---------------------------------------------------------------------------
@@ -604,18 +1181,50 @@ def _comparison(c: Counter | None, digest: str, ref_digest: str | None, suffix: 
         "equal": equal,
         "n_only_reference": c["only_reference"], "n_only_config": c["only_config"],
         "n_label_differs": c["label_differs"],
-        "jaccard_rows": round(c["common"] / union_rows, 4) if union_rows else 1.0,
-        "jaccard_keys": round(c["keys_shared"] / union_keys, 4) if union_keys else 1.0,
-        "label_agreement": round(c["keys_agree"] / c["keys_shared"], 4) if c["keys_shared"] else None,
+        "jaccard_rows": floor3(c["common"], union_rows) if union_rows else 1.0,
+        "jaccard_keys": floor3(c["keys_shared"], union_keys) if union_keys else 1.0,
+        "label_agreement": floor3(c["keys_agree"], c["keys_shared"]) if c["keys_shared"] else None,
     }
     return {k + suffix: v for k, v in out.items()}
 
 
-def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None) -> dict:
+def _alternatives(alts: dict[str, str], entries: dict[str, dict], digest: dict[str, tuple[str, str]]) -> dict:
+    """A task's alternatives as the scores file gives them (plan §8, S2a on the full data), one entry per key K: its
+    sha; whether it ran (else its error kind); its rows, subjects and positives; whether its rows equal the
+    reference's, also under S1. Every config of the task that ran gets ``equal_alternatives`` (and
+    ``equal_alternatives_s1``): the sorted keys of the alternatives that ran and whose rows equal the config's rows,
+    by digest. A config whose text is an alternative's gives that alternative's rows, so it lists its own key."""
+    ran = {k: s for k, s in alts.items() if entries[s]["runs"]}
+    for e in entries.values():
+        if e["runs"]:
+            e["equal_alternatives"] = sorted(k for k, s in ran.items()
+                                             if hmac.compare_digest(e["digest"], digest[s][0]))
+            e["equal_alternatives_s1"] = sorted(k for k, s in ran.items()
+                                                if hmac.compare_digest(e["digest_s1"], digest[s][1]))
+    out = {}
+    for k, s in sorted(alts.items()):
+        e = entries[s]
+        out[k] = ({"sha": s, "runs": True, "n_rows": e["n_rows"], "n_subjects": e["n_subjects"],
+                   "n_positive": e["n_positive"], "equal": e["equal"], "equal_s1": e["equal_s1"]}
+                  if e["runs"] else {"sha": s, "runs": False, "error_type": e["error_type"]})
+    return out
+
+
+def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None, *,
+                  attempt: int = 1) -> dict:
     """Every config of every task against the task's reference, shard by shard; the raw result (exact counts).
 
-    Only ``compare`` writes it, with small counts as a range. Raises FullScoreError when the labels of a config
-    are not complete (a shard missing and no error recorded)."""
+    Only ``compare`` writes it, with small counts as a range. A config whose labels stopped for memory, time or the
+    file system only (its error mark says so, or a shard has neither rows nor an error mark: its array task was
+    killed) is a failure of the job, not of the config (plan §9, "Scoring on the full data"). The job is repeated
+    once: once a labels call of attempt 2 or more has labelled such a config, it does not run, with the error kind
+    ``JOB_STOPPED_TWICE``, whatever ``attempt`` is. Before that, ``attempt`` 1 raises RepeatNeeded (no result) and a
+    later attempt FullScoreError (run the repeat first). A config that no labels call has started on (no rows, no
+    error mark, no recorded attempt) raises FullScoreError at any attempt: the labels job has not run for it, or still
+    runs, and a repeat would be its first try. A config with an error of its own on any shard does not run, with
+    that error's kind."""
+    if attempt < 1:
+        raise FullScoreError("--attempt is 1 for the first compare and 2 after the repeat of the labels job")
     work = _outside_repository(work)
     manifest, _ = read_export(export_dir)
     per_task = task_configs(manifest)
@@ -625,14 +1234,27 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     _bind_dataset(work, meds_root)
     errors = collect_errors(work)
     complete = {s for s in needed if all(rows_file(work, s, sp, sh).is_file() for sp, sh, _ in shards)}
-    incomplete = [s for s in needed if s not in complete and s not in errors]
-    if incomplete:
-        raise FullScoreError(f"the labels of {len(incomplete)} of the {len(needed)} configs are not complete: run the "
-                             "labels step for them (it resumes) before comparing")
+    stopped = {s for s in needed if s not in complete and (s not in errors or stopped_for_job(errors[s]))}
+    never = [s for s in stopped if s not in errors and labelled_attempt(work, s) == 0]
+    if never:                        # no first try yet: a repeat now would be the config's first try
+        raise FullScoreError(f"the labels of {len(never)} of the {len(needed)} configs are not complete and no labels "
+                             "call has started on them: run the labels step for them (it resumes) before comparing; "
+                             "if the labels job still runs, wait until it has ended (squeue lists none of its tasks)")
+    twice = {s for s in stopped if labelled_attempt(work, s) >= 2}       # stopped on the repeat too: do not run
+    pending = stopped - twice
+    if pending and attempt == 1:
+        raise RepeatNeeded(pending, needed)
+    if pending:
+        raise FullScoreError(f"{len(pending)} of the {len(stopped)} configs whose labels stopped for memory, time or "
+                             "the file system were not labelled again by a labels call with --attempt 2: run the "
+                             "repeat that compare --attempt 1 wrote next to the scores file before compare --attempt "
+                             f"{attempt}")
     running = sorted(complete)
     salt = salt_key(work)
     macs = {s: (hmac.new(salt, digestmod=hashlib.sha256), hmac.new(salt, digestmod=hashlib.sha256)) for s in running}
     stats = {s: Counter() for s in running}
+    splits = [sp for sp in SPLITS if any(sh[0] == sp for sh in shards)]
+    by_split = {s: {sp: Counter() for sp in splits} for s in running}
     pairs = {(t, s): (Counter(), Counter()) for t, shas in per_task.items() if refs[t] in complete
              for s in shas if s in complete}
     n_subjects, spans_all = 0, []
@@ -643,11 +1265,12 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
         rows = {s: pl.read_parquet(rows_file(work, s, split, shard)) for s in running}
         rows_s1 = {s: without_spans(df, spans) for s, df in rows.items()}
         for s in running:
-            df, st = rows[s], stats[s]
-            st["n_rows"] += df.height
-            st["n_positive"] += int(df["boolean_value"].sum() or 0)
-            st["n_subjects"] += df["subject_id"].n_unique()
-            st["n_rows_removed_s1"] += df.height - rows_s1[s].height
+            df = rows[s]
+            counts = {"n_rows": df.height, "n_subjects": df["subject_id"].n_unique(),
+                      "n_positive": int(df["boolean_value"].sum() or 0)}
+            stats[s].update(counts)                 # a subject's rows all lie in one shard: subjects add up
+            by_split[s][split].update(counts)
+            stats[s]["n_rows_removed_s1"] += df.height - rows_s1[s].height
             macs[s][0].update(_canonical(df))
             macs[s][1].update(_canonical(rows_s1[s]))
         for (t, s), (strict, s1) in pairs.items():
@@ -662,16 +1285,24 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
         for s in shas:
             entry = {"reference": s == ref, "runs": s in complete}
             if s not in complete:
-                entries[s] = {**entry, "error_type": errors[s]["error_type"]}
+                entries[s] = {**entry, "error_type": JOB_STOPPED_TWICE if s in stopped else errors[s]["error_type"]}
                 continue
             st, (strict, s1) = stats[s], pairs.get((t, s), (None, None))
             entry.update(n_rows=st["n_rows"], n_subjects=st["n_subjects"], n_positive=st["n_positive"],
+                         splits={sp: {f: c[f] for f in ("n_rows", "n_subjects", "n_positive")}
+                                 for sp, c in by_split[s].items()},
+                         one_label=st["n_rows"] > 0 and st["n_positive"] in (0, st["n_rows"]),
                          digest=digest[s][0])
             entry.update(_comparison(strict, digest[s][0], digest.get(ref, (None, None))[0]))
             entry.update(n_rows_removed_s1=st["n_rows_removed_s1"], digest_s1=digest[s][1])
             entry.update(_comparison(s1, digest[s][1], digest.get(ref, (None, None))[1], "_s1"))
             entries[s] = entry
         tasks[t] = {"reference": ref, "reference_runs": ref in complete, "configs": entries}
+        task = manifest["tasks"].get(t, {})
+        if "second_reference" in task:               # references-only exports: the sha, or None when there is none
+            tasks[t]["second_reference"] = task["second_reference"]
+        if "alternatives" in task:                   # an export made before alternatives were exported has none
+            tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
     kinds = Counter(sp.kind for sp in spans_all)
     return {
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
@@ -694,26 +1325,51 @@ def publish(x, key: str | None = None):
     return x
 
 
-def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out: str | Path, log=print) -> dict:
-    """Score every config and write the scores file ``out`` (aggregates only); return what was written."""
-    raw = score_configs(meds_root, export_dir, work, log=log)
+def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out: str | Path, log=print, *,
+            attempt: int = 1, name: str | None = None) -> dict:
+    """Score every config and write the scores file ``out`` (aggregates only, with ``attempt``); return what was
+    written. With attempt 1, when the labels job stopped for some configs (``score_configs``), no scores file is
+    written: the repeat's lines go to ``repeat_path(out)`` and RepeatNeeded is raised (exit code 3 on the command
+    line). ``name``: the NAME the jobs were submitted with (default: the folder of ``out``).
+
+    A file at ``out`` is what the last compare to it wrote: an older scores file is moved aside when compare starts
+    (``move_aside``), so a compare that writes none leaves none there; and once the scores are written, a repeat file
+    at ``repeat_path(out)`` is moved aside too (these scores need no repeat). A refusal leaves a repeat file where it
+    is: it may be the repeat still to run."""
+    out = Path(out)
+    moved = move_aside(out)
+    if moved is not None:
+        log(f"an older scores file moved aside to {moved}")
+    try:
+        raw = score_configs(meds_root, export_dir, work, log=log, attempt=attempt)
+    except RepeatNeeded as need:
+        need.commands = repeat_commands(need.configs, need.needed, meds_root=meds_root, export_dir=export_dir,
+                                        work=work, scores=out, name=name or out.resolve().parent.name)
+        need.path = write_repeat(repeat_path(out.resolve()), need)
+        raise
     manifest = raw["manifest"]
     doc = {
         "format": FORMAT,
         "created": _now(),
         "code_commit": code_commit(),
+        "attempt": attempt,
         "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
+        "withheld": WITHHELD,
         "dataset": publish(raw["dataset"]),
         "export": {"batch": manifest["batch"], "batch_path": manifest.get("batch_path"),
                    "git_commit": manifest["git_commit"], "exported_at": manifest.get("exported_at"),
                    "run_limit": manifest.get("run_limit"), "heldout": manifest.get("heldout"),
                    "task_root": manifest.get("task_root"),
+                   "references_only": bool(manifest.get("references_only")),
                    "manifest_sha256": hashlib.sha256((Path(export_dir) / MANIFEST).read_bytes()).hexdigest()},
-        "s1": publish(raw["s1"]),
-        "tasks": publish(raw["tasks"]),
+        "s1": publish(withhold_span_kinds(raw["s1"])),
+        "tasks": publish(withhold(raw["tasks"])),
         "manifest": manifest,
     }
     _write_json(Path(out), doc)
+    ran = move_aside(repeat_path(out.resolve()))
+    if ran is not None:
+        log(f"the repeat file moved aside to {ran}: these scores need no repeat")
     log(compare_line(raw))
     return doc
 
@@ -725,7 +1381,9 @@ def compare_line(raw: dict) -> str:
     return (f"compare: {_n(len(raw['tasks']), 'task')}, {len(entries)} task configs on {raw['dataset']['n_shards']} "
             f"shards: {len(ran)} ran, {sum(bool(e.get('equal')) for e in ran)} equal to their reference "
             f"({sum(bool(e.get('equal_s1')) for e in ran)} under S1); "
-            f"{sum(not t['reference_runs'] for t in raw['tasks'].values())} references did not run")
+            f"{sum(not t['reference_runs'] for t in raw['tasks'].values())} references did not run; "
+            f"{sum(e.get('error_type') == JOB_STOPPED_TWICE for e in entries)} task configs stopped twice for memory, "
+            "time or the file system")
 
 
 # ---------------------------------------------------------------------------
@@ -745,9 +1403,16 @@ def _verdict(entry: dict | None, hidden_runs: bool | None, hidden_pass: bool | N
             "status": "correct" if correct else ("runs_but_wrong" if runs else "failed")}
 
 
-def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False) -> dict:
+def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
+             alternatives: bool = False) -> dict:
     """A score row with full-data verdicts: ``run`` is the run's manifest entry (its configs' shas), ``scores`` the
-    scores entries of its task's configs. The demo-based values stay as ``demo_<field>``."""
+    scores entries of its task's configs, ``alternatives`` whether the scores file has its task's alternatives. The
+    demo-based values stay as ``demo_<field>``.
+
+    ``full_equal_alternatives`` (and ``_s1``): the keys of the alternatives whose rows the final config gives on the
+    full data, [] for none, when the final config ran on the full data; None when there is no final config, it did
+    not run there, or the scores file has no alternatives for the task (an older export). Coverage reads them for
+    the full-data condition of S2a (plan §8)."""
     sfx = "_s1" if s1 else ""
     fe = scores[run["final"]] if run["final"] else None
     fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1)
@@ -771,6 +1436,9 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False) ->
     for f in ("n_only_reference", "n_only_config", "n_label_differs", "jaccard_keys", "label_agreement"):
         for x in ("", "_s1"):
             new[f"full_{f}{x}"] = fe.get(f + x) if ran else None
+    for x in ("", "_s1"):
+        equal_alts = fe.get("equal_alternatives" + x) if ran and alternatives else None
+        new["full_equal_alternatives" + x] = list(equal_alts) if equal_alts is not None else None
     new.update({
         "full_pre_audit_runs": pre["full_runs"],
         "full_pre_audit_equal": pre["equal"],
@@ -804,6 +1472,14 @@ def _crosstab(pairs: Iterable[tuple[str, str, str]]) -> dict[str, dict[str, dict
         d = out.setdefault(label, {}).setdefault(str(old), {})
         d[new] = d.get(new, 0) + 1
     return out
+
+
+def alternatives_not_run(scored: dict[str, dict], task_ids: Iterable[str]) -> dict[str, int | None]:
+    """Per task, the number of its alternatives that did not run on the full data; None when the scores file has no
+    alternatives for the task (an older export). Plan §3: a decision whose alternative does not run is left out of
+    patient-grounded recall and of S2 for every system."""
+    return {t: sum(not a.get("runs") for a in scored[t]["alternatives"].values())
+            if "alternatives" in scored.get(t, {}) else None for t in sorted(task_ids)}
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -850,9 +1526,12 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     changed = sum((r["label"], r["task_id"], r["run_index"]) not in exported
                   or any(exported[(r["label"], r["task_id"], r["run_index"])][k] != r[k] for k in keys) for r in runs)
     refs_changed = sum(manifest["tasks"].get(t, {}).get("reference") != v["reference"] for t, v in tasks.items())
-    if changed or refs_changed:
-        raise FullScoreError(f"{_n(changed, 'run')} and {_n(refs_changed, 'reference')} of the batch do not match the "
-                             "export the scores were computed from: export, label and compare again")
+    alts_changed = sum("alternatives" in manifest["tasks"].get(t, {})
+                       and manifest["tasks"][t]["alternatives"] != v["alternatives"] for t, v in tasks.items())
+    if changed or refs_changed or alts_changed:
+        raise FullScoreError(f"{_n(changed, 'run')}, {_n(refs_changed, 'reference')} and the alternatives of "
+                             f"{_n(alts_changed, 'task')} of the batch do not match the export the scores were "
+                             "computed from: export, label and compare again")
     scored = doc["tasks"]
     unscored = sum(s not in scored.get(r["task_id"], {}).get("configs", {})
                    for r in runs for s in (r["final"], r["pre_audit"]) if s)
@@ -865,7 +1544,14 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         raise FullScoreError(f"the reference of {_n(no_ref, 'task')} did not run on the full data, so nothing could "
                              "be compared with it: fix the task, then export, label and compare again")
 
-    new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1) for r, run in zip(rows, runs)]
+    new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1,
+                         alternatives="alternatives" in scored[r["task_id"]]) for r, run in zip(rows, runs)]
+    not_run = alternatives_not_run(scored, tasks)
+    if heldout:                                  # a total: no task named
+        known = [n for n in not_run.values() if n is not None]
+        not_run = sum(known) if known else None
+    changes = [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2], "demo": o.get("status"),
+                "full": n["status"]} for o, n in zip(rows, new_rows) if o.get("status") != n["status"]]
     source_variant = ((rescore_info(source) or {}).get("variant") or {}).get("same_minute_free")
     meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "dataset", "export", "s1")}
     info = {
@@ -887,9 +1573,9 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
                                         for o, n in zip(rows, new_rows)),
         "changed": {f: n for f in DEMO_FIELDS
                     if (n := sum(f in o and o[f] != nw.get(f) for o, nw in zip(rows, new_rows)))},
-        "status_changes": [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2],
-                            "demo": o.get("status"), "full": n["status"]}
-                           for o, n in zip(rows, new_rows) if o.get("status") != n["status"]],
+        "status_changes": [] if heldout else changes,         # held-out: no task named; counted only
+        "status_changes_count": len(changes),
+        "alternatives_not_run": not_run,
     }
     created = _first_missing(out)
     try:
@@ -920,6 +1606,8 @@ def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: i
         shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
     if (source / RESCORE_INFO).is_file():       # how the demo-based and hidden fields were scored (task folders)
         shutil.copyfile(source / RESCORE_INFO, out / RESCORE_INFO)
+    if (source / LOCK).is_file():               # the lock of the confirmatory data: the tables after it read it
+        shutil.copyfile(source / LOCK, out / LOCK)
     (out / PROVENANCE).write_text(json.dumps(info, indent=1) + "\n")
     write_report(out, order=label_order(config), per_task=not heldout, figures=figures)
 
@@ -956,12 +1644,280 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
         print("status changed:")
         for c in info["status_changes"]:
             print(f"  {c['label']} {c['task_id']} r{c['run_index']}: {c['demo']} -> {c['full']}")
+    not_run = info.get("alternatives_not_run")
+    if isinstance(not_run, dict):
+        known = {t: n for t, n in not_run.items() if n is not None}
+        if known:
+            print(f"alternatives that did not run on the full data: {sum(known.values())}"
+                  + "".join(f"; {t} {n}" for t, n in known.items() if n))
+    elif not_run is not None:
+        print(f"alternatives that did not run on the full data: {not_run}")
     print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
+
+
+# ---------------------------------------------------------------------------
+# References (development Mac): the task checks of plan §11 from a scores file
+# ---------------------------------------------------------------------------
+
+def _int(x) -> int | None:
+    """A published count that is exact (an int), else None: "1-9" and None are not."""
+    return x if isinstance(x, int) and not isinstance(x, bool) else None
+
+
+def share_positive(n_positive, n_rows) -> float | None:
+    """The share of positive rows from the published counts, to four decimals; None unless both are exact and there
+    are rows. Computed on the Mac from what left the cluster, so it shows nothing the counts do not."""
+    pos, rows = _int(n_positive), _int(n_rows)
+    return round(pos / rows, 4) if pos is not None and rows else None
+
+
+def _bounds(x) -> tuple[int, int] | None:
+    """A published count as (lowest, highest) possible value: an exact count, "1-9", or a range a total is written
+    as (``band``); None when it is withheld or missing."""
+    if _int(x) is not None:
+        return x, x
+    m = re.fullmatch(r"(\d+)-(\d+)", x) if isinstance(x, str) else None
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def share_text(n_positive, n_rows) -> str:
+    """``share_positive`` as a percentage; with positives banded and rows exact, the bound "<= 9/rows"; with a count
+    written as a range (``withhold_splits``), the lowest and the highest share the counts allow."""
+    share = share_positive(n_positive, n_rows)
+    if share is not None:
+        return f"{share:.2%}"
+    if n_positive == SMALL and _int(n_rows):
+        return f"<= {9 / n_rows:.2%}"
+    pos, rows = _bounds(n_positive), _bounds(n_rows)
+    if pos is None or rows is None or rows[0] < 10:          # banded rows: no share worth giving
+        return "-"
+    return f"{pos[0] / rows[1]:.2%} to {min(1.0, pos[1] / rows[0]):.2%}"
+
+
+def _one_label(e: dict) -> bool | None:
+    """Whether a config's rows have one label only; from ``one_label``, or for an older scores file from exact
+    counts (None when the banded counts cannot tell)."""
+    if "one_label" in e:
+        return e["one_label"]
+    pos, rows = _int(e.get("n_positive")), _int(e.get("n_rows"))
+    if rows == 0:
+        return False
+    if pos == 0:
+        return True
+    return pos == rows if pos is not None and rows is not None else None
+
+
+def _reference_size(sha: str, e: dict) -> dict:
+    if not e.get("runs"):
+        return {"sha": sha, "runs": False, "error_type": e.get("error_type")}
+    splits = e.get("splits") or {}
+    return {"sha": sha, "runs": True, "n_rows": e.get("n_rows"), "n_subjects": e.get("n_subjects"),
+            "n_positive": e.get("n_positive"), "n_positive_train": (splits.get("train") or {}).get("n_positive"),
+            "share_positive": share_positive(e.get("n_positive"), e.get("n_rows")),
+            "n_rows_removed_s1": e.get("n_rows_removed_s1"), "one_label": _one_label(e),
+            "no_rows": e.get("n_rows") == 0, "splits": splits}
+
+
+def _second_reference(mt: dict, configs: dict[str, dict]) -> dict | None:
+    """The second reference against the reference; None when the export did not take second references (a batch's)."""
+    if "second_reference" not in mt:
+        return None
+    sha = mt["second_reference"]
+    if not sha:
+        return {"exists": False}
+    e = configs.get(sha) or {}
+    if not e.get("runs"):
+        return {"exists": True, "sha": sha, "runs": False, "error_type": e.get("error_type")}
+    out = {"exists": True, "sha": sha, "runs": True, "equal": e.get("equal"), "equal_s1": e.get("equal_s1")}
+    for x in ("", "_s1"):
+        out.update({f"n_only_reference{x}": e.get(f"n_only_reference{x}"),
+                    f"n_only_second{x}": e.get(f"n_only_config{x}"),
+                    f"n_label_differs{x}": e.get(f"n_label_differs{x}")})
+    return out
+
+
+def _alternative_check(a: dict) -> dict:
+    if not a.get("runs"):
+        return {"sha": a.get("sha"), "runs": False, "error_type": a.get("error_type"), "changes_no_row": None}
+    return {"sha": a.get("sha"), "runs": True, "n_rows": a.get("n_rows"), "n_positive": a.get("n_positive"),
+            "equal": a.get("equal"), "equal_s1": a.get("equal_s1"), "changes_no_row": a.get("equal")}
+
+
+def references_report(doc: dict, scores: Path | None = None, out: Path | None = None) -> dict:
+    """The task checks of plan §11 from a scores file alone: per task the reference's size on the full data (rows,
+    subjects, positives, positives in the train split, share positive, rows S1 leaves out, one label only), whether
+    the second reference exists, runs and gives the reference's rows (else the banded rows only one side has and
+    the label changes), and per alternative whether it runs and whether it gives the reference's rows. An
+    alternative that does is flagged (``changes_no_row``): its other answer changes no row on the full data, so no
+    question about it can matter there. ``counts`` holds the totals a held-out set may show."""
+    manifest = doc.get("manifest") or {}
+    tasks = {}
+    for t in sorted(doc["tasks"]):
+        st, mt = doc["tasks"][t], manifest.get("tasks", {}).get(t, {})
+        configs = st.get("configs") or {}
+        tasks[t] = {"folder": mt.get("folder"),
+                    "reference": _reference_size(st["reference"], configs.get(st["reference"]) or {}),
+                    "second_reference": _second_reference(mt, configs),
+                    "alternatives": ({k: _alternative_check(a) for k, a in st["alternatives"].items()}
+                                     if "alternatives" in st else None)}
+    refs = [v["reference"] for v in tasks.values()]
+    seconds = [v["second_reference"] for v in tasks.values() if v["second_reference"] and
+               v["second_reference"]["exists"]]
+    alts = [a for v in tasks.values() for a in (v["alternatives"] or {}).values()]
+    counts = {
+        "tasks": len(tasks),
+        "references_ran": sum(r["runs"] for r in refs),
+        "references_not_run": sum(not r["runs"] for r in refs),
+        "references_no_rows": sum(bool(r.get("no_rows")) for r in refs),
+        "references_one_label": sum(r.get("one_label") is True for r in refs),
+        "second_references": len(seconds),
+        "second_references_not_run": sum(not s["runs"] for s in seconds),
+        "references_differ": sum(s.get("equal") is False for s in seconds),
+        "references_differ_s1": sum(s.get("equal_s1") is False for s in seconds),
+        "alternatives": len(alts),
+        "alternatives_not_run": sum(not a["runs"] for a in alts),
+        "alternatives_equal_reference": sum(a["changes_no_row"] is True for a in alts),
+    }
+    heldout = bool(manifest.get("heldout") or (doc.get("export") or {}).get("heldout")
+                   or (out is not None and "heldout" in Path(out).name)
+                   or (manifest.get("task_root") and "heldout" in Path(manifest["task_root"]).parts))
+    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "dataset", "s1")}
+    return {
+        "note": REFS_NOTE_HELDOUT if heldout else REFS_NOTE_DEV,
+        "format": REFS_FORMAT,
+        "created": _now(),
+        "heldout": heldout,
+        "scores": {"file": _shown(scores) if scores is not None else None,
+                   "sha256": hashlib.sha256(scores.read_bytes()).hexdigest() if scores is not None else None, **meta},
+        "export": doc.get("export"),
+        "counts": counts,
+        "tasks": tasks,
+    }
+
+
+def references_lines(report: dict) -> list[str]:
+    """The totals, as the terminal shows them for any task set."""
+    c, ds = report["counts"], (report["scores"].get("dataset") or {})
+    lines = [f"references on the full data ({ds.get('dataset_name')} {ds.get('dataset_version')}, "
+             f"{ds.get('n_shards')} shards; compare attempt {report['scores'].get('attempt') or 1}): "
+             f"{_n(c['tasks'], 'task')}",
+             f"references: {c['tasks']}; ran: {c['references_ran']}; did not run: {c['references_not_run']}; with no "
+             f"rows: {c['references_no_rows']}; with one label only (no positive, or no negative): "
+             f"{c['references_one_label']}"]
+    if any(v["second_reference"] is not None for v in report["tasks"].values()):
+        lines.append(f"second references (reference_g.yaml): {c['second_references']}; ran: "
+                     f"{c['second_references'] - c['second_references_not_run']}; did not run: "
+                     f"{c['second_references_not_run']}; differ from the reference: {c['references_differ']} (under "
+                     f"S1: {c['references_differ_s1']})")
+    else:
+        lines.append("second references: not exported (export --tasks takes them)")
+    lines.append(f"alternatives: {c['alternatives']}; did not run: {c['alternatives_not_run']}; give the reference's "
+                 f"rows (their other answer changes no row on the full data): {c['alternatives_equal_reference']}")
+    return lines
+
+
+def _yes(x) -> str:
+    return "-" if x is None else ("yes" if x else "no")
+
+
+def _v(x) -> str:
+    return "-" if x is None else str(x)
+
+
+def references_markdown(report: dict) -> str:
+    """``references.md``: its first line says who may read it; then the totals and three tables."""
+    s = report["scores"]
+    out = [report["note"], "", "# References on the full data", "",
+           f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
+           f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose train count is 10 or "
+           "more and whose part outside train is from 1 to 9 is the range of its values (\"2001-2009\"); share "
+           "positive comes from the counts.",
+           "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
+    return "\n".join(out) + "\n"
+
+
+def references_tables(report: dict) -> list[str]:
+    """Per task: the reference's size, the second reference against it, and each alternative."""
+    out = ["## References", "",
+           "| Task | Runs | Rows | Subjects | Positives | Positives in train | Share positive | Rows S1 leaves out | "
+           "One label only |", "|---|---|---|---|---|---|---|---|---|"]
+    for t, v in report["tasks"].items():
+        r = v["reference"]
+        if not r["runs"]:
+            out.append(f"| {t} | no ({r.get('error_type')}) | - | - | - | - | - | - | - |")
+            continue
+        out.append(f"| {t} | yes | {_v(r['n_rows'])} | {_v(r['n_subjects'])} | {_v(r['n_positive'])} | "
+                   f"{_v(r['n_positive_train'])} | {share_text(r['n_positive'], r['n_rows'])} | "
+                   f"{_v(r['n_rows_removed_s1'])} | {_yes(r['one_label'])} |")
+    out += ["", "## Second references (reference_g.yaml)", "",
+            "| Task | Present | Runs | Gives the reference's rows | Rows only the reference has | Rows only the second "
+            "has | Label changes | Gives them under S1 (spans left out) |", "|---|---|---|---|---|---|---|---|"]
+    for t, v in report["tasks"].items():
+        g = v["second_reference"]
+        if g is None or not g["exists"]:
+            out.append(f"| {t} | {'not exported' if g is None else 'no'} | - | - | - | - | - | - |")
+        elif not g["runs"]:
+            out.append(f"| {t} | yes | no ({g.get('error_type')}) | - | - | - | - | - |")
+        else:
+            out.append(f"| {t} | yes | yes | {_yes(g['equal'])} | {_v(g['n_only_reference'])} | "
+                       f"{_v(g['n_only_second'])} | {_v(g['n_label_differs'])} | {_yes(g['equal_s1'])} |")
+    out += ["", "## Alternatives", "", "| Task | Key | Runs | Rows | Positives | Gives the reference's rows | Flag |",
+            "|---|---|---|---|---|---|---|"]
+    for t, v in report["tasks"].items():
+        for k, a in (v["alternatives"] or {}).items():
+            if not a["runs"]:
+                out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | - | - | does not run on the full data |")
+                continue
+            flag = "its other answer changes no row on the full data" if a["changes_no_row"] else ""
+            out.append(f"| {t} | {k} | yes | {_v(a['n_rows'])} | {_v(a['n_positive'])} | {_yes(a['equal'])} | "
+                       f"{flag} |")
+    return out
+
+
+def _json_with_note(obj: dict) -> str:
+    """JSON whose first line holds its ``note``, so that the file says on its first line who may read it."""
+    body = json.dumps({k: v for k, v in obj.items() if k != "note"}, indent=1)
+    return '{"note": ' + json.dumps(obj["note"]) + ",\n" + body[2:] + "\n"
+
+
+def write_references(scores: str | Path, out: str | Path) -> dict:
+    """``refs``: read the scores file only and write ``references.json`` and ``references.md`` into ``out``."""
+    scores, out = Path(scores), Path(out)
+    doc = json.loads(scores.read_text())
+    if doc.get("format") != FORMAT:
+        raise FullScoreError(f"{scores} is not a scores file of this tool ({FORMAT})")
+    report = references_report(doc, scores, out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / REFS_JSON).write_text(_json_with_note(report))
+    (out / REFS_MD).write_text(references_markdown(report))
+    return report
+
+
+def print_references(report: dict, out: str | Path) -> None:
+    """Totals only for a held-out task set; for development tasks also the tables."""
+    for line in references_lines(report):
+        print(line)
+    if not report["heldout"]:
+        print("\n" + "\n".join(references_tables(report)) + "\n")
+    print(f"wrote {Path(out) / REFS_JSON} and {REFS_MD}"
+          + (" (for Howie: held-out per-task values)" if report["heldout"] else ""))
 
 
 # ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
+
+def write_error(path: Path | None, err: FullScoreError) -> None:
+    """Write why a labels or compare call refused (or asks for the repeat) to ``path`` (``--error-file``): guard.py
+    keeps the job's output private and records no message, so the reason is read here. A FullScoreError's message
+    names counts, folders and config shas only, never a row of data; no other error is ever written."""
+    if path is None:
+        return
+    text = f"{type(err).__name__}: {err}\n"
+    if isinstance(err, RepeatNeeded) and err.path is not None:
+        text += f"The repeat: {err.path}\n"
+    _write_text(path, text)
+
 
 def _is_heldout_batch(path: str | Path) -> bool:
     try:
@@ -970,24 +1926,50 @@ def _is_heldout_batch(path: str | Path) -> bool:
         return True                                      # when in doubt, show counts only
 
 
+def _is_heldout_scores(scores: str | Path, out: str | Path) -> bool:
+    try:
+        return references_report(json.loads(Path(scores).read_text()), out=Path(out))["heldout"]
+    except Exception:
+        return True                                      # when in doubt, show counts only
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.fullscore", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="step", required=True)
-    e = sub.add_parser("export", help="the configs of a batch and its tasks' references, each text once (no data)")
-    e.add_argument("batch", help="the batch folder, e.g. results/eval/<name> (it is only read)")
+    e = sub.add_parser("export", help="the configs of a batch and its tasks' references and alternatives, or (--tasks) "
+                                      "the references of a task root; each text once (no data)")
+    e.add_argument("batch", nargs="?", help="the batch folder, e.g. results/eval/<name> (it is only read)")
+    e.add_argument("--tasks", metavar="DIR", help="references-only mode, instead of a batch: every task folder in DIR "
+                                                  "(one with request.md) gives reference.yaml, reference_g.yaml and "
+                                                  "its alternatives")
     e.add_argument("--out", required=True, help="a new or empty folder for configs/ and manifest.json")
-    e.add_argument("--runs", type=int, metavar="N", help="only run indices below N")
+    e.add_argument("--runs", type=int, metavar="N", help="only run indices below N (a batch only)")
     lab = sub.add_parser("labels", help="run every config on every shard; resumable; rows stay in WORK")
     c = sub.add_parser("compare", help="the scores file: every config against its task's reference, aggregates only")
     for p in (lab, c):
         p.add_argument("--meds-root", required=True, help="MEDS dataset root (holds data/<split>/*.parquet)")
         p.add_argument("--export", required=True, help="the export folder (configs/ and manifest.json)")
         p.add_argument("--work", required=True, help="a folder outside the repository for the rows; never copied off")
+        p.add_argument("--error-file", metavar="FILE",
+                       help="where a refusal (exit code 2) or the repeat (exit code 3) writes its message: counts, "
+                            "folders and config shas only, since guard.py keeps the job's output private; removed "
+                            "when the call starts, and not written for any other error")
     lab.add_argument("--workers", type=int, default=1, help="config-shard pairs labelled in parallel")
     lab.add_argument("--only", nargs="+", metavar="SHA", help="only the configs whose sha starts with these")
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
+    lab.add_argument("--attempt", type=int, default=1, metavar="N", help="1, or 2 for the repeat that compare "
+                                                                          "--attempt 1 asks for (recorded per config)")
     c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
+    c.add_argument("--attempt", type=int, default=1, metavar="N",
+                   help="1 (default): configs whose labels job stopped for memory, time or the file system give no "
+                        "scores file, exit code 3 and the repeat; 2 after the repeat: such a config does not run")
+    c.add_argument("--name", help="the NAME the jobs were submitted with, for the repeat (default: the folder of "
+                                  "--out)")
+    r = sub.add_parser("refs", help="the references' sizes, second references and alternatives on the full data, "
+                                    "from a scores file alone (plan §11, task checks)")
+    r.add_argument("--scores", required=True, help="the scores file compare wrote")
+    r.add_argument("--out", required=True, help="the folder for references.json and references.md")
     a = sub.add_parser("apply", help="a copy of the batch whose verdicts come from the full data")
     a.add_argument("batch", help="the batch folder the export was made from (or a rescored copy of it)")
     a.add_argument("--scores", required=True, help="the scores file compare wrote")
@@ -995,24 +1977,47 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--s1", action="store_true", help="compare without the rows of the same-minute spans (S1)")
     args = ap.parse_args(argv)
 
+    error_file = Path(args.error_file) if getattr(args, "error_file", None) else None
+    if error_file is not None:
+        error_file.unlink(missing_ok=True)
     if args.step in ("labels", "compare"):
         try:
             _outside_repository(args.work)
         except FullScoreError as err:
+            write_error(error_file, err)
             ap.error(str(err))
-    heldout = args.step in ("export", "apply") and _is_heldout_batch(args.batch)
+    if args.step == "export" and (args.batch is None) == (args.tasks is None):
+        ap.error("export takes a batch folder or --tasks DIR (references only), and not both")
+    if args.step == "export" and args.tasks is not None and args.runs is not None:
+        ap.error("--runs limits the runs of a batch; --tasks exports no run")
+    if args.step == "export" and args.tasks is not None:
+        heldout = task_root_heldout(args.tasks)
+    elif args.step == "refs":
+        heldout = _is_heldout_scores(args.scores, args.out)
+    else:
+        heldout = args.step in ("export", "apply") and _is_heldout_batch(args.batch)
     try:
         if args.step == "export":
-            print_export(export(args.batch, args.out, args.runs), args.out)
+            manifest = (export_references(args.tasks, args.out) if args.tasks is not None
+                        else export(args.batch, args.out, args.runs))
+            print_export(manifest, args.out)
         elif args.step == "labels":
-            make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers)
+            make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers,
+                      attempt=args.attempt)
         elif args.step == "compare":
-            compare(args.meds_root, args.export, args.work, args.out)
+            compare(args.meds_root, args.export, args.work, args.out, attempt=args.attempt, name=args.name)
+        elif args.step == "refs":
+            print_references(write_references(args.scores, args.out), args.out)
         else:
             info, rows = apply_scores(args.batch, args.scores, args.out, s1=args.s1)
             print_apply(info, rows, args.out)
+    except RepeatNeeded as need:
+        print(repeat_message(need))
+        write_error(error_file, need)
+        return REPEAT_EXIT
     except FullScoreError as err:
         print(f"error: {err}", file=sys.stderr)
+        write_error(error_file, err)
         return 2
     except Exception as err:
         if not heldout:

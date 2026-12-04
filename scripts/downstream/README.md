@@ -85,7 +85,9 @@ Decided Dec 4: the reported result comes from full MIMIC-IV; the demo stays a de
 correct when its final config gives the same rows as the task's `reference.yaml` on full MIMIC-IV and the
 expected rows on every hidden patient. `python -m clinforma.eval.fullscore` does it in four steps: two on the
 development Mac without data, two on C2B2 through `guard.py` (`src/clinforma/eval/fullscore.py` documents every
-field). On the cluster no LLM is involved, and Howie submits the jobs.
+field). No LLM is involved on the cluster. Claude Code submits the jobs and reads only the `guard.py` status
+files and the aggregate outputs (the scores file and the repeat file below): never a private log, a row file or a
+shard.
 
 ## Steps
 
@@ -93,21 +95,29 @@ field). On the cluster no LLM is involved, and Howie submits the jobs.
 # 1. Mac. The rows must record the hidden patients' result apart from the demo's (Score fields hidden_runs,
 #    hidden_pass, pre_audit_hidden_runs, pre_audit_hidden_pass, added Dec 4): rescore a batch scored before that.
 python -m clinforma.eval.rescore results/eval/<batch> --out results/eval/<batch>-r
-#    Export every distinct config of the batch once (final and first audited configs, and each task's reference),
-#    with a manifest. A held-out batch prints counts only.
+#    Export every distinct config of the batch once (final and first audited configs, each task's reference and
+#    its alternatives/<K>.yaml for each must-ask key K; other files there are listed, not taken), with a manifest.
+#    A held-out batch prints counts only.
 python -m clinforma.eval.fullscore export results/eval/<batch>-r --out results/fullscore/<batch>-r
 #    Commit results/fullscore/<batch>-r/ (configs and manifest only) and copy the code to the cluster.
 bash scripts/downstream/c2b2/sync_code.sh
 
 # 2. C2B2: the rows of every config on every shard, one slice of the configs per array task (8 by default).
 #    Resumable: submit the same command again after a failure; shards already written are skipped.
-sbatch --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
-    $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch
+JOB=$(sbatch --parsable \
+    --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
+    $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch)
 
-# 3. C2B2, when every array task's status file says "ok": true (or with --dependency=afterok:<array job id>).
-sbatch --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
+# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok). Submitted without
+#    --dependency, wait first until `squeue -j <array job id>` lists no task of the array.
+sbatch --dependency=afterok:${JOB%%;*} \
+    --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
-#    Copy the scores file (aggregates only) to the Mac.
+#    Exit code 0 (the status file's exit_code): copy the scores file (aggregates only) to the Mac.
+#    Exit code 3: the labels job stopped for some configs; see "When the labels job stops".
+#    Exit code 2: compare refused, e.g. configs that no labels call has started on (step 2 has not run for them).
+#    The reason of exit code 2 or 3 is in $STATUS/<status file name>.error.txt (counts, folders and config shas).
+#    An older scores file is moved aside when compare starts: a file at full_scores.json is the last compare's.
 scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
 
 # 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual.
@@ -118,31 +128,120 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
 
 - **S1** (same-minute spans left out): the scores file holds both variants. Rescore the batch with
   `--same-minute-free` and apply the same scores file to it with `--s1`.
+- **S2a** reads, per row, `full_equal_alternatives` (and `_s1`): the keys of the task's alternatives whose rows
+  equal the final config's rows on the full data.
 - **S3** (corrected references): rescore with `--task-root`, export that batch, and run steps 2 and 3 again.
   Only the corrected references are new: the work folder keeps every config's rows by sha, so the other configs
-  are not run again.
+  are not run again, and a config that the first round's repeat labelled stays as the repeat left it (a config
+  that stopped twice stays not running).
 - To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
   (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
-- `apply` refuses rows that lack the hidden-patient fields, configs that changed since the export, a config
-  without a score, and a reference that did not run on the full data. `fullscore.json` in the new batch
-  records the scores file's metadata and, per system, the demo-based status against the full-data status.
+- `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
+  since the export, a config without a score, and a reference that did not run on the full data. It copies
+  `lock.json` when the batch has one. `fullscore.json` in the new batch records the scores file's metadata, per
+  system the demo-based status against the full-data status, the alternatives that did not run (per task
+  for a development batch, in total for a held-out one) and the runs whose status changed (listed for a
+  development batch, counted only for a held-out one: the file names no held-out task).
+
+## When the labels job stops (analysis plan §9, "Scoring on the full data")
+
+A config that stops on the full data for memory, time or the file system is a failure of the job, not of the
+run: the job is repeated once with four times the memory and time, and the run's outcome is what the finished job
+gives. A config that stops again does not run. Code decides each case:
+
+- `labels` records per config the kinds of its errors (never a message) and whether every shard that failed
+  failed for memory, time or the file system (`MemoryError`, `OSError` or a subclass of either, `TimeoutError`
+  included, also inside ACES's error). A config with any other error on any shard does not run, without a repeat.
+- A shard with neither rows nor an error record means that its array task was killed for memory or time: also a
+  failure of the job. Such a task ends as OUT_OF_MEMORY or TIMEOUT, so the compare job of step 3 never starts
+  (`afterok`: Slurm shows the reason DependencyNeverSatisfied, or cancels it): cancel it if it is still pending
+  (`scancel <job id>`), wait until `squeue -j <array job id>` lists no task of the array, and submit step 3 again
+  without `--dependency`.
+- `compare` refuses (exit code 2), at any attempt, a config that no labels call has started on (no rows, no
+  error record, no recorded attempt): step 2 has not run for it, or still runs. A repeat would be its first try.
+- `compare --attempt 1` (the default) with any such config writes no scores file and exits with code 3. It writes
+  the repeat next to the scores file, as `full_scores.repeat.sh` (the status file lists it under `outputs`): the
+  labels job again for those configs only (`ONLY`: their sha prefixes; one array task each; `--mem` and `--time`
+  four times those of `fullscore_labels.sbatch`; `ATTEMPT=2`), then the compare job with `ATTEMPT=2` once that
+  array has ended, finished or stopped again (`afterany`). Run it once:
+  `bash $C/results/fullscore/<batch>-r/full_scores.repeat.sh`.
+- `compare --attempt 2` counts a config that stopped again as not running, with the error kind
+  `JobStoppedTwice`. It refuses when the repeat has not labelled such a config. A reference that stopped twice
+  leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
+- The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
+  again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
+  job's command or the repeat's, does not label it again: its log says how many configs it left
+  (`not labelled again: ...`). The first job's command (another round that shares the work folder, say) leaves
+  every config the repeat labelled as the repeat left it; the repeat's command submitted again labels again only
+  a config whose error on the repeat was its own (a broken environment mended). Only a higher `ATTEMPT` would
+  label them again: a further try outside the plan, which the report would have to state.
+- Nothing else is repeated, and no config is labelled again because of its outcome.
+
+## References only (ROADMAP W5; plan §11 "Task checks", §13 "Downstream experiment")
+
+Before run 0, the references, second references (`reference_g.yaml`) and alternatives of every task of a task
+root on the full data, without a batch. The export of a held-out root holds its references: it is refused inside
+the repository, and so is kept, with its scores file, in a folder outside it (`$OUTSIDE` below).
+
+```bash
+# 1. Mac: export every task folder of the root (one with request.md); a held-out root prints counts only.
+OUTSIDE=~/clinforma-fullscore      # any folder outside the repository
+python -m clinforma.eval.fullscore export --tasks eval/tasks/heldout --out $OUTSIDE/heldout-refs
+rsync -a $OUTSIDE/heldout-refs/ c2b2:/groups/mm6677_gp/hg2817/clinforma/work/fullscore/heldout-refs/
+bash scripts/downstream/c2b2/sync_code.sh
+
+# 2. and 3. C2B2: labels, then compare once labels has ended well (exit code 3: run the repeat, as above).
+JOB=$(sbatch --parsable --export=ALL,NAME=heldout-refs,EXPORT_DIR=$C/work/fullscore/heldout-refs,MEDS_ROOT=$C/data/mimiciv_full \
+    $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch)
+sbatch --dependency=afterok:${JOB%%;*} \
+    --export=ALL,NAME=heldout-refs,EXPORT_DIR=$C/work/fullscore/heldout-refs,MEDS_ROOT=$C/data/mimiciv_full \
+    $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
+
+# 4. Mac: copy the scores file back next to the export, then the references on the full data.
+scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/heldout-refs/full_scores.json $OUTSIDE/heldout-refs/
+python -m clinforma.eval.fullscore refs --scores $OUTSIDE/heldout-refs/full_scores.json --out results/eval/heldout-refs
+```
+
+`refs` reads the scores file only. It writes `references.json` and `references.md`, whose first line says who may
+read them: for a held-out root, Howie only (ROADMAP W5: no model session reads them before run 0 is scored).
+Per task: the reference's rows, subjects and positives (also in the train split), its share of positives, the rows
+S1 leaves out, and whether it gives one label only; whether `reference_g.yaml` exists, runs and gives the
+reference's rows (if not, the rows only one side has and the label changes, banded); and per alternative whether
+it runs and whether it gives the reference's rows (then its other answer changes no row on the full data). For a
+held-out root the terminal shows counts only: references that ran and did not, with no rows, with one label only;
+second references that differ; alternatives that did not run or give the reference's rows. For development tasks
+(`--tasks eval/tasks/dev`, whose export may stay in the repository) it shows the tables too.
 
 ## What leaves the cluster
 
 | Path (on C2B2) | Contents | Leaves the cluster? |
 |---|---|---|
 | `$WORK/fullscore-<dataset>/rows/<sha>/<split>/<shard>.parquet` | each config's rows (subject, prediction time, label) | never |
-| `$WORK/fullscore-<dataset>/errors.json`, `errors/`, `dataset.json` | per config that failed, the exception's class only; the dataset's path | never |
+| `$WORK/fullscore-<dataset>/errors.json`, `errors/`, `attempts/`, `dataset.json` | per config that failed, the exceptions' classes only and whether they were the job's; per config, the highest attempt that labelled it; the dataset's path | never |
 | `$WORK/fullscore-<dataset>/.salt` | the digest key (owner-only); written nowhere else | never |
 | `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
-| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9"; no subject id, no timestamp of the data | yes |
+| `$STATUS/fullscore-*.error.txt` | why `labels` or `compare` refused (exit code 2) or asks for the repeat (3): counts, folders and config shas; written for no other error | yes |
+| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9", and counts that others would give back by addition withheld; no subject id, no timestamp of the data | yes |
+| `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat (attempt 1 only): the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
+| `$C/results/fullscore/<NAME>/full_scores.before-<time>.json`, `full_scores.repeat.before-<time>.sh` | an older scores file, moved aside when compare starts; a repeat file, moved aside once compare has written scores | as the file it was |
 
-`full_scores.json` holds, per task and config: whether it ran on every shard (else the exception's class),
-rows, subjects, positives, a salted digest of its rows, whether its rows equal the reference's, the rows only
-the reference has, only the config has and the label changes, Jaccard indices and label agreement, each again
-under S1; and the dataset's name and version fields, shard and subject counts, the export's batch, commit and
-manifest.
+`full_scores.json` holds the attempt of compare and, per task and config: whether it ran on every shard (else the
+kind of its error, `JobStoppedTwice` for a config that stopped twice), rows, subjects and positives (overall and
+per split), whether its rows have one label only, a salted digest of its rows, whether its rows equal the
+reference's, the rows only the reference has, only the config has and the label changes, Jaccard indices and label
+agreement (rounded down to three decimals), and the keys of the task's alternatives whose rows it gives, each
+again under S1; per task its alternatives and, for a references-only export, its second reference; and the
+dataset's name and version fields, shard and subject counts, the export's batch, commit and manifest.
+
+Small counts (analysis plan §3: every count from 1 to 9 leaves the cluster as "1-9"). The per-split counts add up
+to the totals, so one banded cell next to exact ones would be their difference. When a config has a per-split
+count from 1 to 9, its tuning and held_out counts are written null (train stays: plan §13 reads it), and a total
+whose train count is 10 or more and whose part outside train is from 1 to 9 is written as the range of its values
+(`"2001-2009"`); when a kind of S1 span has 1 to 9 spans, neither kind is written. Two channels stay open, because
+plan §3 lists the numbers they come from: the rows of a config minus the reference's equal the rows only the
+config has minus those only the reference has (also under S1, with the rows S1 leaves out), and an overlap index
+of small row sets narrows a small count (`floor3` in `fullscore.py`).
 
 ## Time (checked Dec 4 on the public demo)
 
@@ -151,3 +250,5 @@ manifest.
 - A full shard of MIMIC_IV_MEDS holds 1,000 subjects, so expect a few hundred shards and roughly 10 to 20 times
   the demo shard's time per config and shard. With 8 array tasks of 8 workers, step 2 should take well under the
   4-hour limit; start with the demo to check the memory per worker.
+- The repeat asks for four times the labels job's memory and time (192G and 16:00:00 per array task). Check once
+  that the partition allows them: `sinfo -p cpu -o "%P %l %m"` (time limit, memory per node).
