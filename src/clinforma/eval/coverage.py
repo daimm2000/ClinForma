@@ -1,6 +1,6 @@
 """Patient-grounded recall, and the key-matching sensitivity analysis S2 (analysis plan §3, §5 H2, §8 S2).
 
-    python -m clinforma.eval.coverage results/eval/<name> [--task-root DIR] [--allow-missing]
+    python -m clinforma.eval.coverage results/eval/<name> [--task-root DIR] [--allow-missing] [--demo-preview]
 
 writes ``coverage.jsonl`` into the batch folder: one JSON object per scored run (``eval/rows.py``: the last attempt
 of each cell), read from the run's saved state (``results/runs/<run_id>/state.json``). No model is called.
@@ -31,10 +31,20 @@ in the analysis. A patient that cannot be built or run gets no row from any conf
   the hidden patients of ``timelines.yaml`` and the demo patients. ``lost`` = covered and not received. ``s2a`` is
   true for a run whose final config runs but is wrong (its score row's status is ``runs_but_wrong``) that has a lost
   decision, when every hidden patient whose rows differ from the expected rows and every demo patient whose rows
-  differ from the reference's shows a lost decision. ``received_uncovered`` = the must-ask decisions whose sentence
-  the run received only through questions that do not cover them (plan §11, any answer); ``won`` = those with a
-  non-default answer (``tasks.yaml`` next to the task folders, ``defaults``); ``s2b`` is true for a correct run with
-  a won decision. A decision that ``tasks.yaml``
+  differ from the reference's shows a lost decision. In a folder scored on the full data (``fullscore apply``) the
+  run must also pass the full data's condition, where only whole row sets can be compared: its rows there equal the
+  reference's (``full_equal``; the run is then wrong on the hidden patients, which must differ), or those of
+  ``alternatives/<K>.yaml`` for a lost decision K (``full_equal_alternatives``, the decisions whose alternative
+  gives the run's rows on the full data). A run that lost two decisions at once therefore is not counted, and a run
+  that is wrong on the full data alone needs no differing demo or hidden patient. When ``full_equal_alternatives``
+  was not computed (missing or null) and the rows are not the reference's, ``s2a`` is false and the summary counts
+  the run. When ``fullscore.json`` says the S1 variant, the ``_s1`` fields decide. ``s2a_data`` says which
+  condition applied (``demo``; ``full`` or ``full_s1``) and ``s2a_full`` how the run's full-data rows stood
+  (``equal``, ``alternative``, ``differs``, ``not_computed``; null when S2a did not ask). In any other folder (a
+  preview) the full data's condition is skipped and the output is stamped.
+  ``received_uncovered`` = the must-ask decisions whose sentence the run received only through questions that do
+  not cover them (plan §11, any answer); ``won`` = those with a non-default answer (``tasks.yaml`` next to the task
+  folders, ``defaults``); ``s2b`` is true for a correct run with a won decision. A decision that ``tasks.yaml``
   does not list counts as non-default, and the summary says how many there are.
 
 **Decisions left out.** A must-ask decision whose ``alternatives/<key>.yaml`` is missing, or does not run on the demo
@@ -53,6 +63,15 @@ it gets wrong.
 For a held-out batch the file is the same, and the terminal shows counts per system only (CLAUDE.md hard rule 2).
 When a run's saved state is missing the command stops and writes nothing; ``--allow-missing`` writes a record for it
 whose values are all None (``state_missing``) and counts it.
+
+S2a and S2b read the status of the run's score row, so the records are only as final as the folder's correctness
+(``fulldata.check``, plan §3). In a folder that ``fullscore apply`` wrote it is the full data's. Any other folder holds
+the demo data's: a held-out one is refused (exit 3; the message names the commands that score it on the full data)
+unless ``--demo-preview`` is given, and for any such folder every record gets ``"preview"`` as its first key and the
+terminal output starts with ``fulldata.PREVIEW_STAMP``. A held-out folder that holds run index 1 or 2 is analysed only
+once the confirmatory data are locked, with ``lock.json`` in it that gives R (exit 3 before; ``lock.needs_lock``, plan
+§2: until the lock their score rows are not read). Once ``lock.json`` gives R, cells with a run index of R or more are
+not used (§2): they get no record (``lock.confirmatory_rows``), and the terminal says R and how many rows it left out.
 """
 
 from __future__ import annotations
@@ -70,11 +89,13 @@ from pathlib import Path
 
 import yaml
 
+from clinforma.eval import fulldata
+from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
 from clinforma.eval.decisions import carriers, carries
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
+from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info, stamped, stamped_json
 from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import demo_data_path, runs_dir
 from clinforma.spec import match_key
@@ -86,6 +107,7 @@ QUESTION_SUBJECT = 9_600_001
 """The subject id an example patient is built under (each patient gets its own file)."""
 SYSTEMS = ("single", "fixed", "adaptive")
 NON_DEFAULT = "non-default"
+EXIT_REFUSED = 3                    # refused before anything was analysed or written
 
 
 class CoverageError(Exception):
@@ -311,8 +333,29 @@ def _share(part: list, whole: list) -> float | None:
     return len(part) / len(whole) if whole else None
 
 
-def run_coverage(row: dict, tc: TaskCoverage, state: dict) -> dict:
-    """The coverage record of one scored run, from its score row and its saved state (as JSON)."""
+S2A_FULL = ("equal", "alternative", "differs", "not_computed")
+
+
+def full_data_condition(row: dict, lost: Iterable[str], suffix: str = "") -> str:
+    """How the run's rows on the full data stand for S2a (plan §8): ``equal`` (the reference's rows, ``full_equal``),
+    ``alternative`` (the rows of ``alternatives/<K>.yaml`` for a lost decision K, ``full_equal_alternatives``),
+    ``differs`` (neither), or ``not_computed`` (``full_equal_alternatives`` is missing or null). ``suffix`` is "_s1"
+    for the S1 variant, whose fields decide then."""
+    if row.get(f"full_equal{suffix}") is True:
+        return "equal"
+    alternatives = row.get(f"full_equal_alternatives{suffix}")
+    if not isinstance(alternatives, list):
+        return "not_computed"
+    return "alternative" if set(alternatives) & set(lost) else "differs"
+
+
+def run_coverage(row: dict, tc: TaskCoverage, state: dict, full: str | None = None) -> dict:
+    """The coverage record of one scored run, from its score row and its saved state (as JSON).
+
+    ``full`` is None for a folder that is not scored on the full data (S2a then rests on the demo and hidden
+    patients alone), and the suffix of the variant's full-data fields for one that is ("" strict, "_s1" for S1):
+    S2a then also needs the full data's condition (``full_data_condition``, plan §8).
+    """
     system = row.get("system") or state.get("system")
     qs = [_question(tc, q) for q in state.get("questions") or [] if isinstance(q, dict)]
     covered = [k for k in tc.must if any(k in q["covers"] for q in qs)]
@@ -324,12 +367,19 @@ def run_coverage(row: dict, tc: TaskCoverage, state: dict) -> dict:
                           and not any(k in q["covers"] for q in qs if k in q["delivered"])]
     won = [k for k in received_uncovered if tc.non_default(k)]
     status = row.get("status")
-    differing = explained = None
+    differing = explained = full_state = None
     if status == "runs_but_wrong" and lost:
         diff = differing_patients(tc, state.get("final_config"))
         if diff is not None:
             differing = len(diff)
             explained = sum(1 for s in diff if tc.shows.get(s, frozenset()) & set(lost))
+        if full is not None:
+            full_state = full_data_condition(row, lost, full)
+    if full is None:
+        s2a = bool(differing) and differing == explained
+    else:       # wrong on the full data alone: no differing patient needed; equal there: the hidden patients differ
+        s2a = (differing is not None and differing == explained
+               and (full_state == "alternative" or (full_state == "equal" and bool(differing))))
     return {
         **_identity(row),
         "state_missing": False,
@@ -348,10 +398,12 @@ def run_coverage(row: dict, tc: TaskCoverage, state: dict) -> dict:
         "lost": lost,
         "received_uncovered": received_uncovered,
         "won": won,
-        "s2a": bool(differing) and differing == explained,
+        "s2a": s2a,
         "s2b": status == "correct" and bool(won),
         "n_patients_differing": differing,
         "n_patients_explained": explained,
+        "s2a_data": "demo" if full is None else "full" + full,
+        "s2a_full": full_state,
         "questions": qs,
     }
 
@@ -364,7 +416,7 @@ def _identity(row: dict) -> dict:
 RECORD_FIELDS = ("n_questions", "n_unscorable", "n_unbuilt", "n_filed_not_covering", "must_ask", "left_out", "covered",
                  "covered_h2", "patient_recall", "patient_recall_h2", "received", "lost", "received_uncovered", "won",
                  "s2a", "s2b",
-                 "n_patients_differing", "n_patients_explained", "questions")
+                 "n_patients_differing", "n_patients_explained", "s2a_data", "s2a_full", "questions")
 
 
 def unanalysed(row: dict) -> dict:
@@ -386,10 +438,21 @@ def folder_of(row: dict, task_root: Path | None) -> Path:
     return task_root / row["task_id"] if task_root is not None else task_folder(row.get("task_set"), row["task_id"])
 
 
+def full_suffix(batch: str | Path) -> str:
+    """The suffix of the full-data fields that decide S2a in a folder scored on the full data: "_s1" when its
+    ``fullscore.json`` says the S1 variant (``fullscore apply --s1``), else "" (plan §8)."""
+    try:
+        info = json.loads((Path(batch) / fulldata.PROVENANCE).read_text())
+    except (OSError, ValueError):
+        info = None
+    return "_s1" if isinstance(info, dict) and info.get("variant") == "s1" else ""
+
+
 def coverage_rows(rows: list[dict], task_root: str | Path | None = None,
-                  exclude_demo_spans: Iterable[Span] | None = None, allow_missing: bool = False) -> list[dict]:
+                  exclude_demo_spans: Iterable[Span] | None = None, allow_missing: bool = False,
+                  full: str | None = None) -> list[dict]:
     """One record per row, in order. Raises CoverageError when a run's saved state is missing, unless
-    ``allow_missing``: such a run then gets the record of ``unanalysed``."""
+    ``allow_missing``: such a run then gets the record of ``unanalysed``. ``full``: as in ``run_coverage``."""
     root = Path(task_root) if task_root is not None else None
     missing = sum(_state_file(r) is None for r in rows)
     if missing and not allow_missing:
@@ -402,7 +465,7 @@ def coverage_rows(rows: list[dict], task_root: str | Path | None = None,
             out.append(unanalysed(r))
             continue
         tc = task_coverage(folder_of(r, root), exclude_demo_spans)
-        out.append(run_coverage(r, tc, json.loads(sf.read_text())))
+        out.append(run_coverage(r, tc, json.loads(sf.read_text()), full))
     return out
 
 
@@ -423,6 +486,16 @@ def _mean(values: list) -> str:
 def _labels(records: list[dict]) -> list[str]:
     """The labels of the records: the three systems in their usual order, then any other label (an ablation)."""
     return sorted({r["label"] for r in records}, key=lambda s: (SYSTEMS.index(s) if s in SYSTEMS else len(SYSTEMS), s))
+
+
+def _stale(r: dict) -> bool:
+    """True for a runs_but_wrong record with a lost decision whose status no longer fits its final config, so that the
+    batch should be rescored: the config does not run on the demo data and the hidden patients, or it gives every
+    patient there the expected rows while (in a folder scored on the full data) its rows on the full data are the
+    reference's too. In a folder scored on the full data a run may be wrong on the full data alone."""
+    if not str(r.get("s2a_data") or "").startswith("full"):
+        return not r["n_patients_differing"]
+    return r["n_patients_differing"] is None or (r["n_patients_differing"] == 0 and r.get("s2a_full") == "equal")
 
 
 def summary(records: list[dict], counts_only: bool) -> str:
@@ -449,11 +522,19 @@ def summary(records: list[dict], counts_only: bool) -> str:
     n_missing = sum(r["state_missing"] for r in records)
     if n_missing:
         lines.append(f"{n_missing} run{'' if n_missing == 1 else 's'} without a saved state: counted, not analysed.")
-    n_stale = sum(1 for r in records if r["status"] == "runs_but_wrong" and r.get("lost") and not r["n_patients_differing"])
+    n_stale = sum(1 for r in records if r["status"] == "runs_but_wrong" and r.get("lost") and _stale(r))
     if n_stale:
         lines.append(f"{n_stale} run(s) scored runs_but_wrong with a lost decision whose final config now gives the "
                      "reference's rows or does not run: S2a is false for them; rescore the batch first "
                      "(`python -m clinforma.eval.rescore`).")
+    full = sorted({r["s2a_data"] for r in records if str(r.get("s2a_data") or "").startswith("full")})
+    if full:
+        lines.append(f"S2a on the full data ({', '.join(full)}): the run's rows there equal the reference's or those "
+                     "of the alternative of one lost decision (analysis plan §8).")
+    n_open = sum(1 for r in records if r.get("s2a_full") == "not_computed")
+    if n_open:
+        lines.append(f"{n_open} run(s) scored runs_but_wrong with a lost decision whose rows on the full data were not "
+                     "compared with the alternatives' (full_equal_alternatives is missing): S2a is false for them.")
     if not counts_only:
         for flag, what in (("s2a", "lost"), ("s2b", "won")):
             for r in records:
@@ -469,6 +550,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (default: as the batch was scored)")
     ap.add_argument("--allow-missing", action="store_true",
                     help="write a record that claims nothing for a run without a saved state (default: stop)")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="analyse a held-out folder that is not scored on the full data, as a preview: every record "
+                         "and the terminal output then start with the preview stamp (analysis plan §3)")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
@@ -480,8 +564,19 @@ def main(argv: list[str] | None = None) -> int:
     counts_only = (is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
                    or any("heldout" in folder_of(r, root).resolve().parts for r in rows))
     try:
+        stamp = fulldata.check(batch, rows, heldout=counts_only, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:          # names folders and commands only
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    if data_lock.needs_lock(batch, counts_only, rows):     # the later run indices stay unseen until the lock (§2)
+        print(f"refused: {data_lock.lock_first(batch)}", file=sys.stderr)
+        return EXIT_REFUSED
+    every = len(rows)
+    rows, lock_r = data_lock.confirmatory_rows(batch, rows)   # §2: cells at run index R or more are not used
+    full = None if stamp else full_suffix(batch)      # scored on the full data: its S2a condition applies
+    try:
         with library_messages_silenced(True):        # ACES warnings quote configs; failures still raise
-            records = coverage_rows(rows, root, spans, allow_missing=args.allow_missing)
+            records = coverage_rows(rows, root, spans, allow_missing=args.allow_missing, full=full)
     except CoverageError as e:
         ap.error(str(e))
     except Exception as e:
@@ -490,8 +585,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch",
               file=sys.stderr)                    # the message could quote a held-out task
         return 1
-    (batch / OUTPUT).write_text("".join(json.dumps(r) + "\n" for r in records))
-    print(summary(records, counts_only), end="")
+    (batch / OUTPUT).write_text("".join(json.dumps(stamped_json(r, stamp)) + "\n" for r in records))
+    print(stamped(summary(records, counts_only), stamp), end="")
+    left = every - len(rows)
+    if lock_r is not None and (lock_r < data_lock.MAX_RUNS or left):
+        print(f"R = {lock_r} (lock.json): run indices {lock_r} and above are not used (analysis plan §2); {left} score "
+              f"row{'' if left == 1 else 's'} left out.")
     folders = {folder_of(r, root) for r, rec in zip(rows, records) if not rec["state_missing"]}
     n = sum(len(task_coverage(f, spans).defaults_missing) for f in folders)     # cached: no ACES run
     if n:

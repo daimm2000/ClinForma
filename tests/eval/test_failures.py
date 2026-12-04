@@ -674,3 +674,41 @@ def test_find_run_dir_takes_the_one_new_folder_of_the_cell_in_the_time_window(tm
     # every folder of the cell, whatever its time; other tasks and run indices are not the cell's
     assert failures.run_folders(tmp_path, "fixed", "aki_48h", 0) == {old.name, late.name, mine.name, twin.name}
     assert other_cell.name not in failures.run_folders(tmp_path, "fixed", "aki_48h", 0) and other_index.is_dir()
+
+
+# ---------------------------------------------------------------------------
+# The attempt log as a whole: notes that are not attempts, and where every cell of a grid stands
+# ---------------------------------------------------------------------------
+
+LOCK_NOTE = {"kind": "lock", "at": "2026-12-10T08:00:00-05:00", "condition": "settled", "R": 3}
+
+
+def test_a_record_with_a_kind_is_a_note_in_the_log_and_no_attempt():
+    assert failures.is_attempt(_attempt()) and not failures.is_attempt(LOCK_NOTE)
+    assert not failures.is_attempt([1, 2]) and not failures.is_attempt(None)
+    assert failures.attempt_records([_attempt(), LOCK_NOTE, "x", _attempt(attempt=2)]) == [_attempt(), _attempt(attempt=2)]
+    assert failures.record_cell({"system": "fixed", "task_id": "t1"}) == ("fixed", "t1", 0)
+    assert failures.record_cell({"label": "fixed@g", "system": "fixed", "task_id": "t1", "run_index": 2}) == ("fixed@g", "t1", 2)
+
+
+def test_the_lock_note_changes_no_rule_that_reads_the_log():
+    previous = _attempt(scored=True, error="LLMError: Prompt is too long", end_role="planner")
+    current = _attempt(attempt=2, started="2026-12-06T12:00:00", scored=True, error="LLMError: Prompt is too long",
+                       end_role="planner")
+    note = dict(LOCK_NOTE, started="2026-12-06T11:00:00", calls=5, calls_cached=0)   # a note that looks busy
+    assert not failures.provider_answered_since([previous, note], datetime(2026, 12, 6, 10, 30), ("fixed", "t1", 0))
+    assert not failures.repeated_system_failure([previous, note], current)
+
+
+def test_grid_states_is_the_rule_the_runner_plans_by():
+    cells = [("single", "t1", 0), ("fixed", "t1", 0), ("single", "t1", 1), ("fixed", "t1", 1), ("single", "t2", 0)]
+    attempts = [_attempt(("fixed", "t1", 0), cls="crash_system"),
+                _attempt(("single", "t1", 1), cls="infra", calls=4, calls_cached=0),
+                _attempt(("fixed", "t1", 1), cls="infra", interrupted=True),              # the keyboard ended it
+                LOCK_NOTE]
+    states = failures.grid_states(cells, {("single", "t1", 0)}, attempts)
+    assert states == {("single", "t1", 0): "scored", ("fixed", "t1", 0): "crash_system", ("single", "t1", 1): "rerun",
+                      ("fixed", "t1", 1): "rerun", ("single", "t2", 0): "new"}
+    assert failures.SETTLED_STATES == ("scored", "crash_system", "exhausted")
+    exhausted = [_attempt(("single", "t2", 0), attempt=n, calls=1, calls_cached=0) for n in (1, 2, 3)]
+    assert failures.grid_states(cells[4:], set(), exhausted) == {("single", "t2", 0): "exhausted"}

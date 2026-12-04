@@ -6,7 +6,7 @@ import pytest
 
 from clinforma.agents.profiles import load_profiles
 from clinforma.audit import AuditReport
-from clinforma.eval import describe
+from clinforma.eval import describe, fulldata
 from clinforma.eval.describe import Run, TaskInfo
 from clinforma.eval.rescore import rescore_batch
 from clinforma.eval.rows import read_rows
@@ -531,6 +531,8 @@ def test_describe_cli_on_a_development_batch(m8f, capsys):
         assert heading in md
     assert "`timing.gap`" in md and "not computed (no `coverage.jsonl`" in md
     assert desc["outcome"]["fixed"]["correct"] == 6 and not desc["heldout"]
+    assert md.startswith(fulldata.PREVIEW_STAMP)                  # demo-based statuses: a preview (plan §3)
+    assert list(desc)[0] == "preview" and desc["preview"] == fulldata.PREVIEW_STAMP
 
 
 @pytest.mark.demo_data
@@ -563,6 +565,115 @@ def test_describe_reads_the_coverage_records_of_the_batch(m8f, tmp_path, capsys)
     assert "Decisions asked about (by example patient)" in md and "not computed (no `coverage.jsonl`" not in md
 
 
+def _clarification_fixture(tmp_path, labels=("single", "fixed", "adaptive")):
+    """A development batch where the per-run and the per-task means differ, and where the runs of H2 are not
+    every scored run: a run without a key-matched recall, a fully specified task, and a run index 2 that only one
+    task has (R = 2)."""
+    rec = {"single": {"t00": (1.0, 0.5, 0.0), "t01": (1.0, None), "t02": (0.0, 0.0), "t03": (0.5, 1.0)},
+           "fixed": {"t00": (1.0, 1.0, 1.0), "t01": (0.5, 0.5), "t02": (1.0, 0.0), "t03": (None, 1.0)},
+           "adaptive": {"t00": (0.5, 1.0, 0.5), "t01": (1.0, 1.0), "t02": (1.0, 0.5), "t03": (1.0, 1.0)}}
+    rows, cov = [], []
+    for system, lab in zip(("single", "fixed", "adaptive"), labels):
+        cells = [(t, i, r, True) for t, rs in rec[system].items() for i, r in enumerate(rs)]
+        for t, i, r, under in cells + [("f00", 0, None, False), ("f00", 1, None, False)]:
+            status = "correct" if r == 1.0 else "runs_but_wrong"
+            rows.append({"system": system, "label": lab, "task_id": t, "run_index": i, "run_id": f"{lab}-{t}-{i}",
+                         "status": status, "correct": r == 1.0, "runs": True, "recall": r,
+                         "recall_one_key": None if r is None else r / 2, "must_ask": ["k1", "k2"] if under else [],
+                         "n_questions": 2 if under else 0, "tokens_spent": 1000 + 100 * i, "usd_list": 0.01,
+                         "audited": True, "pre_audit_status": status, "task_set": str(tmp_path / "no-tasks")})
+            cov.append({"label": lab, "task_id": t, "run_index": i, "status": status, "n_unscorable": 1,
+                        "patient_recall": 0.25 if r is None else 1 - r, "patient_recall_h2": 0.0, "s2a": False,
+                        "s2b": False})
+    batch = tmp_path / "dev-clarification"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / describe.COVERAGE).write_text("".join(json.dumps(c) + "\n" for c in cov))
+    return batch
+
+
+def test_describe_and_confirm_give_the_same_clarification_measures(tmp_path, monkeypatch, capsys):
+    """Plan §3, §4, §6, §11: one measure, computed once, in both reports."""
+    from clinforma.eval import confirm
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path)
+    assert confirm.main([str(batch)]) == 0 and describe.main([str(batch), "--no-aces"]) == 0
+    capsys.readouterr()
+    conf = json.loads((batch / "confirm.json").read_text())["secondary"]["recall"]
+    desc = json.loads((batch / describe.DESCRIBE_JSON).read_text())
+    per_task = desc["clarification_per_task"]
+    assert per_task["computed"] and per_task["runs"] == 2 and per_task["n_tasks"] == conf["n_tasks"] == 4
+    assert per_task["rule"] == conf["rule"]
+    for lab in ("single", "fixed", "adaptive"):
+        c, d = conf["systems"][lab], per_task["systems"][lab]
+        assert (d["recall_any_key"]["mean"], d["recall_any_key"]["mean_exact"]) == (c["mean"], c["mean_exact"])
+        assert d["recall_must_ask_key"] == c["must_ask_key"]
+        assert d["patient_recall"]["mean"] == c["patient_grounded"]["mean"]
+        assert d["patient_recall"]["n_tasks"] == c["patient_grounded"]["n_tasks"]
+        assert d["unscorable_questions"] == c["unscorable_questions"] and d["runs"] == c["runs"]
+    single = per_task["systems"]["single"]
+    assert single["recall_any_key"]["mean_exact"] == "5/8"      # (3/4 + 1 + 0 + 3/4) / 4 over tasks
+    assert desc["clarification"]["single"]["recall_any_key"]["mean"] == 0.5     # per run, every scored run: kept
+    assert single["unscorable_questions"] == 7                  # runs of H2; every scored run gives 11
+    assert desc["clarification"]["single"]["coverage"]["unscorable"]["sum"] == 11
+    md, cmd = (batch / describe.DESCRIBE_MD).read_text(), (batch / "confirm.md").read_text()
+    assert "| single | 7 | 62.5% (4 tasks) | 31.2% (4 tasks) | 37.5% (4 tasks) | 7 |" in md
+    assert "| single | 62.5% |" in cmd and "| 31.2% (4 tasks) |" in cmd and "| 37.5% (" in cmd and " | 7 |" in cmd
+    assert "As in confirm.md: " + confirm.CLARIFICATION_RULE in md
+    assert "Must-ask answers received (key-matched), any carrying key, mean per run" in md
+    assert "Unscorable questions, every scored run" in md
+
+
+def test_the_shared_clarification_measures_use_the_r_of_the_lock_and_the_batch_s_labels(tmp_path, monkeypatch):
+    """Once lock.json gives R, the analysis uses run indices below R, whatever R the settled cells would give; and a
+    system's label need not be its name."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path, labels=("single-a", "fixed-a", "adaptive-a"))
+    per_task = describe.describe_batch(batch, aces=False)["clarification_per_task"]
+    assert per_task["computed"] and set(per_task["systems"]) == {"single-a", "fixed-a", "adaptive-a"}
+    assert (per_task["runs"], per_task["runs_rule"]) == (2, "largest R whose cells are all settled")
+    before = per_task["systems"]["single-a"]["runs"]
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "R": 1}))
+    per_task = describe.describe_batch(batch, aces=False)["clarification_per_task"]
+    assert (per_task["runs"], per_task["runs_rule"]) == (1, "R of the lock")
+    assert (before, per_task["systems"]["single-a"]["runs"]) == (7, 3)     # fewer run indices, fewer runs
+
+
+def test_a_cut_short_line_of_the_attempt_log_is_passed_over(tmp_path, monkeypatch, capsys):
+    """A killed runner can cut the last line of attempts.jsonl short; the runner passes it over, and so does the
+    description (through the reading of the confirmatory analysis)."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path)
+    (batch / "attempts.jsonl").write_text(json.dumps({"label": "single", "task_id": "t00", "run_index": 0,
+                                                      "attempt": 1, "class": "complete"}) + "\n" + '{"label": "fix')
+    assert describe.main([str(batch), "--no-aces"]) == 0
+    assert json.loads((batch / describe.DESCRIBE_JSON).read_text())["clarification_per_task"]["computed"]
+
+
+def test_after_a_lock_with_r_below_3_the_tables_hold_the_run_indices_below_r(tmp_path, monkeypatch, capsys):
+    """Cells with a run index of R or more are not used (analysis plan §2)."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path)
+    every = describe.describe_batch(batch, aces=False)
+    assert (every["n_rows"], every["lock_r"], every["rows_beyond_lock"]) == (33, None, 0)
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "R": 2}))
+    desc = describe.describe_batch(batch, aces=False)
+    assert (desc["n_rows"], desc["lock_r"], desc["rows_beyond_lock"]) == (30, 2, 3)        # run index 2 of t00
+    assert sum(o["runs"] for o in desc["outcome"].values()) == 30
+    assert "R = 2 (lock.json): run indices 2 and above are not used (analysis plan §2); 3 score rows left out." in (
+        describe.markdown(desc))
+
+
+def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path, labels=("single", "fixed", "single"))      # two systems, one label
+    desc = describe.describe_batch(batch, aces=False)
+    assert desc["clarification_per_task"] == {
+        "computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    assert ("The clarification measures of the analysis are not computed: the batch does not have one label per "
+            "system single, fixed and adaptive.") in describe.markdown(desc)
+
+
 @pytest.mark.demo_data
 def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
     batch = tmp_path / "dev-m8f-old"
@@ -578,9 +689,177 @@ def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
     assert "Rescore the batch first" in md and "not recorded" in md and "Not computed (`--no-aces`)" in md
 
 
+# --- the full data (plan §11) ----------------------------------------------------------------------------
+
+def test_counts_are_banded_as_the_full_data_scores_give_them():
+    assert [describe.band(v) for v in (0, "1-9", 3, 10, 99, 100, 999, 1000, 250_000)] == [
+        "0", "1-9", "1-9", "10-99", "10-99", "100-999", "100-999", "1000 or more", "1000 or more"]
+    assert [describe.band(v) for v in (None, -1, True, "12", 2.5)] == ["not recorded"] * 5
+
+
+def test_demo_preview_against_the_full_data_crosses_the_two_statuses_per_system():
+    runs = [run("single", "a", 0, "correct", demo_status="correct"),
+            run("single", "b", 0, "runs_but_wrong", demo_status="correct"),       # right on the demo data only
+            run("single", "c", 0, "failed", demo_status="failed"),
+            run("adaptive", "a", 0, "correct", demo_status="correct"),
+            run("adaptive", "b", 0, "correct", demo_status="runs_but_wrong"),     # right on the full data only
+            run("adaptive", "c", 0, "runs_but_wrong")]                            # no demo status recorded
+    t = describe.demo_preview_table(runs, ["single", "adaptive"])
+    assert t["single"]["demo_by_full"] == {"correct": {"correct": 1, "runs_but_wrong": 1, "failed": 0},
+                                           "runs_but_wrong": {"correct": 0, "runs_but_wrong": 0, "failed": 0},
+                                           "failed": {"correct": 0, "runs_but_wrong": 0, "failed": 1}}
+    assert (t["single"]["demo_correct"], t["single"]["demo_correct_full_correct"]) == (2, 1)
+    assert t["adaptive"]["demo_by_full"]["runs_but_wrong"]["correct"] == 1
+    assert t["adaptive"]["demo_by_full"]["not recorded"] == {"correct": 0, "runs_but_wrong": 1, "failed": 0}
+    assert (t["adaptive"]["demo_correct"], t["adaptive"]["demo_correct_full_correct"]) == (1, 1)
+
+
+def test_overlap_on_the_full_data_covers_the_wrong_runs_with_medians_and_bands():
+    def wrong(task, jac, keys, agree, only_ref, only_cfg, **kw):
+        return run("fixed", task, 0, "runs_but_wrong", jaccard=jac, full_jaccard_keys=keys, full_label_agreement=agree,
+                   full_n_only_reference=only_ref, full_n_only_config=only_cfg, full_variant="strict", **kw)
+
+    runs = [wrong("a", 0.995, 1.0, 0.98, 0, "1-9"), wrong("b", 0.5, 0.6, 0.999, 12, 0),
+            wrong("c", 0.2, None, None, 5000, None),
+            run("fixed", "d", 0, "correct", jaccard=1.0, full_n_only_reference=0, full_n_only_config=0),  # not wrong
+            run("fixed", "e", 0, "runs_but_wrong", jaccard=0.1, full_variant="s1", full_jaccard_keys=0.0,
+                full_jaccard_keys_s1=0.995, full_label_agreement_s1=1.0, full_n_only_reference_s1="1-9",
+                full_n_only_config_s1=150, full_n_only_reference=70, full_n_only_config=70)]
+    o = describe.full_overlap_table(runs, ["fixed"])["fixed"]
+    assert o["runs"] == 4
+    assert o["jaccard_rows"] == {"median": pytest.approx(0.35), "n": 4, "missing": 0, "at_least_0_99": 1}
+    assert o["jaccard_keys"] == {"median": pytest.approx(0.995), "n": 3, "missing": 1, "at_least_0_99": 2}
+    assert o["label_agreement"]["at_least_0_99"] == 2 and o["label_agreement"]["missing"] == 1
+    assert o["only_reference"] == {"0": 1, "1-9": 1, "10-99": 1, "100-999": 0, "1000 or more": 1}
+    assert o["only_config"] == {"0": 1, "1-9": 1, "10-99": 0, "100-999": 1, "1000 or more": 0, "not recorded": 1}
+
+
+def test_a_value_of_0_99_is_at_0_99_or_above():
+    assert describe._median_near([0.99, 0.989, 1.0, None])["at_least_0_99"] == 2
+
+
+def test_s2_flags_computed_on_the_demo_data_are_not_shown_for_a_folder_scored_on_the_full_data(tmp_path, monkeypatch):
+    """fullscore apply copies coverage.jsonl, whose S2 flags read the demo statuses: in the full-data folder they
+    are not shown, as confirm does not use them (plan §8); records computed on the folder's own rows are."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = tmp_path / "dev-x-full"
+    batch.mkdir()
+    rows = [dict(run(lab, "t", 0, "runs_but_wrong", task_set=str(tmp_path / "no-tasks"), full_equal=False).row)
+            for lab in ("single", "fixed", "adaptive")]
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / fulldata.PROVENANCE).write_text("{}")
+    for data, shown in (("demo", False), (None, False), ("full", True)):
+        cov = [{"label": r["label"], "task_id": "t", "run_index": 0, "s2a": True, "s2b": False, "s2a_data": data}
+               for r in rows]
+        (batch / describe.COVERAGE).write_text("".join(json.dumps(c) + "\n" for c in cov))
+        desc = describe.describe_batch(batch, aces=False)
+        c = desc["clarification"]["single"]["coverage"]
+        md = describe.markdown(desc)
+        if shown:
+            assert (c["s2a"], c["s2b"], desc["s2_not_computed"]) == (1, 0, None)
+            continue
+        assert c["s2a"] is None and c["s2b"] is None
+        assert "python -m clinforma.eval.coverage" in desc["s2_not_computed"] and desc["s2_not_computed"] in md
+        assert "| not computed | not computed |" in md
+
+
+def test_the_full_data_tables_are_built_and_shown_only_for_a_folder_scored_on_the_full_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = [dict(run(lab, "secret_t", 0, "runs_but_wrong", demo_status="correct", task_set=str(tmp_path / "no-tasks"),
+                     jaccard=0.995, full_jaccard_keys=1.0, full_label_agreement=1.0, full_n_only_reference="1-9",
+                     full_n_only_config=0, full_equal=False, full_variant="strict").row) for lab in ("single", "fixed")]
+    for name, full in (("heldout-x-full", True), ("dev-x-r", False)):
+        batch = tmp_path / name
+        batch.mkdir()
+        (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        if full:
+            (batch / fulldata.PROVENANCE).write_text("{}")
+        desc = describe.describe_batch(batch, aces=False)
+        assert desc["full_data"] is full and (desc["demo_preview"] is None) is not full
+        md = describe.markdown(desc)
+        assert ("## Demo preview against the full data" in md) is full and ("## Overlap on the full data" in md) is full
+        assert ("Row overlap: the rows on full MIMIC-IV" in md) is full         # which data the Jaccard is on
+        assert ("Row overlap: the rows on the demo data (a preview" in md) is not full
+        if full:
+            assert desc["demo_preview"]["single"]["demo_by_full"]["correct"]["runs_but_wrong"] == 1
+            assert desc["full_overlap"]["fixed"]["only_reference"]["1-9"] == 1
+            assert "Among the runs the demo data call correct, correct on the full data: single 0/1; fixed 0/1." in md
+            assert ("| single | 1 | 0.995 (1 of 1 at 0.99 or above) | 1.000 (1 of 1 at 0.99 or above) | 1.000 (1 of 1 "
+                    "at 0.99 or above) | 0 / 1 / 0 / 0 / 0 | 1 / 0 / 0 / 0 / 0 |") in md
+            section = md[md.index("## Demo preview against the full data"):]
+            assert "secret_t" not in section                     # aggregates only, whatever the batch
+
+
+def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, capsys, monkeypatch):
+    batch = tmp_path / "heldout-x"
+    batch.mkdir()
+    rows = [{"task_id": "secret_t", "system": "single", "run_id": f"r{i}", "run_index": i, "status": "correct",
+             "correct": True, "task_set": "dev"} for i in (0, 1)]
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert describe.main([str(batch), "--demo-preview"]) == 3             # run index 1 stays unseen until the lock
+    refusal = capsys.readouterr()
+    assert "python -m clinforma.eval.lock" in refusal.err and "secret_t" not in refusal.out + refusal.err
+    assert not (batch / describe.DESCRIBE_MD).exists()
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 3}))
+
+    def reached(*args, **kwargs):
+        raise RuntimeError("the description was reached")
+
+    monkeypatch.setattr(describe, "describe_batch", reached)
+    assert describe.main([str(batch), "--demo-preview"]) == 1             # past the lock, on to the description
+    assert "RuntimeError" in capsys.readouterr().err
+
+
+SECRET = ("secret_a", "secret_b")
+
+
+def _heldout_fixture(tmp_path):
+    """A held-out batch of three systems, two tasks and two run indices, locked with R = 2; no task folder and no
+    saved state, so every table that names tasks has something to name."""
+    rows = [{"system": system, "label": system, "task_id": t, "run_index": i, "run_id": f"{system}-{t}-{i}",
+             "status": status, "correct": status == "correct", "runs": True, "recall": 1.0, "recall_one_key": 0.5,
+             "must_ask": ["k1"], "n_questions": 1, "tokens_spent": 1000, "usd_list": 0.01, "audited": True,
+             "pre_audit_status": status, "task_set": str(tmp_path / "no-tasks" / "heldout")}
+            for system in ("single", "fixed", "adaptive") for t in SECRET for i, status in
+            enumerate(("correct", "runs_but_wrong"))]
+    batch = tmp_path / "heldout-x"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "R": 2}))
+    return batch
+
+
+def test_a_heldout_batch_names_no_task_and_gives_no_per_task_value(tmp_path, monkeypatch, capsys):
+    """For a held-out batch describe.md, describe.json and what is printed hold aggregate tables only; with
+    --per-task the per-task tables (plan §11: routing per task) go to describe_tasks.md, which says in its first
+    line that it is for Howie's eyes only, and of which nothing is printed."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _heldout_fixture(tmp_path)
+    assert describe.main([str(batch), "--demo-preview", "--no-aces"]) == 0
+    printed = capsys.readouterr()
+    md, raw = (batch / describe.DESCRIBE_MD).read_text(), (batch / describe.DESCRIBE_JSON).read_text()
+    assert not [t for t in SECRET if t in md + raw + printed.out + printed.err]
+    assert not (batch / describe.TASKS_MD).exists()
+    desc = json.loads(raw)
+    assert desc["n_tasks_not_found"] == 2 and "tasks_not_found" not in desc
+    assert desc["routing"]["n_tasks"] == 2 and "tasks" not in desc["routing"]
+    assert desc["routing"]["totals"]["adaptive"]["runs_without_triage"] == 4
+    assert all("tasks" not in g and g["n_tasks"] == 2 for g in desc["groups"])
+    assert "silent_runs" not in desc["outcome"]["single"] and "untested_runs" not in desc["outcome"]["single"]
+    assert "Held-out batch: aggregate tables only" in md and "--per-task" in md
+    assert describe.main([str(batch), "--demo-preview", "--no-aces", "--per-task"]) == 0
+    printed = capsys.readouterr()
+    assert not [t for t in SECRET if t in printed.out + printed.err] and describe.TASKS_MD in printed.out
+    howie = (batch / describe.TASKS_MD).read_text()
+    assert howie.splitlines()[0].startswith(describe.FOR_HOWIE) and "secret_a" in howie and "secret_b" in howie
+    assert (batch / describe.DESCRIBE_MD).read_text() == md
+    dev = _clarification_fixture(tmp_path)                          # a development batch shows its tasks anyway
+    assert describe.main([str(dev), "--no-aces", "--per-task"]) == 0 and not (dev / describe.TASKS_MD).exists()
+
+
 @pytest.mark.demo_data
 def test_a_heldout_batch_shows_no_key_question_request_or_patient(m8f, tmp_path, capsys):
-    """A batch the rows call held-out gives aggregate tables only (task ids may appear)."""
+    """A batch the rows call held-out gives aggregate tables only: no task, key, question, request or patient."""
     root = tmp_path / "tasks"
     shutil.copytree(DEV, root)
     batch = tmp_path / "heldout-copy"
@@ -588,11 +867,21 @@ def test_a_heldout_batch_shows_no_key_question_request_or_patient(m8f, tmp_path,
     rows = [dict(r, task_set=str(root)) for r in read_rows(m8f)]
     (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     shutil.copyfile(m8f / "config.resolved.yaml", batch / "config.resolved.yaml")
-    assert describe.main([str(batch)]) == 0
+    assert describe.main([str(batch)]) == 3                     # demo-based: refused without --demo-preview
+    refusal = capsys.readouterr()
+    assert "fullscore export" in refusal.err and "hf_readmission_30d" not in refusal.out + refusal.err
+    assert not (batch / describe.DESCRIBE_MD).exists()
+    assert describe.main([str(batch), "--demo-preview"]) == 3     # it holds run index 1: not before the lock
+    assert "clinforma.eval.lock" in capsys.readouterr().err and not (batch / describe.DESCRIBE_MD).exists()
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled",
+                                                 "R": 3}))
+    assert describe.main([str(batch), "--demo-preview"]) == 0
     printed = capsys.readouterr()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP)
     md = (batch / describe.DESCRIBE_MD).read_text()
     text = md + (batch / describe.DESCRIBE_JSON).read_text() + printed.out + printed.err
-    assert "Held-out batch: aggregate tables only." in md and "hf_readmission_30d" in md
+    assert "Held-out batch: aggregate tables only" in md
+    assert not [t for t in {r["task_id"] for r in rows} if t in text]
     secrets = set()
     for r in rows:
         secrets |= set(r["must_ask"]) | set(r["asked"]) | {v for v in r["asked_matched"].values() if v}

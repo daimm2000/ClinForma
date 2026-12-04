@@ -1,7 +1,7 @@
 """The confirmatory analysis of a batch (docs/analysis_plan.md §2-§9 and §14).
 
     python -m clinforma.eval.confirm BATCH [--runs R] [--interim] [--out DIR] [--s1 DIR] [--s3 DIR]
-        [--unresolved LABEL:TASK:RUN ...] [--labels SINGLE FIXED ADAPTIVE] [--list]
+        [--unresolved LABEL:TASK:RUN ...] [--labels SINGLE FIXED ADAPTIVE] [--list] [--demo-preview]
 
 It reads the batch's score rows (``rows.load_rows``), and when they exist its ``attempts.jsonl`` (the batch
 runner's record of every attempt) and ``coverage.jsonl`` (patient-grounded coverage, one object per scored run).
@@ -10,10 +10,18 @@ comparisons and the sensitivity table) into the batch folder or ``--out``; with 
 All statistics come from ``eval/analysis.py``.
 
 Which runs are used (plan §2, §9)
-- Run indices 0..R-1. By default R is the largest of 3, 2, 1 for which every cell with a lower run index is
-  *settled*: it has a score row, or the attempt log shows that it was attempted (at the lock such a cell is a
-  system crash or unresolved), or it is named with ``--unresolved``. ``--interim`` uses run 0 only, and rows,
-  attempts and coverage of later run indices are dropped as they are read.
+- Run indices 0..R-1. With ``lock.json`` in the folder (``eval/lock.py``: the lock of the confirmatory data), R is
+  the lock's: ``--runs`` may only repeat it (beyond R the cells are not used, and below R the analysis is not the
+  confirmatory one and would overwrite it; ``--interim`` analyses run 0). Without it, R is the largest of 3, 2, 1 for which every cell
+  with a lower run index is *settled*: it has a score row, or the attempt log shows that it was attempted (at the
+  lock such a cell is a system crash or unresolved), or it is named with ``--unresolved``. ``--interim`` uses run
+  0 only, and rows, attempts and coverage of later run indices are dropped as they are read.
+- A held-out batch is analysed only once its confirmatory data are locked: without ``lock.json`` in the folder it
+  reads, the analysis is refused (exit 3) unless it is ``--interim`` (run 0, plan §14). The lock is taken on the
+  batch the runner wrote; ``rescore`` and ``fullscore apply`` copy ``lock.json`` into the folders they write.
+- The attempt log's notes (the lock's, ``{"kind": ...}``) are no attempts and are skipped as the log is read
+  (``failures.attempt_records``). A line that is not a JSON object (a runner killed while writing it) is passed
+  over as the batch runner passes it over, and counted (``attempt_log_lines_skipped``; ``lock.read_log``).
 - A system failure is an incorrect, failed run: a row whose ``failure_class`` is ``system_error``, and a cell
   without a row whose last attempt is ``crash_system``. It is left out of the token comparison.
 - A task and run index for which a system has no usable cell is dropped for all three systems and listed. A
@@ -32,8 +40,25 @@ The four members (plan §4, §5)
 - H3: mean log ``tokens_spent``, adaptive minus fixed; claimed below zero. Extra condition: the non-inferiority
   check (``analysis.non_inferior``) on all tasks. ``--interim`` gives no non-inferiority verdict.
 
+The clarification measures (plan §3, §5, §6, §11) are defined once, in ``clarification``, and ``describe`` reports
+them from it: key-matched recall under any carrying key and under the must-ask key alone, and patient-grounded
+recall, each the mean over underspecified tasks of the per-task mean over the runs of H2; and the unscorable
+questions of those same runs, per system.
+
 Held-out batches (``rows.is_heldout``) show counts and aggregate results only, on stdout and in both files: no
-task id, no per-task value. ``--list`` writes the task lists into the files (never to stdout).
+task id, no per-task value. ``--list`` writes the task lists into the files (never to stdout); the files then say in
+their first line (``confirm.json``: its first key) that they are for Howie's eyes only (``rows.FOR_HOWIE``).
+
+Which correctness the rows hold (``fulldata.check``, plan §3): correctness is reported on full MIMIC-IV. A folder
+that ``fullscore apply`` wrote holds it, and its results carry no stamp. Any other folder holds correctness on the
+demo data and the hidden patients: a held-out one is refused (exit 3, and the message names the commands that score
+it on the full data) unless ``--demo-preview`` is given, and for any such folder ``confirm.json`` gets ``"preview"``
+as its first key, ``confirm.md`` and stdout start with ``fulldata.PREVIEW_STAMP``. The ``--s1`` and ``--s3`` batches
+are checked the same way: one preview among them makes the whole analysis a preview. In a folder scored on the full
+data the S2 flags of ``coverage.jsonl`` are used only when the coverage was computed on that folder (``s2a_data``
+"full" or "full_s1", ``eval/coverage.py``): ``fullscore apply`` copies the records of the folder it reads, whose S2a
+and S2b rest on demo-based statuses. S2a and S2b are then not run, and the reason names the command that computes
+them (``s2_not_from_these_rows``).
 """
 
 from __future__ import annotations
@@ -49,14 +74,18 @@ from fractions import Fraction
 from pathlib import Path
 
 from clinforma.eval import analysis as an
-from clinforma.eval.rows import Cell, cell, is_heldout, load_rows
+from clinforma.eval import failures, fulldata
+from clinforma.eval import lock as data_lock
+from clinforma.eval.rows import Cell, cell, for_howie, for_howie_json, is_heldout, load_rows, stamped, stamped_json
 from clinforma.eval.stats import quantile
 
 SYSTEMS = ("single", "fixed", "adaptive")
+EXIT_REFUSED = 3                    # refused before anything was written (no full-data scores, or no lock; see confirm)
 SYSTEM_FAILURE_CLASSES = ("system_error", "crash_system")
 CORRECT, RBW, FAILED = "correct", "runs_but_wrong", "failed"
 STATUSES = (CORRECT, RBW, FAILED)
 MAX_RUNS = 3
+SCORE_UNSCORED = "python experiments/evaluate.py --score-unscored {folder}"    # scores the saved state; no run
 INTERIM = "interim, run 1 of 3"
 COVERAGE, ATTEMPTS = "coverage.jsonl", "attempts.jsonl"
 MEMBERS = ("P", "H1", "H2", "H3")
@@ -91,6 +120,7 @@ class Run:
     at_cap: bool = False            # stopped at the token cap
     unmatched: int | None = None    # questions under an unmatched key
     origin: str = "row"             # row | crash (a system crash without a row) | unresolved (put back by S4)
+    recall_one_key: Fraction | None = None      # key-matched recall under the must-ask key alone, exact
 
     @property
     def cell(self) -> Cell:
@@ -130,7 +160,7 @@ def run_from_row(row: Mapping, failure_classes: Sequence[str] = SYSTEM_FAILURE_C
     return Run(label, task, ri, correct, status, before, exact(row.get("recall")), _positive(row.get("tokens_spent")),
                _positive(row.get("usd_list")), failure,
                row.get("stopped") == "budget" or row.get("failure_class") == "budget",
-               unmatched if isinstance(unmatched, int) else None)
+               unmatched if isinstance(unmatched, int) else None, recall_one_key=exact(row.get("recall_one_key")))
 
 
 def _missing_run(c: Cell, origin: str) -> Run:
@@ -320,8 +350,9 @@ def _h1(sel: Selection) -> dict:
 
 def _recall_means(sel: Selection, field: str = "recall", coverage: Mapping[Cell, Mapping] | None = None):
     """Per underspecified task, each label's mean recall over the runs that have one; tasks where a label has
-    none are left out. ``field`` other than "recall" reads that field from ``coverage`` for the runs that have a
-    key-matched recall (the same tasks and runs)."""
+    none are left out. ``field`` "recall_one_key" reads the recall under the must-ask key alone from the row, and
+    any other ``field`` is read from ``coverage``, for the runs that have a key-matched recall (the same tasks and
+    runs)."""
     means: dict[str, dict[str, Fraction]] = {}
     left, missing = [], 0
     for t in sel.underspecified:
@@ -333,12 +364,12 @@ def _recall_means(sel: Selection, field: str = "recall", coverage: Mapping[Cell,
                     continue
                 if field == "recall":
                     vals.append(r.recall)
+                    continue
+                v = r.recall_one_key if field == "recall_one_key" else exact((coverage.get(r.cell) or {}).get(field))
+                if v is None:
+                    missing += 1
                 else:
-                    v = exact((coverage.get(r.cell) or {}).get(field))
-                    if v is None:
-                        missing += 1
-                    else:
-                        vals.append(v)
+                    vals.append(v)
             m[lab] = _mean(vals)
         if any(v is None for v in m.values()):
             left.append(t)
@@ -624,6 +655,42 @@ def _sentences(h: dict[str, dict], labels: Sequence[str], interim: bool) -> None
 # Secondary comparisons (plan §6)
 # ---------------------------------------------------------------------------
 
+CLARIFICATION_RULE = ("the mean over underspecified tasks of the per-task mean (plan §6), over the runs that have "
+                      "a key-matched recall, on the tasks where every system has one: the tasks and runs of H2 "
+                      "(§4, §5)")
+
+
+def clarification(sel: Selection, coverage: Mapping[Cell, Mapping] | None) -> dict:
+    """The clarification measures, defined once for ``confirm`` and ``describe`` (plan §3, §4, §5, §6, §11).
+
+    Per system: must-ask answers received (key-matched) under any carrying key and under the must-ask key alone,
+    and decisions asked about (patient-grounded recall, from ``coverage``), each the mean over underspecified tasks
+    of the per-task mean (§6), over the runs of H2 (``CLARIFICATION_RULE``); and the unscorable questions of those
+    same runs (§5: H2's condition is computed on the same tasks and runs, with unscorable questions counted against
+    the claim, and their number is reported per system). Each measure gives its number of tasks: a task where one
+    system lacks the value is left out of that measure. Without ``coverage`` the patient-grounded recall and the
+    unscorable questions are None.
+    """
+    means = _recall_means(sel)[0]
+    one = _recall_means(sel, "recall_one_key")[0]
+    patient = _recall_means(sel, "patient_recall", coverage)[0] if coverage is not None else None
+    out = {"rule": CLARIFICATION_RULE, "n_tasks": len(means), "systems": {}}
+    for lab in sel.labels:
+        runs = [r for t in means for r in sel.cells[(t, lab)] if r.recall is not None]
+        unscorable = ([(coverage.get(r.cell) or {}).get("n_unscorable") for r in runs]
+                      if coverage is not None else [])
+        out["systems"][lab] = {
+            "runs": len(runs),
+            "recall_any_key": {"mean": _mean([m[lab] for m in means.values()]), "n_tasks": len(means)},
+            "recall_must_ask_key": {"mean": _mean([m[lab] for m in one.values()]), "n_tasks": len(one)},
+            "patient_recall": (None if patient is None else
+                               {"mean": _mean([m[lab] for m in patient.values()]), "n_tasks": len(patient)}),
+            "unscorable_questions": (sum(u for u in unscorable if isinstance(u, int))
+                                     if any(isinstance(u, int) for u in unscorable) else None),
+        }
+    return out
+
+
 def _secondary(sel: Selection, h3: dict, coverage: Mapping[Cell, Mapping] | None) -> dict:
     s, f, a = sel.labels
     acc = {}
@@ -642,21 +709,23 @@ def _secondary(sel: Selection, h3: dict, coverage: Mapping[Cell, Mapping] | None
                                 "low": d.low, "high": d.high, "split": d.split, "table": d.table,
                                 "opposite_signs": d.mean_difference * d.majority_difference < 0}
     means, _, _ = _recall_means(sel)
-    recall = {"n_tasks": len(means), "systems": {}, "differences": {}}
+    clar = clarification(sel, coverage)
+    recall = {"n_tasks": len(means), "rule": clar["rule"], "systems": {}, "differences": {}}
     pmeans = _recall_means(sel, "patient_recall", coverage)[0] if coverage is not None else None
     for lab in sel.labels:
         vals = [m[lab] for m in means.values()]
         low, high = an.accuracy_interval(vals)
+        c = clar["systems"][lab]
         sys_ = {"mean": _mean(vals), "low": low, "high": high,
                 "unmatched_questions": sum(r.unmatched or 0 for r in sel.of(lab)),
-                "runs_without_unmatched_count": sum(1 for r in sel.of(lab) if r.unmatched is None)}
+                "runs_without_unmatched_count": sum(1 for r in sel.of(lab) if r.unmatched is None),
+                "runs": c["runs"], "must_ask_key": c["recall_must_ask_key"]}
         if pmeans is not None:
             pv = [m[lab] for m in pmeans.values()]
             pl, ph = an.accuracy_interval(pv)
             sys_["patient_grounded"] = {"mean": _mean(pv), "low": pl, "high": ph, "n_tasks": len(pv)}
-            unscorable = [(coverage.get(r.cell) or {}).get("n_unscorable") for r in sel.of(lab)]
-            if any(isinstance(u, int) for u in unscorable):
-                sys_["unscorable_questions"] = sum(u for u in unscorable if isinstance(u, int))
+            if c["unscorable_questions"] is not None:       # in the runs of H2 (plan §5), as describe counts them
+                sys_["unscorable_questions"] = c["unscorable_questions"]
         recall["systems"][lab] = sys_
     for x, y in ((f, s), (a, s), (a, f)):
         c = _comparison(means, x, y)
@@ -729,10 +798,11 @@ class Inputs:
     unscored: set[Cell]
     sessions: list[dict] | None = None              # attempt_sessions of the attempt log; None without one
     coverage: list[dict] | None = None              # the objects of coverage.jsonl; None without one
+    attempt_lines_skipped: int = 0                  # lines of the attempt log that are no JSON object (lock.read_log)
 
 
 def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping] | None,
-                 s1: Inputs | None, s3: Inputs | None, interim: bool = False) -> dict:
+                 s1: Inputs | None, s3: Inputs | None, interim: bool = False, s2_reason: str | None = None) -> dict:
     out: dict[str, dict] = {"frozen": _view(sel)}
     labels, runs = sel.labels, sel.runs
     for name, other, flag in (("S1", s1, "--s1"), ("S3", s3, "--s3")):
@@ -753,8 +823,8 @@ def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping
             out[name]["coverage"] = ("the frozen batch's" if frozen is not None else f"none (no {COVERAGE})") + (
                 f"; the S3 batch's own {COVERAGE} is not used" if other.coverage is not None else "")
     for name in ("S2a", "S2b", "S2a+S2b"):
-        if coverage is None:
-            out[name] = {"run": False, "reason": f"not computed (no {COVERAGE})"}
+        if coverage is None or s2_reason is not None:
+            out[name] = {"run": False, "reason": s2_reason or f"not computed (no {COVERAGE})"}
             continue
         override = _s2_override(sel, coverage, name)
         out[name] = _with_changes(_view(sel, override), override, labels)
@@ -793,12 +863,13 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
             crashed: Iterable[Cell] = (), unresolved: Iterable[Cell] = (), unscored: Iterable[Cell] = (),
             coverage: Sequence[Mapping] | None = None, interim: bool = False,
             s1_rows: Sequence[Mapping] | Inputs | None = None, s3_rows: Sequence[Mapping] | Inputs | None = None,
-            run0_beside: bool = True) -> dict:
+            run0_beside: bool = True, s2_reason: str | None = None) -> dict:
     """Everything of plan §4-§8 for one set of score rows. Values that are shares stay exact fractions.
 
     ``crashed`` and ``unresolved`` name cells without a row (``attempt_cells``); ``coverage`` holds the objects
     of ``coverage.jsonl``; ``s1_rows`` and ``s3_rows`` the rows of the S1 and S3 batches. With ``interim`` only
-    run 0 is used and no non-inferiority verdict, no "supported" and no "robust" are given.
+    run 0 is used and no non-inferiority verdict, no "supported" and no "robust" are given. ``s2_reason``, when
+    given, says why S2a and S2b are not run although ``coverage`` exists (``s2_not_from_these_rows``).
     """
     labels = tuple(labels)
     if interim:
@@ -829,7 +900,7 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
             return x
         return Inputs([r for r in x if cell(r)[0] in labels], set(), set(), set())
 
-    sens = _sensitivity(sel, inputs, cov, as_inputs(s1_rows), as_inputs(s3_rows), interim)
+    sens = _sensitivity(sel, inputs, cov, as_inputs(s1_rows), as_inputs(s3_rows), interim, s2_reason)
     _robust(h, sens, interim)
     _sentences(h, labels, interim)
     kept = sum(len(v) for v in sel.cells.values())
@@ -977,7 +1048,17 @@ def markdown(res: Mapping, title: str = "") -> str:
          + ", ".join(f"{lab} {res['system_failures'][lab]}" for lab in labels)
          + ". Unresolved cells: " + ", ".join(f"{lab} {res['unresolved'][lab]}" for lab in labels) + "."]
     if res["unscored"]:
-        L.append(f"\n{res['unscored']} cells ended unscored and have no row: score them from their saved state.")
+        if res.get("lock"):         # nothing is scored after the lock (plan §2): they stay unresolved (§9)
+            text = "the confirmatory data were locked before they were scored, so they count as unresolved"
+        else:
+            text = "score them from their saved state: " + res.get("score_unscored", SCORE_UNSCORED.format(folder="<folder>"))
+        L.append(f"\n{res['unscored']} cells ended unscored and have no row: {text}.")
+    skipped = res.get("attempt_log_lines_skipped")
+    if skipped:
+        L.append(f"\n{skipped} line{'' if skipped == 1 else 's'} of {ATTEMPTS} "
+                 + ("is not a JSON object" if skipped == 1 else "are not JSON objects")
+                 + " (a runner killed while writing) and passed over, as the batch runner passes "
+                 + ("it" if skipped == 1 else "them") + " over.")
     if show and res["dropped"]:
         L.append("\nDropped: " + "; ".join(f"{t} run {i} (no cell for {', '.join(m)})" for t, i, m in res["dropped"]))
     if show and res["left_out"]:
@@ -1021,14 +1102,18 @@ def markdown(res: Mapping, title: str = "") -> str:
                  f"{_pts(d['low'])} to {_pts(d['high'])}{note} | {d['split'][0]}-{d['split'][1]} | "
                  f"{', '.join(map(str, d['table']))} |")
     rec = sec["recall"]
-    L += ["", f"Must-ask answers received (key-matched), over {rec['n_tasks']} underspecified tasks:", "",
-          "| System | Mean | 95% interval (Wilson, n = tasks) | Questions under unmatched keys | "
-          "Decisions asked about (by example patient) | Unscorable questions |", "|---|---|---|---|---|---|"]
+    L += ["", f"Must-ask answers received (key-matched), over {rec['n_tasks']} underspecified tasks: "
+              f"{rec.get('rule', CLARIFICATION_RULE)}. Unscorable questions are counted in the same runs.", "",
+          "| System | Mean | 95% interval (Wilson, n = tasks) | Under the must-ask key alone | "
+          "Questions under unmatched keys | Decisions asked about (by example patient) | Unscorable questions |",
+          "|---|---|---|---|---|---|---|"]
     for lab in labels:
         x = rec["systems"][lab]
         pg = x.get("patient_grounded")
         pg_text = f"{_pct(pg['mean'])} ({_pct(pg['low'])} to {_pct(pg['high'])})" if pg else f"not computed (no {COVERAGE})"
-        L.append(f"| {lab} | {_pct(x['mean'])} | {_pct(x['low'])} to {_pct(x['high'])} | "
+        one = x.get("must_ask_key") or {}
+        one_text = f"{_pct(one['mean'])} ({one['n_tasks']} tasks)" if one.get("mean") is not None else "not recorded"
+        L.append(f"| {lab} | {_pct(x['mean'])} | {_pct(x['low'])} to {_pct(x['high'])} | {one_text} | "
                  f"{x['unmatched_questions']} | {pg_text} | {x.get('unscorable_questions', 'n/a')} |")
     L += ["", "| Difference in recall | Mean | 95% interval (t, over tasks) | Split |", "|---|---|---|---|"]
     for name, d in rec["differences"].items():
@@ -1097,14 +1182,33 @@ def markdown(res: Mapping, title: str = "") -> str:
 # Command line
 # ---------------------------------------------------------------------------
 
+def s2_not_from_these_rows(batch: Path, coverage: Sequence[Mapping] | None, full_data: bool) -> str | None:
+    """Why the S2 flags of ``coverage.jsonl`` may not be used for this folder's rows, or None when they may.
+
+    ``s2a`` and ``s2b`` read the status of the run's row (``eval/coverage.py``), and in a folder scored on the full
+    data S2a also needs the full data's condition (plan §8). ``fullscore apply`` copies ``coverage.jsonl`` from the
+    folder it reads, whose statuses are the demo data's; such records say ``s2a_data`` "demo" (or nothing, from
+    before the field). They are not used here: S2a and S2b are then not run, and the reason names the command that
+    computes the records on this folder. The recall measures and H2's condition do not read the status, so they
+    are used either way.
+    """
+    if not full_data or coverage is None:
+        return None
+    if all(str(c.get("s2a_data") or "").startswith("full") for c in coverage if not c.get("state_missing")):
+        return None
+    return (f"not run ({COVERAGE} was computed on demo-based statuses, not on this folder's full-data rows: "
+            f"python -m clinforma.eval.coverage {data_lock.show(batch)})")
+
+
 def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False,
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
-    they are read."""
+    they are read. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
+    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted."""
     keep = (lambda c: c[2] < 1) if interim else (lambda c: True)
     rows = [r for r in load_rows(batch) if cell(r)[0] in labels and keep(cell(r))]
-    attempts = [a for a in (read_jsonl(Path(batch) / ATTEMPTS) or [])
-                if keep((None, None, a.get("run_index", 0)))]
+    records, skipped = data_lock.read_log(batch)
+    attempts = [a for a in failures.attempt_records(records) if keep((None, None, a.get("run_index", 0)))]
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}
@@ -1112,7 +1216,7 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     cov = read_jsonl(Path(batch) / COVERAGE)
     if cov is not None:
         cov = [c for c in cov if keep(cell(c))]
-    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions, cov)
+    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions, cov, skipped)
 
 
 def _parse_cell(text: str) -> Cell:
@@ -1128,32 +1232,71 @@ def _parse_cell(text: str) -> Cell:
 
 def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False, out: str | Path | None = None,
             s1: str | Path | None = None, s3: str | Path | None = None, labels: Sequence[str] = SYSTEMS,
-            unresolved: Iterable[Cell] = (), list_tasks: bool = False) -> tuple[dict, bool, Path]:
-    """Read the batch, run the analysis and write confirm(.json, .md). Returns (result, held-out, folder)."""
+            unresolved: Iterable[Cell] = (), list_tasks: bool = False,
+            demo_preview: bool = False) -> tuple[dict, bool, Path]:
+    """Read the batch, run the analysis and write confirm(.json, .md). Returns (result, held-out, folder).
+
+    Raises ``fulldata.DemoPreviewRefused`` before anything is written when the batch, or the ``s1`` or ``s3`` batch,
+    is a held-out folder without full-data scores and ``demo_preview`` is not set (plan §3). Raises
+    ``lock.LockRefused`` before anything is written when a held-out batch has no ``lock.json`` and the analysis is
+    not ``interim``, or when ``runs`` goes beyond the lock's R (plan §2: the confirmatory data are those locked).
+    """
     batch = Path(batch)
     inputs = read_batch(batch, labels, interim, unresolved)
     if not inputs.rows:
         raise ValueError(f"no score rows for {', '.join(labels)}")
     heldout = is_heldout(inputs.rows, batch)
+    locked = None if interim else data_lock.read_lock(batch)
+    if heldout and not interim and locked is None:
+        raise data_lock.LockRefused(data_lock.lock_first(batch) + " Before the lock, --interim analyses run 0.")
+    lock_r = data_lock.lock_r(batch) if locked is not None else None
+    if locked is not None and lock_r is None:
+        raise data_lock.LockRefused(f"{batch.name}/{data_lock.LOCK} gives no R: lock the batch again from its "
+                                    "attempt log, or repair the file")
+    if lock_r is not None and runs is not None and runs > lock_r:
+        raise data_lock.LockRefused(f"--runs {runs} goes beyond R = {lock_r} of the lock ({data_lock.LOCK}): cells "
+                                    "with a run index of R or more are not used (analysis plan §2)")
+    if lock_r is not None and runs is not None and runs < lock_r:
+        raise data_lock.LockRefused(f"--runs {runs} is not R = {lock_r} of the lock ({data_lock.LOCK}): the "
+                                    f"confirmatory analysis uses run indices 0 to {lock_r - 1} (analysis plan §2). "
+                                    "--interim analyses run 0 alone")
+    if lock_r is not None:
+        runs = None                     # R itself, given or not: the lock's
     cov = inputs.coverage
     others = {}
     for name, folder in (("s1", s1), ("s3", s3)):
         if folder is not None:
             others[name] = read_batch(folder, labels, interim)
             heldout = heldout or is_heldout(others[name].rows, folder)
-    res = analyse(inputs.rows, labels=labels, runs=runs, crashed=inputs.crashed, unresolved=inputs.unresolved,
-                  unscored=inputs.unscored, coverage=cov, interim=interim, s1_rows=others.get("s1"),
-                  s3_rows=others.get("s3"))
+    stamp = fulldata.check(batch, inputs.rows, heldout=heldout, demo_preview=demo_preview)
+    for name, folder in (("s1", s1), ("s3", s3)):
+        if folder is not None:
+            stamp = fulldata.check(folder, others[name].rows, heldout=heldout, demo_preview=demo_preview) or stamp
+    res = analyse(inputs.rows, labels=labels, runs=runs if runs is not None else lock_r, crashed=inputs.crashed,
+                  unresolved=inputs.unresolved, unscored=inputs.unscored, coverage=cov, interim=interim,
+                  s1_rows=others.get("s1"), s3_rows=others.get("s3"),
+                  s2_reason=s2_not_from_these_rows(batch, cov, fulldata.scored_on_full_data(batch, inputs.rows)))
+    if lock_r is not None and runs is None:
+        res["runs_rule"] = f"R of the lock of the confirmatory data, {locked.get('locked_at')} ({locked.get('condition')})"
     res = {"batch": batch.name, "heldout": heldout, "coverage": cov is not None,
            "s1": None if s1 is None else Path(s1).name, "s3": None if s3 is None else Path(s3).name, **res,
-           "attempt_log": inputs.sessions}
+           "attempt_log": inputs.sessions,
+           "attempt_log_lines_skipped": inputs.attempt_lines_skipped,
+           "lock": None if locked is None else {k: locked.get(k) for k in ("locked_at", "condition", "R")}}
+    if res["unscored"] and locked is None:      # scored in the runner's folder; a copy is then made again from it
+        res["score_unscored"] = SCORE_UNSCORED.format(
+            folder=data_lock.show(batch) if data_lock.runner_batch(batch) else "results/eval/<the batch the runner wrote>")
     if heldout and not list_tasks:
         res = redact(res)
+    res = stamped_json(res, stamp)
     folder = Path(out) if out else batch
     folder.mkdir(parents=True, exist_ok=True)
     stem = "confirm_interim" if interim else "confirm"
+    md = stamped(markdown(res, batch.name), stamp)
+    if heldout and list_tasks:          # names held-out tasks: the files say whose eyes they are for (rows.FOR_HOWIE)
+        res, md = for_howie_json(res), for_howie(md)
     (folder / f"{stem}.json").write_text(json.dumps(jsonable(res), indent=1) + "\n")
-    (folder / f"{stem}.md").write_text(markdown(res, batch.name))
+    (folder / f"{stem}.md").write_text(md)
     return res, heldout, folder
 
 
@@ -1187,6 +1330,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="the labels of the three systems in the batch")
     ap.add_argument("--list", action="store_true", dest="list_tasks",
                     help="held-out batch: write the task lists into the files (never to stdout)")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="analyse a held-out folder that is not scored on the full data, as a preview: everything "
+                         "written and printed then starts with the preview stamp (analysis plan §3)")
     args = ap.parse_args(argv)
     if args.interim and args.runs not in (None, 1):
         ap.error("--interim uses run 0 only")
@@ -1194,7 +1340,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         res, heldout, folder = confirm(batch, runs=args.runs, interim=args.interim, out=args.out, s1=args.s1,
                                        s3=args.s3, labels=args.labels, unresolved=args.unresolved,
-                                       list_tasks=args.list_tasks)
+                                       list_tasks=args.list_tasks, demo_preview=args.demo_preview)
+    except (fulldata.DemoPreviewRefused, data_lock.LockRefused) as e:   # folders and commands only: any batch
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
     except Exception as e:
         rows = load_rows(batch) if batch.is_dir() else []
         if is_heldout(rows, batch):
@@ -1203,6 +1352,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         raise
     lines = summary_lines(res)
+    if res.get("preview"):
+        print(res["preview"] + "\n")
     print("\n".join(f"{INTERIM}: {line}" for line in lines) if args.interim else "\n".join(lines))
     stem = "confirm_interim" if args.interim else "confirm"
     print(f"wrote {stem}.json and {stem}.md to {folder}")

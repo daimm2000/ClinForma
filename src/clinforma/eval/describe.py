@@ -1,6 +1,6 @@
 """The descriptive tables of a batch (docs/analysis_plan.md §11): counts, no tests.
 
-    python -m clinforma.eval.describe results/eval/<name> [--coverage FILE] [--no-aces]
+    python -m clinforma.eval.describe results/eval/<name> [--coverage FILE] [--no-aces] [--demo-preview] [--per-task]
 
 writes ``describe.json`` and ``describe.md`` into the batch folder and prints the Markdown. One function per table:
 
@@ -13,12 +13,19 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
   the share of wrong final configs that passed the audit, and the share of correct final configs that ran into the
   repair cap. For the single agent the same table runs from its first self-tested config and is labelled
   "self-test". Runs that were never audited or self-tested have their own row, outside the denominators;
+- ``clarification_per_task``: must-ask answers received (key-matched) under any carrying key and under the must-ask
+  key alone, decisions asked about (patient-grounded recall) and unscorable questions, as the confirmatory analysis
+  computes them (``confirm.clarification``: the mean over underspecified tasks of the per-task mean, over the runs
+  of H2 and the runs that analysis uses), so that describe.md and confirm.md give the same numbers (plan §3, §4,
+  §6, §11);
 - ``clarification_table``: questions per run on underspecified and on fully specified tasks, must-ask answers
-  received (key-matched) under any carrying key and under the must-ask key alone, questions under an unmatched key,
-  answers received only through a carrying key, precision; and, when the batch folder has ``coverage.jsonl``, the
-  columns read from it: both patient-grounded recalls, unscorable questions, questions filed under a must-ask key
-  whose patient does not cover it, correct runs that received a must-ask answer only through questions that did not
-  cover it, and the S2a and S2b flags;
+  received (key-matched) under any carrying key and under the must-ask key alone as means per run (labelled so),
+  questions under an unmatched key, answers received only through a carrying key, precision; and, when the batch
+  folder has ``coverage.jsonl``, the columns read from it: both patient-grounded recalls per run, unscorable
+  questions over every scored run, questions filed under a must-ask key whose patient does not cover it, correct runs
+  that received a must-ask answer only through questions that did not cover it, and the S2a and S2b flags (not
+  computed in a folder scored on the full data when the records' flags read the demo statuses, as ``fullscore
+  apply`` copies them: ``s2_not_computed`` gives the reason and the command, ``confirm.s2_not_from_these_rows``);
 - ``cost_table``: tokens per run split into specialist calls and all other calls, specialists called per task,
   model seconds next to wall-clock seconds, calls and list-price dollars;
 - ``routing_table``: for each adaptive run, the specialists triage selected against the profiles that the task's
@@ -26,7 +33,13 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
 - ``groups_table``: correctness per system and the split of differing tasks per pair of systems within each group
   of tasks (``GROUPINGS``); ``decision_table``: per must-ask decision, a default or a non-default answer against
   received and against correct on the hidden patients that show it;
-- ``other_table``: the other metrics of the brief (audit quality, row overlap, latency, list-price dollars).
+- ``other_table``: the other metrics of the brief (audit quality, row overlap, latency, list-price dollars);
+- only in a folder scored on the full data (``fulldata.scored_on_full_data``): ``demo_preview_table``, per system the
+  runs by their status on the demo data (``demo_status``) against their status on the full data, and among the runs
+  the demo data call correct the share correct on the full data, the only table with a demo-based status; and
+  ``full_overlap_table``, for the runs that run but are wrong on the full data, per system the median Jaccard index
+  of the rows and of the keys and the median share of shared keys with the same label, the runs at 0.99 or above,
+  and the runs per band of the numbers of rows only the reference or only the config has (plan §11).
 
 Everything is read from the score rows, except what the rows cannot hold: what the last check of a run said, which
 config it tested last, and what triage selected come from the run's saved state (``results/runs/<run_id>``); group
@@ -37,9 +50,25 @@ hold (a batch scored before the field existed) is reported as not recorded: resc
 (``python -m clinforma.eval.rescore``). A rescored batch is described with the task folders its ``rescore.json``
 names.
 
-For a held-out batch the Markdown, the JSON and what is printed hold aggregate tables only: task ids may appear, but
-no key names, questions, requests or patients (CLAUDE.md hard rule 2). ``--no-aces`` skips the two parts that run
-ACES (the reference's size on the demo data, and the per-decision table).
+For a held-out batch the Markdown, the JSON and what is printed hold aggregate tables only: no task id, key name,
+question, request, patient or area of a task, and no value per task (CLAUDE.md hard rule 2; ``_heldout_safe``). The
+lists of tasks become counts, and the routing gives its totals. The per-task tables (the routing per task of plan
+§11, the silent and untested runs, the tasks of each group, the decisions left out, the task folders not found) go,
+with ``--per-task``, into ``describe_tasks.md``, whose first line says that it is for Howie's eyes only
+(``rows.FOR_HOWIE``); nothing of it is printed. ``--no-aces`` skips the two parts that run ACES (the reference's
+size on the demo data, and the per-decision table).
+
+Once ``lock.json`` gives R (``eval/lock.py``), cells with a run index of R or more are not used (plan §2): their rows
+are left out of every table (``lock.confirmatory_rows``), and describe.md says R and how many rows it left out
+(``lock_r``, ``rows_beyond_lock``).
+
+Correctness is the folder's (``fulldata.check``, plan §3): in a folder that ``fullscore apply`` wrote, every status
+here is the full data's, and nothing is stamped. Any other folder holds correctness on the demo data and the hidden
+patients: a held-out one is refused (exit 3; the message names the commands that score it on the full data) unless
+``--demo-preview`` is given, and for any such folder ``describe.json`` gets ``"preview"`` as its first key and
+``describe.md`` (which is also what is printed) starts with ``fulldata.PREVIEW_STAMP``. A held-out folder that holds
+run index 1 or 2 is described only once the confirmatory data are locked, with ``lock.json`` in it (exit 3 before;
+``lock.needs_lock``, plan §2: until the lock no table that includes those run indices is built).
 """
 
 from __future__ import annotations
@@ -57,9 +86,13 @@ from pathlib import Path
 
 import yaml
 
+from clinforma.eval import confirm as cf
+from clinforma.eval import fulldata
+from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import Cell, cell, is_heldout, library_messages_silenced, load_rows, rescore_info
+from clinforma.eval.rows import (FOR_HOWIE, Cell, cell, for_howie, is_heldout, library_messages_silenced, load_rows,
+                                 rescore_info, stamped, stamped_json)
 from clinforma.eval.stats import quantile
 from clinforma.paths import runs_dir
 from clinforma.audit import AuditReport
@@ -67,6 +100,10 @@ from clinforma.state import Caps, RunState
 
 DESCRIBE_JSON = "describe.json"
 DESCRIBE_MD = "describe.md"
+TASKS_MD = "describe_tasks.md"
+"""Held-out batch, ``--per-task``: the per-task tables that describe.md leaves out, for Howie's eyes only; its first
+line is ``FOR_HOWIE`` (``rows.FOR_HOWIE``)."""
+EXIT_REFUSED = 3                    # refused before anything was described or written
 COVERAGE = "coverage.jsonl"
 """Package 3's file in the batch folder (``python -m clinforma.eval.coverage``): one line per scored run. Read here:
 ``label``, ``task_id``, ``run_index``, ``patient_recall``, ``patient_recall_h2``, ``n_unscorable``,
@@ -382,12 +419,14 @@ def read_coverage(path: str | Path) -> dict[Cell, dict] | None:
 
 
 def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, TaskInfo],
-                        coverage: dict[Cell, dict] | None = None) -> dict:
+                        coverage: dict[Cell, dict] | None = None, s2_reason: str | None = None) -> dict:
     """Per label: questions, the two key-matched recalls, unmatched keys, carrier-only answers, precision; and the
     columns read from ``coverage.jsonl`` when ``coverage`` is given (None: "not computed"). Recalls are over the
     runs on underspecified tasks, counts over all runs. ``correct_runs_received_uncovered`` counts the correct runs
     that received a must-ask answer only through questions that did not cover the decision (plan §11), whatever
-    the answer; ``s2b`` counts those among them whose decision has a non-default answer (plan §8)."""
+    the answer; ``s2b`` counts those among them whose decision has a non-default answer (plan §8). With
+    ``s2_reason`` (``confirm.s2_not_from_these_rows``: the records' S2 flags read other statuses than these rows'),
+    ``s2a`` and ``s2b`` are None: not computed, as in confirm."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         under = [r for r in rs if _underspecified(r, tasks)]
@@ -417,12 +456,38 @@ def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, Tas
                 "unscorable": _total(c.get("n_unscorable") if c else None for c in cov),
                 "filed_not_covering": _total(c.get("n_filed_not_covering") if c else None for c in cov),
                 "correct_runs_received_uncovered": _total(None if u is None else int(bool(u)) for u in uncovered),
-                "s2a": sum(1 for c in cov if c and c.get("s2a")),
-                "s2b": sum(1 for c in cov if c and c.get("s2b")),
+                "s2a": None if s2_reason else sum(1 for c in cov if c and c.get("s2a")),
+                "s2b": None if s2_reason else sum(1 for c in cov if c and c.get("s2b")),
                 "missing": sum(c is None for c in cov),
             }
         out[lab] = entry
     return out
+
+
+def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, dict] | None) -> dict:
+    """The clarification measures as the confirmatory analysis computes them, on the runs it uses: one definition
+    (``confirm.clarification``), so that the two reports give the same numbers (plan §3, §4, §6, §11).
+
+    The runs are those of ``confirm.select``: run indices below R (the R of ``lock.json`` once the batch is locked,
+    else the largest R whose cells are all settled, ``confirm.choose_runs``), and the task and run index pairs that
+    every system has. Only for a batch with one label per system single, fixed and adaptive; for any other batch
+    (an ablation) ``computed`` is False and ``reason`` says why. Means are floats with the exact fraction beside
+    them (``mean_exact``), as in confirm.json. The coverage records are those describe reads: the batch's own
+    ``coverage.jsonl``, which confirm reads, unless ``--coverage`` names another file.
+    """
+    by_system: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        by_system[r.get("system")].add(cell(r)[0])
+    labels = tuple(next(iter(by_system[s])) for s in cf.SYSTEMS if len(by_system.get(s, ())) == 1)
+    if sorted(by_system, key=str) != sorted(cf.SYSTEMS) or len(set(labels)) != len(cf.SYSTEMS):
+        return {"computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    inputs = cf.read_batch(batch, labels)
+    lock_r = data_lock.lock_r(batch)
+    runs = lock_r or cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved)
+    sel = cf.select(inputs.rows, labels, runs, inputs.crashed, inputs.unresolved)
+    return {"computed": True, "runs": runs,
+            "runs_rule": "R of the lock" if lock_r else "largest R whose cells are all settled",
+            **cf.jsonable(cf.clarification(sel, coverage))}
 
 
 # ---------------------------------------------------------------------------
@@ -675,8 +740,12 @@ def decision_table(runs: list[Run], labels: list[str], tasks: dict[str, TaskInfo
 
 def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) -> dict:
     """Per label: audit quality (agreement of the reference with the auditor's expected rows; repaired; regressed),
-    row overlap with the reference on the demo data (Jaccard, over runs whose config runs), latency at the median
-    and the 90th percentile, and list-price dollars."""
+    row overlap with the reference (Jaccard, over runs whose config runs), latency at the median and the 90th
+    percentile, and list-price dollars.
+
+    The row overlap and the statuses behind repaired and regressed are the folder's (plan §3): on full MIMIC-IV in
+    a folder that ``fullscore apply`` wrote (its ``jaccard`` is the full data's rows, per variant), on the demo
+    data and the hidden patients otherwise, a preview."""
     gate = gate or gate_table(runs, labels)
     out = {}
     for lab, rs in _by_label(runs, labels).items():
@@ -692,6 +761,80 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
                          "total": sum(r.row.get("usd_list") or 0.0 for r in rs)},
             "usd_billed_total": sum(r.row.get("usd_billed") or 0.0 for r in rs),
         }
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The full data (only in a folder that fullscore apply wrote)
+# ---------------------------------------------------------------------------
+
+BANDS = ("0", "1-9", "10-99", "100-999", "1000 or more")
+"""The bands of a number of rows that only one side has (plan §11). Every count from 1 to 9 leaves the cluster as
+the string "1-9" (plan §3), so the band of a count is all the data say about it."""
+NEAR = 0.99                         # plan §11: the runs at 0.99 or above
+NOT_RECORDED = "not recorded"
+
+
+def band(value: object) -> str:
+    """The band of a number of rows as the scores file gives it: an exact count, or "1-9"."""
+    if value == "1-9":
+        return "1-9"
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return NOT_RECORDED
+    for low, name in ((1000, "1000 or more"), (100, "100-999"), (10, "10-99"), (1, "1-9")):
+        if value >= low:
+            return name
+    return "0"
+
+
+def demo_preview_table(runs: list[Run], labels: list[str]) -> dict:
+    """Per label: the runs by their status on the demo data and the hidden patients (``demo_status``, which
+    ``fullscore apply`` keeps) against their status on the full data and the hidden patients (``status``); and,
+    among the runs whose demo status is correct, how many are correct on the full data (plan §11). This is the only
+    table in which a demo-based status appears."""
+    out = {}
+    for lab, rs in _by_label(runs, labels).items():
+        cross = {d: {f: 0 for f in STATUSES} for d in (*STATUSES, NOT_RECORDED)}
+        for r in rs:
+            demo = r.row.get("demo_status")
+            cross[demo if demo in STATUSES else NOT_RECORDED][r.status] += 1
+        if not sum(cross[NOT_RECORDED].values()):
+            del cross[NOT_RECORDED]
+        demo_correct = [r for r in rs if r.row.get("demo_status") == "correct"]
+        out[lab] = {"runs": len(rs), "demo_by_full": cross, "demo_correct": len(demo_correct),
+                    "demo_correct_full_correct": sum(r.status == "correct" for r in demo_correct)}
+    return out
+
+
+def _median_near(values: list) -> dict:
+    """The median of the recorded values, how many are recorded (``n``) and not (``missing``), and how many are at
+    0.99 or above."""
+    got = [float(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    med = quantile(got, 0.5) if got else None
+    return {"median": None if med is None or math.isnan(med) else med, "n": len(got),
+            "missing": len(values) - len(got), "at_least_0_99": sum(v >= NEAR for v in got)}
+
+
+def full_overlap_table(runs: list[Run], labels: list[str]) -> dict:
+    """Per label, over the runs that run but are wrong on the full data: the median Jaccard index of the rows
+    (``jaccard``, which ``fullscore apply`` sets from the full data) and of the patient and prediction-time keys
+    (``full_jaccard_keys``), the median share of shared keys with the same label (``full_label_agreement``), each
+    with the number of runs at 0.99 or above; and the runs per band of the numbers of rows that only the reference
+    (``full_n_only_reference``) or only the config (``full_n_only_config``) has (plan §11). A row of the S1 variant
+    (``full_variant`` "s1") is read from its ``_s1`` fields."""
+    out = {}
+    for lab, rs in _by_label(runs, labels).items():
+        wrong = [r for r in rs if r.status == "runs_but_wrong"]
+        sfx = ["_s1" if r.row.get("full_variant") == "s1" else "" for r in wrong]
+        entry = {"runs": len(wrong),
+                 "jaccard_rows": _median_near([r.row.get("jaccard") for r in wrong]),
+                 "jaccard_keys": _median_near([r.row.get(f"full_jaccard_keys{x}") for r, x in zip(wrong, sfx)]),
+                 "label_agreement": _median_near([r.row.get(f"full_label_agreement{x}") for r, x in zip(wrong, sfx)])}
+        for side in ("reference", "config"):
+            count = Counter(band(r.row.get(f"full_n_only_{side}{x}")) for r, x in zip(wrong, sfx))
+            entry[f"only_{side}"] = {b: count.get(b, 0) for b in (*BANDS, NOT_RECORDED)
+                                     if b != NOT_RECORDED or count.get(b)}
+        out[lab] = entry
     return out
 
 
@@ -767,6 +910,10 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
     rows = load_rows(batch)
     if not rows:
         raise ValueError(f"no rows in {batch / 'scores.jsonl'}")
+    every = len(rows)
+    rows, lock_r = data_lock.confirmatory_rows(batch, rows)     # plan §2: run indices R and above are not used
+    if not rows:
+        raise ValueError(f"no rows below R = {lock_r} of {batch / data_lock.LOCK}")
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
     labels = label_order(batch, rows)
     runs = [Run(r, load_state(r.get("run_id"))) for r in rows]
@@ -777,6 +924,8 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
     tasks = {t: task_info(task, sets[folders[t].parent].get(t), reference_rows=aces) for t, task in loaded.items()}
     cov_path = Path(coverage) if coverage else batch / COVERAGE
     cov = read_coverage(cov_path)
+    full = fulldata.scored_on_full_data(batch, rows)
+    s2_reason = cf.s2_not_from_these_rows(batch, list(cov.values()) if cov is not None else None, full)
 
     gate = gate_table(runs, labels)
     desc = {
@@ -784,6 +933,8 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "heldout": heldout,
         "labels": labels,
         "n_rows": len(rows),
+        "lock_r": lock_r,
+        "rows_beyond_lock": every - len(rows),
         "n_without_state": sum(r.state is None for r in runs),
         "tasks_not_found": sorted(set(folders) - set(loaded)),
         "tasks_yaml": bool(any(sets.values())),
@@ -791,13 +942,21 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "rows_missing_fields": _missing_fields(rows),
         "outcome": outcome_table(runs, labels),
         "gate": gate,
-        "clarification": clarification_table(runs, labels, tasks, cov),
+        "clarification": clarification_table(runs, labels, tasks, cov, s2_reason),
+        "clarification_per_task": clarification_per_task(batch, rows, cov),
         "cost": cost_table(runs, labels),
         "routing": routing_table(runs, tasks),
         "groups": groups_table(runs, labels, tasks),
         "decisions": None,
         "other": other_table(runs, labels, gate),
+        "full_data": full,
+        "demo_preview": None,
+        "full_overlap": None,
+        "s2_not_computed": s2_reason,
     }
+    if desc["full_data"]:           # plan §11: two tables that exist only once the runs are scored on the full data
+        desc["demo_preview"] = demo_preview_table(runs, labels)
+        desc["full_overlap"] = full_overlap_table(runs, labels)
     if aces:
         from clinforma.eval.scorer import showing_patients
 
@@ -864,8 +1023,12 @@ def markdown(desc: dict) -> str:
     labels = desc["labels"]
     out = [f"# Descriptive tables: {desc['batch']}", "",
            f"{desc['n_rows']} scored runs, systems: {', '.join(labels)}. Counts only; no test is made here "
-           "(docs/analysis_plan.md §11)." + (" Held-out batch: aggregate tables only." if desc["heldout"] else ""), ""]
+           "(docs/analysis_plan.md §11)." + (HELDOUT_NOTE if desc["heldout"] else ""), ""]
     notes = []
+    r, beyond = desc.get("lock_r"), desc.get("rows_beyond_lock") or 0
+    if r is not None and (r < data_lock.MAX_RUNS or beyond):
+        notes.append(f"R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2); {beyond} score "
+                     f"row{'' if beyond == 1 else 's'} left out.")
     if desc["n_without_state"]:
         notes.append(f"{desc['n_without_state']} runs have no saved state: silent, untested, the last check and "
                      "routing are not known for them.")
@@ -873,8 +1036,9 @@ def markdown(desc: dict) -> str:
         notes.append("Rows scored before some fields existed lack them (rows without the field): "
                      + ", ".join(f"`{f}` {n}" for f, n in desc["rows_missing_fields"].items())
                      + ". Rescore the batch first (`python -m clinforma.eval.rescore`).")
-    if desc["tasks_not_found"]:
-        notes.append(f"{len(desc['tasks_not_found'])} task folders were not found; their tasks are in no group.")
+    not_found = desc["n_tasks_not_found"] if "n_tasks_not_found" in desc else len(desc["tasks_not_found"])
+    if not_found:
+        notes.append(f"{not_found} task folders were not found; their tasks are in no group.")
     if not desc["tasks_yaml"]:
         notes.append("No `tasks.yaml` next to the task folders: the groups other than the specification are not given.")
     out += [f"- {n}" for n in notes] + ([""] if notes else [])
@@ -895,7 +1059,7 @@ def markdown(desc: dict) -> str:
             "the run never tested its final config; such a run is listed here and is never silent.", ""]
     for lab in labels:
         o = desc["outcome"][lab]
-        if o["silent_runs"]:
+        if o.get("silent_runs"):
             out.append(f"- {lab}, silent: {_runs(o['silent_runs'])}")
         if o.get("untested_runs"):
             out.append(f"- {lab}, untested: {_runs(o['untested_runs'])}")
@@ -949,9 +1113,10 @@ def markdown(desc: dict) -> str:
                      _mean_cell(c["recall_any_key"]), _mean_cell(c["recall_must_ask_key"]),
                      f"{_sum_cell(c['unmatched'])} of {c['questions']}", _sum_cell(c["carrier_only"]),
                      _mean_cell(c["precision"]), c["rejected"]])
+    out += _clarification_per_task_markdown(desc.get("clarification_per_task"), labels)
     out += _table(["System", "Runs (underspecified)", "Questions per run", "Runs (fully specified)",
-                   "Questions per run", "Must-ask answers received (key-matched), any carrying key",
-                   "... under the must-ask key alone", "Questions under an unmatched key",
+                   "Questions per run", "Must-ask answers received (key-matched), any carrying key, mean per run",
+                   "... under the must-ask key alone, mean per run", "Questions under an unmatched key",
                    "Must-ask answers received only through a carrying key", "Precision (descriptive)",
                    "Rejected questions"], rows)
     if desc["coverage"] is None:
@@ -963,15 +1128,21 @@ def markdown(desc: dict) -> str:
             cv = desc["clarification"][lab]["coverage"]
             rows.append([lab, _mean_cell(cv["patient_recall"]), _mean_cell(cv["patient_recall_h2"]),
                          _sum_cell(cv["unscorable"]), _sum_cell(cv["filed_not_covering"]),
-                         _sum_cell(cv["correct_runs_received_uncovered"]), cv["s2a"], cv["s2b"], cv["missing"]])
-        out += _table(["System", "Decisions asked about (by example patient)",
-                       "... with unscorable questions counted as for H2 (plan §5)", "Unscorable questions",
+                         _sum_cell(cv["correct_runs_received_uncovered"]),
+                         *("not computed" if cv[k] is None else cv[k] for k in ("s2a", "s2b")), cv["missing"]])
+        out += _table(["System", "Decisions asked about (by example patient), mean per run",
+                       "... with unscorable questions counted as for H2 (plan §5), mean per run",
+                       "Unscorable questions, every scored run",
                        "Questions under a must-ask key whose patient has a row and does not cover it",
                        "Correct runs that received a must-ask answer only through questions that did not cover it",
                        "S2a: wrong runs possibly lost", "S2b: correct runs possibly won (non-default answer)",
                        "Runs not in coverage.jsonl"], rows)
+        if desc.get("s2_not_computed"):
+            out += [f"S2a and S2b: {desc['s2_not_computed']}.", ""]
     out += ["Received is read from the logged answers: the answer contains the decision's sentence (plan §3). "
-            "Recall columns are means over the runs on underspecified tasks.", ""]
+            "The columns marked per run are means over the runs on underspecified tasks, and every scored run is "
+            "counted in the other columns: descriptive figures beside the measures above, which the analysis uses.",
+            ""]
 
     # Cost
     out += ["## Cost", ""]
@@ -999,36 +1170,7 @@ def markdown(desc: dict) -> str:
             "proposals and in sequence in the fixed workflow.", ""]
 
     # Routing
-    out += ["## Routing (adaptive runs)", ""]
-    routing = desc["routing"]
-    if not routing["tasks"]:
-        out += ["No adaptive run in this batch.", ""]
-    else:
-        rows = []
-        for e in routing["tasks"]:
-            for g in e["groups"]:
-                runs = "all" if e["agree"] else ", ".join(f"r{i}" for i in g["runs"])
-                if g["selected"] is None:
-                    rows.append([e["label"], e["task_id"], runs, ", ".join(e["mapped"]) or "–", "no triage", "", "", ""])
-                    continue
-                rows.append([e["label"], e["task_id"], runs, ", ".join(e["mapped"]) or "–",
-                             ", ".join(g["selected"]) or "–", ", ".join(g["both"]) or "–",
-                             ", ".join(g["selected_only"]) or "–", ", ".join(g["mapped_only"]) or "–"])
-        out += _table(["System", "Task", "Runs", "Mapped from clinical_areas", "Selected by triage", "Both",
-                       "Selected only", "Mapped only"], rows)
-        for lab, tot in routing["totals"].items():
-            out.append(f"- {lab}: over {tot['runs']} runs, profile-runs in both sets {tot['both']}, selected only "
-                       f"{tot['selected_only']}, mapped only {tot['mapped_only']}"
-                       + (f"; {tot['runs_without_triage']} runs without a triage" if tot["runs_without_triage"] else ""))
-        unmapped = sorted({a for e in routing["tasks"] for a in e["unmapped_areas"]})
-        no_info = sorted({e["task_id"] for e in routing["tasks"] if not e["areas_known"]})
-        if unmapped:
-            out.append("- Areas that map to no profile: " + ", ".join(unmapped))
-        if no_info:
-            out.append("- Tasks without clinical areas in `tasks.yaml`: " + ", ".join(no_info))
-        out += ["", "An area is lower-cased, underscores and hyphens are read as spaces, and it maps to a profile "
-                "when it equals one of the profile's terms (plan §11). The table compares two vocabularies; it does "
-                "not say whether a choice was right.", ""]
+    out += ["## Routing (adaptive runs)", ""] + _routing_markdown(desc["routing"])
 
     # Groups
     out += ["## Groups", ""]
@@ -1040,7 +1182,7 @@ def markdown(desc: dict) -> str:
             cells.append(f"{_num(p['mean_share'])} ({p['correct_runs']}/{p['runs']} runs; solved {p['solved']}/"
                          f"{p['tasks']})" if p["tasks"] else "–")
         pairs = "; ".join(f"{p['a']} vs {p['b']}: {p['a_higher']} higher, {p['a_lower']} lower" for p in g["pairs"])
-        rows.append([g["grouping"], g["group"], len(g["tasks"]), *cells, pairs])
+        rows.append([g["grouping"], g["group"], g["n_tasks"] if "n_tasks" in g else len(g["tasks"]), *cells, pairs])
     out += _table(["Grouping", "Group", "Tasks", *labels, "Differing tasks per pair (first system higher, lower)"],
                   rows)
     out += ["Per system: the mean over tasks of the share of correct runs, the correct runs, and the tasks solved "
@@ -1064,7 +1206,10 @@ def markdown(desc: dict) -> str:
         out.append(f"{dec['n_decisions']} must-ask decisions. A hidden patient shows a decision when `reference.yaml` "
                    "and `alternatives/<key>.yaml` give it different rows; a decision no hidden patient shows has no "
                    "correct value.")
-        if dec["left_out"]:
+        if "n_left_out" in dec:
+            if dec["n_left_out"]:
+                out.append(f"Left out because the alternative did not run: {dec['n_left_out']}.")
+        elif dec["left_out"]:
             out.append(f"Left out because the alternative did not run: {len(dec['left_out'])} "
                        + (": " + ", ".join(" ".join(x) for x in dec["left_out"]) if "decisions" in dec else
                           "(tasks " + ", ".join(sorted(set(dec["left_out"]))) + ")"))
@@ -1090,15 +1235,178 @@ def markdown(desc: dict) -> str:
     out += _table(["System", "Audit agreement (reference on the auditor's patients)", "Repaired / wrong before",
                    "Regressed / right before", "Row overlap with the reference (Jaccard)",
                    "Latency p50 / p90 (s)", "$ list per run / total"], rows)
+    out += [("Row overlap: the rows on full MIMIC-IV (the folder is scored on the full data)." if desc.get("full_data")
+             else "Row overlap: the rows on the demo data (a preview, analysis plan §3)."), ""]
+    out += _full_data_markdown(desc, labels)
     return "\n".join(out).rstrip() + "\n"
 
 
+HELDOUT_NOTE = (" Held-out batch: aggregate tables only; no task is named and no value is given per task. The per-task "
+                "tables (the routing per task of plan §11, and the tasks behind the counts here) are for Howie's eyes "
+                f"only: `--per-task` writes them into {TASKS_MD}.")
+
+ROUTING_RULE = ("An area is lower-cased, underscores and hyphens are read as spaces, and it maps to a profile when it "
+                "equals one of the profile's terms (plan §11). The table compares two vocabularies; it does not say "
+                "whether a choice was right.")
+
+
+def _routing_totals(routing: dict) -> list[str]:
+    return [f"- {lab}: over {tot['runs']} runs, profile-runs in both sets {tot['both']}, selected only "
+            f"{tot['selected_only']}, mapped only {tot['mapped_only']}"
+            + (f"; {tot['runs_without_triage']} runs without a triage" if tot["runs_without_triage"] else "")
+            for lab, tot in routing["totals"].items()]
+
+
+def _routing_markdown(routing: dict) -> list[str]:
+    """The routing section: per task and run group (plan §11), or, for a held-out description (``_heldout_safe``),
+    the totals and counts alone."""
+    if "tasks" not in routing:
+        if not routing["n_tasks"]:
+            return ["No adaptive run in this batch.", ""]
+        counts = (f"- {routing['n_tasks']} tasks; tasks whose runs disagree: {routing['tasks_disagreeing']}; tasks "
+                  f"without clinical areas in `tasks.yaml`: {routing['tasks_without_areas']}; areas that map to no "
+                  f"profile: {routing['n_unmapped_areas']}")
+        return (_routing_totals(routing) + [counts, "", f"The routing per task names held-out tasks: `--per-task` "
+                                            f"writes it into {TASKS_MD}, for Howie's eyes only. " + ROUTING_RULE, ""])
+    if not routing["tasks"]:
+        return ["No adaptive run in this batch.", ""]
+    rows = []
+    for e in routing["tasks"]:
+        for g in e["groups"]:
+            runs = "all" if e["agree"] else ", ".join(f"r{i}" for i in g["runs"])
+            if g["selected"] is None:
+                rows.append([e["label"], e["task_id"], runs, ", ".join(e["mapped"]) or "–", "no triage", "", "", ""])
+                continue
+            rows.append([e["label"], e["task_id"], runs, ", ".join(e["mapped"]) or "–",
+                         ", ".join(g["selected"]) or "–", ", ".join(g["both"]) or "–",
+                         ", ".join(g["selected_only"]) or "–", ", ".join(g["mapped_only"]) or "–"])
+    out = _table(["System", "Task", "Runs", "Mapped from clinical_areas", "Selected by triage", "Both",
+                  "Selected only", "Mapped only"], rows) + _routing_totals(routing)
+    unmapped = sorted({a for e in routing["tasks"] for a in e["unmapped_areas"]})
+    no_info = sorted({e["task_id"] for e in routing["tasks"] if not e["areas_known"]})
+    if unmapped:
+        out.append("- Areas that map to no profile: " + ", ".join(unmapped))
+    if no_info:
+        out.append("- Tasks without clinical areas in `tasks.yaml`: " + ", ".join(no_info))
+    return out + ["", ROUTING_RULE, ""]
+
+
+def tasks_markdown(desc: dict) -> str:
+    """``describe_tasks.md``: the per-task tables of a held-out batch, which describe.md and describe.json leave out
+    (``_heldout_safe``): the routing per task (plan §11), the silent and untested runs, the tasks of each group, the
+    decisions left out, and the task folders not found. ``desc`` is the description before ``_heldout_safe``. For
+    Howie's eyes only: ``main`` puts ``rows.FOR_HOWIE`` on its first line, and none of it is printed."""
+    out = [f"# Per-task tables: {desc['batch']}", "",
+           "The tasks behind the counts of describe.md, and the routing per task (docs/analysis_plan.md §11).", "",
+           "## Routing per task (adaptive runs)", ""] + _routing_markdown(desc["routing"])
+    runs = []
+    for lab in desc["labels"]:
+        o = desc["outcome"][lab]
+        if o.get("silent_runs"):
+            runs.append(f"- {lab}, silent: {_runs(o['silent_runs'])}")
+        if o.get("untested_runs"):
+            runs.append(f"- {lab}, untested: {_runs(o['untested_runs'])}")
+    out += ["## Silent and untested runs", ""] + (runs or ["None."]) + [""]
+    out += ["## Tasks per group", ""] + _table(["Grouping", "Group", "Tasks"], [
+        [g["grouping"], g["group"], ", ".join(g["tasks"]) or "–"] for g in desc["groups"]])
+    dec = desc.get("decisions") or {}
+    left = sorted({" ".join(x) if isinstance(x, list) else str(x) for x in dec.get("left_out") or []})
+    out += ["## Must-ask decisions left out (the alternative did not run)", "", ", ".join(left) or "None.", ""]
+    out += ["## Task folders not found", "", ", ".join(desc["tasks_not_found"]) or "None.", ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _share_cell(s: dict | None) -> str:
+    if s is None:
+        return "not computed (no `coverage.jsonl`)"
+    return "–" if s["mean"] is None else f"{float(s['mean']) * 100:.1f}% ({s['n_tasks']} tasks)"
+
+
+def _clarification_per_task_markdown(c: dict | None, labels: list[str]) -> list[str]:
+    """The clarification measures as confirm.md gives them; one line when they are not computed."""
+    if not c:
+        return []
+    if not c["computed"]:
+        return [f"The clarification measures of the analysis are not computed: {c['reason']}.", ""]
+    by_label = c["systems"]
+    rows = [[lab, by_label[lab]["runs"], _share_cell(by_label[lab]["recall_any_key"]),
+             _share_cell(by_label[lab]["recall_must_ask_key"]), _share_cell(by_label[lab]["patient_recall"]),
+             "not computed" if by_label[lab]["unscorable_questions"] is None else by_label[lab]["unscorable_questions"]]
+            for lab in labels if lab in by_label]
+    return (_table(["System", "Runs", "Must-ask answers received (key-matched), any carrying key",
+                    "... under the must-ask key alone", "Decisions asked about (by example patient)",
+                    "Unscorable questions in these runs"], rows)
+            + [f"As in confirm.md: {c['rule']}; run indices 0 to {c['runs'] - 1} ({c['runs_rule']}), the task and "
+               "run index pairs that every system has.", ""])
+
+
+def _near_cell(s: dict) -> str:
+    """A median near 1 with three decimals (0.995 is not 0.99), and how many of its runs are at 0.99 or above."""
+    return "–" if not s["n"] else f"{_num(s['median'], '{:.3f}')} ({s['at_least_0_99']} of {s['n']} at 0.99 or above)"
+
+
+def _full_data_markdown(desc: dict, labels: list[str]) -> list[str]:
+    """The two tables of a folder scored on the full data (plan §11); nothing for any other folder."""
+    if not desc.get("demo_preview") or not desc.get("full_overlap"):
+        return []
+    out = ["## Demo preview against the full data", ""]
+    rows = []
+    for lab in labels:
+        d = desc["demo_preview"][lab]
+        rows += [[lab, demo, *(d["demo_by_full"][demo][f] for f in STATUSES)] for demo in d["demo_by_full"]]
+    out += _table(["System", "Status on the demo data", "Full data: correct", "Full data: runs but wrong",
+                   "Full data: failed"], rows)
+    share = "; ".join(f"{lab} {_frac(d['demo_correct_full_correct'], d['demo_correct'])}"
+                      for lab, d in ((lab, desc["demo_preview"][lab]) for lab in labels))
+    out += ["Status on the demo data: on the 100 demo patients and the hidden patients; on the full data: on full "
+            "MIMIC-IV and the hidden patients. This is the only table with a demo-based status (analysis plan §11). "
+            f"Among the runs the demo data call correct, correct on the full data: {share}.", ""]
+    out += ["## Overlap on the full data", ""]
+    rows = []
+    for lab in labels:
+        o = desc["full_overlap"][lab]
+        rows.append([lab, o["runs"], _near_cell(o["jaccard_rows"]), _near_cell(o["jaccard_keys"]),
+                     _near_cell(o["label_agreement"]),
+                     " / ".join(str(o["only_reference"].get(b, 0)) for b in BANDS),
+                     " / ".join(str(o["only_config"].get(b, 0)) for b in BANDS)])
+    out += _table(["System", "Runs but wrong", "Jaccard of the rows (median)", "Jaccard of the keys (median)",
+                   "Same label on shared keys (median)", f"Rows only the reference has: {' / '.join(BANDS)}",
+                   f"Rows only the config has: {' / '.join(BANDS)}"], rows)
+    missing = [f"{lab} {desc['full_overlap'][lab][side][NOT_RECORDED]} ({side.replace('_', ' ')})"
+               for lab in labels for side in ("only_reference", "only_config")
+               if desc["full_overlap"][lab][side].get(NOT_RECORDED)]
+    out += ["For the runs that run but are wrong on the full data. Keys are patient and prediction time; a count "
+            "from 1 to 9 leaves the cluster as \"1-9\" (analysis plan §3)."
+            + (f" Not recorded: {'; '.join(missing)}." if missing else ""), ""]
+    return out
+
+
 def _heldout_safe(desc: dict) -> dict:
-    """The description of a held-out batch: nothing that names a decision (the per-decision list is already left
-    out by ``decision_table``)."""
-    if desc.get("decisions") and "decisions" in desc["decisions"]:
-        desc["decisions"] = {k: v for k, v in desc["decisions"].items() if k != "decisions"}
-    return desc
+    """The description of a held-out batch as describe.json, describe.md and stdout give it: aggregate tables only.
+    No task, decision or area of a task is named and no value is given per task (CLAUDE.md hard rule 2): each list of
+    tasks becomes its count (``n_tasks_not_found``; ``n_tasks`` of a group; ``n_left_out`` of the decisions), the
+    silent and untested runs keep their counts, and the routing keeps its totals and counts (``n_tasks``,
+    ``tasks_disagreeing``, ``tasks_without_areas``, ``n_unmapped_areas``). The per-decision list is left out already
+    (``decision_table``). The per-task tables go to ``describe_tasks.md`` (``tasks_markdown``), for Howie's eyes
+    only. A copy: ``desc`` is not changed."""
+    out = dict(desc)
+    out.pop("tasks_not_found", None)
+    out["n_tasks_not_found"] = len(desc.get("tasks_not_found") or [])
+    out["outcome"] = {lab: {k: v for k, v in o.items() if k not in ("silent_runs", "untested_runs")}
+                      for lab, o in desc["outcome"].items()}
+    entries = desc["routing"].get("tasks") or []
+    out["routing"] = {"labels": desc["routing"]["labels"], "totals": desc["routing"]["totals"],
+                      "n_tasks": len({e["task_id"] for e in entries}),
+                      "tasks_disagreeing": sum(not e["agree"] for e in entries),
+                      "tasks_without_areas": len({e["task_id"] for e in entries if not e["areas_known"]}),
+                      "n_unmapped_areas": len({a for e in entries for a in e["unmapped_areas"]})}
+    out["groups"] = [{**{k: v for k, v in g.items() if k != "tasks"}, "n_tasks": len(g["tasks"])}
+                     for g in desc["groups"]]
+    if desc.get("decisions"):
+        dec = desc["decisions"]
+        out["decisions"] = {**{k: v for k, v in dec.items() if k not in ("decisions", "left_out")},
+                            "n_left_out": len(dec.get("left_out") or [])}
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1107,12 +1415,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--coverage", metavar="FILE", help=f"package 3's per-run coverage (default: BATCH/{COVERAGE})")
     ap.add_argument("--no-aces", action="store_true",
                     help="skip what runs ACES: the reference's size on the demo data and the per-decision table")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="describe a held-out folder that is not scored on the full data, as a preview: the files "
+                         "and the output then start with the preview stamp (analysis plan §3)")
+    ap.add_argument("--per-task", action="store_true",
+                    help=f"held-out batch: also write {TASKS_MD}, the per-task tables (routing per task, the tasks "
+                         "behind the counts), for Howie's eyes only; nothing of it is printed")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
     rows = load_rows(batch)
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
+    try:
+        stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:          # names folders and commands only
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    if data_lock.needs_lock(batch, heldout, rows):    # the later run indices stay unseen until the lock (plan §2)
+        print(f"refused: {data_lock.lock_first(batch)}", file=sys.stderr)
+        return EXIT_REFUSED
     try:
         with library_messages_silenced(heldout):
             desc = describe_batch(batch, args.coverage, aces=not args.no_aces)
@@ -1122,13 +1444,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: the description failed ({type(e).__name__}); the details are not shown for a held-out batch",
               file=sys.stderr)
         return 1
+    every = desc
     if heldout:
         desc = _heldout_safe(desc)
+    desc = stamped_json(desc, stamp)
     (batch / DESCRIBE_JSON).write_text(json.dumps(desc, indent=1, default=str) + "\n")
-    md = markdown(desc)
+    md = stamped(markdown(desc), stamp)
     (batch / DESCRIBE_MD).write_text(md)
     print(md, end="")
     print(f"wrote {batch / DESCRIBE_MD} and {batch / DESCRIBE_JSON}")
+    if heldout and args.per_task:       # names held-out tasks: for Howie's eyes only, and not printed
+        (batch / TASKS_MD).write_text(for_howie(stamped(tasks_markdown(every), stamp)))
+        print(f"wrote {batch / TASKS_MD}: the per-task tables, for Howie's eyes only (not printed)")
+    elif args.per_task:
+        print(f"--per-task: {DESCRIBE_MD} of a development batch gives the per-task tables itself")
     return 0
 
 

@@ -9,6 +9,7 @@ import pytest
 
 from clinforma.eval import analysis as an
 from clinforma.eval import confirm as cf
+from clinforma.eval import fulldata
 
 S, X, A = "single", "fixed", "adaptive"
 
@@ -335,6 +336,33 @@ def test_accuracy_differences_and_recall_estimates():
     assert sec["recall"]["differences"]["fixed vs single"]["low"] is None     # all per-task differences equal
 
 
+def test_clarification_is_the_per_task_mean_over_the_runs_of_h2():
+    """Plan §6: the mean over underspecified tasks of the per-task mean; §5: unscorable questions in the same runs."""
+    rec = {S: {"u1": (1.0, 0.0), "u2": (1.0, None)}, X: {"u1": (1.0, 1.0), "u2": (0.5, 0.5)},
+           A: {"u1": (0.5, 1.0), "u2": (1.0, 1.0)}}
+    rows = [row(lab, t, i, recall=r, must_ask=["k1", "k2"], recall_one_key=None if r is None else r / 2)
+            for lab, by_task in rec.items() for t, rs in by_task.items() for i, r in enumerate(rs)]
+    rows += [row(lab, "full", i) for lab in (S, X, A) for i in (0, 1)]          # fully specified: not in the measures
+    cov = [{"label": cf.cell(r)[0], "task_id": r["task_id"], "run_index": r["run_index"], "n_unscorable": 1,
+            "patient_recall": None if r["recall"] is None else 1 - r["recall"]} for r in rows
+           if not (cf.cell(r)[0] == A and r["task_id"] == "u2")]                 # adaptive has none on u2
+    sel = cf.select(rows, runs=2)
+    out = cf.clarification(sel, {cf.cell(c): c for c in cov})
+    s = out["systems"][S]
+    assert out["rule"] == cf.CLARIFICATION_RULE and out["n_tasks"] == 2
+    assert s["recall_any_key"] == {"mean": F(3, 4), "n_tasks": 2}       # (1/2 + 1) / 2; per run it would be 2/3
+    assert s["recall_must_ask_key"] == {"mean": F(3, 8), "n_tasks": 2}
+    assert s["patient_recall"] == {"mean": F(1, 2), "n_tasks": 1}       # u2 left out: adaptive has no record there
+    assert (s["runs"], s["unscorable_questions"]) == (3, 3)             # not the run without a recall, nor "full"
+    assert out["systems"][A]["unscorable_questions"] == 2               # the runs of H2 that have a record
+    bare = cf.clarification(sel, None)["systems"][X]
+    assert bare["patient_recall"] is None and bare["unscorable_questions"] is None and bare["runs"] == 4
+    recall = cf.analyse(rows, runs=2, coverage=cov)["secondary"]["recall"]
+    assert recall["systems"][S]["mean"] == F(3, 4) and recall["systems"][S]["unscorable_questions"] == 3
+    assert recall["systems"][S]["must_ask_key"] == {"mean": F(3, 8), "n_tasks": 2}
+    assert recall["rule"] == cf.CLARIFICATION_RULE
+
+
 def test_tokens_medians_and_quartiles_per_run():
     rows = [row(S, "a", tokens=100), row(X, "a", tokens=200), row(A, "a", tokens=100),
             row(S, "a", 1, tokens=300), row(X, "a", 1, tokens=400), row(A, "a", 1, tokens=300)]
@@ -429,13 +457,125 @@ def test_cli_heldout_batch_shows_counts_only(tmp_path, capsys):
     rows = [r for r in rows if not (r["label"] == S and r["task_id"] == "secret06")]
     b = _write(tmp_path / "heldout", rows, attempts=[
         {"label": S, "task_id": "secret06", "run_index": 0, "attempt": 1, "class": "infra"}])
-    assert cf.main([str(b), "--out", str(tmp_path / "o")]) == 0
+    assert cf.main([str(b), "--out", str(tmp_path / "o"), "--demo-preview"]) == 3     # not locked yet
+    refusal = capsys.readouterr()
+    assert "python -m clinforma.eval.lock" in refusal.err and "--interim" in refusal.err and "secret" not in refusal.err
+    assert not (tmp_path / "o").exists()
+    _lock(b, 1)
+    assert cf.main([str(b), "--out", str(tmp_path / "o"), "--demo-preview"]) == 0
     text = capsys.readouterr().out + (tmp_path / "o" / "confirm.md").read_text() + \
         (tmp_path / "o" / "confirm.json").read_text()
     assert "secret" not in text                                   # no task id anywhere
     data = json.loads((tmp_path / "o" / "confirm.json").read_text())
     assert data["n_dropped"] == 1 and "dropped" not in data
     assert data["sensitivity"]["S4"]["run"] is True               # the unresolved cell is put back in S4
+    assert data["runs"] == 1 and data["lock"] == {"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
+
+
+def test_list_on_a_heldout_batch_writes_files_for_howie_s_eyes(tmp_path, capsys):
+    """--list writes the task lists of a held-out batch into the files, never to stdout; such a file says in its
+    first line that it is for Howie's eyes only (and, in confirm.json, in its first key)."""
+    from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY
+    rows = [dict(r, task_set="heldout") for r in _six_up(prefix="secret")]
+    b = _write(tmp_path / "heldout", rows)
+    _lock(b, 1)
+    assert cf.main([str(b), "--demo-preview"]) == 0
+    aggregate = (b / "confirm.md").read_text()
+    assert "secret" not in aggregate + capsys.readouterr().out and FOR_HOWIE not in aggregate
+    assert cf.main([str(b), "--demo-preview", "--list"]) == 0
+    assert "secret" not in capsys.readouterr().out
+    md = (b / "confirm.md").read_text()
+    assert md.splitlines()[:3] == [FOR_HOWIE, "", fulldata.PREVIEW_STAMP] and "secret00" in md
+    data = json.loads((b / "confirm.json").read_text())
+    assert list(data)[:2] == [FOR_HOWIE_KEY, "preview"] and data[FOR_HOWIE_KEY] == FOR_HOWIE and "tasks" in data
+    dev = _write(tmp_path / "dev-x", _six_up())                   # a development batch: nothing to mark
+    assert cf.main([str(dev), "--list"]) == 0 and FOR_HOWIE not in (dev / "confirm.md").read_text()
+
+
+def _lock(folder, r, condition="settled"):
+    """lock.json as ``python -m clinforma.eval.lock`` writes it (the fields that confirm reads)."""
+    (folder / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": condition,
+                                                  "R": r}))
+
+
+def test_a_locked_batch_is_analysed_with_the_r_of_the_lock(tmp_path, capsys):
+    rows = _six_up() + [dict(r, run_index=1) for r in _six_up()]
+    b = _write(tmp_path / "dev-x", rows)
+    assert cf.main([str(b)]) == 0 and json.loads((b / "confirm.json").read_text())["runs"] == 2     # no lock: rows
+    _lock(b, 1, "deadline")
+    assert cf.main([str(b)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["runs"] == 1 and "R of the lock" in data["runs_rule"] and "2026-12-10" in data["runs_rule"]
+    assert "R of the lock" in (b / "confirm.md").read_text()
+    capsys.readouterr()
+    assert cf.main([str(b), "--runs", "2"]) == 3                  # cells at or above R are not used (plan §2)
+    assert "goes beyond R = 1" in capsys.readouterr().err
+    assert cf.main([str(b), "--runs", "1"]) == 0                  # R itself, given: the lock's rule all the same
+    assert "R of the lock" in json.loads((b / "confirm.json").read_text())["runs_rule"]
+    _lock(b, 2)
+    assert cf.main([str(b)]) == 0
+    before = (b / "confirm.json").read_bytes()
+    capsys.readouterr()
+    for out in ((), ("--out", str(tmp_path / "o"))):              # fewer run indices than R: not the analysis
+        assert cf.main([str(b), "--runs", "1", *out]) == 3
+        err = capsys.readouterr().err
+        assert "--runs 1 is not R = 2 of the lock" in err and "--interim" in err
+    assert (b / "confirm.json").read_bytes() == before and not (tmp_path / "o").exists()
+    assert cf.main([str(b), "--interim"]) == 0                    # an interim reads run 0, lock or no lock
+    (b / "lock.json").write_text("{}")
+    assert cf.main([str(b)]) == 3 and "gives no R" in capsys.readouterr().err
+
+
+def test_unscored_cells_name_the_command_that_scores_them_until_the_lock(tmp_path):
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    b = _write(tmp_path / "dev-x", rows, attempts=[{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1,
+                                                     "class": "unscored"}])
+    assert cf.main([str(b)]) == 0
+    md = (b / "confirm.md").read_text()
+    command = f"python experiments/evaluate.py --score-unscored {b}"
+    assert f"1 cells ended unscored and have no row: score them from their saved state: {command}." in md
+    assert json.loads((b / "confirm.json").read_text())["score_unscored"] == command
+    copy = _write(tmp_path / "dev-x-full", rows, attempts=[{"label": S, "task_id": "t06", "run_index": 0,
+                                                            "attempt": 1, "class": "unscored"}])
+    (copy / "fullscore.json").write_text("{}")                   # a copy: the runner's folder is where they are scored
+    assert cf.main([str(copy)]) == 0
+    assert "--score-unscored results/eval/<the batch the runner wrote>" in (copy / "confirm.md").read_text()
+    _lock(b, 1, "deadline")                                       # nothing is scored after the lock
+    assert cf.main([str(b)]) == 0
+    md = (b / "confirm.md").read_text()
+    assert "--score-unscored" not in md and "locked before they were scored, so they count as unresolved" in md
+    assert "score_unscored" not in json.loads((b / "confirm.json").read_text())
+
+
+def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "crash_system", "session": "s1",
+                 "started": "2026-12-06T10:00:00"}]
+    note = {"kind": "lock", "at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
+    one = cf.read_batch(_write(tmp_path / "a", rows, attempts=attempts))
+    two = cf.read_batch(_write(tmp_path / "b", rows, attempts=attempts + [note]))
+    assert (two.crashed, two.unresolved, two.unscored, two.sessions) == (one.crashed, one.unresolved, one.unscored,
+                                                                         one.sessions)
+    assert one.crashed == {(S, "t06", 0)} and not one.unresolved and len(two.sessions) == 1
+
+
+def test_a_cut_short_line_of_the_attempt_log_is_passed_over_and_counted(tmp_path):
+    """A killed runner can cut the last line of attempts.jsonl short: it is passed over, as the batch runner passes it
+    over (``lock.read_log``), and the files say how many lines were."""
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "crash_system"}]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    with open(b / "attempts.jsonl", "a") as f:
+        f.write('{"label": "' + S + '", "task_id": "t0')
+    inputs = cf.read_batch(b)
+    assert inputs.crashed == {(S, "t06", 0)} and inputs.attempt_lines_skipped == 1
+    assert cf.main([str(b)]) == 0
+    assert json.loads((b / "confirm.json").read_text())["attempt_log_lines_skipped"] == 1
+    assert "1 line of attempts.jsonl is not a JSON object" in (b / "confirm.md").read_text()
+    whole = _write(tmp_path / "dev-y", rows, attempts=attempts)
+    assert cf.main([str(whole)]) == 0
+    assert json.loads((whole / "confirm.json").read_text())["attempt_log_lines_skipped"] == 0
+    assert "attempts.jsonl is not a JSON object" not in (whole / "confirm.md").read_text()
 
 
 def test_cli_reads_unresolved_cells_from_the_command_line(tmp_path):
@@ -540,3 +680,73 @@ def test_an_underspecified_task_where_a_system_has_no_recall_leaves_h2_and_is_li
     assert res["hypotheses"]["H2"]["left_out"] == ["t06"] and res["hypotheses"]["H2"]["n_tasks"] == 6
     assert res["hypotheses"]["P"]["n_tasks"] == 7                 # it stays in P, as an incorrect run
     assert "H2 leaves out (a system has no recall on them): t06" in cf.markdown(res)
+
+
+# --- demo preview or full data (fulldata.check) --------------------------------------------------------------
+
+def _full(rows):
+    """Rows as ``fullscore apply`` writes them: every row has ``full_equal``."""
+    return [dict(r, full_equal=r["correct"], demo_status=r["status"], demo_correct=r["correct"]) for r in rows]
+
+
+def test_s2_flags_of_a_full_data_folder_come_from_coverage_computed_on_its_rows(tmp_path):
+    """fullscore apply copies coverage.jsonl from the preview folder: S2a and S2b there read demo-based statuses."""
+    rows = _full(_six_up())
+    copied = _coverage(1.0, s2a={(S, "t00")})                     # records without s2a_data, as before the field
+    b = _write(tmp_path / "dev-x-full", rows, coverage=copied)
+    (b / fulldata.PROVENANCE).write_text("{}")
+    assert cf.main([str(b)]) == 0
+    sens = json.loads((b / "confirm.json").read_text())["sensitivity"]
+    assert sens["S2a"]["run"] is False and sens["S2b"]["run"] is False and sens["S2a+S2b"]["run"] is False
+    assert f"python -m clinforma.eval.coverage {b}" in sens["S2a"]["reason"] and "demo-based" in sens["S2a"]["reason"]
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["hypotheses"]["H2"]["computed"] is True           # the recall measures do not read the status
+    for marker, run in (("demo", False), ("full", True), ("full_s1", True)):
+        _write(b, rows, coverage=[dict(c, s2a_data=marker) for c in copied])
+        assert cf.main([str(b)]) == 0
+        assert json.loads((b / "confirm.json").read_text())["sensitivity"]["S2a"]["run"] is run
+    preview = _write(tmp_path / "dev-x-r", _six_up(), coverage=copied)      # a preview: its records fit its rows
+    assert cf.main([str(preview)]) == 0
+    assert json.loads((preview / "confirm.json").read_text())["sensitivity"]["S2a"]["run"] is True
+
+
+def test_a_development_batch_is_a_preview_and_says_so_first_everywhere(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x", _six_up())
+    assert cf.main([str(b)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(fulldata.PREVIEW_STAMP)
+    assert (b / "confirm.md").read_text().startswith(fulldata.PREVIEW_STAMP)
+    data = json.loads((b / "confirm.json").read_text())
+    assert list(data)[0] == "preview" and data["preview"] == fulldata.PREVIEW_STAMP
+    assert data["hypotheses"]["P"]["p_exact"] == "1/32"          # the analysis itself is the same
+
+
+def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x-full", _full(_six_up()))
+    (b / fulldata.PROVENANCE).write_text("{}")
+    assert cf.main([str(b)]) == 0
+    out = capsys.readouterr().out
+    assert fulldata.PREVIEW_STAMP not in out + (b / "confirm.md").read_text()
+    assert "preview" not in json.loads((b / "confirm.json").read_text())
+
+
+def test_a_heldout_batch_without_full_data_scores_is_refused_unless_previewed(tmp_path, capsys):
+    rows = [dict(r, task_set="heldout") for r in _six_up(prefix="secret")]
+    b = _write(tmp_path / "heldout", rows)
+    assert cf.main([str(b), "--interim"]) == 3
+    printed = capsys.readouterr()
+    assert "fullscore export" in printed.err and "--demo-preview" in printed.err and "secret" not in printed.err
+    assert not (b / "confirm_interim.json").exists() and not (b / "confirm_interim.md").exists()
+    assert cf.main([str(b), "--interim", "--demo-preview"]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP)
+    assert (b / "confirm_interim.md").read_text().startswith(fulldata.PREVIEW_STAMP)
+
+
+def test_an_s1_or_s3_batch_on_the_demo_data_makes_the_analysis_a_preview(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x-full", _full(_six_up()))
+    (b / fulldata.PROVENANCE).write_text("{}")
+    s1 = _write(tmp_path / "dev-x-s1", _six_up())                 # rescored on the demo data, not applied
+    assert cf.main([str(b), "--s1", str(s1)]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP)
+    held = _write(tmp_path / "heldout-s1", [dict(r, task_set="heldout") for r in _six_up()])
+    assert cf.main([str(b), "--s1", str(held), "--interim"]) == 3   # a held-out S1 batch without full data

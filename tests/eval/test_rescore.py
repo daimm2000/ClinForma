@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from clinforma.eval import rescore
+from clinforma.eval import fulldata, rescore
 from clinforma.eval.check_task import load_task
 from clinforma.eval.rows import cell, read_rows
 from clinforma.eval.scorer import Score
@@ -229,7 +229,11 @@ def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monk
     assert summary["labels"] == ["single", "fixed", "adaptive"]            # the order of the batch config
     assert summary["systems"]["adaptive"]["correct"] == 1
     assert "### Per task" in (out / "table.md").read_text()
+    # demo-based verdicts: the report is a preview (analysis plan §3), and says so first
+    assert summary["preview"] == fulldata.PREVIEW_STAMP and list(summary)[0] == "preview"
+    assert (out / "table.md").read_text().startswith(fulldata.PREVIEW_STAMP)
     printed = capsys.readouterr()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP)
     assert "rescored 2 of 3 rows" in printed.out and "status 1, correct 1, hidden_equal 1" in printed.out
     assert "adaptive readmission_30d_plain r0: status runs_but_wrong -> correct" in printed.out
     assert "1 row" in printed.err and "copied unchanged" in printed.err
@@ -262,12 +266,23 @@ def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch
     printed = capsys.readouterr()
     assert PLAIN.name not in printed.out + printed.err and "runs_but_wrong -> correct" not in printed.out
     assert "a_quoted_predicate" not in caplog.text                        # nor does a library message quote a config
-    assert "rescored 2 of 3 rows" in printed.out and "must_ask 2" in printed.out and "| adaptive |" in printed.out
+    assert "rescored 2 of 3 rows" in printed.out and "must_ask 2" in printed.out
+    # held-out results are reported on the full data: no demo-based report, and the way to the full data
+    assert "| adaptive |" not in printed.out and not (out / "table.md").exists() and not (out / "summary.json").exists()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP) and "no report" in printed.out
+    assert f"fullscore export {out}" in printed.out and f"fullscore apply {out}" in printed.out
     new = read_rows(out)
     assert new[0]["must_ask"] == [must[0]["key"]] and new[0]["task_set"] == "heldout"   # the folder under --task-root
     info = json.loads((out / "rescore.json").read_text())
     assert info["heldout"] is True and Path(info["task_root"]) == root.resolve() and info["changed"]["must_ask"] == 2
-    assert "### Per task" not in (out / "table.md").read_text()
+    assert info["report"] is False
+    preview = tmp_path / "eval" / "formal-r2"                              # asked for: a stamped preview, no figure
+    assert rescore.main([str(src), "--out", str(preview), "--task-root", str(root), "--demo-preview"]) == 0
+    printed = capsys.readouterr()
+    assert "| adaptive |" in printed.out and PLAIN.name not in printed.out + printed.err
+    table = (preview / "table.md").read_text()
+    assert table.startswith(fulldata.PREVIEW_STAMP) and "### Per task" not in table
+    assert not list(preview.glob("fig_*")) and json.loads((preview / "rescore.json").read_text())["report"] is True
 
 
 @pytest.mark.demo_data
@@ -353,15 +368,15 @@ def test_a_report_that_fails_leaves_no_half_written_folder_and_the_same_command_
         raise error
 
     monkeypatch.setattr(rescore, "write_report", fail_after_writing)
-    for out in (new, empty):
+    for out in (new, empty):                                      # a held-out report only as a preview
         with pytest.raises(raised):
-            rescore.rescore_batch(src, out, figures=False)
+            rescore.rescore_batch(src, out, figures=False, demo_preview=True)
     assert not new.exists() and not new.parent.exists()           # what the call made is gone
     assert empty.is_dir() and not any(empty.iterdir())            # a folder that was there is empty again
     assert snapshot(src) == before
     monkeypatch.setattr(rescore, "write_report", real)
     for out in (new, empty):
-        info, _ = rescore.rescore_batch(src, out, figures=False)
+        info, _ = rescore.rescore_batch(src, out, figures=False, demo_preview=True)
         assert (info["rows"], info["missing_run"]) == (1, 1)
         assert {"scores.jsonl", "rescore.json", "summary.json", "table.md"} <= {p.name for p in out.iterdir()}
 
@@ -393,6 +408,7 @@ def lines(records):
 
 def test_runner_records_are_the_runner_s_lines_only(tmp_path):
     assert rescore.RUNNER_LOGS == ("attempts.jsonl", "errors.jsonl")
+    assert "``errors.jsonl``, the crash log of batches run before\n  attempts.jsonl existed" in rescore.__doc__
     assert rescore.runner_records(tmp_path, "errors.jsonl") == []                 # no such log
     kept = [crash("single"), crash("fixed", 1)]
     (tmp_path / "errors.jsonl").write_text(
@@ -421,6 +437,8 @@ def test_the_runner_s_logs_come_along_and_the_runs_without_a_row_are_counted(tmp
         src = write_batch(tmp_path / name, rows)
         (src / "errors.jsonl").write_text(lines(crashes))
         (src / "attempts.jsonl").write_text(lines(attempts))
+        if not shown:                                 # run index 1 of a held-out batch is read after the lock only
+            (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "R": 3}))
         before = snapshot(src)
         out = tmp_path / f"{name}-r1"
         assert rescore.main([str(src), "--out", str(out)]) == 0
@@ -440,6 +458,111 @@ def test_only_labels_keeps_the_runner_s_lines_of_those_labels(tmp_path, runs):
     info, _ = rescore.rescore_batch(src, out, only_labels=["single"], figures=False)
     assert [json.loads(x) for x in (out / "errors.jsonl").read_text().splitlines()] == [crash("single", 1)]
     assert info["runs_without_row"] == 1 and not (out / "attempts.jsonl").exists()
+
+
+LOCK_NOTE = {"kind": "lock", "at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
+
+
+def test_a_note_in_the_attempt_log_comes_along_and_names_no_run(tmp_path, runs):
+    src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single")])
+    (src / "attempts.jsonl").write_text(lines([attempt("fixed"), LOCK_NOTE]))
+    assert rescore.runner_records(src, "attempts.jsonl", only_labels=["single"]) == [LOCK_NOTE]   # the whole batch's
+    assert rescore.without_row([dict(LOCK_NOTE, label="fixed", task_id="t", run_index=0)], []) == 0
+    out = tmp_path / "dev-x-single"
+    info, _ = rescore.rescore_batch(src, out, only_labels=["single"], figures=False)
+    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == [LOCK_NOTE]
+    assert info["runs_without_row"] == 0
+
+
+def heldout_with_later_runs(tmp_path, name="heldout-x"):
+    """A held-out batch of run indices 0 and 1 (no saved runs: the rows are copied), whose runner's log holds an
+    attempt of each run index and the note of a lock, and whose config planned three runs."""
+    src = write_batch(tmp_path / name, [old_row("r-gone-1", "single"), old_row("r-gone-2", "fixed", run_index=1)])
+    config = yaml.safe_load((src / "config.resolved.yaml").read_text())
+    config.update(runs=1, sessions=[{"runs": 1}, {"runs": 3}])
+    (src / "config.resolved.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    (src / "attempts.jsonl").write_text(lines([attempt("single", 0, "complete"), attempt("adaptive", 1), LOCK_NOTE]))
+    return src
+
+
+def test_before_the_lock_a_heldout_batch_with_later_runs_is_rescored_at_run_index_0_alone(tmp_path, runs, capsys):
+    """Until the lock the score rows of run index 1 and 2 are not read (plan §2): a rescoring of a held-out batch
+    that holds them is refused unless --runs 1 keeps run index 0 alone; nothing of the later runs comes along."""
+    src = heldout_with_later_runs(tmp_path)
+    before = snapshot(src)
+    for argv in ((), ("--demo-preview",), ("--runs", "2")):
+        out = tmp_path / "heldout-x-r"
+        with pytest.raises(SystemExit) as stop:
+            rescore.main([str(src), "--out", str(out), *argv])
+        err = capsys.readouterr().err
+        assert stop.value.code == 2 and "--runs 1" in err and f"python -m clinforma.eval.lock {src}" in err
+        assert not out.exists() and PLAIN.name not in err
+    out = tmp_path / "heldout-x-r0"
+    assert rescore.main([str(src), "--out", str(out), "--runs", "1", "--demo-preview"]) == 0
+    printed = capsys.readouterr().out
+    assert "run indices below 1 only (--runs 1): the rows at run index 1 or above are left out" in printed
+    assert PLAIN.name not in printed and "before the lock" not in printed
+    assert [cell(r)[2] for r in read_rows(out)] == [0]
+    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == [
+        attempt("single", 0, "complete"), LOCK_NOTE]                    # the attempt of run index 1 stays behind
+    config = yaml.safe_load((out / "config.resolved.yaml").read_text())
+    assert config["runs"] == 1 and config["sessions"] == [{"runs": 1}, {"runs": 1}]     # the grid it holds
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["runs"], info["runs_from"], info["left_out_runs"], info["source_rows"]) == (1, "--runs", None, 1)
+    assert info["runs_without_row"] == 0 and info["report"] is True and info["report_waits_for_lock"] is False
+    assert (out / "table.md").read_text().startswith(fulldata.PREVIEW_STAMP) and snapshot(src) == before
+    (src / "lock.json").write_text("{}")                     # a lock.json that gives no R is no lock
+    with pytest.raises(SystemExit):
+        rescore.main([str(src), "--out", str(tmp_path / "heldout-x-r9")])
+    assert "--runs 1" in capsys.readouterr().err
+
+
+def test_after_the_lock_a_rescoring_keeps_the_run_indices_below_r(tmp_path, runs, capsys):
+    """Cells with a run index of R or more are not used (plan §2): the rescoring keeps the run indices below R of the
+    lock unless --runs asks for fewer, and refuses more. The lock's file comes along."""
+    src = heldout_with_later_runs(tmp_path)
+    (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "condition": "deadline",
+                                               "R": 1}))
+    out = tmp_path / "heldout-x-r"
+    assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
+    printed = capsys.readouterr().out
+    assert "run indices below 1 only (R of the lock): the rows at run index 1 or above are left out" in printed
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["runs"], info["runs_from"]) == (1, "lock.json") and [cell(r)[2] for r in read_rows(out)] == [0]
+    assert (out / "lock.json").read_bytes() == (src / "lock.json").read_bytes()
+    with pytest.raises(SystemExit):
+        rescore.main([str(src), "--out", str(tmp_path / "heldout-x-r2"), "--runs", "2"])
+    assert "--runs 2 goes beyond R = 1 of the lock" in capsys.readouterr().err
+    (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 3}))
+    out = tmp_path / "heldout-x-r3"
+    assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
+    assert "before the lock" not in capsys.readouterr().out
+    assert [cell(r)[2] for r in read_rows(out)] == [0, 1] and not list(out.glob("fig_*"))
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["runs"], info["runs_from"], info["report"], info["report_waits_for_lock"]) == (3, "lock.json", True, False)
+    assert yaml.safe_load((out / "config.resolved.yaml").read_text())["sessions"] == [{"runs": 1}, {"runs": 3}]
+    run0 = write_batch(tmp_path / "heldout-y", [old_row("r-gone-1", "single")])     # run index 0 alone: no lock needed
+    assert rescore.main([str(run0), "--out", str(tmp_path / "heldout-y-r1"), "--demo-preview"]) == 0
+    assert (tmp_path / "heldout-y-r1" / "table.md").exists()
+
+
+def test_runs_keeps_the_run_indices_below_it_in_a_development_batch(tmp_path, runs, capsys):
+    src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single"), old_row("r-gone-2", "fixed", run_index=1),
+                                            old_row("r-gone-3", "fixed", run_index=2)])
+    (src / "errors.jsonl").write_text(lines([crash("single", 2)]))
+    out = tmp_path / "dev-x-r2"
+    assert rescore.main([str(src), "--out", str(out), "--runs", "2"]) == 0
+    printed = capsys.readouterr().out
+    assert "run indices below 2 only (--runs 2): 1 row at run index 2 or above left out" in printed
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["runs"], info["left_out_runs"], info["source_rows"], info["runs_without_row"]) == (2, 1, 2, 0)
+    assert [cell(r)[2] for r in read_rows(out)] == [0, 1] and not (out / "errors.jsonl").exists()
+    with pytest.raises(SystemExit):
+        rescore.main([str(src), "--out", str(tmp_path / "dev-x-r0"), "--runs", "0"])
+    assert "--runs 0" in capsys.readouterr().err
+    full = tmp_path / "dev-x-all"                                     # without --runs and without a lock: every row
+    info, _ = rescore.rescore_batch(src, full, figures=False)
+    assert info["runs"] is None and info["left_out_runs"] == 0 and len(read_rows(full)) == 3
 
 
 def test_an_earlier_error_analysis_under_the_crash_log_s_name_is_not_taken_for_crashes(tmp_path, runs, capsys):
