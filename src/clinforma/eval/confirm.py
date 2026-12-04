@@ -1402,7 +1402,9 @@ def batch_labels(rows: Iterable[Mapping]) -> tuple[str, str, str] | None:
 def crash_placeholder(c: Cell, system: str | None, task_set: str | None) -> dict:
     """A crashed cell whose saved state is gone, as a row (plan §9): failed and not correct, and failed before and
     after the audit, as confirm counts it (``_missing_run``); nothing else of the run is known. ``no_row`` marks
-    it, as it marks the records of ``report.crashed_runs``."""
+    it, as it marks the records of ``report.crashed_runs``. ``task_set`` is that of the task's score rows, else
+    that of the batch's config; None when neither gives one (``describe.task_folders`` then finds no folder in a
+    batch that is not held-out)."""
     return {"label": c[0], "system": system or c[0], "task_id": c[1], "run_index": c[2], "task_set": task_set,
             "run_id": None, "status": FAILED, "correct": False, "runs": False, "failure_class": "crash_system",
             "no_row": True, "audited": True, "pre_audit_status": FAILED}
@@ -1480,7 +1482,8 @@ def counted_rows(batch: str | Path, *, runs: int | None = None) -> Counted:
     open_ = kept - {cell(r) for r in rows}                  # kept without a row: crashed cells without a state
     system = dict(zip(labels, SYSTEMS))
     sets = {r.get("task_id"): r.get("task_set") for r in below if r.get("task_set")}
-    rows += [crash_placeholder(c, system.get(c[0]), sets.get(c[1]))
+    config_set = _config_task_set(batch)                    # a task without any score row: the batch's task set
+    rows += [crash_placeholder(c, system.get(c[0]), sets.get(c[1]) or config_set)
              for c in sorted(open_, key=lambda c: (str(c[0]), str(c[1]), c[2]))]
     read = inputs.score_rows
     beyond = sum(1 for r in read if cell(r)[2] >= r_)

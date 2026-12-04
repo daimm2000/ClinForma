@@ -1,6 +1,9 @@
+import errno
 import json
+import os
 import shutil
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
@@ -806,6 +809,54 @@ def test_runs_below_one_describes_run_zero_alone(tmp_path, monkeypatch):
     assert {lab: (run0["outcome"][lab]["runs"], run0["outcome"][lab]["failed"]) for lab in labs} == dict.fromkeys(
         labs, (2, 0))
     assert run0["cost"]["fixed"]["usd_list"]["mean"] == pytest.approx(0.01)
+
+
+def _heldout_set_refused(monkeypatch) -> list[str]:
+    """Every look under eval/tasks/heldout from now on is refused (PermissionError) and recorded, so that a test can
+    show that nothing there was touched, and nothing there is read even when the code under test would."""
+    heldout = str(REPO_ROOT / "eval" / "tasks" / "heldout")
+    touched: list[str] = []
+    for name in ("stat", "open", "read_text", "iterdir", "glob", "rglob"):
+        def spy(self, *args, _name=name, _orig=getattr(Path, name), **kwargs):
+            if str(self) == heldout or str(self).startswith(heldout + os.sep):
+                touched.append(f"{_name} {self}")
+                raise PermissionError(errno.EACCES, "the held-out task set (CLAUDE.md hard rule 2)", str(self))
+            return _orig(self, *args, **kwargs)
+        monkeypatch.setattr(Path, name, spy)
+    return touched
+
+
+def test_a_dev_batch_never_looks_for_a_task_folder_in_the_heldout_set(tmp_path, monkeypatch, capsys):
+    """Hard rule 2: a batch that is not held-out never resolves a task folder to eval/tasks/heldout. A task without
+    any score row (every system crashed before saving a state) gets the task set of the batch's config, and without
+    one no task folder at all: only in a held-out batch does a row without a task set mean the held-out set."""
+    from clinforma.eval import confirm, errors
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, t) for lab in labs for t in ("a", "b")]
+    batch = tmp_path / "dev-crashed-task"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    crashes = [{"label": lab, "task_id": "c", "run_index": 0, "attempt": 1, "class": "crash_system",
+                "run_id": f"gone-{lab}"} for lab in labs]
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in crashes))
+    touched = _heldout_set_refused(monkeypatch)
+    desc = describe.describe_batch(batch, aces=False)
+    assert desc["n_counted"] == 9 and desc["outcome"]["fixed"]["failed"] == 1
+    assert "c" in desc["tasks_not_found"]                        # its folder is not known: in no group
+    assert describe.main([str(batch), "--no-aces"]) == 0
+    assert errors.main([str(batch), "--allow-missing"]) == 0 and confirm.main([str(batch)]) == 0
+    capsys.readouterr()
+    assert touched == []
+    assert all(f.parent.name != "heldout" for f in describe.task_folders(
+        [confirm.crash_placeholder(("fixed", "c", 0), "fixed", None)], heldout=False).values())
+    # with the task set of the batch's config, a placeholder carries it
+    (batch / "config.resolved.yaml").write_text("task_set: dev\n")
+    placeholders = [r for r in confirm.counted_rows(batch).rows if r.get("no_row")]
+    assert len(placeholders) == 3 and {r["task_set"] for r in placeholders} == {"dev"}
+    assert describe.task_folders(placeholders, heldout=False)["c"] == REPO_ROOT / "eval" / "tasks" / "dev" / "c"
+    describe.describe_batch(batch, aces=False)
+    assert touched == []
 
 
 def test_a_runs_below_above_the_r_of_the_lock_describes_the_run_indices_below_the_lock(tmp_path, monkeypatch):

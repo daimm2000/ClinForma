@@ -916,13 +916,18 @@ def label_order(batch: Path, rows: list[dict]) -> list[str]:
     return [lab for lab in order if lab in seen] + [lab for lab in seen if lab not in order]
 
 
-def task_folders(rows: list[dict], task_root: Path | None = None) -> dict[str, Path]:
-    """Per task id: its folder, from the rescoring's task root or from the first row's task set."""
-    out: dict[str, Path] = {}
+def task_folders(rows: list[dict], task_root: Path | None = None, heldout: bool = True) -> dict[str, Path]:
+    """Per task id: its folder, from the rescoring's task root or from the task set of the task's first row that
+    names one (a crash placeholder may name none, ``confirm.crash_placeholder``). Only in a held-out batch does a
+    task whose rows name no task set get a folder of the held-out set (``errors.task_folder``); in any other batch
+    it gets none, so that nothing under eval/tasks/heldout is looked at (CLAUDE.md hard rule 2)."""
+    sets: dict[str, str | None] = {}
     for r in rows:
-        if r["task_id"] not in out:
-            out[r["task_id"]] = task_root / r["task_id"] if task_root else task_folder(r.get("task_set"), r["task_id"])
-    return out
+        if sets.get(r["task_id"]) is None:
+            sets[r["task_id"]] = r.get("task_set")
+    if task_root:
+        return {t: task_root / t for t in sets}
+    return {t: task_folder(s, t) for t, s in sets.items() if s is not None or heldout}
 
 
 def read_tasks_yaml(folder: Path) -> dict:
@@ -989,7 +994,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
     runs = [Run(r, load_state(r.get("run_id"))) for r in counted.rows]
     real = [r for r in runs if not r.row.get("no_row")]        # without crash placeholders: nothing of them is known
     root, _ = scored_against(batch)
-    folders = task_folders(counted.rows, root)
+    folders = task_folders(counted.rows, root, heldout)
     loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
     sets = {f.parent: read_tasks_yaml(f) for f in folders.values()}
     tasks = {t: task_info(task, sets[folders[t].parent].get(t), reference_rows=aces) for t, task in loaded.items()}
@@ -1009,7 +1014,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "lock_r": lock_r,
         "rows_beyond_lock": beyond_lock,
         "n_without_state": sum(r.state is None for r in runs),
-        "tasks_not_found": sorted(set(folders) - set(loaded)),
+        "tasks_not_found": sorted({r["task_id"] for r in counted.rows} - set(loaded)),     # folder missing or unknown
         "tasks_yaml": bool(any(sets.values())),
         "coverage": str(cov_path.name) if cov is not None else None,
         "rows_missing_fields": _missing_fields([r for r in counted.rows if not r.get("no_row")]),
