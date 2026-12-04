@@ -163,7 +163,7 @@ The talk and the report use the same four claims.
 
 | | Claim | Tasks | Value per task |
 |---|---|---|---|
-| P (primary) | The adaptive graph is correct more often than the single agent. This is the comparison with the baseline on the primary metric. It does not isolate selection; adaptive versus fixed does (H3). | all | share of correct runs, adaptive minus single |
+| P (primary) | The adaptive graph is correct more often than the single agent. This is the comparison with the baseline on the primary metric. It does not isolate selection. Adaptive versus fixed (H3) compares the whole adaptive design (triage's selection, first proposals in parallel, audit failures routed by cause) with consulting every specialist. | all | share of correct runs, adaptive minus single |
 | H1 | The independent auditor lowers the runs-but-wrong rate. | all | over the task's fixed and adaptive runs: share that run but are wrong before the audit minus the share after it |
 | H2 | Both multi-agent systems have higher key-matched recall than the single agent. | underspecified | mean recall, fixed minus single; and adaptive minus single |
 | H3 | The adaptive graph uses fewer tokens than the fixed workflow and is not worse in correctness by 20 points or more. | all | mean log tokens, adaptive minus fixed |
@@ -448,6 +448,15 @@ Reported whatever they show, with counts and no tests.
   hidden patients against their status on the full data and hidden patients; and, among the runs that the
   demo data would call correct, the share that are correct on the full data. This is the only place where
   a demo-based status appears.
+- **When the adaptive graph helps** (`python -m clinforma.eval.adaptivity`; descriptive, added Dec 4,
+  §16). For each adaptive run, the specialists triage called against those relevant to the task by a
+  fixed rule from the task's files, and the number called (0, 1, 2 or more). Per agent role and system:
+  fields proposed that ended in the final spec, questions asked, those matching a must-ask decision, and
+  tokens. Audit-driven consultation: audit rounds, failures by class, those routed to a specialist and
+  those that led to a question, repaired and regressed configs. The tokens the fixed workflow spent on
+  the specialists the adaptive graph skipped, and whether they gave the fixed run a field or a question
+  the adaptive run lacked. A paired table of adaptive and fixed per task and run index, with the tasks
+  where the two differ in correctness or in the decisions asked about.
 - **Overlap on the full data.** For the runs that run but are wrong: the Jaccard index of the rows and of
   the patient and prediction-time keys, the share of shared keys with the same label, and the banded
   numbers of rows that only one side has. Per system: the median, and the number of runs at 0.99 or above.
@@ -546,11 +555,16 @@ value of choosing questions, or anything about the single agent.
   worse by 20 points or more in correctness (difference, interval)". "About as correct" is not used for
   results. H3 with the token test not rejected: "token use could not be distinguished (ratio, interval)",
   followed by the non-inferiority result.
-- The research question. P shows whether the multi-agent design is more often correct than the single
-  agent. Selection is credited with a gain in correctness only if the adaptive graph is also ahead of the
-  fixed workflow; otherwise the report says that the comparison with the fixed workflow gives no evidence
-  that selection adds correctness. That comparison is the weakest test in the family, and the report says
-  so.
+- The research question. The proposal asks whether selectively involving relevant specialty agents
+  improves correctness and efficiency. The report answers it in two halves, in plain words and with
+  counts. Involving specialists: is a multi-agent system more often correct than the single agent (P;
+  fixed versus single as a secondary comparison)? Selecting them: does the adaptive graph use fewer tokens
+  than consulting every specialist without losing correctness (H3)? H3 compares the whole adaptive design,
+  not selection alone, and its token half is expected by design (§4). Selection is credited with a gain in
+  correctness only if the adaptive graph is also ahead of the fixed workflow; otherwise the report says
+  that the comparison with the fixed workflow gives no evidence that selection adds correctness. That
+  comparison is the weakest test in the family, and the report says so. Where selection mattered and
+  where it did not is shown by the descriptive analysis of when the adaptive graph helps (§11).
 - The talk, Dec 7. The same rules are applied to run 0. The talk shows one table with P, H1, H2 and H3 and
   what §5 gives each on run 0, whatever it is, and every statement about a hypothesis is labelled
   "interim, run 1 of 3". The word "supported" is used only for the confirmatory data. For H3 the talk
@@ -642,6 +656,12 @@ departs from earlier project documents.
   numbers on these tasks are not held-out results, and a held-out claim about it needs tasks it was not
   revised on. Where the code refuses in order to enforce a process rule (the lock, the cutoff), it is
   changed to warn and to stamp its output.
+- Dec 4, after a check of the project against the proposal (two independent reviewers; no held-out result
+  existed): the research question is answered in two halves (§14); P's row says that adaptive versus
+  fixed compares the whole adaptive design, not selection alone (§4); a descriptive analysis of when the
+  adaptive graph helps is added (§11); and the scoring of temporal windows through rows only is stated as
+  a limit (§17). The proposal's two items "if time permits", an execution-based majority-voting baseline
+  and ambiguity detection on SCARE, are not done.
 
 ## 17. Limits known in advance
 
@@ -667,4 +687,8 @@ departs from earlier project documents.
   on the full data. The task authors were told before the freeze; the systems could not know. Results
   recorded without a unit (`UNK`, `N/A`) exist in the full data for about one lab item in nine and are
   rare or absent in the demo.
+- Correctness compares rows: patient, prediction time and label. A difference in a window that changes
+  no row, such as the window of input data a model may use, is not scored; the proposal's "temporal
+  windows" are checked through the prediction times and labels they produce. Must-ask decisions are
+  those that change a patient's rows.
 - Fifteen tasks: §7 says what can and cannot be shown.
