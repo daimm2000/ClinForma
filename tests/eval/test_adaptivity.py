@@ -486,6 +486,7 @@ def test_a_heldout_batch_not_scored_on_the_full_data_is_refused_and_its_preview_
         assert word not in md and word not in text and word not in out.out + out.err
     assert md.startswith(fulldata.PREVIEW_STAMP) and json.loads(text)["counts_only"] is True
     assert "counts only" in md and "| adaptive |" in md
+    assert not (batch / ad.FIGURE).exists() and json.loads(text)["figure"] is None     # a figure is per task
 
 
 def test_a_heldout_batch_scored_on_the_full_data_gives_its_tables_per_task(tmp_path, monkeypatch, capsys):
@@ -543,6 +544,8 @@ def test_the_command_runs_on_a_copy_of_a_development_batch(tmp_path, monkeypatch
     assert js["selection"]["totals"]["adaptive"]["runs_recorded"] == 8
     assert js["paired"]["totals"]["adaptive"]["pairs"] == 8
     assert set(js["exchange"]["fixed"]["roles"]) >= {"planner", "implementer", "auditor", "specialist:lab"}
+    assert (batch / ad.FIGURE).is_file() and (batch / ad.FIGURE).with_suffix(".pdf").is_file()
+    assert js["figure"] == ad.FIGURE and ad.FIGURE in (batch / ad.ADAPTIVITY_MD).read_text()
 
 
 def test_repaired_and_regressed_say_when_the_rows_do_not_record_the_status_before_the_audit(tmp_path, monkeypatch):
@@ -554,3 +557,19 @@ def test_repaired_and_regressed_say_when_the_rows_do_not_record_the_status_befor
     assert "| adaptive | 2 | 2 | 2 | 0 | 0 | 0 | 0 (1 not recorded) | 0 (1 not recorded) |" in md
     assert "| System | Task | Runs | Audit rounds | Failing patient results | Reviews not recorded |" in md
     assert "| adaptive | hf_readmission_30d | 1 | 1 | 0 | 0 |" in md
+
+
+def test_the_figure_sets_each_task_s_adaptive_runs_beside_the_fixed_ones(tmp_path, monkeypatch):
+    runs = batch_runs(0) + batch_runs(1)
+    runs[5].row["status"] = "runs_but_wrong"                # adaptive hf r1: wrong, so hf is 1 of 2 against 0 of 2
+    batch = write_batch(tmp_path, monkeypatch, "dev-f", runs)
+    desc = ad.adaptivity_batch(batch)
+    rows = ad.figure_data(desc)
+    assert [(r["task_id"], r["pairs"], r["adaptive_correct"], r["fixed_correct"]) for r in rows] == [
+        ("hf_readmission_30d", 2, 0.5, 0.0), ("readmission_30d_plain", 2, 1.0, 1.0)]
+    assert (rows[0]["adaptive_tokens"], rows[0]["fixed_tokens"]) == (150, 190)
+    path = ad.write_figure(desc, tmp_path / ad.FIGURE, fulldata.PREVIEW_STAMP)
+    assert path.is_file() and path.with_suffix(".pdf").is_file()
+    assert ad.figure_data({**desc, "paired": {"pairs": [], "fixed_label": None, "candidates": [], "totals": {}}}) == []
+    assert ad.write_figure({**desc, "paired": {"pairs": [], "fixed_label": None, "candidates": [], "totals": {}}},
+                           tmp_path / "none.png", None) is None

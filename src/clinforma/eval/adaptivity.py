@@ -789,6 +789,7 @@ FORMAT = "clinforma-adaptivity/1"
 (``produced_by``); a change to what a table counts gives it a new number."""
 ADAPTIVITY_JSON = "adaptivity.json"
 ADAPTIVITY_MD = "adaptivity.md"
+FIGURE = "fig_adaptivity.png"
 EXIT_REFUSED = 3                    # refused before anything was read or written (fulldata.check)
 PROCESS_STAMP = ("PROCESS WARNING: built although a process rule asks to wait (a process rule warns and stamps its "
                  "output instead of refusing); the lines below say which.")
@@ -1133,6 +1134,10 @@ def _paired_md(desc: dict, counts: bool) -> list[str]:
                      _names(f["received"]), ds._num(f["tokens"], "{:,}"), ", ".join(p["differs"]) or "–"])
     out += ds._table(["Task", "Run", "Adaptive", "Specialists called", "Questions", "Must-ask answers received",
                       "Tokens", "Fixed", "Questions", "Must-ask answers received", "Tokens", "Differs"], rows)
+    if desc.get("figure"):
+        out += [f"Figure: `{desc['figure']}` (and a PDF copy): per task, the share of paired runs correct and the "
+                "tokens per run, the fixed workflow (circle) beside the adaptive graph (diamond); the table above is "
+                "its table view.", ""]
     out += ["### Candidates for when the adaptive graph helps", "",
             "Tasks with a pair that differs in correctness or in the decisions asked about: where to look, not a "
             "finding.", ""]
@@ -1168,6 +1173,87 @@ def markdown(desc: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
+# The figure
+# ---------------------------------------------------------------------------
+
+def figure_data(desc: dict) -> list[dict]:
+    """Per task, over the pairs of section e (the adaptive label ``adaptive``, else the first one paired): the share
+    of the adaptive and of the fixed runs that are correct, and their mean tokens over the pairs where both runs
+    have a token value (None when no pair has). The tasks where the adaptive graph does better come first: by the
+    difference in the share correct, then by the ratio of the tokens."""
+    pairs = desc["paired"]["pairs"]
+    labels = list(dict.fromkeys(p["label"] for p in pairs))
+    if not labels:
+        return []
+    lab = "adaptive" if "adaptive" in labels else labels[0]
+    out = []
+    for task_id in sorted({p["task_id"] for p in pairs if p["label"] == lab}):
+        tp = [p for p in pairs if p["label"] == lab and p["task_id"] == task_id]
+        both = [p for p in tp if p["adaptive"]["tokens"] is not None and p["fixed"]["tokens"] is not None]
+        row = {"label": lab, "task_id": task_id, "pairs": len(tp), "token_pairs": len(both)}
+        for side in ("adaptive", "fixed"):
+            row[f"{side}_correct"] = sum(p[side]["correct"] for p in tp) / len(tp)
+            row[f"{side}_tokens"] = sum(p[side]["tokens"] for p in both) / len(both) if both else None
+        out.append(row)
+
+    def ratio(r: dict) -> float:
+        return r["adaptive_tokens"] / r["fixed_tokens"] if r["token_pairs"] and r["fixed_tokens"] else float("inf")
+
+    return sorted(out, key=lambda r: (r["fixed_correct"] - r["adaptive_correct"], ratio(r), r["task_id"]))
+
+
+def write_figure(desc: dict, path: Path, stamp: str | None) -> Path | None:
+    """``fig_adaptivity.png`` (and a PDF copy): per task, the share of paired runs correct and the tokens per run, the
+    fixed workflow (circle) beside the adaptive graph (diamond), in the colours every result figure gives the two
+    systems (``figures.colors``), with ``stamp`` above everything (``figures._stamp``). None when there is no pair.
+    The tables of section e are its table view."""
+    rows = figure_data(desc)
+    if not rows:
+        return None
+    from clinforma.eval import figures as figs
+
+    plt = figs.plt
+    fixed, lab = desc["paired"]["fixed_label"], rows[0]["label"]
+    col = figs.colors([fixed, lab])
+    n = len(rows)
+    fig, axes = plt.subplots(1, 2, figsize=(9.6, 0.38 * n + 1.5), sharey=True, layout="constrained")
+    off = 0.15
+    ys = list(range(n - 1, -1, -1))
+    for ax, key, name in ((axes[0], "correct", "Paired runs correct"),
+                          (axes[1], "tokens", "Tokens per run (mean over the pairs)")):
+        scale = 100 if key == "correct" else 1 / 1000
+        for r, y in zip(rows, ys):
+            a, f = r[f"adaptive_{key}"], r[f"fixed_{key}"]
+            if a is None or f is None:
+                ax.annotate("not recorded", (0, y), va="center", fontsize=8, color=figs.INK2)
+                continue
+            ax.scatter([f * scale], [y + off], s=52, marker="o", color=col[fixed], edgecolor="white", linewidth=2,
+                       zorder=3)
+            ax.scatter([a * scale], [y - off], s=46, marker="D", color=col[lab], edgecolor="white", linewidth=2,
+                       zorder=3)
+        if key == "correct":
+            ax.set_xlim(-6, 106)
+            ax.set_xticks([0, 50, 100], ["0%", "50%", "100%"])
+        else:
+            ax.set_xlim(left=0)
+            ax.margins(x=0.12)
+            ax.set_xlabel("thousand tokens")
+        ax.set_title(name, loc="left", fontsize=10)
+        ax.set_ylim(-0.6, n - 0.4)
+        figs._clean(ax)
+    axes[0].set_yticks(ys, [f"{r['task_id']} (n={r['pairs']})" for r in rows])
+    handles = [plt.Line2D([], [], linestyle="none", marker=m, markersize=7, markerfacecolor=col[x],
+                          markeredgecolor="white", label=figs.pretty(x)) for x, m in ((fixed, "o"), (lab, "D"))]
+    fig.legend(handles=handles, loc="outside upper right", ncol=2, frameon=False, fontsize=9)
+    fig.suptitle(f"Adaptive graph and fixed workflow per task ({desc['batch']})", x=0.01, ha="left",
+                 fontweight="bold", fontsize=11)
+    figs._stamp(fig, stamp)
+    figs._save(fig, path)
+    plt.close(fig)
+    return path
+
+
+# ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
@@ -1195,22 +1281,25 @@ def main(argv: list[str] | None = None) -> int:
     warnings = process_warnings(batch, heldout, rows)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
+    fig_stamp = "\n".join(x for x in (stamp, PROCESS_STAMP if warnings else None) if x) or None
     try:
         with library_messages_silenced(heldout):
             desc = adaptivity_batch(batch, args.runs)
+            figure = None if counts else write_figure(desc, batch / FIGURE, fig_stamp)
     except Exception as e:
         if not heldout:
             raise
         print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch",
               file=sys.stderr)
         return 1
-    desc = {"process_warnings": warnings, **(counts_only(desc) if counts else desc)}
+    desc = {"process_warnings": warnings, **(counts_only(desc) if counts else desc),
+            "figure": figure.name if figure else None}
     desc = stamped_json(desc, stamp)
     (batch / ADAPTIVITY_JSON).write_text(json.dumps(desc, indent=1, default=str) + "\n")
     md = stamped(markdown(desc), stamp)
     (batch / ADAPTIVITY_MD).write_text(md)
     print(md, end="")
-    print(f"wrote {batch / ADAPTIVITY_MD} and {batch / ADAPTIVITY_JSON}")
+    print(f"wrote {batch / ADAPTIVITY_MD} and {batch / ADAPTIVITY_JSON}" + (f" and {figure}" if figure else ""))
     return 0
 
 
