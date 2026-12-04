@@ -535,6 +535,33 @@ def test_the_confirmatory_rows_are_those_below_the_r_of_the_lock(tmp_path):
     assert lock.beyond_lock(batch) == (None, 0)
 
 
+def test_rows_and_attempts_stamped_after_lock_are_outside_the_confirmatory_data(tmp_path):
+    """A row that --score-unscored adds once the folder is locked is of a run that ended before the lock, but the
+    lock's R and counts were taken without it: like the row of an attempt that ended after the time of the lock, it is
+    left out of every table and counted in beyond_lock (review finding 1). So is an attempt that the runner made in the
+    locked folder (stamped after_lock), with its row, whatever the machine's clock said when it started."""
+    batch = make_batch(tmp_path)
+    write(batch, cells(1), [attempt(c) for c in cells(1)])
+    rows = [json.loads(x) for x in (batch / "scores.jsonl").read_text().splitlines()]
+    late = {**rows[0], "after_lock": True, "scored_later": "2026-12-14T10:00:00"}       # scored after the lock
+    every = [late, *rows[1:]]
+    made = attempt(("single", "secret_b", 0), n=2, after_lock=True)            # started on Dec 6 by its record
+    of_made = {**rows[3], "attempt": 2}                                         # the row that attempt wrote
+    note = {"kind": "lock", "at": LATEST, "R": 1}
+    assert lock.without_after_lock(batch, every + [made, note]) == every + [made, note]   # no lock: nothing after it
+    assert lock.after_lock(batch, [made]) == set()
+    assert lock.confirmatory_rows(batch, every) == (every, None) and lock.beyond_lock(batch, every) == (None, 0)
+    (batch / lock.LOCK).write_text(json.dumps({"R": 1, "locked_at": LATEST}))
+    assert lock.without_after_lock(batch, every) == rows[1:]
+    assert lock.confirmatory_rows(batch, every) == (rows[1:], 1)
+    assert lock.beyond_lock(batch, every) == (1, 1) and lock.beyond_lock(batch, rows) == (1, 0)
+    assert lock.after_lock(batch, [made, note]) == {("single", "secret_b", 0, 2)}
+    assert lock.without_after_lock(batch, [made, note, of_made], [made]) == [note]       # a note of the log stays
+    write(batch, cells(1), [attempt(c) for c in cells(1)] + [made, note])
+    assert lock.beyond_lock(batch, rows) == (1, 1) and lock.beyond_lock(batch, rows + [of_made]) == (1, 2)
+    assert lock.confirmatory_rows(batch, rows + [of_made]) == (rows, 1)
+
+
 def test_the_attempt_log_is_read_as_the_runner_reads_it(tmp_path):
     batch = make_batch(tmp_path)
     a = attempt(("single", "secret_a", 0))

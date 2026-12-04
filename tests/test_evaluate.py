@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from clinforma.eval import failures, fulldata, lock, provenance
+from clinforma.eval import confirm, failures, fulldata, lock, provenance
 from clinforma.eval.report import summarize
 from clinforma.paths import REPO_ROOT
 
@@ -1585,6 +1585,39 @@ def test_a_locked_batch_runs_reruns_and_scores_with_a_warning_and_stamps_after_l
     assert r == 1 and ("single", "t1", 0) not in {cell(x) for x in used}
     assert lab.ev.main(["--table", str(lab.out)]) == 3          # its table would count that attempt: refused
     assert "after the time of the lock" in lab.capsys.readouterr().out
+
+
+def test_a_row_scored_after_the_lock_stays_outside_the_confirmatory_data(lab):
+    """Review finding 1 (probe test_p5). A cell of run index 0 ends unscored and its saved state cannot be scored; the
+    lock, after Dec 12, 23:59, leaves it (--leave-unscored, R = 1). A later --score-unscored scores it after all: the
+    run ended before the lock, but the lock's R and counts were taken without the row, so every reader leaves it
+    out, and --table refuses the folder that holds it instead of counting it."""
+    lab.plan({"fixed/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1
+    lab.ran_on_dec_6()
+    lab.monkeypatch.setenv("FAKE_SCORE", "fail")
+    assert lab.score()[0] == 1                                  # the saved state cannot be scored: left at the lock
+    code, out = lab.lock("--now", "2026-12-13T00:00", "--leave-unscored")
+    info = json.loads((lab.out / "lock.json").read_text())
+    assert code == 0 and (info["R"], info["unscored_left"]) == (1, 1)
+    used, r = lock.confirmatory_rows(lab.out, lab.rows())
+    assert r == 1 and len(used) == 3 and lock.beyond_lock(lab.out) == (1, 0)
+    lab.monkeypatch.delenv("FAKE_SCORE")
+    code, out = lab.score()                                     # scored after the lock: it warns and stamps
+    assert code == 0 and "stamped after_lock" in out and "outside the confirmatory data" in out
+    shown = lab.ev.show(lab.out)
+    copy = f"python -m clinforma.eval.rescore {shown} --out {shown}-r --runs 1"
+    closing = out.split("unscored cells:")[1]                   # the closing lines name the copy, not --table
+    assert copy in closing and "--table" not in closing
+    [late] = [x for x in lab.rows() if cell(x) == ("fixed", "t1", 0)]
+    assert late["after_lock"] is True and late["scored_later"]
+    assert lock.confirmatory_rows(lab.out, lab.rows()) == (used, 1)
+    assert lock.without_after_lock(lab.out, lab.rows()) == used and lock.beyond_lock(lab.out) == (1, 1)
+    inputs = confirm.read_batch(lab.out)                        # the confirmatory analysis reads it as the lock did
+    assert late not in inputs.rows and ("fixed", "t1", 0) in inputs.unscored
+    assert lab.ev.main(["--table", str(lab.out)]) == 3          # its table would count the row: refused
+    refusal = lab.capsys.readouterr().out
+    assert "scored after it" in refusal and "| System |" not in refusal and copy in refusal
 
 
 def test_the_lock_note_is_no_attempt_for_the_runner(lab):

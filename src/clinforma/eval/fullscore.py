@@ -29,10 +29,11 @@ and of each alternative by key, and per run the sha of each config (null: none).
 the lock of the confirmatory data, as ``rescore`` takes them (``export_limit``; plan §2, ROADMAP W9): once the
 batch's ``lock.json`` gives R, the run indices below R (``--runs N`` may ask for fewer, not more); before the lock,
 a held-out batch that holds run index 1 or 2 is refused unless ``--runs 1`` is given, since none of its later runs is
-scored on the full data before the lock. A run whose attempt ended after the time of the lock is left out
-(``lock.after_lock``). The export of a held-out batch holds the held-out tasks' references and the systems' final
-configs: it is never committed and goes to the cluster with rsync (``fulldata.HELDOUT_EXPORT``, which the export
-prints; ``scripts/downstream/README.md``), while a development batch's export is committed and travels with the code.
+scored on the full data before the lock. A run whose attempt ended after the time of the lock or was made after
+it, and a row scored after it (stamped ``after_lock``), are left out (``lock.without_after_lock``). The export of a
+held-out batch holds the held-out tasks' references and the systems' final configs: it is never committed and goes
+to the cluster with rsync (``fulldata.HELDOUT_EXPORT``, which the export prints; ``scripts/downstream/README.md``),
+while a development batch's export is committed and travels with the code.
 
 **export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
 no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
@@ -714,7 +715,8 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
     """Write the configs of a batch's runs (run indices below the limit) and the references of its tasks into the
     new folder ``out``; return the manifest. The limit is ``export_limit``'s: ``run_limit``, checked against the
     lock of the confirmatory data, or R once the batch is locked. A run whose attempt ended after the time of the
-    lock is left out (``lock.after_lock``: outside the confirmatory data)."""
+    lock or was made after it, and a row scored after it, are left out (``lock.without_after_lock``: outside the
+    confirmatory data)."""
     batch, out = Path(batch), Path(out)
     rows = load_rows(batch)
     if not rows:
@@ -726,7 +728,7 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
     run_limit = export_limit(batch, rows, heldout, run_limit)
     if run_limit is not None:
         rows = [r for r in rows if r.get("run_index", 0) < run_limit]
-    rows = data_lock.without_after_lock(batch, rows)       # ended after the time of the lock: not confirmatory data
+    rows = data_lock.without_after_lock(batch, rows)       # from after the lock: not confirmatory data
     runs, tasks, texts = _collect(rows, root)
     manifest = {
         "format": FORMAT,
@@ -1640,7 +1642,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     limit, limit_rule = apply_limit(source, all_rows, heldout, manifest.get("run_limit"))
     rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
     below = len(rows)
-    rows = data_lock.without_after_lock(source, rows)      # ended after the time of the lock: not confirmatory data
+    rows = data_lock.without_after_lock(source, rows)      # from after the lock: not confirmatory data
     if not rows:
         raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
 
@@ -1762,8 +1764,9 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
               f"({info.get('run_limit_rule') or LIMIT_EXPORT})")
     late = info.get("left_out_after_lock")
     if late:
-        print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
-              "left out: outside the confirmatory data (analysis plan §2; lock.json)")
+        print(f"{_n(late, 'row')} from after the lock left out (analysis plan §2; lock.json): the rows of attempts "
+              "that ended after the time of the lock or were made after it, and the rows scored after it (stamped "
+              "after_lock), are outside the confirmatory data")
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)
