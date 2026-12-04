@@ -10,7 +10,7 @@ key beyond ``task_id`` and ``system``.
 
 The tools that read a batch also share the rule for what they may show of it: ``is_heldout`` says when only
 aggregate numbers may be printed, and ``library_messages_silenced`` keeps library log messages off the console
-while held-out configs are evaluated.
+while held-out configs are evaluated. ``rescore_info`` tells how the rows of a rescored batch were scored.
 """
 
 from __future__ import annotations
@@ -26,6 +26,9 @@ from clinforma.paths import REPO_ROOT
 
 Cell = tuple[str, str, int]
 """(label or system, task id, run index): one planned run of a batch."""
+
+RESCORE_INFO = "rescore.json"
+"""The file ``eval/rescore.py`` leaves in a batch folder it wrote."""
 
 
 def scores_path(path: str | Path) -> Path:
@@ -82,6 +85,20 @@ def load_rows(path: str | Path) -> list[dict]:
         print(f"warning: {scores_path(path)}: {dropped} duplicate row(s) dropped (same system, task and run index); "
               "the last row of each is kept", file=sys.stderr)
     return list(last.values())
+
+
+def rescore_info(batch: str | Path) -> dict | None:
+    """What a rescoring recorded about the batch folder it wrote: where the task folders came from
+    (``task_root``), which demo subjects the demo comparison left out (``variant``), and the counts.
+
+    None for a batch whose rows were scored by its own runs. A tool that evaluates configs again has to score a
+    rescored batch the way its rows were scored, or it would describe another evaluation than the rows do.
+    """
+    p = Path(batch) / RESCORE_INFO
+    if not p.is_file():
+        return None
+    info = json.loads(p.read_text())
+    return info if isinstance(info, dict) else None
 
 
 def is_heldout(rows: list[dict], batch: str | Path | None = None) -> bool:

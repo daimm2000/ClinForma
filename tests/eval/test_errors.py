@@ -132,6 +132,34 @@ def test_a_must_ask_key_counts_as_asked_when_its_sentence_came_under_another_key
     assert withheld["causes"] == {"timing.gap": "answer_withheld"}
 
 
+def test_scored_against_reads_how_a_rescored_batch_was_scored(tmp_path):
+    assert errors.scored_against(tmp_path) == (None, [])          # not rescored: the rows' task sets, strict metric
+    variant = {"same_minute_free": True, "excluded_demo_subjects": [10002930]}
+    (tmp_path / "rescore.json").write_text(json.dumps({"task_root": "eval/tasks/dev", "variant": variant}))
+    assert errors.scored_against(tmp_path) == (DEV, [10002930])   # a folder in the repository is recorded from its root
+    (tmp_path / "rescore.json").write_text(json.dumps({"task_root": str(tmp_path / "tasks"), "variant": {}}))
+    assert errors.scored_against(tmp_path) == (tmp_path / "tasks", [])
+    (tmp_path / "rescore.json").write_text(json.dumps({"task_root": None}))
+    assert errors.scored_against(tmp_path) == (None, [])
+
+
+@pytest.mark.demo_data
+def test_analyse_run_evaluates_under_the_metric_variant_it_is_given(monkeypatch):
+    task = load_task(PLAIN)
+    prepared_without = []
+    real = errors.prepare
+
+    def spy(task, exclude_demo_subjects=None):
+        prepared_without.append(exclude_demo_subjects)
+        return real(task, exclude_demo_subjects)
+
+    monkeypatch.setattr(errors, "prepare", spy)
+    rec = errors.analyse_run(_row(), task, task.reference_yaml, exclude_demo_subjects=[10002930])
+    assert prepared_without == [[10002930]] and rec["status_now"] == "correct" and rec["demo_equal"] is True
+    errors.analyse_run(_row(), task, task.reference_yaml)
+    assert prepared_without[1] is None
+
+
 def _save_state(runs, run_id, final_config):
     (runs / run_id).mkdir(parents=True)
     (runs / run_id / "state.json").write_text(json.dumps({"final_config": final_config}))
@@ -204,6 +232,24 @@ def test_a_row_the_current_scorer_no_longer_calls_wrong_is_flagged_as_stale(tmp_
     fresh = _write_batch(tmp_path / "dev-y", [_row(run_id="r2")])
     assert errors.main([str(fresh)]) == 0
     assert "rescore" not in capsys.readouterr().err and "rescore" not in (fresh / "error_analysis.md").read_text()
+
+
+@pytest.mark.demo_data
+def test_a_rescored_batch_is_analysed_against_the_task_folders_it_was_scored_with(tmp_path, runs, capsys):
+    """rescore --task-root scores against other task folders than the rows' task set names; so must the analysis."""
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    root = tmp_path / "tasks"
+    shutil.copytree(PLAIN, root / PLAIN.name)
+    must = yaml.safe_load((root / PLAIN.name / "must_ask.yaml").read_text())
+    (root / PLAIN.name / "must_ask.yaml").write_text(yaml.safe_dump([m for m in must if m["key"] != "outcome.boundary"]))
+    batch = _write_batch(tmp_path / "dev-x-r1", [_row()])
+    assert errors.analyse_batch(batch)[0]["causes"] == {"outcome.boundary": "missed_question"}
+    (batch / "rescore.json").write_text(json.dumps({"task_root": str(root), "variant": {"excluded_demo_subjects": []}}))
+    # in the copy the request settles the boundary, so the same failing patients now say "settled, and wrong"
+    assert errors.analyse_batch(batch)[0]["causes"] == {"outcome.boundary": "settled_wrong"}
+    assert errors.main([str(batch)]) == 0
+    assert "| adaptive | readmission_30d_plain | 0 | settled_wrong |" in capsys.readouterr().out
 
 
 def test_a_batch_without_wrong_runs_gives_an_empty_analysis(tmp_path, runs, capsys):

@@ -34,7 +34,8 @@ log. (Batches analysed before these two outputs were renamed still hold an older
 old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``), and the analysis needs
 the saved state of every wrong run (``results/runs/<run_id>/state.json``). Each final config is evaluated against
 the task folder as it is now; when that gives a run another status than its score row holds, a note says how many
-such rows there are, and the batch should be rescored first (``eval/rescore.py``).
+such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored batch is analysed
+the way it was scored: with the task folders and the demo subjects its ``rescore.json`` names.
 
 For a held-out batch it prints the counts per category only, and ``error_analysis.md`` leaves out the per-run
 table, unless ``--per-run`` is given (CLAUDE.md hard rule 2). ``error_analysis.jsonl`` names every wrong run, as
@@ -47,10 +48,11 @@ import argparse
 import json
 import sys
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 from clinforma.eval.check_task import TaskFolder, load_task
-from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
+from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
 from clinforma.eval.scorer import evaluate_config, prepare, question_credit
 from clinforma.paths import REPO_ROOT, runs_dir
 
@@ -123,9 +125,14 @@ def run_category(runs: bool, causes: dict[str, str], hidden_equal: bool | None, 
     return "other"
 
 
-def analyse_run(row: dict, task: TaskFolder, final_config: str | None) -> dict:
-    """One wrong run: its category, and the cause of each decision point its failing patients probe."""
-    ev = evaluate_config(prepare(task), final_config)
+def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
+                exclude_demo_subjects: Iterable[int] | None = None) -> dict:
+    """One wrong run: its category, and the cause of each decision point its failing patients probe.
+
+    ``exclude_demo_subjects`` evaluates the config under that variant of the metric (``scorer.prepare``); the
+    default is the strict metric.
+    """
+    ev = evaluate_config(prepare(task, exclude_demo_subjects), final_config)
     probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
     failing, shared = implicated_keys([int(sid) for sid in ev.hidden_diffs], probes) if ev.runs else (set(), set())
     matched = row.get("asked_matched") or {}
@@ -157,8 +164,23 @@ def _state_file(row: dict) -> Path:
     return runs_dir() / str(row.get("run_id")) / "state.json"
 
 
-def analyse_rows(rows: list[dict]) -> list[dict]:
+def scored_against(batch_dir: str | Path) -> tuple[Path | None, list[int]]:
+    """How the rows of a batch were scored, from the ``rescore.json`` of a rescored batch: the folder that held
+    the task folders (None: the folder each row's task set names) and the demo subjects left out of the demo
+    comparison (none: the strict metric). A batch that was not rescored gives ``(None, [])``."""
+    info = rescore_info(batch_dir) or {}
+    root = Path(info["task_root"]) if info.get("task_root") else None
+    if root is not None and not root.is_absolute():
+        root = REPO_ROOT / root
+    return root, [int(s) for s in (info.get("variant") or {}).get("excluded_demo_subjects") or []]
+
+
+def analyse_rows(rows: list[dict], task_root: Path | None = None,
+                 exclude_demo_subjects: Iterable[int] | None = None) -> list[dict]:
     """One record per wrong run among the rows, in their order.
+
+    ``task_root`` and ``exclude_demo_subjects`` say how the rows were scored when that differs from the default
+    (see ``scored_against``): task folders taken from ``task_root/<task_id>``, and a variant of the metric.
 
     Raises AnalysisError when the saved state of a wrong run is gone: its final config is what gets analysed, and
     an analysis that left such runs out would understate a system's wrong runs.
@@ -168,20 +190,21 @@ def analyse_rows(rows: list[dict]) -> list[dict]:
     if lost:
         raise AnalysisError(f"{lost} of the {len(wrong)} wrong runs have no saved state under {runs_dir()}; "
                             "the analysis needs the final config of each")
-    tasks: dict[tuple, TaskFolder] = {}
+    tasks: dict[Path, TaskFolder] = {}
     out = []
     for r in wrong:
-        tk = (r.get("task_set"), r["task_id"])
-        if tk not in tasks:
-            tasks[tk] = load_task(task_folder(*tk))
+        folder = task_root / r["task_id"] if task_root is not None else task_folder(r.get("task_set"), r["task_id"])
+        if folder not in tasks:
+            tasks[folder] = load_task(folder)
         state = json.loads(_state_file(r).read_text())
-        out.append(analyse_run(r, tasks[tk], state.get("final_config")))
+        out.append(analyse_run(r, tasks[folder], state.get("final_config"), exclude_demo_subjects or None))
     return out
 
 
 def analyse_batch(batch_dir: str | Path) -> list[dict]:
-    """One record per wrong run of a batch, read one row per run (the last attempt of each)."""
-    return analyse_rows(load_rows(batch_dir))
+    """One record per wrong run of a batch, read one row per run (the last attempt of each) and analysed the way
+    the batch was scored."""
+    return analyse_rows(load_rows(batch_dir), *scored_against(batch_dir))
 
 
 def counts(records: list[dict]) -> dict[str, Counter]:
@@ -248,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     per_run = args.per_run or not is_heldout(rows, batch)
     try:
         with library_messages_silenced(not per_run):
-            records = analyse_rows(rows)
+            records = analyse_rows(rows, *scored_against(batch))
     except AnalysisError as e:
         ap.error(str(e))
     except Exception as e:

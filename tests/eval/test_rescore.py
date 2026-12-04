@@ -2,6 +2,7 @@ import json
 import logging
 import shutil
 from collections import Counter
+from pathlib import Path
 
 import pytest
 import yaml
@@ -260,7 +261,7 @@ def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch
     new = read_rows(out)
     assert new[0]["must_ask"] == [must[0]["key"]] and new[0]["task_set"] == "heldout"   # the folder under --task-root
     info = json.loads((out / "rescore.json").read_text())
-    assert info["heldout"] is True and info["task_root"] == str(root) and info["changed"]["must_ask"] == 2
+    assert info["heldout"] is True and Path(info["task_root"]) == root.resolve() and info["changed"]["must_ask"] == 2
     assert "### Per task" not in (out / "table.md").read_text()
 
 

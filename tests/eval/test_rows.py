@@ -114,3 +114,12 @@ def test_library_messages_come_back_after_a_failure_and_an_outer_setting_is_kept
     finally:
         logging.disable(logging.NOTSET)
     assert [r.getMessage() for r in caplog.records] == ["shown after a failure"]
+
+
+def test_rescore_info_is_what_a_rescoring_recorded_about_its_batch(tmp_path):
+    assert rows.rescore_info(tmp_path) is None                    # a batch scored by its own runs
+    info = {"task_root": "eval/tasks/dev", "variant": {"same_minute_free": True, "excluded_demo_subjects": [7]}}
+    (tmp_path / rows.RESCORE_INFO).write_text(json.dumps(info))
+    assert rows.RESCORE_INFO == "rescore.json" and rows.rescore_info(tmp_path) == info
+    (tmp_path / rows.RESCORE_INFO).write_text("[]")
+    assert rows.rescore_info(tmp_path) is None

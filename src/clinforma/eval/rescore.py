@@ -15,8 +15,9 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   is not a Score field). A row whose run folder is gone cannot be rescored and is copied as it was;
 - ``config.resolved.yaml``: a copy of the batch's (with ``--only-labels``, its ``systems`` list keeps only those
   labels, so the runs the new batch plans are the runs it holds);
-- ``rescore.json``: where the rows came from, how many were rescored or copied, and, for every Score field the
-  source rows already had, in how many rows its value changed;
+- ``rescore.json``: where the rows came from, how they were scored (the task root and the variant), how many
+  were rescored or copied, and, for every Score field the source rows already had, in how many rows its value
+  changed. The error analysis reads it to analyse the new batch the way it was scored;
 - ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows.
 
 Options:
@@ -49,7 +50,7 @@ import yaml
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import task_folder
 from clinforma.eval.report import write_report
-from clinforma.eval.rows import Cell, cell, is_heldout, library_messages_silenced, read_rows
+from clinforma.eval.rows import RESCORE_INFO, Cell, cell, is_heldout, library_messages_silenced, read_rows
 from clinforma.eval.scorer import Score, same_minute_subjects, score_run
 from clinforma.orchestrator import git_commit
 from clinforma.paths import REPO_ROOT, runs_dir
@@ -192,11 +193,12 @@ def counts_only(rows: list[dict], source: Path, out: Path, task_root: Path | Non
 
 
 def _shown(path: Path) -> str:
-    """A path as it is recorded and printed: from the repository root when it lies inside the repository."""
+    """A path as it is recorded and printed: from the repository root when it lies inside the repository, else in
+    full, so that it means the same from any working directory."""
     try:
         return str(path.resolve().relative_to(REPO_ROOT))
     except ValueError:
-        return str(path)
+        return str(path.resolve())
 
 
 def _n(n: int, word: str) -> str:
@@ -246,7 +248,7 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool) ->
         (out / "config.resolved.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     elif (source / "config.resolved.yaml").is_file():
         shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
-    (out / "rescore.json").write_text(json.dumps(info, indent=1) + "\n")
+    (out / RESCORE_INFO).write_text(json.dumps(info, indent=1) + "\n")
     write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
 
 
