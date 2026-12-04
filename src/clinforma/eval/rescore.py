@@ -19,11 +19,13 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
 - ``rescore.json``: where the rows came from, how they were scored (the task root and the variant, with the
   spans it left out), how many were rescored or copied, for every Score field the source rows already had, in
   how many rows its value changed, the rows whose status changed (``verdict_changes``: label, task, run index,
-  old and new status), and how many runs the batch runner attempted that have no score row
-  (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from`` (``--runs`` or ``lock.json``),
-  and ``left_out_runs``, how many rows of the kept labels it left out (None for a held-out batch, whose later rows
-  are not counted); ``source_rows`` then counts the rows below the limit. The error analysis reads it to analyse
-  the new batch the way it was scored;
+  old and new status; for a held-out batch only their number, ``verdict_changes_count``, since the rows name
+  held-out tasks: the list goes to ``logs/verdict_changes.json``, which git ignores (``results/eval/*/logs/``) and
+  whose first key says it is for Howie's eyes, ``rows.for_howie_json``), and how many runs the batch runner
+  attempted that have no score row (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from``
+  (``--runs`` or ``lock.json``), and ``left_out_runs``, how many rows of the kept labels it left out (None for a
+  held-out batch, whose later rows are not counted); ``source_rows`` then counts the rows below the limit. The
+  error analysis reads it to analyse the new batch the way it was scored;
 - ``attempts.jsonl``, the batch runner's line per attempt, and ``errors.jsonl``, the crash log of batches run before
   attempts.jsonl existed (a line per crashed run), when the batch has them (with ``--only-labels``, the lines of
   those labels, and every note such as the lock's). A run that crashed has no score row, so without them the new
@@ -78,10 +80,10 @@ import yaml
 from clinforma.eval import failures, fulldata
 from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
-from clinforma.eval.errors import task_folder
+from clinforma.eval.errors import LOGS, task_folder
 from clinforma.eval.report import write_report
-from clinforma.eval.rows import (RESCORE_INFO, Cell, cell, is_heldout, library_messages_silenced, read_rows,
-                                 stamp_report)
+from clinforma.eval.rows import (RESCORE_INFO, Cell, cell, for_howie_json, is_heldout, library_messages_silenced,
+                                 read_rows, stamp_report)
 from clinforma.eval.scorer import Score, Span, same_minute_spans, score_run
 from clinforma.orchestrator import git_commit
 from clinforma.paths import REPO_ROOT, runs_dir
@@ -94,6 +96,12 @@ SCORE_FIELDS = tuple(f for f in Score.model_fields if f != "details")
 RETIRED_FIELDS = ("demo_subjects_excluded",)
 """Score fields that no longer exist: a source row that has one does not carry it into the rescored row, where it
 would describe a metric the row was not scored with (S1 left out whole subjects before it left out spans)."""
+
+
+VERDICT_CHANGES = Path(LOGS) / "verdict_changes.json"
+"""Where a held-out rescoring lists the rows whose status changed (label, task, run index, old and new status): in
+the new folder's ``logs/``, which git ignores, behind ``rows.FOR_HOWIE``, since the rows name held-out tasks.
+``rescore.json`` gives their number only (``verdict_changes_count``)."""
 
 
 RUNNER_LOGS = ("attempts.jsonl", "errors.jsonl")
@@ -371,8 +379,9 @@ def _batch_config(source: Path) -> dict | None:
 
 def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
            logs: dict[str, list[dict]] | None = None, stamp: str | None = None) -> None:
-    """The new batch folder: rows, the batch runner's logs, the batch config, what the rescoring did, and the
-    report when ``info["report"]`` says so (stamped with ``stamp``)."""
+    """The new batch folder: rows, the batch runner's logs, the batch config, what the rescoring did (for a held-out
+    batch the rows whose status changed in ``VERDICT_CHANGES``), and the report when ``info["report"]`` says so
+    (stamped with ``stamp``)."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res.rows))
     for name, records in (logs or {}).items():
@@ -390,6 +399,10 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
     if (source / data_lock.LOCK).is_file():     # the lock of the confirmatory data goes with the data
         shutil.copyfile(source / data_lock.LOCK, out / data_lock.LOCK)
     (out / RESCORE_INFO).write_text(json.dumps(info, indent=1) + "\n")
+    if info["heldout"]:                         # the rows name held-out tasks: for Howie's eyes, where git ignores them
+        (out / VERDICT_CHANGES).parent.mkdir(exist_ok=True)
+        (out / VERDICT_CHANGES).write_text(
+            json.dumps(for_howie_json({"verdict_changes": res.verdict_changes()}), indent=1) + "\n")
     if info.get("report", True):
         write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
         stamp_report(out, stamp)
@@ -477,9 +490,10 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
         with library_messages_silenced(heldout):
             res = rescore_rows(kept, task_root=root, exclude_demo_spans=spans if same_minute_free else None)
             logs = {name: _below(runner_records(source, name, only_labels), limit) for name in RUNNER_LOGS}
+            verdicts = res.verdict_changes()       # they name held-out tasks: a number here, the list in logs/
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
                         changed=res.changed(), changed_by_label=res.changed_by_label(),
-                        verdict_changes=res.verdict_changes(),
+                        **({"verdict_changes_count": len(verdicts)} if heldout else {"verdict_changes": verdicts}),
                         runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
             stamp, report = report_stamp(out, res.rows, heldout, demo_preview)
             waits = heldout and data_lock.lock_r(source) is None and any(
@@ -523,9 +537,15 @@ def _counts(changed: dict[str, int]) -> str:
     return ", ".join(f"{f} {n}" for f, n in changed.items())
 
 
+def _verdict_change_count(info: dict) -> int:
+    """The number of rows whose status changed, from ``rescore.json``: ``verdict_changes_count`` of a held-out batch,
+    else the length of ``verdict_changes``."""
+    return info["verdict_changes_count"] if "verdict_changes_count" in info else len(info["verdict_changes"])
+
+
 def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = None) -> None:
-    """What changed: counts for every batch, and the changed rows themselves for a development batch. The new rows
-    are demo-based, so the output starts with the preview stamp."""
+    """What changed: counts for every batch, and the changed rows themselves for a development batch (for a held-out
+    batch, where they are listed). The new rows are demo-based, so the output starts with the preview stamp."""
     print(fulldata.PREVIEW_STAMP + "\n")
     print(f"rescored {info['rescored']} of {_n(info['rows'], 'row')} from {info['source']} into {_shown(out)}")
     if info["left_out"]:
@@ -540,7 +560,7 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
         spans = info["variant"]["excluded_demo_spans"]
         subjects = len({sp["subject_id"] for sp in spans})
         print(f"same-minute-free: the rows in {_n(len(spans), 'span')} of {_n(subjects, 'demo subject')} left out of "
-              f"the demo comparison; {_n(len(info['verdict_changes']), 'row')} changed status")
+              f"the demo comparison; {_n(_verdict_change_count(info), 'row')} changed status")
     if info["runs_without_row"]:
         print(f"{_n(info['runs_without_row'], 'run')} that the batch runner attempted left no score row (crashed, or "
               "never scored): not in the rows or the table; the runner's own lines about them are copied")
@@ -551,6 +571,9 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
         print("by system label:")
         for label, changed in info["changed_by_label"].items():
             print(f"  {label}: {_counts(changed)}")
+    if info["heldout"] and _verdict_change_count(info):
+        print(f"{_n(_verdict_change_count(info), 'row')} changed status: listed in {_shown(out / VERDICT_CHANGES)}, "
+              "for Howie's eyes only (CLAUDE.md hard rule 2; git ignores results/eval/*/logs/)")
     if res.changes and not info["heldout"]:
         by_cell: dict[Cell, list[Change]] = {}
         for c in res.changes:

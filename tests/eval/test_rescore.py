@@ -9,7 +9,7 @@ import yaml
 
 from clinforma.eval import fulldata, rescore
 from clinforma.eval.check_task import load_task
-from clinforma.eval.rows import cell, read_rows
+from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY, cell, read_rows
 from clinforma.eval.scorer import Score
 from clinforma.paths import REPO_ROOT, runs_dir
 from clinforma.spec import TaskSpec
@@ -223,6 +223,7 @@ def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monk
     assert info["variant"] == {"same_minute_free": False, "excluded_demo_spans": []}
     assert info["verdict_changes"] == [
         {"label": "adaptive", "task_id": PLAIN.name, "run_index": 0, "old": "runs_but_wrong", "new": "correct"}]
+    assert "verdict_changes_count" not in info and not (out / "logs").exists()      # a development batch: the list
     assert info["only_labels"] is None and info["task_root"] is None and info["heldout"] is False
 
     summary = json.loads((out / "summary.json").read_text())
@@ -276,6 +277,15 @@ def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch
     info = json.loads((out / "rescore.json").read_text())
     assert info["heldout"] is True and Path(info["task_root"]) == root.resolve() and info["changed"]["must_ask"] == 2
     assert info["report"] is False
+    # the rows whose status changed name held-out tasks: rescore.json, which may be committed, gets their number; the
+    # list goes to logs/ (git ignores results/eval/*/logs/), its first key saying whose eyes it is for
+    assert "verdict_changes" not in info and info["verdict_changes_count"] == 1
+    assert PLAIN.name not in (out / "rescore.json").read_text()
+    listed = json.loads((out / "logs" / "verdict_changes.json").read_text())
+    assert list(listed)[0] == FOR_HOWIE_KEY and listed[FOR_HOWIE_KEY] == FOR_HOWIE
+    assert listed["verdict_changes"] == [
+        {"label": "adaptive", "task_id": PLAIN.name, "run_index": 0, "old": "runs_but_wrong", "new": "correct"}]
+    assert f"1 row changed status: listed in {out / 'logs' / 'verdict_changes.json'}, for Howie's eyes" in printed.out
     preview = tmp_path / "eval" / "formal-r2"                              # asked for: a stamped preview, no figure
     assert rescore.main([str(src), "--out", str(preview), "--task-root", str(root), "--demo-preview"]) == 0
     printed = capsys.readouterr()
