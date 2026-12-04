@@ -244,7 +244,8 @@ def test_items_name_no_system_and_no_score_and_hide_the_hidden_patients_notes(tm
         if p["subject_id"] in shown and p.get("note"):
             assert p["note"].lower() not in md
     for item in _key(out)["items"]:
-        assert item["rows"][item["reference"]] != item["rows"][_other(item["reference"])]
+        shown = item["configs"] if item["source"] == "config" else item["rows"]
+        assert shown[item["reference"]] != shown[_other(item["reference"])]
 
 
 @pytest.mark.demo_data
@@ -297,6 +298,110 @@ def test_only_the_chosen_run_index_counts(tmp_path, runs):
     assert _key(tmp_path / "r0")["items"] == []
     rc.main([str(batch), "--runs", "1", "--out", str(tmp_path / "r1")])
     assert _key(tmp_path / "r1")["items"] and _key(tmp_path / "r1")["run_index"] == 1
+
+
+def _section(out, item_id):
+    """The part of items.md that shows one item."""
+    return (out / "items.md").read_text().split(f"## {item_id}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def _columns(section):
+    """The rows of a config item's side-by-side block: (marked, A's line, B's line)."""
+    block = section.split("```text\n", 1)[1].split("\n```", 1)[0].splitlines()
+    out = []
+    for line in block[1:]:                       # the first row names the columns
+        a, b = line[2:].split(" |", 1)
+        out.append((line.startswith("*"), a.rstrip(), b[1:] if b.startswith(" ") else b))
+    return out
+
+
+@pytest.mark.demo_data
+def test_each_task_looked_at_ends_with_its_two_configs_side_by_side(tmp_path, runs):
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF)
+    _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"}, counts=(12, "1-9", 0))
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out), "--seed", "3"]) == 0
+    key = _key(out)
+    entry = key["tasks"][HF.name]
+    item = next(i for i in key["items"] if i["source"] == "config")
+    assert [i["id"] for i in key["items"] if i["source"] == "config"] == [entry["items"][-1]] == [item["id"]]
+    ref, sys_ = item["reference"], _other(item["reference"])
+    assert item["configs"] == {ref: rc.canonical_config(HF_REF), sys_: rc.canonical_config(CENSORING)}
+    assert item["counts"] == {"on": "full_data", "only": {ref: 12, sys_: "1-9"}, "label_differs": 0}
+    section = _section(out, item["id"])
+    assert f"rows only {ref} gives: 12\n" in section and f"rows only {sys_} gives: 1-9\n" in section
+    # both written the same way: no metadata (the reference's description), no comment (the alternative's), one
+    # spelling of true and false, one order of keys
+    block = section.split("```text\n", 1)[1]
+    for text in ("metadata", "description", "excluded", "The other answer", "only that decision", "True", "False"):
+        assert text not in block, text
+    assert rc.canonical_config(HF_REF.replace("True", "true").replace("False", "false")) == item["configs"][ref]
+    # side by side: every line of each config in its column, and only the lines that differ marked
+    rows = _columns(section)
+    for i, letter in enumerate("AB", start=1):
+        assert [r[i] for r in rows if r[i]] == item["configs"][letter].splitlines()
+    marked = {(r[1] or r[2]).strip() for r in rows if r[0]}
+    assert marked == {"has:", "death: (None, 0)"}                     # the reference's target leaves out deaths
+    assert all(not r[1] or not r[2] for r in rows if r[0])           # each on one side only
+
+
+@pytest.mark.demo_data
+def test_the_config_item_shows_counts_from_1_to_9_as_1_9_and_withheld_counts_as_withheld(tmp_path, runs):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"}, counts=("1-9", None, 3))
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    (item,) = _key(out)["items"]
+    ref, sys_ = item["reference"], _other(item["reference"])
+    assert item["counts"] == {"on": "full_data", "only": {ref: "1-9", sys_: None}, "label_differs": "1-9"}
+    section = _section(out, item["id"])
+    assert f"rows only {ref} gives: 1-9\n" in section and f"rows only {sys_} gives: withheld\n" in section
+    assert "with different labels): 1-9\n" in section and " 3\n" not in section
+
+
+@pytest.mark.demo_data
+def test_without_full_data_scores_the_config_item_gives_the_demo_counts(tmp_path, runs):
+    batch = _batch(tmp_path, runs, [REF, SAMPLING, SAMPLING])
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    item = next(i for i in _key(out)["items"] if i["source"] == "config")
+    ref, sys_ = item["reference"], _other(item["reference"])
+    te = rc.prepared(PLAIN)
+    ref_demo, sys_demo = rc.reference_rows(te)[0], rc.config_rows(te, SAMPLING)[0]
+    extra = sum((sys_demo - ref_demo).values())                     # SAMPLING adds later stays, changes no label
+    assert extra > 0 and not ref_demo - sys_demo
+    assert item["counts"] == {"on": "demo", "only": {ref: 0, sys_: extra}, "label_differs": 0}
+    section = _section(out, item["id"])
+    assert "On the 100 demo patients" in section and f"rows only {sys_} gives: {extra}\n" in section
+
+
+@pytest.mark.demo_data
+def test_the_config_item_s_letters_come_from_the_seed(tmp_path, runs):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"})
+    letters = []
+    for seed in range(6):
+        rc.main([str(batch), "--out", str(tmp_path / f"s{seed}"), "--seed", str(seed)])
+        (item,) = _key(tmp_path / f"s{seed}")["items"]
+        letters.append(item["reference"])
+        section = _section(tmp_path / f"s{seed}", item["id"])
+        assert [r[2] for r in _columns(section) if r[2]] == item["configs"]["B"].splitlines()
+    assert set(letters) == {"A", "B"}
+
+
+def test_a_config_item_shows_nothing_that_depends_on_which_letter_is_the_reference_s(tmp_path):
+    # what it shows stands under the letters (the two configs, the rows only each gives) or holds for both (the label
+    # changes); which letter is the reference's, and where the task folder lies, change nothing in it
+    item = {"id": "item-001", "task_id": "t", "folder": str(tmp_path / "tasks" / "t"), "subject_id": None,
+            "source": "config", "kind": None, "reference": "A",
+            "configs": {"A": rc.canonical_config(REF), "B": rc.canonical_config(SAMPLING)},
+            "counts": {"on": "full_data", "only": {"A": 12, "B": "1-9"}, "label_differs": None}}
+    shown = rc.item_markdown(item, tmp_path, [])
+    assert rc.item_markdown({**item, "reference": "B", "folder": str(tmp_path / "elsewhere")}, tmp_path, []) == shown
+    text = "\n".join(shown)
+    assert "rows only A gives: 12\n" in text and "rows only B gives: 1-9\n" in text
+    assert "with different labels): withheld\n" in text
+    assert "tasks" not in text and not any(tmp_path.iterdir())         # no folder named, nothing written
 
 
 @pytest.mark.demo_data
@@ -606,6 +711,43 @@ def test_apply_corrects_a_task_only_when_every_item_of_it_picked_the_systems(jud
 
 
 @pytest.mark.demo_data
+@pytest.mark.parametrize("pick", ["systems", "reference", "unsure"])
+def test_a_task_that_differs_on_the_full_data_only_is_corrected_through_its_config_item(tmp_path, runs, pick):
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT, task_set=str(tasks))
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"})
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    key = _key(out)
+    assert [i["source"] for i in key["items"]] == ["config"]       # no patient differs: the configs are the item
+    _answer(out, key, {MORT.name: pick if pick != "unsure" else {key["items"][0]["id"]: "unsure"}})
+    copy = tmp_path / "corrected"
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
+    before, after = _files(tasks), _files(copy)
+    assert set(after) == set(before)
+    assert {p for p in after if after[p] != before[p]} == ({Path(MORT.name) / "reference.yaml"}
+                                                           if pick == "systems" else set())
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert [c["task_id"] for c in corrections["corrected"]] == ([MORT.name] if pick == "systems" else [])
+    if pick == "systems":
+        assert (copy / MORT.name / "reference.yaml").read_text() == MORT_RUN
+        assert corrections["corrected"][0]["hidden_patients_changed"] == []
+
+
+@pytest.mark.demo_data
+def test_a_correction_that_changes_no_hidden_patient_keeps_timelines_yaml_as_it_was_written(tmp_path):
+    folder = tmp_path / MORT.name
+    shutil.copytree(MORT, folder)
+    text = (folder / "timelines.yaml").read_text().replace("subject_id: ", "subject_id:   ").replace(
+        "label: true}", "label: True}")
+    (folder / "timelines.yaml").write_text(text)
+    assert rc.rewrite_expected(text, {}) != text                     # a round trip would write it otherwise
+    out, changed = rc.corrected_timelines(folder, {"config": MORT_RUN, "shown": {"hidden": []}})
+    assert changed == [] and out == text
+
+
+@pytest.mark.demo_data
 def test_apply_carries_the_preview_stamp_of_a_check_on_the_demo(judged, tmp_path, capsys):
     tasks, out, key = judged                    # a development batch without full-data scores
     assert key["preview"].startswith(fulldata.PREVIEW_STAMP)
@@ -698,5 +840,5 @@ def test_a_batch_rescored_with_s1_leaves_the_rows_in_its_spans_out(tmp_path, run
     assert rc.main([str(batch), "--out", str(out)]) == 0
     key = _key(out)
     assert key["excluded_demo_spans"] == [sp.to_json() for sp in sorted(spans)]
-    assert {i["source"] for i in key["items"]} == {"hidden"}
+    assert {i["source"] for i in key["items"]} == {"hidden", "config"}
     assert key["tasks"][HF.name]["differing"]["demo"]["total"] == 0

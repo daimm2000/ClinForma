@@ -37,19 +37,30 @@ equal on both sides cancel; the rows left on the two sides at one prediction tim
 pair is a label change (its two rows then have opposite labels); a row left without a partner is a row only its side
 has. So a reference with two rows at a time where the systems have one equal row has a ``reference_only`` row there.
 The demo patient shown for a kind is the one with the fewest events shown in its item, the lowest subject id on a
-tie. A task therefore gives its differing hidden patients and at most four demo patients.
+tie. A task therefore gives its differing hidden patients, at most four demo patients and, last, one config item.
 
-**Items.** An item shows the task, the patient's events and the patient's two labellings, the reference's and the
-systems', as A and B. It names no system, shows no score and no kind, and leaves out a hidden patient's note and
-probed decision points, because they say which labelling the author meant. It shows no value of
+**Patient items.** A patient's item shows the task, the patient's events and the patient's two labellings, the
+reference's and the systems', as A and B. It names no system, shows no score and no kind, and leaves out a hidden
+patient's note and probed decision points, because they say which labelling the author meant. It shows no value of
 ``hidden_spec.yaml``: the judge opens it himself, as ``specs/<task_id>.yaml``, a copy in ``--out``. No item names the
 task folder, whose ``reference.yaml`` and ``timelines.yaml`` say which labelling is the reference's. A hidden
 patient's events are shown in full. A demo patient has thousands, so its item shows the static events and those whose
 code a predicate of the reference or of the agreeing configs tests, and ``events/<item>.csv`` holds every event.
 
+**The config item.** A difference may show on the full data only (plan §13), so the items of each task end with one
+that shows its two configs side by side as A and B: the reference and the config a correction takes. Both are
+written the same way (``canonical_config``): read as ACES reads them, without comments, ``metadata`` and
+``description``, the keys in one order and every value in one spelling. A row whose two sides differ is marked
+``*``. Above them stand the rows only A gives, the rows only B gives and the label changes between A and B: on the
+full data as the scores file writes them (a count from 1 to 9 as "1-9", one the file withholds as "withheld"), or,
+in the demo fallback, exact counts on the demo data, which are public. These three counts read the same whichever
+side is the reference's. The sizes of the two configs are not shown, because the scores file withholds a system
+config's sizes and never the reference's.
+
 **Blinding.** Nothing in an item may tell which letter is the reference's. ``random.Random(seed)`` draws the order of
 each task's patients, so that it follows neither their kinds (whose order is public) nor their source, and then, item
-by item, the letter of the reference's labelling. The seed is ``--seed``, or by default a fresh one
+by item, the letter of the reference's side, the config item's included. Each item's letter is drawn on its own, so a
+judge who recognises one config's author learns no patient's letter. The seed is ``--seed``, or by default a fresh one
 (``secrets.randbits(64)``): a seed written in the script would let anyone draw the letters again. Only ``key.json``
 records it; the terminal and ``items.md`` never show it. What stays: one demo patient is shown per kind, and a
 patient's kind is the first that applies (plan §13). A judge who reasons from these public rules can sometimes infer
@@ -57,25 +68,32 @@ a letter: a demo patient on whom each side has a row the other lacks is of the f
 the task on whom only one side has such a row is of the second, and the same holds for the two label-change kinds.
 And ``timelines.yaml`` holds one row per hidden patient and prediction time, so a labelling with two rows at one
 prediction time of a hidden patient is the systems'. Both need deliberate reasoning about the rules, and closing
-either would hide what plan §13 shows.
+either would hide what plan §13 shows. The config item, too, shows each config as its author wrote it, up to the
+spelling: the names of its predicates and windows, and how it writes a code. A judge who knows an author's habits
+may recognise them; renaming them would hide what the item is for.
 
 It writes into ``--out`` (a new or empty folder): ``items.md`` for the judge; ``specs/`` with the copies of the
 specs; ``answers.json``, one entry per item, null until the judge writes "A", "B" or "unsure"; and ``key.json``,
-which the judge does not open. ``key.json`` holds the seed; per item, which letter is the reference's labelling and
-both labellings; per task, the agreeing systems, the config a correction takes, how many patients differed per source
-and kind and which were shown; and where the task set lives. When the agreeing systems' configs are different texts
-with the same rows, the correction takes the first in the order single, fixed, adaptive (then any other label), and
-``config_texts_differ`` records it. The terminal shows counts only (tasks looked at, items written), whatever the
-batch.
+which the judge does not open. ``key.json`` holds the seed; per item, which letter is the reference's and what each
+letter shows (a patient's two labellings, or the two configs as shown and the counts); per task, the agreeing
+systems, the config a correction takes, its comparison with the reference on the full data as the scores file writes
+it (``full``), how many patients differed per source and kind and which were shown, and whether the agreeing configs
+give different rows on the demo data (``demo_rows_differ``: they then agree on the full data only, and the items
+show the demo rows of the config a correction takes); and where the task set lives. When the agreeing systems'
+configs are different texts with the same rows, the correction takes the first in the order single, fixed, adaptive
+(then any other label), and ``config_texts_differ`` records it. The terminal shows counts only (tasks looked at,
+items written), whatever the batch.
 
 **--apply.** Reads the answers and the ``key.json`` next to them. A task is corrected only when the judge picked the
-systems' labelling on every item of it; "unsure", the reference's letter or no answer on any item leaves the whole
-task as it is. The script copies the whole task set the items were built from (every task folder and its
-``tasks.yaml``) into ``--copy-to NEW_DIR``, which must be new or empty and may not lie inside ``eval/tasks/heldout``,
+systems' side on every item of it, the config item included, so a task whose configs differ on the full data only is
+corrected through that item alone; "unsure", the reference's letter or no answer on any item leaves the whole task as
+it is. The script copies the whole task set the items were built from (every task folder and its ``tasks.yaml``)
+into ``--copy-to NEW_DIR``, which must be new or empty and may not lie inside ``eval/tasks/heldout``,
 ``eval/tasks/dev`` or the task set itself. In a corrected task it changes two files only: ``reference.yaml`` becomes
 the agreeing config, and in ``timelines.yaml`` the expected rows of the hidden patients on which the labellings
-differed become that config's rows. It checks in code, before anything is written, that the config gives every other
-hidden patient its expected rows, so those rows stay as they were. ``alternatives/`` and every other file are copied
+differed become that config's rows (when none differed, the file stays as it was written). It checks in code, before
+anything is written, that the config gives every other hidden patient its expected rows, so those rows stay as they
+were. ``alternatives/`` and every other file are copied
 unchanged, so the recall measures and S2 stay those of the frozen references (§8, S3). Every check runs before the
 copy is written. ``corrections.json`` next to the answers lists the tasks corrected and the tasks left, with the
 answers per item. The copy is then used through ``python -m clinforma.eval.rescore BATCH --out NEW --task-root
@@ -85,6 +103,7 @@ NEW_DIR``. For a held-out batch the terminal shows counts only.
 from __future__ import annotations
 
 import argparse
+import difflib
 import functools
 import hashlib
 import io
@@ -101,6 +120,7 @@ from datetime import datetime
 from pathlib import Path
 
 import polars as pl
+import ruamel.yaml
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
@@ -122,6 +142,8 @@ from clinforma.tools.aces_runner import run_aces_df
 from clinforma.tools.timelines import build_timeline
 
 SOURCES = ("hidden", "demo")
+CONFIG = "config"
+"""The source of the item that shows a task's two configs side by side (the other items show a patient)."""
 SYSTEMS = ("single", "fixed", "adaptive")
 KINDS = ("reference_only", "systems_only", "reference_1_systems_0", "reference_0_systems_1")
 FROZEN = (REPO_ROOT / "eval" / "tasks" / "heldout", REPO_ROOT / "eval" / "tasks" / "dev")
@@ -409,6 +431,81 @@ def load_full_scores(batch: Path, scores: Path | None = None) -> FullScores:
                       {(r["label"], r["task_id"], r.get("run_index", 0)): r for r in runs})
 
 
+# ------------------------------------------------------------------------------------------------ configs side by side
+
+
+LEFT_OUT = ("metadata", "description")
+"""Top-level keys of a config that ACES reads for nothing (``TaskExtractorConfig.load`` drops them): the reference's
+``metadata`` describes it in words and would tell it apart."""
+KEY_ORDER = ("predicates", "patient_demographics", "trigger", "windows",
+             "code", "value_min", "value_min_inclusive", "value_max", "value_max_inclusive", "other_cols", "expr",
+             "start", "end", "start_inclusive", "end_inclusive", "has", "label", "index_timestamp")
+"""The order of ACES's own keys when a config is written out; every other key (a predicate's or a window's name)
+follows them in alphabetical order."""
+
+
+class _Plain(yaml.SafeDumper):
+    def ignore_aliases(self, data) -> bool:          # write a repeated value out, never as an anchor and an alias
+        return True
+
+
+def _ordered(x):
+    if isinstance(x, dict):
+        return {k: _ordered(x[k]) for k in sorted(x, key=lambda k: (0, KEY_ORDER.index(k), "") if k in KEY_ORDER
+                                                  else (1, 0, str(k)))}
+    return [_ordered(v) for v in x] if isinstance(x, list) else x
+
+
+def canonical_config(text: str) -> str:
+    """A config written the way the item shows it: read as ACES reads it (YAML 1.2, ``ruamel.yaml`` safe), without
+    ``LEFT_OUT`` and comments, with the keys in one fixed order (``KEY_ORDER``) and one spelling of every value. Two
+    configs that differ only in how they were written are then the same text, and how one was written does not tell
+    who wrote it (the task's author or a system). A text that does not read as YAML stays as it is."""
+    try:
+        data = ruamel.yaml.YAML(typ="safe", pure=True).load(text)
+    except Exception:
+        return text
+    if isinstance(data, dict):
+        data = {k: v for k, v in data.items() if k not in LEFT_OUT}
+    return yaml.dump(_ordered(data), Dumper=_Plain, sort_keys=False, default_flow_style=False, allow_unicode=True,
+                     width=4096)
+
+
+def side_by_side(a: str, b: str) -> list[str]:
+    """Two texts in two columns, A on the left and B on the right, their equal lines on one row (``difflib``, A
+    against B); a row whose lines differ, or that one side lacks, starts with ``*``. The first row names the
+    columns. Every line of A is in the left column, in order, and every line of B in the right one."""
+    left, right = a.splitlines(), b.splitlines()
+    width = max([len(x) for x in left] + [1])
+    out = [f"  {'A'.ljust(width)} | B"]
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, left, right, autojunk=False).get_opcodes():
+        for k in range(max(i2 - i1, j2 - j1)):
+            x = left[i1 + k] if i1 + k < i2 else ""
+            y = right[j1 + k] if j1 + k < j2 else ""
+            out.append(f"{' ' if op == 'equal' else '*'} {x.ljust(width)} | {y}".rstrip())
+    return out
+
+
+def row_differences(reference: Counter, systems: Counter) -> dict[str, int]:
+    """The rows only the reference has, only the systems' config has, and the label changes between them, counted as
+    the scores file counts them (``fullscore.row_diff``): at one patient and prediction time equal rows cancel, the
+    rows left on the two sides are paired one to one, each pair a label change, and a row left without a partner is
+    a row only its side has."""
+    left: dict[str, Counter] = {"r": Counter(), "s": Counter()}
+    for side, rows in (("r", reference - systems), ("s", systems - reference)):
+        for (sid, t, _), n in rows.items():
+            left[side][(sid, t)] += n
+    pairs = sum(min(left["r"][k], left["s"][k]) for k in left["r"].keys() & left["s"].keys())
+    return {"only_reference": sum(left["r"].values()) - pairs, "only_config": sum(left["s"].values()) - pairs,
+            "label_differs": pairs}
+
+
+def banded(count) -> int | str | None:
+    """A full-data count as an item may show it: from 1 to 9 as "1-9" (the scores file writes them so; an exact one
+    is banded here too), None (withheld) as None, any other as it is."""
+    return fs.small(count) if isinstance(count, int) and not isinstance(count, bool) else count
+
+
 # ------------------------------------------------------------------------------------------------ which tasks
 
 
@@ -550,15 +647,31 @@ def labelling(rows: Counter) -> list[list]:
             for _ in range(n)]
 
 
+def config_counts(case: Case, letter: str) -> dict | None:
+    """The counts the config item shows, under the letters (``letter`` is the reference's): on the full data from
+    the scores file, banded and withheld as there; without full-data scores on the demo data, exactly (public
+    data). None when neither is known."""
+    other = _other(letter)
+    if case.full is not None:
+        return {"on": FULL_DATA, "only": {letter: banded(case.full["only_reference"]),
+                                          other: banded(case.full["only_config"])},
+                "label_differs": banded(case.full["label_differs"])}
+    if case.rows[0] is None:
+        return None
+    d = row_differences(reference_rows(case.te)[0], case.rows[0])
+    return {"on": DEMO, "only": {letter: d["only_reference"], other: d["only_config"]},
+            "label_differs": d["label_differs"]}
+
+
 def fresh_seed() -> int:
     """A seed for the A/B letters and the order of the items that nobody can know before key.json holds it."""
     return secrets.randbits(64)
 
 
 def make_items(cases: list[Case], seed: int) -> tuple[list[dict], dict[str, dict]]:
-    """The items of every case, with what key.json records per task. ``random.Random(seed)`` draws the order of a
-    task's patients (so that it follows neither their kinds nor their source) and then, item by item, the letter of
-    the reference's labelling."""
+    """The items of every case, with what key.json records per task: its patients, then the item with its two
+    configs side by side. ``random.Random(seed)`` draws the order of a task's patients (so that it follows neither
+    their kinds nor their source) and then, item by item, the letter of the reference's side."""
     rng = random.Random(seed)
     items: list[dict] = []
     tasks: dict[str, dict] = {}
@@ -584,6 +697,14 @@ def make_items(cases: list[Case], seed: int) -> tuple[list[dict], dict[str, dict
             items.append(item)
             ids.append(item["id"])
         config = case.configs[case.config_label]
+        letter = "A" if rng.random() < 0.5 else "B"      # plan §13: the two configs side by side, as A and B
+        item = {"id": f"item-{len(items) + 1:03d}", "task_id": case.task_id, "folder": str(case.folder),
+                "subject_id": None, "source": CONFIG, "kind": None, "reference": letter,
+                "configs": {letter: canonical_config(case.te.task.reference_yaml),
+                            _other(letter): canonical_config(config)},
+                "counts": config_counts(case, letter)}
+        items.append(item)
+        ids.append(item["id"])
         tasks[case.task_id] = {
             "folder": str(case.folder), "labels": case.labels, "config_label": case.config_label, "config": config,
             "config_texts_differ": len(set(case.configs.values())) > 1,
@@ -627,10 +748,33 @@ def spec_copy(task_id: str) -> str:
     return f"specs/{task_id}.yaml"
 
 
+def _count(value) -> str:
+    return "withheld" if value is None else str(value)
+
+
+def config_markdown(item: dict) -> list[str]:
+    """The item with a task's two configs side by side, and the counts of rows that only one of them gives."""
+    lines = ["Two configs of the task, A and B, both written the same way here: comments, `metadata` and "
+             "`description` left out, keys always in the same order. Rows marked `*` differ between them. Which "
+             "config follows the definition?", ""]
+    counts = item["counts"]
+    if counts is None:
+        lines += ["The rows they give are not known.", ""]
+    else:
+        lines += ["On full MIMIC-IV (\"1-9\": a count from 1 to 9; \"withheld\": a count that is not given out):"
+                  if counts["on"] == FULL_DATA else "On the 100 demo patients (this folder holds no full-data counts):",
+                  *(f"- rows only {x} gives: {_count(counts['only'][x])}" for x in ("A", "B")),
+                  f"- label changes (a row of A and a row of B at one patient and prediction time, with different "
+                  f"labels): {_count(counts['label_differs'])}", ""]
+    return lines + ["```text", *side_by_side(item["configs"]["A"], item["configs"]["B"]), "```", ""]
+
+
 def item_markdown(item: dict, out: Path, filter_configs: list[str]) -> list[str]:
     """One item for the judge; a demo patient's every event goes to ``out/events/<id>.csv``."""
-    task = _load(str(Path(item["folder"]).resolve()))
     lines = [f"## {item['id']}", "", f"Task `{item['task_id']}`; its definition: `{spec_copy(item['task_id'])}`.", ""]
+    if item["source"] == CONFIG:
+        return lines + config_markdown(item)
+    task = _load(str(Path(item["folder"]).resolve()))
     if item["source"] == "hidden":
         p = next(p for p in task.timelines.patients if p.subject_id == item["subject_id"])
         events = [(e.time, e.code, e.value, e.text) for e in p.events]
@@ -662,8 +806,9 @@ def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict
     md = ["# Which labelling follows the task's definition?", "",
           f"{len(items)} item(s) from {len(tasks)} task(s). For each item, open the task's definition, "
           "`specs/<task>.yaml` next to this file (a copy of its `hidden_spec.yaml`), and decide which of the two "
-          "labellings of the patient follows it. Write \"A\", \"B\" or \"unsure\" for the item in `answers.json`, "
-          "next to this file. Do not open `key.json`, nor the task folders: they would tell which is which.", ""]
+          "labellings of the patient, or which of the two configs, follows it. Write \"A\", \"B\" or \"unsure\" for "
+          "the item in `answers.json`, next to this file. Do not open `key.json`, nor the task folders: they would "
+          "tell which is which.", ""]
     for item in items:
         md += item_markdown(item, out, tasks[item["task_id"]]["filter_configs"])
     (out / "items.md").write_text(stamped("\n".join(md), stamp))
@@ -788,7 +933,7 @@ def corrected_timelines(folder: Path, entry: dict) -> tuple[str, list[int]]:
             raise CheckError("the config of a task to correct gives a hidden patient two rows at one prediction time, "
                              "which timelines.yaml cannot hold; nothing was written")
     text = (folder / "timelines.yaml").read_text()
-    out = rewrite_expected(text, target)
+    out = rewrite_expected(text, target) if target else text     # no patient changes: the file stays as written
     # nothing but the expected rows of the changed patients may differ, and those must be the config's rows
     before, after = yaml.safe_load(text), yaml.safe_load(out)
     if _without_expected(before, changed) != _without_expected(after, changed):
@@ -867,7 +1012,8 @@ def apply(answers_path: Path, copy_to: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python scripts/reference_check.py", description=__doc__.split("\n\n")[0])
-    ap.add_argument("batch", nargs="?", help="a batch folder, e.g. results/eval/heldout")
+    ap.add_argument("batch", nargs="?", help="a batch folder: the one fullscore apply wrote, e.g. "
+                                             "results/eval/heldout-full")
     ap.add_argument("--out", help="a new or empty folder for items.md, answers.json and key.json")
     ap.add_argument("--runs", type=int, default=0, help="the run index whose final configs are compared (default 0)")
     ap.add_argument("--seed", type=int, help="the seed of the A/B letters and of the order of the items (default: a "
