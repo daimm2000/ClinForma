@@ -32,8 +32,8 @@ on correctness 43 times in 45.
 
 **Estimand.** For each system: the expected share of correct runs on a task, averaged over the tasks that
 this authoring procedure produces (five task types, three variants each, written against the public
-MIMIC-IV demo vocabulary by one authoring model that follows `docs/task_authoring.md`, reviewed by one
-person). The held-out tasks are treated as a sample of such tasks.
+MIMIC-IV demo vocabulary by one authoring model that follows `docs/task_authoring.md`, reviewed before the
+freeze by three independent reviewer agents of that model in fresh contexts; no person read them). The held-out tasks are treated as a sample of such tasks.
 
 **Scope.** Every result is conditional on one model (`claude-sonnet-5-5`, effort low), one rule-based
 simulated user, the shared caps (600,000 tokens, 4 questions, 3 repair rounds) and this data. Nothing is
@@ -478,6 +478,19 @@ underspecified and for fully specified tasks. Its key-matched recall is 0 by the
 exploratory. It measures the value of the answers to the questions that were asked; it cannot measure the
 value of choosing questions, or anything about the single agent.
 
+`adaptive-audit-v2`: the adaptive graph with a revised auditor that, after an audit that passed, tests the
+config once more on irregular stay records under three record rules and accepts a repair only under
+code-checked guards. It was designed on the development tasks only and joins only if its inclusion rule,
+fixed before any validation result (§16), holds on its development bench. Then it runs one run per task,
+paired with adaptive run 0 through the response cache, after the talk and before the lock. A run counts as
+paired only if it made no fresh model call before the extra audit and adaptive run 0's final config is the
+one it started from; other runs are reported as unpaired. Primary: paired correctness on the full data
+against adaptive run 0, by task, with the discordant pairs and an exact two-sided sign test. Secondary,
+descriptive: regressions, rules declared, failures, verdicts, accepted and rejected repairs, tokens. Only
+configs that changed are scored again on the full data. It is exploratory; the rules were chosen from the
+development deviations (PROGRESS, W3), and two of them follow MEDS-DEV conventions that a held-out
+reference need not share.
+
 ## 13. Rules fixed in advance for choices that could follow the results
 
 - **Case studies.** Cases are taken in the order task id (ascending, as strings), system (adaptive,
@@ -662,6 +675,24 @@ departs from earlier project documents.
   adaptive graph helps is added (§11); and the scoring of temporal windows through rows only is stated as
   a limit (§17). The proposal's two items "if time permits", an execution-based majority-voting baseline
   and ambiguity detection on SCARE, are not done.
+- Dec 4, at the freeze, before any held-out run: Howie did not read the held-out tasks. Three reviewer
+  agents in fresh contexts reviewed them inside the authoring session (requests and decisions; references;
+  hidden patients and checks), each blocker was checked by another fresh agent, confirmed blockers were
+  fixed and the checks run again, then the set was frozen (commit `0b0854a`, tag `heldout-freeze`, 15
+  tasks). The estimand (§1) now says so; the development session saw no task.
+- Dec 4, before any held-out run and before any validation result of it: an exploratory extra arm
+  `adaptive-audit-v2` (§12), designed from the development runs only. It joins only if all of the
+  following hold on the bench of the commit tagged `audit-v2-freeze` (the 8 development adaptive runs
+  replayed end to end, 3 samples each): I0, the tag exists before run 0's formal batch starts, and the
+  decision is logged before any run-0 output is opened; I1, in every sample no fresh call precedes the
+  extra audit, and the final config, stop reason and questions before it are those of the replayed
+  development run; I2, no crash, cap stop or
+  question; I3, no repair accepted on the three runs that were right on the full data, the demo rows of
+  every final config unchanged, and every hidden-patient pass kept; I4, on `readmission_30d_plain` r1, in
+  at least 2 of 3 samples, the intended path (a failing rule patient, a config-bug verdict, an accepted
+  repair) and the reference's rows on its separator patients; I5, at most 150,000 tokens per extra audit
+  and 50,000 on average, and every run under 600,000. If any fails, or the tag is late, the arm does not
+  join, and the development finding is reported as a limit.
 
 ## 17. Limits known in advance
 
