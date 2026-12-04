@@ -1734,6 +1734,25 @@ def test_a_row_scored_later_carries_the_label_and_the_user_mode_of_its_entry(mak
     assert lab.logs("*.score.log") == ["adaptive-no-answers__t1__r0.a1.score.log"]
 
 
+@pytest.mark.parametrize("stamp", ["retry_exhausted", "forced"])
+def test_a_row_scored_later_carries_the_stamps_of_its_attempt(lab, stamp):
+    # a row carries the stamps of its attempt, also when --score-unscored writes it after the run (review finding 2)
+    if stamp == "retry_exhausted":                              # out of attempts, then retried: it ends unscored
+        lab.plan({"fixed/t1/r0": ["limit", "limit", "limit", "unscored"]})
+        assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+        assert lab.run("--retry-exhausted")[0] == 1
+    else:                                                       # a system crash, run again by --force: unscored
+        lab.plan({"fixed/t1/r0": ["crash", "unscored"]})
+        assert lab.run()[0] == 0
+        assert lab.run("--force")[0] == 1
+    last = lab.of("fixed", "t1")[-1]
+    assert (last["class"], last[stamp]) == ("unscored", True)
+    assert lab.score()[0] == 0
+    [row] = [r for r in lab.rows() if cell(r) == ("fixed", "t1", 0)]
+    assert (row["attempt"], row["failure_class"], row[stamp]) == (last["attempt"], "complete", True)
+    assert row["scored_later"] and not [k for k in lab.ev.STAMPS if k != stamp and k in row]
+
+
 def test_a_saved_state_that_cannot_be_scored_stays_unscored(lab):
     lab.plan({"single/t1/r0": ["unscored"]})
     assert lab.run()[0] == 1

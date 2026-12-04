@@ -41,10 +41,11 @@ the six. A run that reaches MAX_USD stops the batch in the same way.
 Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``, and a row
                           that ``--score-unscored`` added carries ``scored_later`` (the time). A row carries the
-                          stamps of its attempt (``forced``: run again by ``--force``; ``after_cutoff``: a
-                          held-out attempt that started after Dec 12, 23:59; ``after_lock``: made in a locked
+                          stamps of its attempt (``STAMPS``; ``forced``: run again by ``--force``; ``after_cutoff``:
+                          a held-out attempt that started after Dec 12, 23:59; ``after_lock``: made in a locked
                           folder; ``retry_exhausted``: a cell that was out of attempts, run again by
-                          ``--retry-exhausted`` or ``--force``). A last line that a
+                          ``--retry-exhausted`` or ``--force``), also a row that ``--score-unscored`` added, which
+                          is stamped ``after_lock`` as well when it was scored in a locked folder. A last line that a
                           stopped runner left unfinished is ignored with a warning (its cell has no row and is run or
                           scored again), and moved to ``scores.jsonl.cut`` before the next row is appended; the
                           session or ``scored_later`` entry records its number (``scores_line_set_aside``)
@@ -225,6 +226,8 @@ CELL_KEYS = ("planned", "scored", "system_error", "system_error_correct", "rows_
              "crash_system", "exhausted", "unscored", "rerun", "new", "waiting")
 NOT_SCORED = ("crash_system", "exhausted", "unscored", "rerun", "new", "waiting")
 SETTLED_CLASSES = failures.KEPT + ("crash_system",)         # attempts that settle their cell
+# What an attempt record and its score row may be stamped with (Howie, Dec 4: a process rule warns and stamps).
+STAMPS = ("forced", "after_cutoff", "after_lock", "retry_exhausted")
 LIMIT_REPLY_SUFFIX = ".limit-reply"     # a response-cache entry renamed to <key>.json.limit-reply is never replayed
 LOCK_FILE = RUNNER_LOCK                 # in the batch folder while a runner, or a run it started, is at work
 _CACHE_KEY = re.compile(r"^[0-9a-f]{8,64}$")
@@ -679,9 +682,7 @@ class Runner:
             self.running.pop(pid, None)
             if cls in failures.RERUN and (rc == -signal.SIGINT or pid in self.killed):
                 rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
-            stamps = {k: True for k, on in (("forced", self.forced), ("after_cutoff", late),
-                                            ("after_lock", self.after_lock),
-                                            ("retry_exhausted", job.retry_exhausted)) if on}
+            stamps = {k: True for k, on in zip(STAMPS, (self.forced, late, self.after_lock, job.retry_exhausted)) if on}
             rec.update(stamps)                      # the stamps go on the attempt record and on its row
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls in failures.RERUN and end is not None and end.limit_reply_keys:
@@ -1438,9 +1439,10 @@ def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, tas
 
     Returns the row and its class, or None and the reason when the state could not be scored (``NO_SAVED_STATE``,
     or that the scoring failed, with its log). The row is the one the run's own process would have written: it
-    carries that attempt's number and return code, the class of how the run ended (complete, budget or
-    system_error), and ``scored_later``, the time of this scoring. Only the score that this scoring wrote for
-    this run is taken. ``stamps`` go on the row as well (``after_lock`` in a locked folder).
+    carries that attempt's number, return code and stamps (``STAMPS``: forced, after_cutoff, after_lock,
+    retry_exhausted), the class of how the run ended (complete, budget or system_error), and ``scored_later``, the
+    time of this scoring. Only the score that this scoring wrote for this run is taken. ``stamps``, those of this
+    scoring, go on the row as well (``after_lock`` in a locked folder).
     """
     label, task_id, run_index = cell_of(rec)
     run_dir = paths.runs_dir() / str(rec.get("run_id")) if rec.get("run_id") else None
@@ -1462,8 +1464,9 @@ def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, tas
     cls = failures.classify(row, failures.read_run_end(run_dir)) if row and row.get("run_id") == run_dir.name else None
     if cls not in failures.KEPT:
         return None, f"the scoring failed (log {show(log)})"
+    marks = {**{k: True for k in STAMPS if rec.get(k)}, **(stamps or {})}      # the attempt's, then this scoring's
     row.update(label=entry.label, task_set=task_set, returncode=rec.get("returncode"), attempt=rec.get("attempt"),
-               failure_class=cls, scored_later=datetime.now().isoformat(), **(stamps or {}))
+               failure_class=cls, scored_later=datetime.now().isoformat(), **marks)
     if entry.user:
         row["user"] = entry.user
     _append(out / "scores.jsonl", row)
