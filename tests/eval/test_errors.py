@@ -1,12 +1,14 @@
 import json
 import logging
 import shutil
+from datetime import datetime
 
 import pytest
 import yaml
 
 from clinforma.eval import errors
 from clinforma.eval.check_task import load_task
+from clinforma.eval.scorer import Span
 from clinforma.paths import REPO_ROOT
 
 DEV = REPO_ROOT / "eval" / "tasks" / "dev"
@@ -14,6 +16,7 @@ PLAIN = DEV / "readmission_30d_plain"
 ICU = DEV / "meds_dev_mortality_in_icu"
 TARGET_EXCLUSIVE = "    start_inclusive: False\n    end_inclusive: False\n    label: admission"
 TARGET_INCLUSIVE = "    start_inclusive: False\n    end_inclusive: True\n    label: admission"
+DEMO_SPAN = Span(10002930, datetime(2197, 4, 7, 6, 56), datetime(2197, 4, 15, 12, 1), "hospital")
 
 
 def test_key_causes():
@@ -50,6 +53,37 @@ def test_implicated_keys_prefers_single_probe_patients():
     assert errors.implicated_keys([], probes) == (set(), set())
 
 
+def test_failing_keys_take_must_ask_decisions_from_the_patients_that_show_them():
+    """Plan §11: a must-ask decision is implicated by a failing patient that shows it; tags serve the others."""
+    task = load_task(PLAIN)                                       # must-ask: cohort.sampling, outcome.boundary
+    pats = [p.subject_id for p in task.timelines.patients]
+    a, b, c = pats[:3]
+    tags = {p.subject_id: set(p.probes) for p in task.timelines.patients}
+    must = {"cohort.sampling", "outcome.boundary"}
+    showing = {"cohort.sampling": frozenset({a, b}), "outcome.boundary": frozenset({b})}
+    stands = errors.patient_keys(task, showing)
+    assert stands[a] == (tags[a] - must) | {"cohort.sampling"} and stands[b] == (tags[b] - must) | must
+    assert stands[c] == tags[c] - must                            # it shows nothing: its must-ask tags are not used
+    assert errors.failing_keys(task, [a, b], showing) == errors.implicated_keys([a, b], stands)
+    keys, _ = errors.failing_keys(task, [a], showing)
+    assert must & keys == {"cohort.sampling"}
+    # a must-ask decision whose alternative did not run is judged by the tags again
+    stands = errors.patient_keys(task, {"cohort.sampling": frozenset({a}), "outcome.boundary": None})
+    assert stands[c] == tags[c] - {"cohort.sampling"}
+    assert errors.failing_keys(task, [], showing) == (set(), set())
+
+
+@pytest.mark.demo_data
+def test_the_patients_that_show_a_decision_are_those_its_alternative_changes():
+    from clinforma.eval.scorer import showing_patients
+    task = load_task(PLAIN)
+    shows = showing_patients(task)
+    assert set(shows) == {m.key for m in task.must_ask} and all(shows.values())
+    day30 = [p.subject_id for p in task.timelines.patients if "outcome.boundary" in p.probes]
+    assert shows["outcome.boundary"] and shows["outcome.boundary"] <= set(day30)
+    assert showing_patients(task) is shows                        # cached
+
+
 def test_run_category_priority():
     assert errors.run_category(False, {}, None, None) == "failed"
     mixed = {"a": "settled_wrong", "b": "answer_not_applied", "c": "missed_question"}
@@ -81,10 +115,16 @@ def test_analyse_run_on_a_day30_bug():
     # The demo has no readmission on day 30, so only the hidden boundary patients catch this bug.
     assert rec["demo_equal"] is True and rec["hidden_failed"] >= 1 and rec["unmatched_questions"] == 0
     assert rec["status"] == rec["status_now"] == "runs_but_wrong"
-    assert rec["causes"]["outcome.boundary"] == "missed_question" and rec["category"] == "missed_question"
+    # The one failing patient shows the boundary decision, and the sampling decision too (it has a second stay that
+    # the other sampling answer would label), so both are implicated (plan §11; the measure errs this way).
+    assert rec["causes"] == {"outcome.boundary": "missed_question", "cohort.sampling": "missed_question"}
+    assert rec["category"] == "missed_question" and rec["shared"] == ["cohort.sampling", "outcome.boundary"]
+    both = {"outcome.boundary": "outcome.boundary", "cohort.sampling": "cohort.sampling"}
     asked = errors.analyse_run(_row({"outcome.boundary": "outcome.boundary"}), task, day30_counts)
+    assert asked["causes"] == {"outcome.boundary": "answer_not_applied", "cohort.sampling": "missed_question"}
+    asked = errors.analyse_run(_row(both), task, day30_counts)
     assert asked["causes"]["outcome.boundary"] == "answer_not_applied" and asked["category"] == "answer_not_applied"
-    withheld = errors.analyse_run(_row({"outcome.boundary": "outcome.boundary"}, user="no-answers"), task, day30_counts)
+    withheld = errors.analyse_run(_row(both, user="no-answers"), task, day30_counts)
     assert withheld["causes"]["outcome.boundary"] == "answer_withheld" and withheld["category"] == "answer_withheld"
     assert errors.analyse_run(_row(), task, None)["category"] == "failed"
     assert errors.analyse_run(_row(), task, "not: [an aces config")["category"] == "failed"
@@ -134,13 +174,20 @@ def test_a_must_ask_key_counts_as_asked_when_its_sentence_came_under_another_key
 
 def test_scored_against_reads_how_a_rescored_batch_was_scored(tmp_path):
     assert errors.scored_against(tmp_path) == (None, [])          # not rescored: the rows' task sets, strict metric
-    variant = {"same_minute_free": True, "excluded_demo_subjects": [10002930]}
+    variant = {"same_minute_free": True, "excluded_demo_spans": [DEMO_SPAN.to_json()]}
     (tmp_path / "rescore.json").write_text(json.dumps({"task_root": "eval/tasks/dev", "variant": variant}))
-    assert errors.scored_against(tmp_path) == (DEV, [10002930])   # a folder in the repository is recorded from its root
+    assert errors.scored_against(tmp_path) == (DEV, [DEMO_SPAN])  # a folder in the repository is recorded from its root
     (tmp_path / "rescore.json").write_text(json.dumps({"task_root": str(tmp_path / "tasks"), "variant": {}}))
     assert errors.scored_against(tmp_path) == (tmp_path / "tasks", [])
     (tmp_path / "rescore.json").write_text(json.dumps({"task_root": None}))
     assert errors.scored_against(tmp_path) == (None, [])
+
+
+@pytest.mark.demo_data
+def test_a_batch_rescored_before_spans_is_analysed_with_the_spans_of_its_subjects(tmp_path):
+    variant = {"same_minute_free": True, "excluded_demo_subjects": [10002930]}
+    (tmp_path / "rescore.json").write_text(json.dumps({"task_root": None, "variant": variant}))
+    assert errors.scored_against(tmp_path) == (None, [DEMO_SPAN])
 
 
 @pytest.mark.demo_data
@@ -149,13 +196,13 @@ def test_analyse_run_evaluates_under_the_metric_variant_it_is_given(monkeypatch)
     prepared_without = []
     real = errors.prepare
 
-    def spy(task, exclude_demo_subjects=None):
-        prepared_without.append(exclude_demo_subjects)
-        return real(task, exclude_demo_subjects)
+    def spy(task, exclude_demo_spans=None):
+        prepared_without.append(exclude_demo_spans)
+        return real(task, exclude_demo_spans)
 
     monkeypatch.setattr(errors, "prepare", spy)
-    rec = errors.analyse_run(_row(), task, task.reference_yaml, exclude_demo_subjects=[10002930])
-    assert prepared_without == [[10002930]] and rec["status_now"] == "correct" and rec["demo_equal"] is True
+    rec = errors.analyse_run(_row(), task, task.reference_yaml, exclude_demo_spans=[DEMO_SPAN])
+    assert prepared_without == [[DEMO_SPAN]] and rec["status_now"] == "correct" and rec["demo_equal"] is True
     errors.analyse_run(_row(), task, task.reference_yaml)
     assert prepared_without[1] is None
 
@@ -244,12 +291,14 @@ def test_a_rescored_batch_is_analysed_against_the_task_folders_it_was_scored_wit
     must = yaml.safe_load((root / PLAIN.name / "must_ask.yaml").read_text())
     (root / PLAIN.name / "must_ask.yaml").write_text(yaml.safe_dump([m for m in must if m["key"] != "outcome.boundary"]))
     batch = _write_batch(tmp_path / "dev-x-r1", [_row()])
-    assert errors.analyse_batch(batch)[0]["causes"] == {"outcome.boundary": "missed_question"}
-    (batch / "rescore.json").write_text(json.dumps({"task_root": str(root), "variant": {"excluded_demo_subjects": []}}))
+    assert errors.analyse_batch(batch)[0]["causes"]["outcome.boundary"] == "missed_question"
+    (batch / "rescore.json").write_text(json.dumps({"task_root": str(root), "variant": {"excluded_demo_spans": []}}))
     # in the copy the request settles the boundary, so the same failing patients now say "settled, and wrong"
-    assert errors.analyse_batch(batch)[0]["causes"] == {"outcome.boundary": "settled_wrong"}
+    assert errors.analyse_batch(batch)[0]["causes"]["outcome.boundary"] == "settled_wrong"
     assert errors.main([str(batch)]) == 0
-    assert "| adaptive | readmission_30d_plain | 0 | settled_wrong |" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "| adaptive | readmission_30d_plain | 0 | missed_question |" in out
+    assert "`outcome.boundary` (settled_wrong" in out
 
 
 @pytest.mark.demo_data

@@ -158,9 +158,11 @@ def test_counts_only(tmp_path, task_set, source, out, root, expected):
 def test_rescore_row_gives_the_current_score_and_keeps_what_the_runner_added(runs):
     task = load_task(PLAIN)
     save_run("r1", task, task.reference_yaml, "single")
-    old = old_row("r1", "single", user="no-answers", note="kept", details={"per patient": "dropped"})
+    old = old_row("r1", "single", user="no-answers", note="kept", details={"per patient": "dropped"},
+                  demo_subjects_excluded=1)
     new = rescore.rescore_row(old, task, RunState.load(runs / "r1"))
     assert (new["status"], new["correct"], new["run_id"]) == ("correct", True, "r1") and "details" not in new
+    assert "demo_subjects_excluded" not in new                    # a retired field: S1 leaves out spans now
     assert list(new)[:len(rescore.SCORE_FIELDS)] == list(rescore.SCORE_FIELDS)
     assert (new["label"], new["task_set"], new["returncode"], new["user"], new["note"]) == (
         "single", "dev", 0, "no-answers", "kept")
@@ -206,7 +208,8 @@ def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monk
     assert (right["status"], right["correct"], right["hidden_equal"]) == ("correct", True, True)
     assert (wrong["status"], wrong["correct"], wrong["hidden_equal"]) == ("runs_but_wrong", False, False)
     assert set(Score.model_fields) - {"details"} <= set(right) and "details" not in right
-    assert right["audited"] is False and right["pre_audit_correct"] is True and right["demo_subjects_excluded"] == 0
+    assert right["audited"] is False and right["pre_audit_correct"] is True
+    assert (right["demo_spans_excluded"], right["ref_rows_excluded"], right["demo_rows_excluded"]) == (0, 0, 0)
     # what the batch runner added stays
     assert (wrong["label"], wrong["task_set"], wrong["returncode"], wrong["user"], wrong["requeued"]) == (
         "single", "dev", 0, "no-answers", True)
@@ -217,7 +220,9 @@ def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monk
     assert (info["rows"], info["rescored"], info["missing_run"], info["left_out"]) == (3, 2, 1, 0)
     assert info["changed"] == {"status": 1, "correct": 1, "hidden_equal": 1}
     assert info["changed_by_label"] == {"adaptive": {"status": 1, "correct": 1, "hidden_equal": 1}}
-    assert info["variant"] == {"same_minute_free": False, "excluded_demo_subjects": []}
+    assert info["variant"] == {"same_minute_free": False, "excluded_demo_spans": []}
+    assert info["verdict_changes"] == [
+        {"label": "adaptive", "task_id": PLAIN.name, "run_index": 0, "old": "runs_but_wrong", "new": "correct"}]
     assert info["only_labels"] is None and info["task_root"] is None and info["heldout"] is False
 
     summary = json.loads((out / "summary.json").read_text())
@@ -482,7 +487,7 @@ ONE_STAY = {"patients": [{
 
 
 @pytest.mark.demo_data
-def test_same_minute_free_flips_a_run_that_was_wrong_only_by_its_structure(tmp_path, runs):
+def test_same_minute_free_flips_a_run_that_was_wrong_only_by_its_structure(tmp_path, runs, capsys):
     root = tmp_path / "tasks"
     shutil.copytree(PLAIN, root / PLAIN.name)
     (root / PLAIN.name / "reference.yaml").write_text(ADMISSION_TRIGGERED)      # the template structure
@@ -495,15 +500,23 @@ def test_same_minute_free_flips_a_run_that_was_wrong_only_by_its_structure(tmp_p
     info, _ = rescore.rescore_batch(src, strict, figures=False)
     [row] = read_rows(strict)
     assert (row["status"], row["demo_equal"], row["hidden_equal"]) == ("runs_but_wrong", False, True)
-    assert info["changed"] == {} and info["variant"] == {"same_minute_free": False, "excluded_demo_subjects": []}
+    assert info["changed"] == {} and info["variant"] == {"same_minute_free": False, "excluded_demo_spans": []}
+    assert info["verdict_changes"] == []
 
     free = tmp_path / "eval" / "dev-cv1-smf"
     assert rescore.main([str(src), "--out", str(free), "--same-minute-free"]) == 0
+    printed = capsys.readouterr().out
+    assert "the rows in 1 span of 1 demo subject left out of the demo comparison; 1 row changed status" in printed
     [flipped] = read_rows(free)
     assert (flipped["status"], flipped["demo_equal"], flipped["jaccard"]) == ("correct", True, 1.0)
-    assert flipped["demo_subjects_excluded"] == 1 and flipped["ref_rows"] == flipped["demo_rows"] < row["ref_rows"]
+    assert flipped["demo_spans_excluded"] == 1 and flipped["ref_rows"] == flipped["demo_rows"] < row["ref_rows"]
+    assert flipped["ref_rows_excluded"] == row["ref_rows"] - flipped["ref_rows"] > 0
+    assert flipped["demo_rows_excluded"] == row["demo_rows"] - flipped["demo_rows"] > 0
     info = json.loads((free / "rescore.json").read_text())
-    assert info["variant"] == {"same_minute_free": True, "excluded_demo_subjects": [SAME_MINUTE]}
+    assert info["variant"] == {"same_minute_free": True, "excluded_demo_spans": [
+        {"subject_id": SAME_MINUTE, "start": "2197-04-07 06:56:00", "end": "2197-04-15 12:01:00", "kind": "hospital"}]}
+    assert info["verdict_changes"] == [
+        {"label": "fixed", "task_id": PLAIN.name, "run_index": 0, "old": "runs_but_wrong", "new": "correct"}]
     assert info["changed"] == {"status": 1, "correct": 1, "demo_equal": 1}
     assert info["changed_by_label"] == {"fixed": {"status": 1, "correct": 1, "demo_equal": 1}}
 
@@ -514,9 +527,10 @@ def test_same_minute_free_flips_a_run_that_was_wrong_only_by_its_structure(tmp_p
 
 @pytest.mark.demo_data
 def test_rescoring_the_development_batches_reproduces_their_rows():
-    """Every Score field of all 113 development rows comes back as it was scored, with two intended exceptions:
-    the pre-audit fields of runs that were never audited (finding M3), and an audit agreement that was 0.0
-    because the reference could not run on the audit patients (finding M7)."""
+    """Every Score field of all 113 development rows comes back as it was scored, with three intended exceptions:
+    the pre-audit fields of runs that were never audited (finding M3), an audit agreement that was 0.0
+    because the reference could not run on the audit patients (finding M7), and the recall of the run whose
+    user withheld every answer (plan §3: received is read from the logged answers)."""
     if not runs_dir().is_dir():
         pytest.skip("no saved runs (results/runs)")
     differing, unexpected, total = Counter(), [], Counter()
@@ -530,16 +544,18 @@ def test_rescoring_the_development_batches_reproduces_their_rows():
             differing[(name, c.field)] += 1
             never_audited = c.field in ("pre_audit_correct", "repaired", "regressed") and new[c.cell]["audited"] is False
             could_not_run = c.field == "audit_agree" and c.old == 0.0 and c.new is None
-            if not (never_audited or could_not_run):
+            withheld = c.field == "recall" and new[c.cell].get("user") == "no-answers" and c.new == 0.0
+            if not (never_audited or could_not_run or withheld):
                 unexpected.append((name, c))
         total["rows"] += len(old)
         for k in ("calls", "calls_cached", "calls_cached_within_run", "tokens_replayed_within_run"):
             total[k] += sum(r[k] for r in res.rows)
             total[(name, k)] = sum(r[k] for r in res.rows)
         assert all(r["tokens_spent"] == r["tokens"] - r["tokens_replayed_within_run"] for r in res.rows)
+        assert all(sum(r["tokens_spent_by_role"].values()) == r["tokens_spent"] for r in res.rows)
     assert total["rows"] == 113 and unexpected == []
     assert dict(differing) == {("dev-ablation", "pre_audit_correct"): 1, ("dev-ablation", "repaired"): 1,
-                               ("dev-ablation", "regressed"): 1}
+                               ("dev-ablation", "regressed"): 1, ("dev-ablation", "recall"): 1}
     # finding M8's figures, from the same traces
     assert (total["calls_cached_within_run"], total["tokens_replayed_within_run"]) == (20, 214_314)
     assert (total[("dev-m8f", "calls")], total[("dev-m8f", "calls_cached")]) == (230, 67)

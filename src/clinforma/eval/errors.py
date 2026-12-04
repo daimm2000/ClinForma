@@ -1,7 +1,10 @@
 """Error analysis: one category for every wrong run, from the hidden patients its final config fails.
 
-Every hidden patient is tagged with the decision points it probes (``probes`` in ``timelines.yaml``), so a
-failing patient points at decision points. Each failing key gets one cause:
+A failing hidden patient points at decision points (plan §11). A must-ask decision is implicated when the run's
+rows differ from the expected rows on a hidden patient that *shows* it: one to which ``reference.yaml`` and
+``alternatives/<key>.yaml`` give different rows (``scorer.showing_patients``). The tags of the patients
+(``probes`` in ``timelines.yaml``) are used for the other decisions only (and for a must-ask decision whose
+alternative does not run). Each failing key gets one cause:
 
 - ``missed_question``: the request leaves the decision open (``must_ask``) and the run got no answer for it, while
   every question the run asked was matched to some other decision (or it asked none);
@@ -17,9 +20,9 @@ failing patient points at decision points. Each failing key gets one cause:
 - ``settled_wrong``: the system did not ask, and the request settled the decision or the usual definition was
   intended, yet the config gets it wrong.
 
-A patient that probes several decision points implicates all of them only if none of them is already implicated
-by a failing patient that probes it alone; otherwise that key explains the patient. Keys implicated only through
-such shared patients are listed as ``shared``.
+A patient that stands for several decision points (it shows several, or it is tagged with several) implicates all
+of them only if none of them is already implicated by a failing patient that stands for it alone; otherwise that
+key explains the patient. Keys implicated only through such shared patients are listed as ``shared``.
 
 A wrong run's category is the first that applies: ``failed`` (no config, or one that does not run),
 ``missed_question``, ``asked_unmatched``, ``answer_not_applied``, ``answer_withheld``, ``settled_wrong``,
@@ -34,7 +37,7 @@ log. (Batches analysed before these two outputs were renamed still hold an older
 old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``). Each final config is
 evaluated against the task folder as it is now; when that gives a run another status than its score row holds, a
 note says how many such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored
-batch is analysed the way it was scored: with the task folders and the demo subjects its ``rescore.json`` names.
+batch is analysed the way it was scored: with the task folders and the demo spans its ``rescore.json`` names.
 
 The analysis needs the saved state of every wrong run (``results/runs/<run_id>/state.json``). When one is missing
 it stops and writes nothing. ``--allow-missing`` goes on instead: the wrong runs that have a state are analysed,
@@ -57,7 +60,14 @@ from pathlib import Path
 
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
-from clinforma.eval.scorer import evaluate_config, prepare, question_credit
+from clinforma.eval.scorer import (
+    Span,
+    evaluate_config,
+    prepare,
+    question_credit,
+    same_minute_spans,
+    showing_patients,
+)
 from clinforma.paths import REPO_ROOT, runs_dir
 
 NO_STATE = "no_saved_state"
@@ -121,6 +131,26 @@ def implicated_keys(failing: list[int], probes: dict[int, set[str]]) -> tuple[se
     return keys, shared
 
 
+def patient_keys(task: TaskFolder, showing: dict[str, frozenset[int] | None]) -> dict[int, set[str]]:
+    """Per hidden patient, the decision points it stands for: the must-ask decisions it shows, and its tags for
+    every other decision (and for a must-ask decision whose alternative did not run, None in ``showing``)."""
+    by_patients = {k: v for k in (m.key for m in task.must_ask) if (v := showing.get(k)) is not None}
+    return {p.subject_id: (set(p.probes) - set(by_patients)) | {k for k, v in by_patients.items() if p.subject_id in v}
+            for p in task.timelines.patients}
+
+
+def failing_keys(task: TaskFolder, failing: list[int],
+                 showing: dict[str, frozenset[int] | None] | None = None) -> tuple[set[str], set[str]]:
+    """The decision points behind the failing hidden patients (``patient_keys``, read by ``implicated_keys``), and
+    those implicated only through patients that stand for several. ``showing`` defaults to
+    ``scorer.showing_patients``."""
+    if not failing:
+        return set(), set()
+    if showing is None:
+        showing = showing_patients(task) if task.must_ask else {}
+    return implicated_keys(failing, patient_keys(task, showing))
+
+
 def run_category(runs: bool, causes: dict[str, str], hidden_equal: bool | None, demo_equal: bool | None) -> str:
     if not runs:
         return "failed"
@@ -133,16 +163,18 @@ def run_category(runs: bool, causes: dict[str, str], hidden_equal: bool | None, 
 
 
 def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
-                exclude_demo_subjects: Iterable[int] | None = None) -> dict:
+                exclude_demo_spans: Iterable[Span] | None = None) -> dict:
     """One wrong run: its category, and the cause of each decision point its failing patients probe.
 
-    ``exclude_demo_subjects`` evaluates the config under that variant of the metric (``scorer.prepare``); the
+    ``exclude_demo_spans`` evaluates the config under that variant of the metric (``scorer.prepare``); the
     default is the strict metric.
     """
-    ev = evaluate_config(prepare(task, exclude_demo_subjects), final_config)
-    probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
-    failing, shared = implicated_keys([int(sid) for sid in ev.hidden_diffs], probes) if ev.runs else (set(), set())
+    ev = evaluate_config(prepare(task, exclude_demo_spans), final_config)
+    failing, shared = failing_keys(task, [int(sid) for sid in ev.hidden_diffs]) if ev.runs else (set(), set())
     matched = row.get("asked_matched") or {}
+    # Asked "in that sense" follows the keys, not the answers: without the logged answers ``question_credit``
+    # credits what the simulated user with the hidden spec would have said, and ``answered`` then tells a
+    # withheld answer apart (the recall in the score row reads the logged answers instead).
     credit = question_credit(task, row.get("asked") or list(matched), matched)
     asked = {v for v in matched.values() if v} | set(credit["asked_received"])
     answered = row.get("user", "hidden-spec") == "hidden-spec"
@@ -182,22 +214,31 @@ def _state_file(row: dict) -> Path:
     return runs_dir() / str(row.get("run_id")) / "state.json"
 
 
-def scored_against(batch_dir: str | Path) -> tuple[Path | None, list[int]]:
+def scored_against(batch_dir: str | Path) -> tuple[Path | None, list[Span]]:
     """How the rows of a batch were scored, from the ``rescore.json`` of a rescored batch: the folder that held
-    the task folders (None: the folder each row's task set names) and the demo subjects left out of the demo
-    comparison (none: the strict metric). A batch that was not rescored gives ``(None, [])``."""
+    the task folders (None: the folder each row's task set names) and the spans whose demo rows the demo
+    comparison left out (none: the strict metric). A batch that was not rescored gives ``(None, [])``.
+
+    A batch rescored before S1 left out spans recorded whole subjects (``excluded_demo_subjects``); it is analysed
+    with the spans of those subjects, and its rows then disagree with the analysis (``stale_note``) until it is
+    rescored again."""
     info = rescore_info(batch_dir) or {}
     root = Path(info["task_root"]) if info.get("task_root") else None
     if root is not None and not root.is_absolute():
         root = REPO_ROOT / root
-    return root, [int(s) for s in (info.get("variant") or {}).get("excluded_demo_subjects") or []]
+    variant = info.get("variant") or {}
+    spans = [Span.from_json(d) for d in variant.get("excluded_demo_spans") or []]
+    subjects = {int(s) for s in variant.get("excluded_demo_subjects") or []}
+    if subjects and not spans:
+        spans = [sp for sp in same_minute_spans() if sp.subject_id in subjects]
+    return root, spans
 
 
 def analyse_rows(rows: list[dict], task_root: Path | None = None,
-                 exclude_demo_subjects: Iterable[int] | None = None, allow_missing: bool = False) -> list[dict]:
+                 exclude_demo_spans: Iterable[Span] | None = None, allow_missing: bool = False) -> list[dict]:
     """One record per wrong run among the rows, in their order.
 
-    ``task_root`` and ``exclude_demo_subjects`` say how the rows were scored when that differs from the default
+    ``task_root`` and ``exclude_demo_spans`` say how the rows were scored when that differs from the default
     (see ``scored_against``): task folders taken from ``task_root/<task_id>``, and a variant of the metric.
 
     Raises AnalysisError when the saved state of a wrong run is gone: its final config is what gets analysed, and
@@ -220,7 +261,7 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
         if folder not in tasks:
             tasks[folder] = load_task(folder)
         state = json.loads(_state_file(r).read_text())
-        out.append(analyse_run(r, tasks[folder], state.get("final_config"), exclude_demo_subjects or None))
+        out.append(analyse_run(r, tasks[folder], state.get("final_config"), exclude_demo_spans or None))
     return out
 
 
@@ -267,8 +308,9 @@ def markdown(records: list[dict], title: str, per_run: bool) -> str:
     by = counts(records)
     used = [c for c in CATEGORIES if any(c in cnt for cnt in by.values())]
     lines = [f"## Errors: {title}", "",
-             "One category per wrong run, from the decision points its failing hidden patients probe "
-             "(`python -m clinforma.eval.errors`).", "",
+             "One category per wrong run, from the decision points its failing hidden patients stand for: the "
+             "must-ask decisions they show, and their tags for the other decisions (`python -m clinforma.eval.errors`).",
+             "",
              "| System | Wrong runs | " + " | ".join(used) + " |",
              "|---|---|" + "---|" * len(used)]
     for system in sorted(by):
@@ -277,7 +319,7 @@ def markdown(records: list[dict], title: str, per_run: bool) -> str:
     lines += [""] + [f"- `{c}`: {DESCRIPTIONS[c]}" for c in used]
     keys = Counter((k, cause) for rec in records for k, cause in rec["causes"].items())
     if keys:
-        lines += ["", "Failing decision points (runs in which a hidden patient probing the key fails):", "",
+        lines += ["", "Failing decision points (runs in which a hidden patient that stands for the key fails):", "",
                   "| Decision point | Cause | Runs |", "|---|---|---|"]
         lines += [f"| `{k}` | {cause} | {n} |" for (k, cause), n in sorted(keys.items(), key=lambda kv: (-kv[1], kv[0]))]
     if per_run:

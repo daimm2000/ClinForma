@@ -39,6 +39,20 @@ def test_summary_counts_and_paired_test():
     assert "| single | 3 | 1/3 = 33%" in md and "| adaptive | 3 | 2/3 = 67%" in md
 
 
+def test_recall_column_is_named_by_plan_with_the_unmatched_questions_beside_it():
+    md = markdown(summarize(ROWS, order=["single", "adaptive"]))
+    header = md.splitlines()[0]
+    assert "Must-ask answers received (key-matched)" in header and "Clar. recall" not in header
+    assert "| Questions under an unmatched key |" in header
+    assert all(line.count("|") == header.count("|") for line in md.splitlines()[:4])
+    assert "| 100% | – | 50% |" in md                                   # rows scored before n_unmatched existed
+    rows = [dict(r, n_unmatched=1) for r in ROWS[:3]] + ROWS[3:]
+    s = summarize(rows, order=["single", "adaptive"])
+    assert (s["systems"]["single"]["unmatched"], s["systems"]["single"]["questions_total"]) == (3, 6)
+    assert s["systems"]["adaptive"]["unmatched"] is None
+    assert "| 100% | 3 of 6 | 50% |" in markdown(s)
+
+
 def test_write_report_files(tmp_path):
     (tmp_path / "scores.jsonl").write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
     write_report(tmp_path, order=["single", "adaptive"], per_task=True)

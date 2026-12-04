@@ -106,7 +106,7 @@ def load_rows(path: str | Path) -> list[dict]:
 
 def rescore_info(batch: str | Path) -> dict | None:
     """What a rescoring recorded about the batch folder it wrote: where the task folders came from
-    (``task_root``), which demo subjects the demo comparison left out (``variant``), and the counts.
+    (``task_root``), which demo rows the demo comparison left out (``variant``: S1's spans), and the counts.
 
     None for a batch whose rows were scored by its own runs. A tool that evaluates configs again has to score a
     rescored batch the way its rows were scored, or it would describe another evaluation than the rows do.

@@ -1,0 +1,556 @@
+import json
+import shutil
+from fractions import Fraction
+
+import pytest
+
+from clinforma.agents.profiles import load_profiles
+from clinforma.audit import AuditReport
+from clinforma.eval import describe
+from clinforma.eval.describe import Run, TaskInfo
+from clinforma.eval.rescore import rescore_batch
+from clinforma.eval.rows import read_rows
+from clinforma.paths import REPO_ROOT, runs_dir
+from clinforma.spec import TaskSpec
+from clinforma.state import ConfigVersion, RunState
+
+DEV = REPO_ROOT / "eval" / "tasks" / "dev"
+M8F = REPO_ROOT / "results" / "eval" / "dev-m8f"
+
+
+def report(passed, total=4, ok=True):
+    return AuditReport(ok=ok, n_patients=total, n_passed=passed)
+
+
+def state(system, final="cfg: final", tested=(), repair_rounds=0, triage=None, pre=None, max_rounds=3):
+    """A saved state; ``tested`` lists (config, report) pairs in the order the run checked them."""
+    configs = [ConfigVersion(version=i + 1, yaml=y, by=system, reason="test_config", audit=r)
+               for i, (y, r) in enumerate(tested)]
+    return RunState(run_id="r", system=system, request="q", spec=TaskSpec(request="q"), final_config=final,
+                    configs=configs, audit_reports=[r for _, r in tested], repair_rounds=repair_rounds,
+                    triage=triage, pre_audit_config=pre if pre is not None else (tested[0][0] if tested else None),
+                    meta={"caps": {"max_repair_rounds": max_rounds}})
+
+
+def run(label, task, idx, status, st=None, **kw):
+    row = {"system": label.split("-")[0], "label": label, "task_id": task, "run_index": idx, "status": status,
+           "correct": status == "correct", "runs": status != "failed", "run_id": f"{label}-{task}-{idx}"}
+    row.update(kw)
+    return Run(row, st)
+
+
+# ---------------------------------------------------------------------------
+# Pieces
+# ---------------------------------------------------------------------------
+
+def test_same_config_ignores_surrounding_whitespace_and_yaml_layout():
+    assert describe.same_config("a: 1\nb: 2\n", "  a: 1\nb: 2")
+    assert describe.same_config("a: 1\nb: 2", "b: 2\na: 1")              # the same mapping
+    assert not describe.same_config("a: 1", "a: 2")
+    assert not describe.same_config("a: [", "a: 1") and describe.same_config(None, None)
+    assert not describe.same_config("a: 1", None)
+
+
+def test_untested_and_silent_for_the_single_agent():
+    tested = [("A", report(4)), ("B", report(3))]
+    wrong = "runs_but_wrong"
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "B", tested))) is None
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "B\n", tested))) is None
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "A", tested))) is None   # tested, earlier
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "C", tested))) == "never tested"
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "C"))) == "never tested"
+    assert describe.untested(run("single", "t", 0, "failed", state("single", None))) is None
+    assert describe.untested(run("single", "t", 0, "failed")) is None    # no saved state
+    assert describe.tested_earlier(run("single", "t", 0, wrong, state("single", "A", tested))) is True
+    assert describe.tested_earlier(run("single", "t", 0, wrong, state("single", "B", tested))) is False
+    assert describe.tested_earlier(run("single", "t", 0, wrong, state("single", "C", tested))) is False
+    # silent: a wrong final config whose own last self-test passed every patient
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "A", tested))) is True
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "B", tested))) is False
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "C", tested))) is False   # untested
+    assert describe.is_silent(run("single", "t", 0, "correct", state("single", "A", tested))) is False
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "A"))) is False           # no self-test
+    assert describe.is_silent(run("single", "t", 0, wrong)) is None
+    # the last test of the final config counts, not an earlier one
+    retested = [("A", report(4)), ("B", report(3)), ("A", report(3))]
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "A", retested))) is False
+
+
+def test_silent_for_the_audit_is_the_auditor_s_last_report():
+    wrong = "runs_but_wrong"
+    assert describe.is_silent(run("fixed", "t", 0, wrong, state("fixed", "B", [("A", report(3)), ("B", report(4))])))
+    assert not describe.is_silent(run("adaptive", "t", 0, wrong, state("adaptive", "B", [("B", report(3))])))
+    assert describe.is_silent(run("adaptive", "t", 0, wrong, state("adaptive", "B"))) is False       # never audited
+    assert describe.is_silent(run("fixed", "t", 0, wrong, state("fixed", "B", [("B", report(4, ok=False))]))) is False
+
+
+def test_ran_into_the_repair_cap():
+    assert describe.ran_into_repair_cap(run("fixed", "t", 0, "correct", stopped="repair_cap")) is True
+    assert describe.ran_into_repair_cap(run("adaptive", "t", 0, "correct", stopped="audit_pass")) is False
+    failing = [("A", report(3))] * 4
+    assert describe.ran_into_repair_cap(run("single", "t", 0, "correct", state("single", "A", failing, 3))) is True
+    assert describe.ran_into_repair_cap(run("single", "t", 0, "correct", state("single", "A", failing[:3], 2))) is False
+    passing = failing[:3] + [("A", report(4))]
+    assert describe.ran_into_repair_cap(run("single", "t", 0, "correct", state("single", "A", passing, 3))) is False
+    assert describe.ran_into_repair_cap(run("single", "t", 0, "correct", state("single", "A", failing[:2], 1,
+                                                                                max_rounds=1))) is True
+    assert describe.ran_into_repair_cap(run("single", "t", 0, "correct")) is None
+
+
+# ---------------------------------------------------------------------------
+# Outcome table
+# ---------------------------------------------------------------------------
+
+def test_outcome_table():
+    tested = [("A", report(2)), ("B", report(4))]
+    runs = [
+        run("single", "t1", 0, "runs_but_wrong", state("single", "B", tested), stopped="finish"),     # silent
+        run("single", "t1", 1, "runs_but_wrong", state("single", "C", tested), stopped="finish"),     # untested
+        run("single", "t2", 0, "runs_but_wrong", state("single", "C"), stopped="step_cap"),           # never tested
+        run("single", "t2", 1, "correct", state("single", "A", tested), stopped="finish"),        # tested earlier
+        run("single", "t3", 0, "failed", state("single", None), stopped="error"),
+        run("fixed", "t1", 0, "runs_but_wrong", state("fixed", "B", tested), stopped="audit_pass"),   # silent
+        run("fixed", "t1", 1, "runs_but_wrong", state("fixed", "A", tested[:1] * 4), stopped="repair_cap"),
+        run("fixed", "t2", 0, "correct", None, stopped="audit_pass"),                                 # no state
+    ]
+    out = describe.outcome_table(runs, ["single", "fixed"])
+    s, f = out["single"], out["fixed"]
+    assert (s["runs"], s["correct"], s["runs_but_wrong"], s["failed"]) == (5, 1, 3, 1)
+    assert s["stopped"] == {"error": 1, "finish": 3, "step_cap": 1}
+    assert (s["silent"], s["silent_runs"]) == (1, [["t1", 0]])
+    assert (s["untested"], s["untested_wrong"], s["tested_earlier"]) == (2, 2, 1)
+    assert s["untested_runs"] == [["t1", 1, "runs_but_wrong"], ["t2", 0, "runs_but_wrong"]]
+    assert (f["runs"], f["correct"], f["runs_but_wrong"], f["silent"], f["no_state"]) == (3, 1, 2, 1, 1)
+    assert f["silent_runs"] == [["t1", 0]] and "untested" not in f
+    assert f["stopped"] == {"audit_pass": 2, "repair_cap": 1}
+
+
+# ---------------------------------------------------------------------------
+# The auditor as a gate
+# ---------------------------------------------------------------------------
+
+def test_gate_table_for_the_audit():
+    passed, failed = [("A", report(4))], [("A", report(3))]
+    runs = [
+        run("fixed", "t1", 0, "correct", state("fixed", "A", passed), audited=True, pre_audit_status="runs_but_wrong"),
+        run("fixed", "t2", 0, "runs_but_wrong", state("fixed", "A", passed), audited=True, pre_audit_status="correct"),
+        run("fixed", "t3", 0, "correct", state("fixed", "A", failed * 4), audited=True, pre_audit_status="correct",
+            stopped="repair_cap"),
+        run("fixed", "t4", 0, "runs_but_wrong", state("fixed", "A"), audited=False,
+            pre_audit_status="runs_but_wrong"),                                    # never audited: its own row
+        run("fixed", "t5", 0, "correct", state("fixed", "A", passed), audited=True, pre_audit_status=None),
+        run("fixed", "t6", 0, "runs_but_wrong", state("fixed", "A", failed), audited=True,
+            pre_audit_status="runs_but_wrong", stopped="repair_cap"),
+        run("fixed", "t7", 0, "correct", state("fixed", "A", passed)),            # an old row: neither field
+    ]
+    g = describe.gate_table(runs, ["fixed"])["fixed"]
+    assert (g["kind"], g["runs"], g["checked"], g["not_checked"], g["unknown"]) == ("audit", 7, 6, 1, 0)
+    assert g["before_after"] == {"correct": {"correct": 1, "runs_but_wrong": 1, "failed": 0},
+                                 "runs_but_wrong": {"correct": 1, "runs_but_wrong": 1, "failed": 0},
+                                 "failed": {"correct": 1, "runs_but_wrong": 0, "failed": 0}}
+    assert (g["pre_status_not_recorded"], g["pre_status_assumed_failed"]) == (1, 1)
+    assert (g["repaired"], g["regressed"]) == (2, 1)
+    # the never-audited wrong run is in no denominator
+    assert (g["wrong_final"], g["wrong_final_passed"], g["wrong_final_unknown"]) == (2, 1, 0)
+    assert (g["correct_final"], g["correct_final_repair_cap"]) == (4, 1)
+
+
+def test_gate_table_for_the_self_test():
+    failing = [("A", report(3))] * 4
+    runs = [
+        run("single", "t1", 0, "runs_but_wrong", state("single", "A", failing, 3), audited=True,
+            pre_audit_status="runs_but_wrong"),
+        run("single", "t2", 0, "correct", state("single", "A", failing, 3), audited=True, pre_audit_status="correct"),
+        run("single", "t3", 0, "correct", state("single", "A", failing[:3] + [("A", report(4))], 3), audited=True,
+            pre_audit_status="runs_but_wrong"),
+        run("single", "t4", 0, "runs_but_wrong", state("single", "B", [("A", report(4))]), audited=True,
+            pre_audit_status="runs_but_wrong"),                      # passed, but the final config is not the tested one
+        run("single", "t5", 0, "runs_but_wrong", state("single", "B"), audited=False,
+            pre_audit_status="runs_but_wrong"),                      # never self-tested
+        run("single", "t6", 0, "correct", None),                     # no state, no field: unknown
+    ]
+    g = describe.gate_table(runs, ["single"])["single"]
+    assert (g["kind"], g["checked"], g["not_checked"], g["unknown"]) == ("self-test", 4, 1, 1)
+    assert (g["repaired"], g["regressed"]) == (1, 0)
+    assert (g["wrong_final"], g["wrong_final_passed"]) == (2, 0)
+    assert (g["correct_final"], g["correct_final_repair_cap"]) == (2, 1)
+
+
+# ---------------------------------------------------------------------------
+# Clarification
+# ---------------------------------------------------------------------------
+
+def test_clarification_table():
+    tasks = {"u": TaskInfo("u", ["k1", "k2"]), "f": TaskInfo("f", [])}
+    runs = [
+        run("fixed", "u", 0, "correct", n_questions=3, recall=1.0, recall_one_key=0.5, n_unmatched=1,
+            n_carrier_credits=1, precision=2 / 3, n_rejected=1),
+        run("fixed", "u", 1, "runs_but_wrong", n_questions=2, recall=0.5, recall_one_key=0.5, n_unmatched=0,
+            n_carrier_credits=0, precision=0.5),
+        run("fixed", "f", 0, "correct", n_questions=1, recall=None, n_unmatched=1, precision=0.0),
+        run("fixed", "f", 1, "correct", n_questions=0, recall=None, precision=None),   # an old row: no n_unmatched
+    ]
+    c = describe.clarification_table(runs, ["fixed"], tasks)["fixed"]
+    assert (c["runs_underspecified"], c["runs_fully_specified"]) == (2, 2)
+    assert c["questions_per_run_underspecified"] == {"mean": 2.5, "n": 2, "missing": 0}
+    assert c["questions_per_run_fully_specified"] == {"mean": 0.5, "n": 2, "missing": 0}
+    assert c["recall_any_key"] == {"mean": 0.75, "n": 2, "missing": 0}
+    assert c["recall_must_ask_key"] == {"mean": 0.5, "n": 2, "missing": 0}
+    assert c["unmatched"] == {"sum": 2, "n": 3, "missing": 1} and c["questions"] == 6
+    assert c["carrier_only"] == {"sum": 1, "n": 2, "missing": 0}
+    assert c["precision"]["n"] == 3 and c["precision"]["mean"] == pytest.approx((2 / 3 + 0.5) / 3)
+    assert c["rejected"] == 1 and c["coverage"] is None
+    # a task the batch could not describe falls back on the row's must_ask
+    alone = describe.clarification_table([run("fixed", "x", 0, "correct", must_ask=["k"], recall=0.0)], ["fixed"], {})
+    assert alone["fixed"]["runs_underspecified"] == 1
+
+
+def test_clarification_reads_the_coverage_file(tmp_path):
+    lines = [{"label": "fixed", "task_id": "u", "run_index": 0, "patient_recall": 1.0, "n_questions": 3,
+              "n_unscorable": 1, "n_filed_not_covering": 1, "s2a": False, "s2b": True},
+             {"label": "fixed", "task_id": "u", "run_index": 1, "patient_recall": 0.5, "n_questions": 2,
+              "n_unscorable": 0, "n_filed_not_covering": 0, "s2a": True, "s2b": False}]
+    path = tmp_path / describe.COVERAGE
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    cov = describe.read_coverage(path)
+    assert describe.read_coverage(tmp_path / "none.jsonl") is None and set(cov) == {("fixed", "u", 0), ("fixed", "u", 1)}
+    runs = [run("fixed", "u", 0, "correct", recall=1.0), run("fixed", "u", 1, "runs_but_wrong", recall=0.5),
+            run("fixed", "u", 2, "correct", recall=1.0)]
+    c = describe.clarification_table(runs, ["fixed"], {"u": TaskInfo("u", ["k"])}, cov)["fixed"]["coverage"]
+    assert c["patient_recall"] == {"mean": 0.75, "n": 2, "missing": 1}
+    assert c["unscorable"] == {"sum": 1, "n": 2, "missing": 1} and c["filed_not_covering"]["sum"] == 1
+    assert (c["correct_runs_filed_not_covering"], c["s2a"], c["s2b"], c["missing"]) == (1, 1, 1, 1)
+
+
+# ---------------------------------------------------------------------------
+# Cost
+# ---------------------------------------------------------------------------
+
+def test_cost_table():
+    runs = [
+        run("fixed", "t1", 0, "correct", tokens=300, tokens_spent=250, calls=10, seconds=40.0, llm_seconds=90.0,
+            usd_list=0.3, n_specialists=5,
+            tokens_spent_by_role={"specialist:lab": 150, "planner": 50, "auditor": 50},
+            tokens_by_role={"specialist:lab": 200, "planner": 50, "auditor": 50}),
+        run("fixed", "t2", 0, "correct", tokens=100, tokens_spent=100, calls=4, seconds=20.0, llm_seconds=30.0,
+            usd_list=0.1, n_specialists=3, stopped="budget",
+            tokens_spent_by_role={"specialist:cardiology": 50, "planner": 50}, tokens_by_role={}),
+        run("adaptive", "t1", 0, "correct", tokens=80, calls=3, seconds=10.0, llm_seconds=12.0, usd_list=0.05,
+            tokens_by_role={"specialist:lab": 30, "triage": 50}),               # an older row: metered only
+        run("adaptive", "t1", 1, "correct", tokens=60, tokens_spent=60, calls=0, seconds=5.0, llm_seconds=0.0,
+            usd_list=0.0, n_specialists=0, tokens_spent_by_role={"triage": 60}, tokens_by_role={"triage": 60}),
+    ]
+    out = describe.cost_table(runs, ["fixed", "adaptive"])
+    f, a = out["fixed"], out["adaptive"]
+    assert f["measure"] == "spent" and f["tokens"]["median"] == 175 and f["tokens"]["mean"] == 175
+    assert f["specialist_tokens"] == {"mean": 100, "n": 2, "missing": 0}
+    assert f["other_tokens"] == {"mean": 75, "n": 2, "missing": 0} and f["specialist_share"] == pytest.approx(200 / 350)
+    assert f["specialists_per_task"] == {"mean": 4.0, "min": 3.0, "max": 5.0, "tasks": 2, "runs_missing": 0}
+    assert (f["llm_seconds"]["mean"], f["seconds"]["mean"], f["calls"]["mean"]) == (60.0, 30.0, 7.0)
+    assert f["usd_list"]["total"] == pytest.approx(0.4) and f["runs_at_token_cap"] == 1
+    # one row without the split per role spent: the label falls back on the metered measure throughout
+    assert a["measure"] == "metered" and a["tokens"]["mean"] == 70
+    assert a["specialist_tokens"]["mean"] == 15 and a["other_tokens"]["mean"] == 55
+    assert a["specialists_per_task"]["mean"] == 0.5 and a["runs_without_a_call"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Routing
+# ---------------------------------------------------------------------------
+
+def test_the_profile_terms_are_the_plan_s_and_name_every_profile():
+    assert set(describe.PROFILE_TERMS) == set(load_profiles())
+    assert describe.map_area("Cardiology") == "cardiology" and describe.map_area("heart") == "cardiology"
+    assert describe.map_area("critical_care") == describe.map_area("Intensive-Care") == "critical_care"
+    assert describe.map_area("ICU") == "critical_care"
+    assert describe.map_area("laboratory_medicine") == describe.map_area("Clinical  Chemistry") == "lab"
+    assert describe.map_area("kidney") == "nephrology" and describe.map_area("medications") == "pharmacy"
+    assert describe.map_area("general medicine") is None and describe.map_area("cardiac surgery") is None
+    assert describe.map_area("labs") is None                          # equality, not containment
+    assert describe.mapped_profiles(["renal", "general medicine", "kidney", "heart"]) == (
+        ["cardiology", "nephrology"], ["general medicine"])
+
+
+def test_routing_table_groups_runs_that_disagree():
+    tasks = {"t1": TaskInfo("t1", clinical_areas=["Cardiology", "renal", "general medicine"]),
+             "t2": TaskInfo("t2", clinical_areas=["laboratory medicine"])}
+
+    def tri(*names):
+        return {"selected": [{"specialist": n, "reason": "r"} for n in names], "skipped": []}
+
+    runs = [run("adaptive", "t1", 0, "correct", state("adaptive", triage=tri("cardiology"))),
+            run("adaptive", "t1", 1, "correct", state("adaptive", triage=tri("cardiology"))),
+            run("adaptive", "t1", 2, "correct", state("adaptive", triage=tri("lab", "cardiology"))),
+            run("adaptive", "t2", 0, "correct", state("adaptive", triage=tri("lab"))),
+            run("adaptive", "t2", 1, "failed", state("adaptive", triage=None)),
+            run("single", "t1", 0, "correct", state("single")),            # not an adaptive run
+            run("adaptive-no-answers", "t2", 0, "correct", state("adaptive", triage=tri()))]
+    r = describe.routing_table(runs, tasks)
+    assert r["labels"] == ["adaptive", "adaptive-no-answers"]
+    t1, t2, ab = r["tasks"]
+    assert (t1["mapped"], t1["unmapped_areas"], t1["agree"]) == (["cardiology", "nephrology"], ["general medicine"], False)
+    assert t1["groups"] == [
+        {"runs": [0, 1], "selected": ["cardiology"], "both": ["cardiology"], "selected_only": [], "mapped_only": ["nephrology"]},
+        {"runs": [2], "selected": ["cardiology", "lab"], "both": ["cardiology"], "selected_only": ["lab"],
+         "mapped_only": ["nephrology"]}]
+    assert t2["groups"][1] == {"runs": [1], "selected": None}
+    assert ab["groups"] == [{"runs": [0], "selected": [], "both": [], "selected_only": [], "mapped_only": ["lab"]}]
+    assert r["totals"]["adaptive"] == {"runs": 4, "both": 4, "selected_only": 1, "mapped_only": 3,
+                                       "runs_without_triage": 1}
+
+
+# ---------------------------------------------------------------------------
+# Groups and decisions
+# ---------------------------------------------------------------------------
+
+def test_the_large_reference_group_needs_20_rows_and_3_of_each_label():
+    assert TaskInfo("t", ref_rows=20, ref_positive=3).large_reference is True
+    assert TaskInfo("t", ref_rows=20, ref_positive=17).large_reference is True
+    assert TaskInfo("t", ref_rows=19, ref_positive=5).large_reference is False
+    assert TaskInfo("t", ref_rows=20, ref_positive=2).large_reference is False
+    assert TaskInfo("t", ref_rows=20, ref_positive=18).large_reference is False       # 2 negatives
+    assert TaskInfo("t").large_reference is None
+
+
+def test_groups_table():
+    tasks = {"a": TaskInfo("a", ["k"], "readmission", [], True, "definition", ref_rows=30, ref_positive=5),
+             "b": TaskInfo("b", ["k"], "mortality", [], False, "unchanged", ref_rows=10, ref_positive=5),
+             "c": TaskInfo("c", [], "mortality", [], False, "request", ref_rows=50, ref_positive=10)}
+    runs = [run("single", "a", 0, "correct"), run("single", "a", 1, "runs_but_wrong"),
+            run("single", "b", 0, "correct"), run("single", "b", 1, "correct"),
+            run("single", "c", 0, "failed"), run("single", "c", 1, "failed"),
+            run("fixed", "a", 0, "correct"), run("fixed", "a", 1, "correct"),
+            run("fixed", "b", 0, "runs_but_wrong"), run("fixed", "b", 1, "correct"),
+            run("fixed", "c", 0, "correct"), run("fixed", "c", 1, "runs_but_wrong")]
+    assert describe.task_shares(runs[:6]) == {"a": Fraction(1, 2), "b": Fraction(1), "c": Fraction(0)}
+    out = {(g["grouping"], g["group"]): g for g in describe.groups_table(runs, ["single", "fixed"], tasks)}
+    assert set(out) == {("specification", "underspecified"), ("specification", "fully specified"),
+                        ("task type", "readmission"), ("task type", "mortality"),
+                        ("the guide's worked example", "resembles it"), ("the guide's worked example", "does not"),
+                        ("changed after the first pass", "definition changed"),
+                        ("changed after the first pass", "definition not changed"),
+                        ("reference on the demo data", "at least 20 rows, at least 3 of each label"),
+                        ("reference on the demo data", "smaller")}
+    under = out[("specification", "underspecified")]
+    assert under["tasks"] == ["a", "b"]
+    assert under["per_label"]["single"] == {"tasks": 2, "mean_share": 0.75, "correct_runs": 3, "runs": 4, "solved": 1}
+    assert under["per_label"]["fixed"] == {"tasks": 2, "mean_share": 0.75, "correct_runs": 3, "runs": 4, "solved": 1}
+    assert under["pairs"] == [{"a": "single", "b": "fixed", "tasks": 2, "a_higher": 1, "a_lower": 1}]
+    mort = out[("task type", "mortality")]
+    assert mort["tasks"] == ["b", "c"] and mort["pairs"][0]["a_higher"] == 1 and mort["pairs"][0]["a_lower"] == 1
+    assert out[("reference on the demo data", "smaller")]["tasks"] == ["b"]
+    assert out[("changed after the first pass", "definition changed")]["tasks"] == ["a"]
+    # a task without a description is in a group of its own
+    lone = describe.groups_table([run("single", "z", 0, "correct")], ["single"], {})
+    assert {g["group"] for g in lone} == {"task not described"}
+
+
+def test_decision_table():
+    tasks = {"a": TaskInfo("a", ["k1", "k2", "k3"], defaults={"k1": "default", "k2": "non-default", "k3": "default"}),
+             "c": TaskInfo("c", [])}
+    showing = {("a", "k1"): {1, 2}, ("a", "k2"): set(), ("a", "k3"): None}
+    runs = [run("fixed", "a", 0, "correct", asked_received=["k1", "k2"]),
+            run("fixed", "a", 1, "runs_but_wrong", asked_received=["k2"]),
+            run("fixed", "a", 2, "failed", asked_received=[]),
+            run("fixed", "a", 3, "runs_but_wrong"),                        # an old row: received not recorded
+            run("fixed", "c", 0, "correct")]
+    failing = {"fixed-a-0": set(), "fixed-a-1": {2, 7}, "fixed-a-2": None, "fixed-a-3": {7}}
+    d = describe.decision_table(runs, ["fixed"], tasks, showing, failing)
+    assert d["n_decisions"] == 2 and d["left_out"] == [["a", "k3"]]
+    k1 = d["decisions"][0]
+    assert (k1["key"], k1["answer"], k1["showing_patients"]) == ("k1", "default", 2)
+    assert k1["per_label"]["fixed"] == {"run_decisions": 4, "received": 1, "received_unknown": 1, "correct": 2,
+                                        "correct_unknown": 0, "received_correct": 1, "received_wrong": 0,
+                                        "missed_correct": 0, "missed_wrong": 2}
+    k2 = d["decisions"][1]["per_label"]["fixed"]                  # no hidden patient shows k2: no correct value
+    assert (k2["received"], k2["correct"], k2["correct_unknown"]) == (2, 0, 4)
+    assert set(d["by_answer"]) == {"default", "non-default"}
+    assert d["by_answer"]["default"]["fixed"]["run_decisions"] == 4
+    # held-out: no key anywhere
+    h = describe.decision_table(runs, ["fixed"], tasks, showing, failing, with_keys=False)
+    assert "decisions" not in h and h["left_out"] == ["a"] and h["by_answer"] == d["by_answer"]
+    assert "k1" not in json.dumps(h) and "k3" not in json.dumps(h)
+
+
+def test_other_table():
+    runs = [run("fixed", "a", 0, "correct", audit_agree=1.0, jaccard=1.0, seconds=10.0, usd_list=0.2,
+                audited=True, pre_audit_status="runs_but_wrong"),
+            run("fixed", "b", 0, "runs_but_wrong", audit_agree=0.5, jaccard=0.5, seconds=30.0, usd_list=0.4,
+                audited=True, pre_audit_status="correct"),
+            run("fixed", "c", 0, "failed", runs=False, audit_agree=None, jaccard=None, seconds=20.0, usd_list=0.0,
+                audited=True, pre_audit_status="failed")]
+    o = describe.other_table(runs, ["fixed"])["fixed"]
+    assert o["audit_agree"] == {"mean": 0.75, "n": 2, "missing": 1} and o["jaccard"]["mean"] == 0.75
+    assert (o["repaired"], o["wrong_before"], o["regressed"], o["right_before"]) == (1, 2, 1, 1)
+    assert o["seconds"]["median"] == 20.0 and o["seconds"]["p90"] == pytest.approx(28.0)
+    assert o["usd_list"]["total"] == pytest.approx(0.6)
+
+
+# ---------------------------------------------------------------------------
+# A real development batch
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def m8f(tmp_path_factory):
+    """dev-m8f rescored with the current scorer into a scratch folder (the committed rows predate newer fields)."""
+    if not runs_dir().is_dir():
+        pytest.skip("no saved runs (results/runs)")
+    out = tmp_path_factory.mktemp("eval") / "dev-m8f"
+    info, _ = rescore_batch(M8F, out, figures=False)
+    if info["missing_run"]:
+        pytest.skip("saved runs of dev-m8f are missing")
+    return out
+
+
+@pytest.fixture(scope="module")
+def m8f_desc(m8f):
+    return describe.describe_batch(m8f)
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_outcome(m8f_desc):
+    o = m8f_desc["outcome"]
+    assert m8f_desc["labels"] == ["single", "fixed", "adaptive"] and m8f_desc["n_without_state"] == 0
+    assert [o[s]["correct"] for s in ("single", "fixed", "adaptive")] == [4, 6, 6]    # plan, header
+    assert all(o[s]["runs"] == 8 and o[s]["failed"] == 0 for s in o)
+    assert o["single"]["stopped"] == {"finish": 8} and o["fixed"]["stopped"] == {"audit_pass": 7, "repair_cap": 1}
+    assert [o[s]["silent"] for s in ("single", "fixed", "adaptive")] == [4, 1, 2]
+    assert o["single"]["untested_runs"] == [["readmission_30d_plain", 1, "correct"]]
+    assert (o["single"]["untested_wrong"], o["single"]["tested_earlier"]) == (0, 0)
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_gate(m8f_desc):
+    g = m8f_desc["gate"]
+    assert g["single"]["kind"] == "self-test" and g["fixed"]["kind"] == g["adaptive"]["kind"] == "audit"
+    assert all(g[s]["checked"] == 8 and g[s]["not_checked"] == g[s]["unknown"] == 0 for s in g)
+    assert all(g[s]["pre_status_not_recorded"] == g[s]["pre_status_assumed_failed"] == 0 for s in g)
+    assert (g["single"]["repaired"], g["single"]["regressed"]) == (1, 0)
+    assert (g["fixed"]["wrong_final"], g["fixed"]["wrong_final_passed"]) == (2, 1)
+    assert (g["adaptive"]["wrong_final"], g["adaptive"]["wrong_final_passed"]) == (2, 2)
+    assert all(g[s]["correct_final_repair_cap"] == 0 for s in g)
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_clarification(m8f_desc):
+    c = m8f_desc["clarification"]
+    recall = [round(c[s]["recall_any_key"]["mean"], 2) for s in ("single", "fixed", "adaptive")]
+    assert recall == [0.56, 0.92, 0.92]                                                 # plan, header
+    assert all(c[s]["recall_must_ask_key"] == c[s]["recall_any_key"] for s in c)       # no dev carrier key
+    assert all(c[s]["runs_underspecified"] == 8 and c[s]["runs_fully_specified"] == 0 for s in c)
+    assert all(c[s]["carrier_only"]["sum"] == 0 and c[s]["coverage"] is None for s in c)
+    assert [c[s]["unmatched"]["sum"] for s in ("single", "fixed", "adaptive")] == [2, 0, 0]
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_cost(m8f_desc):
+    cost = m8f_desc["cost"]
+    assert all(cost[s]["measure"] == "spent" and cost[s]["runs_at_token_cap"] == 0 for s in cost)
+    assert cost["single"]["specialist_tokens"]["mean"] == 0 and cost["single"]["specialists_per_task"]["mean"] == 0
+    assert cost["fixed"]["specialists_per_task"] == {"mean": 5, "min": 5, "max": 5, "tasks": 4, "runs_missing": 0}
+    assert 0 < cost["adaptive"]["specialists_per_task"]["mean"] <= 1                    # 0 or 1 per task (plan §4)
+    assert cost["adaptive"]["tokens"]["mean"] < cost["fixed"]["tokens"]["mean"]
+    assert all(cost[s]["specialist_tokens"]["mean"] + cost[s]["other_tokens"]["mean"]
+               == pytest.approx(cost[s]["tokens"]["mean"]) for s in cost)
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_routing(m8f_desc):
+    by_task = {e["task_id"]: e for e in m8f_desc["routing"]["tasks"]}
+    assert m8f_desc["routing"]["labels"] == ["adaptive"] and all(e["agree"] for e in by_task.values())
+    assert by_task["hf_readmission_30d"]["mapped"] == ["cardiology"]
+    assert by_task["meds_dev_hyponatremia"]["mapped"] == ["lab", "nephrology"]
+    assert by_task["meds_dev_mortality_in_icu"]["mapped"] == ["critical_care"]
+    assert by_task["readmission_30d_plain"]["unmapped_areas"] == ["general medicine"]
+    assert by_task["meds_dev_hyponatremia"]["groups"][0]["mapped_only"] == ["nephrology"]
+    assert m8f_desc["routing"]["totals"]["adaptive"]["runs"] == 8
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_groups(m8f_desc):
+    groups = {(g["grouping"], g["group"]): g for g in m8f_desc["groups"]}
+    tasks = sorted({e["task_id"] for e in m8f_desc["routing"]["tasks"]})
+    under = groups[("specification", "underspecified")]
+    assert under["tasks"] == tasks and ("specification", "fully specified") not in groups
+    assert [under["per_label"][s]["correct_runs"] for s in ("single", "fixed", "adaptive")] == [4, 6, 6]
+    assert under["pairs"][0] == {"a": "single", "b": "fixed", "tasks": 4, "a_higher": 0, "a_lower": 1}
+    assert groups[("task type", "readmission")]["tasks"] == ["hf_readmission_30d", "readmission_30d_plain"]
+    assert groups[("the guide's worked example", "resembles it")]["tasks"] == ["hf_readmission_30d"]
+    assert groups[("changed after the first pass", "definition not changed")]["tasks"] == tasks
+    assert groups[("reference on the demo data", "at least 20 rows, at least 3 of each label")]["tasks"] == tasks
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_decisions(m8f_desc):
+    d = m8f_desc["decisions"]
+    assert d["n_decisions"] == 10 and d["left_out"] == []
+    assert sum(c["run_decisions"] for per in d["by_answer"].values() for c in per.values()) == 3 * 2 * 10
+    assert all(d["by_answer"][a][s]["received_unknown"] == d["by_answer"][a][s]["correct_unknown"] == 0
+               for a in d["by_answer"] for s in d["by_answer"][a])
+    gap = next(x for x in d["decisions"] if x["key"] == "timing.gap")
+    assert gap["answer"] == "non-default" and gap["showing_patients"] > 0
+    assert gap["per_label"]["fixed"]["received_correct"] == 2 and gap["per_label"]["single"]["missed_wrong"] == 2
+
+
+@pytest.mark.demo_data
+def test_dev_m8f_other(m8f_desc):
+    other = m8f_desc["other"]
+    assert all(0 < other[s]["jaccard"]["mean"] <= 1 and other[s]["audit_agree"]["n"] == 8 for s in other)
+    assert (other["single"]["repaired"], other["single"]["wrong_before"]) == (1, 5)
+    assert all(other[s]["seconds"]["median"] <= other[s]["seconds"]["p90"] for s in other)
+    assert other["adaptive"]["usd_list"]["total"] < other["fixed"]["usd_list"]["total"]
+
+
+@pytest.mark.demo_data
+def test_describe_cli_on_a_development_batch(m8f, capsys):
+    assert describe.main([str(m8f)]) == 0
+    md = (m8f / describe.DESCRIBE_MD).read_text()
+    desc = json.loads((m8f / describe.DESCRIBE_JSON).read_text())
+    assert md == capsys.readouterr().out.split("wrote ")[0]
+    for heading in ("## Outcome", "## The auditor as a gate", "## Clarification", "## Cost", "## Routing",
+                    "## Groups", "### Per must-ask decision", "## Other metrics of the brief"):
+        assert heading in md
+    assert "`timing.gap`" in md and "not computed (no `coverage.jsonl`" in md
+    assert desc["outcome"]["fixed"]["correct"] == 6 and not desc["heldout"]
+
+
+@pytest.mark.demo_data
+def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
+    batch = tmp_path / "dev-m8f-old"
+    batch.mkdir()
+    for name in ("scores.jsonl", "config.resolved.yaml"):
+        shutil.copyfile(M8F / name, batch / name)
+    desc = describe.describe_batch(batch, aces=False)
+    assert desc["rows_missing_fields"]["pre_audit_status"] == 24 and desc["decisions"] is None
+    assert desc["gate"]["fixed"]["pre_status_not_recorded"] == 8 and desc["gate"]["fixed"]["checked"] == 8
+    assert desc["clarification"]["fixed"]["recall_must_ask_key"] == {"mean": None, "n": 0, "missing": 8}
+    assert desc["cost"]["fixed"]["measure"] == "metered"
+    md = describe.markdown(desc)
+    assert "Rescore the batch first" in md and "not recorded" in md and "Not computed (`--no-aces`)" in md
+
+
+@pytest.mark.demo_data
+def test_a_heldout_batch_shows_no_key_question_request_or_patient(m8f, tmp_path, capsys):
+    """A batch the rows call held-out gives aggregate tables only (task ids may appear)."""
+    root = tmp_path / "tasks"
+    shutil.copytree(DEV, root)
+    batch = tmp_path / "heldout-copy"
+    batch.mkdir()
+    rows = [dict(r, task_set=str(root)) for r in read_rows(m8f)]
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    shutil.copyfile(m8f / "config.resolved.yaml", batch / "config.resolved.yaml")
+    assert describe.main([str(batch)]) == 0
+    printed = capsys.readouterr()
+    md = (batch / describe.DESCRIBE_MD).read_text()
+    text = md + (batch / describe.DESCRIBE_JSON).read_text() + printed.out + printed.err
+    assert "Held-out batch: aggregate tables only." in md and "hf_readmission_30d" in md
+    secrets = set()
+    for r in rows:
+        secrets |= set(r["must_ask"]) | set(r["asked"]) | {v for v in r["asked_matched"].values() if v}
+        st = RunState.load(runs_dir() / r["run_id"])
+        secrets |= {q.draft.question for q in st.questions} | {q.answer for q in st.questions}
+        secrets.add(" ".join(st.request.split()[:8]))
+    secrets.discard("No preference; use the usual definition.")
+    assert secrets and not [s for s in secrets if s in text]
+    desc = json.loads((batch / describe.DESCRIBE_JSON).read_text())
+    assert desc["heldout"] and "decisions" not in desc["decisions"] and desc["decisions"]["n_decisions"] == 10
