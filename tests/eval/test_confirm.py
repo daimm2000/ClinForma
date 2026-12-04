@@ -469,6 +469,27 @@ def test_a_locked_batch_is_analysed_with_the_r_of_the_lock(tmp_path, capsys):
     assert cf.main([str(b)]) == 3 and "gives no R" in capsys.readouterr().err
 
 
+def test_unscored_cells_name_the_command_that_scores_them_until_the_lock(tmp_path):
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    b = _write(tmp_path / "dev-x", rows, attempts=[{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1,
+                                                     "class": "unscored"}])
+    assert cf.main([str(b)]) == 0
+    md = (b / "confirm.md").read_text()
+    command = f"python experiments/evaluate.py --score-unscored {b}"
+    assert f"1 cells ended unscored and have no row: score them from their saved state: {command}." in md
+    assert json.loads((b / "confirm.json").read_text())["score_unscored"] == command
+    copy = _write(tmp_path / "dev-x-full", rows, attempts=[{"label": S, "task_id": "t06", "run_index": 0,
+                                                            "attempt": 1, "class": "unscored"}])
+    (copy / "fullscore.json").write_text("{}")                   # a copy: the runner's folder is where they are scored
+    assert cf.main([str(copy)]) == 0
+    assert "--score-unscored results/eval/<the batch the runner wrote>" in (copy / "confirm.md").read_text()
+    _lock(b, 1, "deadline")                                       # nothing is scored after the lock
+    assert cf.main([str(b)]) == 0
+    md = (b / "confirm.md").read_text()
+    assert "--score-unscored" not in md and "locked before they were scored, so they count as unresolved" in md
+    assert "score_unscored" not in json.loads((b / "confirm.json").read_text())
+
+
 def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
     rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
     attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "crash_system", "session": "s1",

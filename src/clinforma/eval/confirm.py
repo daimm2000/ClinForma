@@ -73,6 +73,7 @@ SYSTEM_FAILURE_CLASSES = ("system_error", "crash_system")
 CORRECT, RBW, FAILED = "correct", "runs_but_wrong", "failed"
 STATUSES = (CORRECT, RBW, FAILED)
 MAX_RUNS = 3
+SCORE_UNSCORED = "python experiments/evaluate.py --score-unscored {folder}"    # scores the saved state; no run
 INTERIM = "interim, run 1 of 3"
 COVERAGE, ATTEMPTS = "coverage.jsonl", "attempts.jsonl"
 MEMBERS = ("P", "H1", "H2", "H3")
@@ -993,7 +994,11 @@ def markdown(res: Mapping, title: str = "") -> str:
          + ", ".join(f"{lab} {res['system_failures'][lab]}" for lab in labels)
          + ". Unresolved cells: " + ", ".join(f"{lab} {res['unresolved'][lab]}" for lab in labels) + "."]
     if res["unscored"]:
-        L.append(f"\n{res['unscored']} cells ended unscored and have no row: score them from their saved state.")
+        if res.get("lock"):         # nothing is scored after the lock (plan §2): they stay unresolved (§9)
+            text = "the confirmatory data were locked before they were scored, so they count as unresolved"
+        else:
+            text = "score them from their saved state: " + res.get("score_unscored", SCORE_UNSCORED.format(folder="<folder>"))
+        L.append(f"\n{res['unscored']} cells ended unscored and have no row: {text}.")
     if show and res["dropped"]:
         L.append("\nDropped: " + "; ".join(f"{t} run {i} (no cell for {', '.join(m)})" for t, i, m in res["dropped"]))
     if show and res["left_out"]:
@@ -1187,6 +1192,9 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
            "s1": None if s1 is None else Path(s1).name, "s3": None if s3 is None else Path(s3).name, **res,
            "attempt_log": inputs.sessions,
            "lock": None if locked is None else {k: locked.get(k) for k in ("locked_at", "condition", "R")}}
+    if res["unscored"] and locked is None:      # scored in the runner's folder; a copy is then made again from it
+        res["score_unscored"] = SCORE_UNSCORED.format(
+            folder=data_lock.show(batch) if data_lock.runner_batch(batch) else "results/eval/<the batch the runner wrote>")
     if heldout and not list_tasks:
         res = redact(res)
     res = stamped_json(res, stamp)

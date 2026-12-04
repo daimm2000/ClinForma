@@ -408,6 +408,7 @@ def lines(records):
 
 def test_runner_records_are_the_runner_s_lines_only(tmp_path):
     assert rescore.RUNNER_LOGS == ("attempts.jsonl", "errors.jsonl")
+    assert "``errors.jsonl``, the crash log of batches run before\n  attempts.jsonl existed" in rescore.__doc__
     assert rescore.runner_records(tmp_path, "errors.jsonl") == []                 # no such log
     kept = [crash("single"), crash("fixed", 1)]
     (tmp_path / "errors.jsonl").write_text(

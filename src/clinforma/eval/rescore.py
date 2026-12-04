@@ -20,9 +20,10 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   how many rows its value changed, the rows whose status changed (``verdict_changes``: label, task, run index,
   old and new status), and how many runs the batch runner attempted that have no score row
   (``runs_without_row``). The error analysis reads it to analyse the new batch the way it was scored;
-- ``attempts.jsonl`` and ``errors.jsonl``: the batch runner's own lines about its attempts and its crashed runs,
-  when the batch has them (with ``--only-labels``, the lines of those labels, and every note such as the lock's).
-  A run that crashed has no score row, so without them the new folder could not tell that the run was ever tried;
+- ``attempts.jsonl``, the batch runner's line per attempt, and ``errors.jsonl``, the crash log of batches run before
+  attempts.jsonl existed (a line per crashed run), when the batch has them (with ``--only-labels``, the lines of
+  those labels, and every note such as the lock's). A run that crashed has no score row, so without them the new
+  folder could not tell that the run was ever tried;
 - ``lock.json``: a copy of the batch's, once its confirmatory data are locked (``eval/lock.py``), so that the
   steps after the lock find it in the new folder;
 - ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows. The new
@@ -88,8 +89,9 @@ would describe a metric the row was not scored with (S1 left out whole subjects 
 
 
 RUNNER_LOGS = ("attempts.jsonl", "errors.jsonl")
-"""Where the batch runner records its runs besides the score rows: one line per attempt, or (the runner before it
-recorded attempts) one line per crashed run. They are the only trace of a run that left no score row."""
+"""Where the batch runner records its runs besides the score rows: ``attempts.jsonl``, one line per attempt, and
+``errors.jsonl``, the crash log of batches run before attempts.jsonl existed (one line per crashed run). They are the
+only trace of a run that left no score row."""
 
 
 class RescoreError(Exception):
@@ -204,8 +206,8 @@ def runner_records(source: Path, name: str, only_labels: list[str] | None = None
     """The records of one of the batch runner's logs (``RUNNER_LOGS``) in a batch folder, in file order.
 
     Left out: a line that is not a JSON object (a killed runner can cut its last line short); a record of the
-    error analysis, which once wrote under the crash log's name ``errors.jsonl`` and gives every record a
-    ``category``; and, with ``only_labels``, the records of other labels. A note in the attempt log (a record with
+    error analysis, which once wrote under the name of the crash log of batches run before attempts.jsonl existed
+    (``errors.jsonl``) and gives every record a ``category``; and, with ``only_labels``, the records of other labels. A note in the attempt log (a record with
     ``kind``, such as the lock's) is about the whole batch and is kept whatever ``only_labels`` says; it is no
     attempt, and every reader of the log skips it (``failures.is_attempt``).
     """
