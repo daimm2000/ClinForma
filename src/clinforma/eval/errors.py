@@ -37,9 +37,9 @@ the task folder as it is now; when that gives a run another status than its scor
 such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored batch is analysed
 the way it was scored: with the task folders and the demo subjects its ``rescore.json`` names.
 
-For a held-out batch it prints the counts per category only, and ``error_analysis.md`` leaves out the per-run
-table, unless ``--per-run`` is given (CLAUDE.md hard rule 2). ``error_analysis.jsonl`` names every wrong run, as
-``scores.jsonl`` does.
+For a held-out batch (and for a batch that was rescored as one) it prints the counts per category only, and
+``error_analysis.md`` leaves out the per-run table, unless ``--per-run`` is given (CLAUDE.md hard rule 2).
+``error_analysis.jsonl`` names every wrong run, as ``scores.jsonl`` does.
 """
 
 from __future__ import annotations
@@ -268,7 +268,8 @@ def main(argv: list[str] | None = None) -> int:
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
     rows = load_rows(batch)
-    per_run = args.per_run or not is_heldout(rows, batch)
+    heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))   # as the rescoring saw it
+    per_run = args.per_run or not heldout
     try:
         with library_messages_silenced(not per_run):
             records = analyse_rows(rows, *scored_against(batch))

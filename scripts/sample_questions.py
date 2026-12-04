@@ -102,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
     qs = questions(Path(args.batch))
     picked = sample(qs, args.n, args.seed)
     kept = sum(no_preference(q) for q in picked)
-    first = f'all {kept} answered "{NO_PREFERENCE}" (rows 1 to {kept})' if kept else f'none was answered "{NO_PREFERENCE}"'
+    first = (f'all {kept} answered "{NO_PREFERENCE}" (rows 1 to {kept})' if kept
+             else f'none was answered "{NO_PREFERENCE}"')
     print(f"{len(qs)} questions in {args.batch}; sample of {len(picked)}, seed {args.seed}: {first}; "
           f"{len(picked) - kept} drawn at random, stratified by system\n")
     print("| # | System | Task | Run | Key (matched) | Question | Answer | Verdict |\n|---|---|---|---|---|---|---|---|")

@@ -252,6 +252,18 @@ def test_a_rescored_batch_is_analysed_against_the_task_folders_it_was_scored_wit
     assert "| adaptive | readmission_30d_plain | 0 | settled_wrong |" in capsys.readouterr().out
 
 
+@pytest.mark.demo_data
+def test_a_batch_that_was_rescored_as_heldout_stays_counts_only(tmp_path, runs, capsys):
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    batch = _write_batch(tmp_path / "formal-r1", [_row()])        # neither its name nor its rows say held-out
+    (batch / "rescore.json").write_text(json.dumps({"heldout": True, "task_root": None}))
+    assert errors.main([str(batch)]) == 0
+    out = capsys.readouterr().out
+    assert PLAIN.name not in out and "adaptive {'missed_question': 1}" in out
+    assert "| adaptive | readmission_30d_plain |" not in (batch / "error_analysis.md").read_text()
+
+
 def test_a_batch_without_wrong_runs_gives_an_empty_analysis(tmp_path, runs, capsys):
     batch = _write_batch(tmp_path / "dev-x", [_row(status="correct")])
     assert errors.main([str(batch)]) == 0
