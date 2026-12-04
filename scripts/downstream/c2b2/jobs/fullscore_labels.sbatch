@@ -14,12 +14,22 @@
 #   sbatch [--array=0-<N-1>] --export=ALL,NAME=<batch>,EXPORT_DIR=<folder with configs/ and manifest.json>,MEDS_ROOT=<MEDS root> \
 #          $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch
 # MEDS_ROOT: $C/data/mimiciv_demo (public demo, for testing) or $C/data/mimiciv_full (credentialed).
+# Optional: ONLY=<sha prefix>[:<sha prefix>...] labels only those configs (the array tasks split them); ATTEMPT=2 marks
+# the repeat of a job that stopped for memory, time or the file system (default 1); FS_WORK=<folder> replaces the work
+# folder. compare --attempt 1 writes the repeat's exact lines (analysis plan §9): do not repeat it by hand.
+# The repeat's --mem and --time are four times the values above, read from this file: change them here only.
 set -euo pipefail
 source /groups/mm6677_gp/hg2817/clinforma/code/current/scripts/downstream/c2b2/env.sh
 : "${NAME:?set NAME}" "${EXPORT_DIR:?set EXPORT_DIR}" "${MEDS_ROOT:?set MEDS_ROOT}"
-OUT="$WORK/fullscore-$(basename "$MEDS_ROOT")"     # one work folder per dataset: rows are named by config alone
+OUT="${FS_WORK:-$WORK/fullscore-$(basename "$MEDS_ROOT")}"     # one work folder per dataset: rows are named by config alone
 I=$(( ${SLURM_ARRAY_TASK_ID:-0} - ${SLURM_ARRAY_TASK_MIN:-0} )) N=${SLURM_ARRAY_TASK_COUNT:-1}
+ONLY_ARGS=()
+if [[ -n "${ONLY:-}" ]]; then                     # several prefixes, separated by ":" (sbatch --export splits at ",")
+  read -r -a PREFIXES <<< "${ONLY//:/ }"
+  ONLY_ARGS=(--only "${PREFIXES[@]}")
+fi
 "$VENVS/cf/bin/python" "$CODE/scripts/downstream/c2b2/guard.py" \
   --name "fullscore-labels-$NAME-${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}_$I" --expect "$OUT/rows" --expect "$OUT/errors.json" -- \
   "$VENVS/cf/bin/python" -m clinforma.eval.fullscore labels --meds-root "$MEDS_ROOT" --export "$EXPORT_DIR" \
-  --work "$OUT" --slice "$I/$N" --workers "${WORKERS:-$SLURM_CPUS_PER_TASK}"
+  --work "$OUT" --slice "$I/$N" --workers "${WORKERS:-$SLURM_CPUS_PER_TASK}" --attempt "${ATTEMPT:-1}" \
+  ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"}

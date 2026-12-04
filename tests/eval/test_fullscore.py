@@ -87,8 +87,16 @@ ROWS_OF = {**OUTPUTS, "flip_again": OUTPUTS["label_flip"],                      
            "all_false": [(s, at(1), False) for s in range(1, 7)],                    # one label only
            "all_true": [(s, at(1), True) for s in range(1, 7)],
            "no_rows": []}
-CONFIGS = {name: f"kind: {name}\n" for name in [*ROWS_OF, "broken"]}
+STOPS = ("oom", "aces_oom", "numpy_oom", "disk", "slow", "half")
+"""Configs whose labels job stops (plan §9): for memory, time or the file system on every shard, and "half", which
+runs out of memory on the train shards, fails with an error of its own on held_out and gives the reference's rows on
+tuning."""
+CONFIGS = {name: f"kind: {name}\n" for name in [*ROWS_OF, "broken", *STOPS]}
 CONFIGS["same_rows"] = "# the reference's rows, written another way\nkind: same_rows\n"
+
+
+class _ArrayMemoryError(MemoryError):
+    """What numpy raises when an array cannot be allocated: a MemoryError whose name is not a built-in one."""
 
 
 def sha(name: str) -> str:
@@ -104,10 +112,23 @@ def frame(rows) -> pl.DataFrame:
 def fake_run(cfg: str, shard: Path) -> pl.DataFrame:
     """What ACES would give on one shard: the config's rows of the shard's subjects."""
     kind = re.search(r"kind: (\w+)", cfg)[1]
-    if kind == "broken":
+    if kind == "broken" or (kind == "half" and shard.parent.name == "held_out"):
         raise ValueError("could not read value 10002930 at 2150-01-02 10:00")   # a message that quotes data
+    if kind == "oom" or (kind == "half" and shard.parent.name == "train"):
+        raise MemoryError()
+    if kind == "aces_oom":                              # as aces_runner wraps what ACES raised
+        try:
+            raise MemoryError()
+        except MemoryError as e:
+            raise AcesError(f"MemoryError: {e}") from e
+    if kind == "numpy_oom":
+        raise _ArrayMemoryError("Unable to allocate 3.20 GiB for an array with shape (430000000,)")
+    if kind == "disk":
+        raise OSError(28, "No space left on device")
+    if kind == "slow":
+        raise TimeoutError("the shard took too long")
     subjects = set(pl.read_parquet(shard, columns=["subject_id"])["subject_id"].to_list())
-    return frame([r for r in ROWS_OF[kind] if r[0] in subjects])
+    return frame([r for r in ROWS_OF.get(kind, REFERENCE_ROWS) if r[0] in subjects])
 
 
 def write_export(root: Path, finals: dict[str, str | None], reference: str = "reference", task: str = "t1",
@@ -464,7 +485,8 @@ def test_labels_write_each_config_s_rows_per_shard_and_resume(synthetic):
     assert pl.read_parquet(work / "rows" / sha("duplicate") / "train" / "0.parquet").height == 3
     assert not (work / "rows" / sha("broken")).exists() or not list((work / "rows" / sha("broken")).rglob("*.parquet"))
     errors = json.loads((work / "errors.json").read_text())
-    assert errors == {sha("broken"): {"error_type": "ValueError", "n_shards_failed": 4}}
+    assert errors == {sha("broken"): {"error_type": "ValueError", "n_shards_failed": 4, "error_types": ["ValueError"],
+                                      "infrastructure": False}}
     assert not list(work.rglob("*.tmp"))
     # again: only the config that failed runs again; then a lost shard is written again, and a stray temporary file
     # (a job killed while writing) is not taken for a written shard
@@ -572,7 +594,7 @@ def test_compare_writes_aggregates_only_with_small_counts_as_a_range(synthetic, 
     out = tmp_path / "out" / "full_scores.json"
     doc = fs.compare(meds, export, work, out, log=quiet)
     assert json.loads(out.read_text()) == doc
-    assert doc["format"] == fs.FORMAT and doc["export"]["batch"] == "synthetic"
+    assert doc["format"] == fs.FORMAT and doc["export"]["batch"] == "synthetic" and doc["attempt"] == 1
     assert doc["export"]["git_commit"] == "abc1234" and doc["manifest"]["runs"]
     assert doc["dataset"]["n_shards"] == 4 and doc["dataset"]["n_subjects"] == "1-9"
     ref = doc["tasks"]["t1"]["configs"][sha("reference")]
@@ -689,6 +711,194 @@ def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Scoring-job failures (plan §9, "Scoring on the full data")
+# ---------------------------------------------------------------------------
+
+STOPPED = {"single": "reference", "fixed": "oom", "adaptive": "aces_oom", "single-b": "numpy_oom", "fixed-b": "disk",
+           "adaptive-b": "slow", "single-c": "half", "fixed-c": "broken"}
+JOB_STOPS = ("oom", "aces_oom", "numpy_oom", "disk", "slow")          # failures of the job, not of the config
+
+
+class Killed(BaseException):
+    """What Slurm's kill for memory or time is to a labels call: it stops at once and records nothing."""
+
+
+def _raised(kind: str) -> Exception:
+    try:
+        fake_run(CONFIGS[kind], Path("train") / "0.parquet")
+    except Exception as e:
+        return e
+    raise AssertionError(f"{kind} ran")
+
+
+def test_memory_time_and_file_system_errors_are_failures_of_the_job():
+    for kind in JOB_STOPS:
+        assert fs.infrastructure_error(_raised(kind)), kind
+    assert not fs.infrastructure_error(_raised("broken"))
+    assert not fs.infrastructure_error(AcesError("ConfigError: no window sets `label: <predicate>`"))
+    try:
+        try:
+            raise KeyError("subject 10002930")
+        except KeyError as k:
+            raise AcesError(f"KeyError: {k}") from k
+    except AcesError as e:
+        assert not fs.infrastructure_error(e)
+    assert fs.infrastructure_error(AcesError("MemoryError: "))          # the runner's own wrapping, without a cause
+    # a recorded kind, by name: the built-in MemoryError and OSError and their subclasses, bare or inside AcesError
+    for kind in ("MemoryError", "OSError", "TimeoutError", "FileNotFoundError", "PermissionError",
+                 "AcesError(MemoryError)", "AcesError(TimeoutError)"):
+        assert fs.infrastructure_kind(kind), kind
+    for kind in ("ValueError", "KeyError", "AcesError", "AcesError(KeyError)", "ComputeError", fs.JOB_STOPPED_TWICE,
+                 ""):
+        assert not fs.infrastructure_kind(kind), kind
+
+
+def _attempt(work: Path, name: str) -> dict:
+    return json.loads((work / "attempts" / f"{sha(name)}.json").read_text())
+
+
+def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_its_own(tmp_path):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", STOPPED)
+    work = tmp_path / "work"
+    res = fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    assert (res["configs"], res["configs_failed"], res["configs_stopped"]) == (8, 7, 5)
+    errors = json.loads((work / "errors.json").read_text())
+    assert errors[sha("oom")] == {"error_type": "MemoryError", "n_shards_failed": 4, "error_types": ["MemoryError"],
+                                  "infrastructure": True}
+    assert {k: (errors[sha(k)]["error_type"], errors[sha(k)]["infrastructure"]) for k in JOB_STOPS} == {
+        "oom": ("MemoryError", True), "aces_oom": ("AcesError(MemoryError)", True),
+        "numpy_oom": ("_ArrayMemoryError", True), "disk": ("OSError", True), "slow": ("TimeoutError", True)}
+    # out of memory on the two train shards and an error of its own on held_out: the config's own error decides
+    assert errors[sha("half")] == {"error_type": "ValueError", "n_shards_failed": 3,
+                                   "error_types": ["MemoryError", "ValueError"], "infrastructure": False}
+    assert errors[sha("broken")]["infrastructure"] is False
+    # every config that had shards to label records the highest attempt of a labels call that labelled it
+    assert all(_attempt(work, n) == {"attempt": 1} for n in STOPPED.values())
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("oom")], attempt=2)
+    assert _attempt(work, "oom") == {"attempt": 2} and _attempt(work, "disk") == {"attempt": 1}
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    assert _attempt(work, "oom") == {"attempt": 2}
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("reference")], attempt=2)
+    assert _attempt(work, "reference") == {"attempt": 1}                # nothing left to label: no new attempt
+    with pytest.raises(fs.FullScoreError, match="attempt"):
+        fs.make_rows(meds, export, work, run=fake_run, log=quiet, attempt=0)
+
+
+def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_repeat(tmp_path, capsys):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", STOPPED)
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    out = tmp_path / "fullscore" / "dev-x" / "full_scores.json"
+    with pytest.raises(fs.RepeatNeeded, match="5 of the 8 configs") as e:
+        fs.compare(meds, export, work, out, log=quiet)
+    assert e.value.configs == sorted(sha(n) for n in JOB_STOPS)        # "half" and "broken" do not run: no repeat
+    assert not out.exists()
+    repeat = tmp_path / "fullscore" / "dev-x" / "full_scores.repeat.sh"
+    assert e.value.path == repeat and e.value.commands == [ln for ln in repeat.read_text().splitlines()
+                                                           if ln.startswith(("JOB=", "sbatch "))]
+    labels, then = e.value.commands
+    assert labels.startswith("JOB=$(sbatch --parsable --mem=192G --time=16:00:00 --array=0-4 --export=ALL,NAME=dev-x,")
+    assert labels.endswith(f" {fs.LABELS_JOB})") and "ATTEMPT=2" in labels and "SCORES=" not in labels
+    only = re.search(r",ONLY=([0-9a-f:]+),", labels)[1].split(":")
+    assert all(len(p) >= 12 for p in only) and fs.select_configs(fs.read_export(export)[1], only) == e.value.configs
+    assert then.startswith("sbatch --dependency=afterany:${JOB%%;*} --export=ALL,NAME=dev-x,")
+    assert then.endswith(f",SCORES={out.resolve()},ATTEMPT=2 {fs.COMPARE_JOB}")
+    for cmd in (labels, then):
+        assert (f",EXPORT_DIR={export.resolve()}," in cmd and f",MEDS_ROOT={meds.resolve()}," in cmd
+                and f",FS_WORK={work.resolve()}," in cmd)
+    # the command line: exit code 3, and on stdout the number of configs and the commands; still no scores file
+    argv = ["compare", "--meds-root", str(meds), "--export", str(export), "--work", str(work), "--out", str(out),
+            "--name", "dev-x"]
+    assert fs.main(argv) == 3
+    shown = capsys.readouterr().out
+    assert "5 configs" in shown and labels in shown and then in shown and str(repeat) in shown
+    assert not out.exists()
+    assert fs.main([*argv, "--attempt", "0"]) == 2
+
+
+def test_compare_attempt_2_counts_a_config_that_stopped_again_as_not_running(tmp_path):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", STOPPED)
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    with pytest.raises(fs.FullScoreError, match="5 of the 5 configs whose labels stopped"):
+        fs.score_configs(meds, export, work, attempt=2)               # the repeat has not run: nothing is marked
+
+    def repeat(cfg, shard):              # four times the memory and time: "slow" finishes, the others stop again
+        return fake_run(cfg.replace("slow", "reference"), shard)
+
+    fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet, attempt=2)
+    assert doc["attempt"] == 2 and json.loads((tmp_path / "s.json").read_text()) == doc
+    c = doc["tasks"]["t1"]["configs"]
+    for n in ("oom", "aces_oom", "numpy_oom", "disk"):
+        assert c[sha(n)] == {"reference": False, "runs": False, "error_type": "JobStoppedTwice"}, n
+    assert fs.JOB_STOPPED_TWICE == "JobStoppedTwice"
+    assert c[sha("slow")]["runs"] is True and c[sha("slow")]["equal"] is True       # what the finished job gives
+    assert c[sha("half")] == c[sha("broken")] == {"reference": False, "runs": False, "error_type": "ValueError"}
+    assert_no_small_counts(doc)
+
+
+def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL)
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # its array task was killed
+    with pytest.raises(fs.RepeatNeeded, match="1 of the 7 configs") as e:
+        fs.score_configs(meds, export, work)
+    assert e.value.configs == [sha("missing_row")]
+
+    def killed(cfg, shard):
+        raise Killed()
+
+    with pytest.raises(Killed):                                        # the repeat is killed too
+        fs.make_rows(meds, export, work, run=killed, log=quiet, only=[sha("missing_row")], attempt=2)
+    c = fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"]
+    assert c[sha("missing_row")] == {"reference": False, "runs": False, "error_type": fs.JOB_STOPPED_TWICE}
+    assert c[sha("label_flip")]["runs"] is True and c[sha("broken")]["error_type"] == "ValueError"
+
+
+def test_a_reference_that_stops_twice_leaves_the_batch_unscored(tmp_path, batch):
+    export = tmp_path / "export"
+    fs.export(batch, export)
+    meds, work, scores = fake_meds(tmp_path / "meds"), tmp_path / "work", tmp_path / "s.json"
+
+    def run(cfg, shard):                       # the reference runs out of memory; every other config gives rows
+        if cfg == REF:
+            raise MemoryError()
+        return frame(REFERENCE_ROWS)
+
+    fs.make_rows(meds, export, work, run=run, log=quiet)
+    with pytest.raises(fs.RepeatNeeded, match="1 of the"):
+        fs.compare(meds, export, work, scores, log=quiet)
+    fs.make_rows(meds, export, work, run=run, log=quiet, only=[fs.config_sha(REF)], attempt=2)
+    task = fs.compare(meds, export, work, scores, log=quiet, attempt=2)["tasks"][PLAIN.name]
+    assert task["reference_runs"] is False
+    assert task["configs"][fs.config_sha(REF)] == {"reference": True, "runs": False,
+                                                   "error_type": fs.JOB_STOPPED_TWICE}
+    with pytest.raises(fs.FullScoreError, match="reference"):
+        fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_repeat_asks_four_times_the_labels_job_s_memory_and_time(tmp_path):
+    assert fs.job_resources(fs.LABELS_JOB) == ("48G", "04:00:00")
+    assert [fs.scale_memory(m) for m in ("48G", "500M", "1T", "4096")] == ["192G", "2000M", "4T", "16384"]
+    assert [fs.scale_time(t) for t in ("04:00:00", "8:00:00", "30", "45:30", "1-00:00:00", "2-12", "0-06:30")] == [
+        "16:00:00", "1-08:00:00", "02:00:00", "03:02:00", "4-00:00:00", "10-00:00:00", "1-02:00:00"]
+    for bad in ("", "abc", "1:2:3:4"):
+        with pytest.raises(ValueError):
+            fs.scale_time(bad)
+    script = tmp_path / "job.sbatch"
+    script.write_text("#!/bin/bash\n#SBATCH --time=01:00:00\n")
+    with pytest.raises(fs.FullScoreError, match="--mem"):
+        fs.job_resources(script)
+
+
+# ---------------------------------------------------------------------------
 # References only: export --tasks, then labels and compare as for a batch, then refs (Mac)
 # ---------------------------------------------------------------------------
 
@@ -801,7 +1011,7 @@ def test_share_positive_comes_from_the_published_counts_only():
 
 def assert_no_small_counts(doc: dict) -> None:
     """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones."""
-    structural = {"format", "n_shards", "run_limit"}
+    structural = {"format", "n_shards", "run_limit", "attempt"}
 
     def walk(x, key=None):
         if isinstance(x, dict):

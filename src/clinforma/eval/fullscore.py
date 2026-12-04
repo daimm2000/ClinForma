@@ -9,10 +9,10 @@ stays a development preview).
     #    (steps 2 and 3 as below; then, on the Mac: python -m clinforma.eval.fullscore refs --scores <FILE> --out <DIR>)
     # 2. cluster: every config on every shard (resumable; one slice of the configs per Slurm array task)
     python -m clinforma.eval.fullscore labels --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
-        [--workers N] [--only SHA ...] [--slice I/N]
-    # 3. cluster: aggregates only
+        [--workers N] [--only SHA ...] [--slice I/N] [--attempt N]
+    # 3. cluster: aggregates only (exit code 3: the labels job stopped for some configs; run the repeat it wrote)
     python -m clinforma.eval.fullscore compare --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
-        --out <FILE>
+        --out <FILE> [--attempt N] [--name NAME]
     # 4. development Mac: a copy of the batch whose verdicts come from the full data
     python -m clinforma.eval.fullscore apply results/eval/<batch> --scores <FILE> --out results/eval/<batch>-full [--s1]
 
@@ -36,9 +36,14 @@ inside the repository.
 ``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
 already written is skipped and a shard is written to a temporary file first, so the step resumes where it stopped.
 ``--slice I/N`` takes every N-th config of the sorted shas from the I-th on, and ``--only`` the configs whose sha
-starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kind of
-its error only (the exception's class; never its message, which can quote data values) in ``WORK/errors/<sha>.json``;
-``WORK/errors.json`` gathers them. A config that fails is tried again by the next ``labels`` call.
+starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kinds of
+its errors only (the exception's class; never its message, which can quote data values) in
+``WORK/errors/<sha>.json``: ``error_types`` (every kind), ``n_shards_failed``, ``infrastructure`` (every failed shard
+failed for memory, time or the file system: a MemoryError, an OSError or a subclass of either, TimeoutError included,
+also inside ACES's error; ``infrastructure_error``) and ``error_type`` (the config's own error when a shard failed with
+one, else the first kind). ``WORK/errors.json`` gathers them. A config that fails is tried again by the next
+``labels`` call. ``--attempt N`` (2 for the repeat below) is recorded, the highest one, for every config the call
+labels, in ``WORK/attempts/<sha>.json``.
 
 **compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
 of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
@@ -63,6 +68,18 @@ alternatives that ran and whose rows equal the config's (by digest). S2a reads t
   else.
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
+
+Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
+does not run (``error_type``: that kind). A config whose labels stopped for memory, time or the file system only, or
+that has a shard with neither rows nor an error mark (its array task was killed for memory or time), is a failure of
+the job, not of the config. With ``--attempt 1`` (the default) compare then writes no scores file and exits with code
+3; it prints the number of such configs and the exact lines of the repeat, and writes them to
+``<scores file without .json>.repeat.sh`` (``guard.py`` keeps the job's stdout private): the labels job again for
+those configs only (``ONLY`` = their sha prefixes, one array task each, four times the job script's ``--mem`` and
+``--time``, ``ATTEMPT=2``), then the compare job with ``--attempt 2`` once that array has ended, finished or not.
+With ``--attempt 2`` or more such a config does not run, with the one error kind ``JobStoppedTwice``; for a
+reference this means apply refuses the batch. compare refuses instead when such a config was not labelled again by a
+labels call with ``--attempt 2`` or more (the repeat has not run). The scores file records ``attempt``.
 
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
 config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
@@ -99,12 +116,14 @@ For a held-out batch only counts are printed.
 from __future__ import annotations
 
 import argparse
+import builtins
 import hashlib
 import hmac
 import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -160,8 +179,26 @@ REFS_NOTE_DEV = "Development tasks: per-task values on the full data; no held-ou
 KEY = ["subject_id", "prediction_time"]
 TRIPLE = [*KEY, "boolean_value"]
 SPAN_CODES = tuple(code for _, leave, enter in SAME_MINUTE_PAIRS for code in (leave, enter))
-STRUCTURAL = frozenset({"n_shards"})
+STRUCTURAL = frozenset({"n_shards", "attempt"})
 """Whole numbers of the scores file that count no patient and no row: written exactly, whatever their size."""
+
+INFRASTRUCTURE = (MemoryError, OSError)
+"""Errors of the scoring job, not of the config (plan §9, "Scoring on the full data"): memory, and the operating and
+file system (OSError and its subclasses, TimeoutError among them)."""
+_INFRASTRUCTURE_NAMES = frozenset(n for n, c in vars(builtins).items()
+                                  if isinstance(c, type) and issubclass(c, INFRASTRUCTURE))
+JOB_STOPPED_TWICE = "JobStoppedTwice"
+"""The error kind compare writes, from attempt 2 on, for a config whose labels job stopped for memory, time or the file
+system on the first try and again on the repeat with four times the memory and time: the config does not run (plan
+§9). A reference with this kind leaves its task unscored (apply refuses)."""
+ATTEMPTS = "attempts"
+"""``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config."""
+REPEAT_EXIT = 3
+"""The exit code of compare --attempt 1 when the labels job stopped for some configs: no scores file; repeat them."""
+REPEAT_FACTOR = 4
+"""The repeat gets four times the labels job's memory and time (plan §9)."""
+JOBS = REPO_ROOT / "scripts" / "downstream" / "c2b2" / "jobs"
+LABELS_JOB, COMPARE_JOB = JOBS / "fullscore_labels.sbatch", JOBS / "fullscore_compare.sbatch"
 
 REQUIRED = ("audited", "hidden_runs", "hidden_pass", "pre_audit_hidden_runs", "pre_audit_hidden_pass")
 """The row fields apply needs: the hidden patients' result of the final and the pre-audit config apart from the demo's
@@ -177,6 +214,22 @@ STATUSES = ("correct", "runs_but_wrong", "failed")
 class FullScoreError(Exception):
     """A step cannot run as asked. The message gives counts, folders and config shas only: never a row of data,
     and never a task name, so it can be shown for any batch."""
+
+
+class RepeatNeeded(FullScoreError):
+    """compare --attempt 1 found configs whose labels job stopped for memory, time or the file system: a failure of
+    the job, not of the config (plan §9). No scores file is written; the labels job is repeated once for them with
+    four times the memory and time, then compare runs with --attempt 2. ``configs``: their shas, sorted; ``needed``:
+    every config the export names; ``commands`` and ``path``: the repeat, once ``compare`` has written it."""
+
+    def __init__(self, configs: Iterable[str], needed: Iterable[str]):
+        self.configs, self.needed = sorted(configs), sorted(needed)
+        self.commands: list[str] = []
+        self.path: Path | None = None
+        super().__init__(f"the labels of {len(self.configs)} of the {len(self.needed)} configs stopped for memory, "
+                         "time or the file system: a failure of the job, not of the configs (analysis plan §9). "
+                         "Repeat the labels job once for them with four times the memory and time, then run compare "
+                         "--attempt 2")
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +273,39 @@ def error_type(e: BaseException) -> str:
     return name
 
 
+def infrastructure_kind(kind: str) -> bool:
+    """True when a recorded error kind (``error_type``) names a failure of the job by its name: a built-in
+    MemoryError or OSError or one of their built-in subclasses, bare or inside ACES's error (``AcesError(...)``). Used
+    for error marks written before the labels step recorded ``infrastructure`` itself, and for the runner's own
+    errors, which carry the kind in their message only."""
+    m = re.fullmatch(r"([A-Za-z_]\w*)(?:\(([A-Za-z_]\w*)\))?", kind or "")
+    return bool(m) and any(n in _INFRASTRUCTURE_NAMES for n in m.groups() if n)
+
+
+def infrastructure_error(e: BaseException) -> bool:
+    """True when a failure on the full data is the job's, not the config's (plan §9, "Scoring on the full data"): the
+    exception, or one it was raised from (``raise ... from``: ``AcesError`` wraps what ACES raised), is a MemoryError
+    or an OSError, subclasses included (numpy's and pyarrow's memory errors, TimeoutError, a full disk). Such a
+    config is labelled again once with four times the memory and time; any other error means the config does not
+    run. Decided where the exception is caught, because a subclass is known only from the exception itself."""
+    seen, x = set(), e
+    while x is not None and id(x) not in seen:
+        if isinstance(x, INFRASTRUCTURE):
+            return True
+        seen.add(id(x))
+        x = x.__cause__
+    return infrastructure_kind(error_type(e))
+
+
+def stopped_for_job(mark: dict) -> bool:
+    """Whether a config's error mark (``WORK/errors/<sha>.json``) records a failure of the job only: every shard
+    that failed failed for memory, time or the file system. An older mark, without ``infrastructure``, is read from
+    its kind."""
+    if "infrastructure" in mark:
+        return bool(mark["infrastructure"])
+    return infrastructure_kind(mark.get("error_type", ""))
+
+
 def code_commit() -> str:
     """The commit of the code that runs: git's short sha (``-dirty`` with uncommitted changes); on the cluster, where
     ``sync_code.sh`` copies the tree to ``code/<sha>`` without git, the folder's name."""
@@ -251,12 +337,17 @@ def _has_config(text: str | None) -> bool:
     return bool(text and text.strip())
 
 
-def _write_json(path: Path, obj) -> None:
-    """Write JSON atomically: a reader sees the old file or the new one, never half of one."""
+def _write_text(path: Path, text: str) -> None:
+    """Write a file atomically: a reader sees the old file or the new one, never half of one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    tmp.write_text(json.dumps(obj, indent=1) + "\n")
+    tmp.write_text(text)
     os.replace(tmp, path)
+
+
+def _write_json(path: Path, obj) -> None:
+    """Write JSON atomically (``_write_text``)."""
+    _write_text(path, json.dumps(obj, indent=1) + "\n")
 
 
 def _outside_repository(work: str | Path) -> Path:
@@ -535,22 +626,34 @@ def select_configs(shas: Iterable[str], only: list[str] | None = None,
     return shas
 
 
-def _rows_job(job: tuple) -> tuple[str, str, str, str | None, float]:
-    """Label one shard with one config, written atomically. Returns (sha, split, shard, error type or None,
-    seconds): never data, never an error message."""
+def _rows_job(job: tuple) -> tuple[str, str, str, str | None, bool, float]:
+    """Label one shard with one config, written atomically. Returns (sha, split, shard, error type or None, whether
+    the error is the job's (``infrastructure_error``), seconds): never data, never an error message."""
     sha, config, shard_path, out, run = job
     t0 = time.perf_counter()
     shard_path, out = Path(shard_path), Path(out)
     tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
-    err = None
+    err, infra = None, False
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         _as_labels(run(config, shard_path)).write_parquet(tmp)
         os.replace(tmp, out)
     except Exception as e:  # a failure on the full data: its kind only
-        err = error_type(e)
+        err, infra = error_type(e), infrastructure_error(e)
         tmp.unlink(missing_ok=True)
-    return sha, shard_path.parent.name, shard_path.stem, err, time.perf_counter() - t0
+    return sha, shard_path.parent.name, shard_path.stem, err, infra, time.perf_counter() - t0
+
+
+def labelled_attempt(work: str | Path, sha: str) -> int:
+    """The highest ``--attempt`` of a labels call that labelled the config in ``work`` (0: none recorded)."""
+    path = Path(work) / ATTEMPTS / f"{sha}.json"
+    return int(json.loads(path.read_text()).get("attempt", 0)) if path.is_file() else 0
+
+
+def _record_attempt(work: Path, sha: str, attempt: int) -> None:
+    """Record, before a labels call labels a config, the call's attempt (the highest one stays): compare --attempt 2
+    counts a config that stopped again as not running only after a labels call of attempt 2 or more labelled it."""
+    _write_json(Path(work) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(work, sha))})
 
 
 def collect_errors(work: str | Path) -> dict[str, dict]:
@@ -583,10 +686,13 @@ def _bind_dataset(work: Path, meds_root: str | Path) -> None:
 
 
 def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *, only: list[str] | None = None,
-              part: tuple[int, int] | None = None, workers: int = 1,
+              part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1,
               run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
     """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
-    counts and seconds per config; the rows stay in ``work``."""
+    counts and seconds per config; the rows stay in ``work``. ``attempt`` (2 for the repeat that compare --attempt 1
+    asks for) is recorded per config that has shards to label (``WORK/attempts/<sha>.json``)."""
+    if attempt < 1:
+        raise FullScoreError("--attempt is 1 for the first labels job and 2 for its repeat")
     work = _outside_repository(work)
     manifest, configs = read_export(export_dir)
     chosen = select_configs(configs, only, part)
@@ -603,6 +709,8 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
                 jobs.append((sha, configs[sha], str(fp), str(out), run))
     log(f"{_n(len(chosen), 'config')} x {_n(len(shards), 'shard')}: {done} already written, {len(jobs)} to run "
         f"({workers} at a time)")
+    for sha in sorted({j[0] for j in jobs}):
+        _record_attempt(work, sha, attempt)
     t0 = time.perf_counter()
     results = []
     pool = (ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
@@ -613,23 +721,29 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
             if len(results) % 50 == 0 or len(results) == len(jobs):
                 log(f"ran {len(results)}/{len(jobs)} config-shard pairs")
     wall = time.perf_counter() - t0
-    failed: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    failed: dict[str, list[tuple[str, str, str, bool]]] = defaultdict(list)
     seconds: dict[str, float] = defaultdict(float)
-    for sha, split, shard, err, secs in results:
+    for sha, split, shard, err, infra, secs in results:
         seconds[sha] += secs
         if err:
-            failed[sha].append((split, shard, err))
+            failed[sha].append((split, shard, err, infra))
     for sha in chosen:
         mark = work / ERROR_MARKS / f"{sha}.json"
         if all(rows_file(work, sha, s, n).is_file() for s, n, _ in shards):
             mark.unlink(missing_ok=True)
         elif failed.get(sha):
-            _write_json(mark, {"error_type": sorted(failed[sha])[0][2], "n_shards_failed": len(failed[sha])})
+            # error_type: the config's own error when a shard failed with one (it decides: the config does not run),
+            # else the job's; infrastructure: every failed shard failed for memory, time or the file system
+            fails = sorted(failed[sha])
+            own = [f for f in fails if not f[3]]
+            _write_json(mark, {"error_type": (own or fails)[0][2], "n_shards_failed": len(fails),
+                               "error_types": sorted({f[2] for f in fails}), "infrastructure": not own})
     errors = collect_errors(work)
     out = {"configs": len(chosen), "shards": len(shards), "already_written": done,
            "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
-           "configs_failed": sum(s in errors for s in chosen), "wall_seconds": round(wall, 2),
-           "seconds": {s: round(v, 2) for s, v in seconds.items()}}
+           "configs_failed": sum(s in errors for s in chosen),
+           "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
+           "wall_seconds": round(wall, 2), "seconds": {s: round(v, 2) for s, v in seconds.items()}}
     log(timing_line(out))
     return out
 
@@ -639,12 +753,121 @@ def timing_line(res: dict) -> str:
     per_config = sorted(res["seconds"].values())
     ran = res["written"] + res["failed"]
     line = (f"labels: {res['written']} shard files written, {res['failed']} failed, {res['already_written']} already "
-            f"there; {res['configs_failed']} of {_n(res['configs'], 'config')} did not run on every shard; "
+            f"there; {res['configs_failed']} of {_n(res['configs'], 'config')} did not run on every shard "
+            f"({res.get('configs_stopped', 0)} for memory, time or the file system only); "
             f"wall {res['wall_seconds']:.1f} s")
     if per_config:
         line += (f"; per config {sum(per_config) / len(per_config):.2f} s on average (min {per_config[0]:.2f}, "
                  f"max {per_config[-1]:.2f}), per config-shard pair {sum(per_config) / ran:.2f} s")
     return line
+
+
+# ---------------------------------------------------------------------------
+# The repeat of a labels job that stopped (plan §9, "Scoring on the full data")
+# ---------------------------------------------------------------------------
+
+def job_resources(script: str | Path) -> tuple[str, str]:
+    """The ``--mem`` and ``--time`` values of a job script's ``#SBATCH`` lines."""
+    found = {}
+    for line in Path(script).read_text().splitlines():
+        m = re.match(r"#SBATCH\s+--(mem|time)=(\S+)", line.strip())
+        if m:
+            found[m[1]] = m[2]
+    missing = [f"--{k}" for k in ("mem", "time") if k not in found]
+    if missing:
+        raise FullScoreError(f"{script} has no #SBATCH line for {' and '.join(missing)}")
+    return found["mem"], found["time"]
+
+
+def scale_memory(mem: str, factor: int = REPEAT_FACTOR) -> str:
+    """A Slurm ``--mem`` value (a whole number with K, M, G or T; megabytes without a unit) times ``factor``."""
+    m = re.fullmatch(r"(\d+)([KMGTkmgt]?)", mem.strip())
+    if not m:
+        raise ValueError(f"{mem!r} is not a Slurm --mem value")
+    return f"{int(m[1]) * factor}{m[2]}"
+
+
+def scale_time(limit: str, factor: int = REPEAT_FACTOR) -> str:
+    """A Slurm ``--time`` value (minutes, minutes:seconds, hours:minutes:seconds, days-hours, days-hours:minutes or
+    days-hours:minutes:seconds) times ``factor``, written hours:minutes:seconds, with days- from one day on."""
+    m = re.fullmatch(r"(?:(\d+)-)?(\d+)(?::(\d+))?(?::(\d+))?", limit.strip())
+    if not m:
+        raise ValueError(f"{limit!r} is not a Slurm --time value")
+    days, a, b, c = m.groups()
+    if days is not None:                                      # days-hours[:minutes[:seconds]]
+        secs = int(days) * 86400 + int(a) * 3600 + int(b or 0) * 60 + int(c or 0)
+    elif c is not None:                                       # hours:minutes:seconds
+        secs = int(a) * 3600 + int(b) * 60 + int(c)
+    else:                                                     # minutes[:seconds]
+        secs = int(a) * 60 + int(b or 0)
+    d, rest = divmod(secs * factor, 86400)
+    h, rest = divmod(rest, 3600)
+    return (f"{d}-" if d else "") + f"{h:02d}:{rest // 60:02d}:{rest % 60:02d}"
+
+
+def sha_prefixes(shas: Iterable[str], among: Iterable[str], length: int = 12) -> list[str]:
+    """For each sha, sorted, its shortest prefix of at least ``length`` characters that names it alone among
+    ``among`` (what ``labels --only`` takes)."""
+    among = sorted(set(among))
+    out = []
+    for s in sorted(set(shas)):
+        n = length
+        while sum(x.startswith(s[:n]) for x in among) > 1:
+            n += 1
+        out.append(s[:n])
+    return out
+
+
+def repeat_path(scores: str | Path) -> Path:
+    """Where compare --attempt 1 writes the repeat: next to the scores file, ``<name>.repeat.sh`` for
+    ``<name>.json`` (the compare job script names it the same way)."""
+    scores = Path(scores)
+    stem = scores.name[:-len(".json")] if scores.name.endswith(".json") else scores.name
+    return scores.with_name(f"{stem}.repeat.sh")
+
+
+def repeat_commands(configs: list[str], needed: Iterable[str], *, meds_root: str | Path, export_dir: str | Path,
+                    work: str | Path, scores: str | Path, name: str, labels_job: Path = LABELS_JOB,
+                    compare_job: Path = COMPARE_JOB) -> list[str]:
+    """The exact lines that repeat the labels job once for ``configs`` (plan §9): one array task per config, with
+    four times the ``--mem`` and ``--time`` of the labels job script, ``ONLY`` set to the configs' sha prefixes and
+    ``ATTEMPT=2``; then the compare job with ``--attempt 2`` (``ATTEMPT=2``). The compare job waits until every task
+    of the array has ended, finished or stopped again (``afterany``): with ``afterok`` a task stopped again would
+    leave it waiting for ever, and a config that stops again must be counted as not running."""
+    mem, limit = job_resources(labels_job)
+    env = (f"ALL,NAME={name},EXPORT_DIR={Path(export_dir).resolve()},MEDS_ROOT={Path(meds_root).resolve()},"
+           f"FS_WORK={Path(work).resolve()}")
+    only = ":".join(sha_prefixes(configs, needed))
+    return [f"JOB=$(sbatch --parsable --mem={scale_memory(mem)} --time={scale_time(limit)} "
+            f"--array=0-{len(configs) - 1} {shlex.quote(f'--export={env},ONLY={only},ATTEMPT=2')} "
+            f"{shlex.quote(str(labels_job))})",
+            f"sbatch --dependency=afterany:${{JOB%%;*}} "
+            f"{shlex.quote(f'--export={env},SCORES={Path(scores).resolve()},ATTEMPT=2')} "
+            f"{shlex.quote(str(compare_job))}"]
+
+
+def write_repeat(path: Path, need: RepeatNeeded) -> Path:
+    """The repeat as a bash file (``guard.py`` keeps the job's stdout private, so the lines must be readable
+    elsewhere): counts, sha prefixes, resources and paths only."""
+    lines = ["#!/bin/bash",
+             f"# The repeat of the full-data labels job (analysis plan §9, \"Scoring on the full data\"), written by "
+             f"compare --attempt 1 at {_now()}:",
+             f"# the labels of {_n(len(need.configs), 'config')} stopped for memory, time or the file system. Run it "
+             f"once on C2B2: bash {path}",
+             "# It labels them again with four times the memory and time, one array task per config, then runs "
+             "compare --attempt 2,",
+             "# which counts a config that stops again as not running.",
+             "set -euo pipefail",
+             *need.commands]
+    _write_text(path, "\n".join(lines) + "\n")
+    return path
+
+
+def repeat_message(need: RepeatNeeded) -> str:
+    """What compare --attempt 1 prints when the labels job stopped: the number of configs and the repeat's lines."""
+    return "\n".join([f"compare --attempt 1 wrote no scores file: {need}.",
+                      f"The repeat for these {_n(len(need.configs), 'config')} (also in {need.path}; run it once):",
+                      *need.commands])
 
 
 # ---------------------------------------------------------------------------
@@ -782,11 +1005,18 @@ def _alternatives(alts: dict[str, str], entries: dict[str, dict], digest: dict[s
     return out
 
 
-def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None) -> dict:
+def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None, *,
+                  attempt: int = 1) -> dict:
     """Every config of every task against the task's reference, shard by shard; the raw result (exact counts).
 
-    Only ``compare`` writes it, with small counts as a range. Raises FullScoreError when the labels of a config
-    are not complete (a shard missing and no error recorded)."""
+    Only ``compare`` writes it, with small counts as a range. A config whose labels stopped for memory, time or the
+    file system only (its error mark says so, or a shard has neither rows nor an error mark: its array task was
+    killed) is a failure of the job, not of the config (plan §9, "Scoring on the full data"). With ``attempt`` 1
+    that raises RepeatNeeded: no result. From attempt 2 on such a config does not run, with the error kind
+    ``JOB_STOPPED_TWICE``, once a labels call of attempt 2 or more has labelled it (else FullScoreError: run the
+    repeat first). A config with an error of its own on any shard does not run, with that error's kind."""
+    if attempt < 1:
+        raise FullScoreError("--attempt is 1 for the first compare and 2 after the repeat of the labels job")
     work = _outside_repository(work)
     manifest, _ = read_export(export_dir)
     per_task = task_configs(manifest)
@@ -796,10 +1026,15 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     _bind_dataset(work, meds_root)
     errors = collect_errors(work)
     complete = {s for s in needed if all(rows_file(work, s, sp, sh).is_file() for sp, sh, _ in shards)}
-    incomplete = [s for s in needed if s not in complete and s not in errors]
-    if incomplete:
-        raise FullScoreError(f"the labels of {len(incomplete)} of the {len(needed)} configs are not complete: run the "
-                             "labels step for them (it resumes) before comparing")
+    stopped = {s for s in needed if s not in complete and (s not in errors or stopped_for_job(errors[s]))}
+    if stopped and attempt == 1:
+        raise RepeatNeeded(stopped, needed)
+    not_again = [s for s in stopped if labelled_attempt(work, s) < 2]
+    if not_again:
+        raise FullScoreError(f"{len(not_again)} of the {len(stopped)} configs whose labels stopped for memory, time or "
+                             "the file system were not labelled again by a labels call with --attempt 2: run the "
+                             "repeat that compare --attempt 1 wrote next to the scores file before compare --attempt "
+                             f"{attempt}")
     running = sorted(complete)
     salt = salt_key(work)
     macs = {s: (hmac.new(salt, digestmod=hashlib.sha256), hmac.new(salt, digestmod=hashlib.sha256)) for s in running}
@@ -836,7 +1071,7 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
         for s in shas:
             entry = {"reference": s == ref, "runs": s in complete}
             if s not in complete:
-                entries[s] = {**entry, "error_type": errors[s]["error_type"]}
+                entries[s] = {**entry, "error_type": JOB_STOPPED_TWICE if s in stopped else errors[s]["error_type"]}
                 continue
             st, (strict, s1) = stats[s], pairs.get((t, s), (None, None))
             entry.update(n_rows=st["n_rows"], n_subjects=st["n_subjects"], n_positive=st["n_positive"],
@@ -854,7 +1089,6 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             tasks[t]["second_reference"] = task["second_reference"]
         if "alternatives" in task:                   # an export made before alternatives were exported has none
             tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
-    kinds = Counter(sp.kind for sp in spans_all)
     kinds = Counter(sp.kind for sp in spans_all)
     return {
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
@@ -877,14 +1111,26 @@ def publish(x, key: str | None = None):
     return x
 
 
-def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out: str | Path, log=print) -> dict:
-    """Score every config and write the scores file ``out`` (aggregates only); return what was written."""
-    raw = score_configs(meds_root, export_dir, work, log=log)
+def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out: str | Path, log=print, *,
+            attempt: int = 1, name: str | None = None) -> dict:
+    """Score every config and write the scores file ``out`` (aggregates only, with ``attempt``); return what was
+    written. With attempt 1, when the labels job stopped for some configs (``score_configs``), no scores file is
+    written: the repeat's lines go to ``repeat_path(out)`` and RepeatNeeded is raised (exit code 3 on the command
+    line). ``name``: the NAME the jobs were submitted with (default: the folder of ``out``)."""
+    out = Path(out)
+    try:
+        raw = score_configs(meds_root, export_dir, work, log=log, attempt=attempt)
+    except RepeatNeeded as need:
+        need.commands = repeat_commands(need.configs, need.needed, meds_root=meds_root, export_dir=export_dir,
+                                        work=work, scores=out, name=name or out.resolve().parent.name)
+        need.path = write_repeat(repeat_path(out.resolve()), need)
+        raise
     manifest = raw["manifest"]
     doc = {
         "format": FORMAT,
         "created": _now(),
         "code_commit": code_commit(),
+        "attempt": attempt,
         "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
         "dataset": publish(raw["dataset"]),
         "export": {"batch": manifest["batch"], "batch_path": manifest.get("batch_path"),
@@ -909,7 +1155,9 @@ def compare_line(raw: dict) -> str:
     return (f"compare: {_n(len(raw['tasks']), 'task')}, {len(entries)} task configs on {raw['dataset']['n_shards']} "
             f"shards: {len(ran)} ran, {sum(bool(e.get('equal')) for e in ran)} equal to their reference "
             f"({sum(bool(e.get('equal_s1')) for e in ran)} under S1); "
-            f"{sum(not t['reference_runs'] for t in raw['tasks'].values())} references did not run")
+            f"{sum(not t['reference_runs'] for t in raw['tasks'].values())} references did not run; "
+            f"{sum(e.get('error_type') == JOB_STOPPED_TWICE for e in entries)} task configs stopped twice for memory, "
+            "time or the file system")
 
 
 # ---------------------------------------------------------------------------
@@ -1452,7 +1700,14 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--only", nargs="+", metavar="SHA", help="only the configs whose sha starts with these")
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
+    lab.add_argument("--attempt", type=int, default=1, metavar="N", help="1, or 2 for the repeat that compare "
+                                                                          "--attempt 1 asks for (recorded per config)")
     c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
+    c.add_argument("--attempt", type=int, default=1, metavar="N",
+                   help="1 (default): configs whose labels job stopped for memory, time or the file system give no "
+                        "scores file, exit code 3 and the repeat; 2 after the repeat: such a config does not run")
+    c.add_argument("--name", help="the NAME the jobs were submitted with, for the repeat (default: the folder of "
+                                  "--out)")
     r = sub.add_parser("refs", help="the references' sizes, second references and alternatives on the full data, "
                                     "from a scores file alone (plan §11, task checks)")
     r.add_argument("--scores", required=True, help="the scores file compare wrote")
@@ -1485,14 +1740,18 @@ def main(argv: list[str] | None = None) -> int:
                         else export(args.batch, args.out, args.runs))
             print_export(manifest, args.out)
         elif args.step == "labels":
-            make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers)
+            make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers,
+                      attempt=args.attempt)
         elif args.step == "compare":
-            compare(args.meds_root, args.export, args.work, args.out)
+            compare(args.meds_root, args.export, args.work, args.out, attempt=args.attempt, name=args.name)
         elif args.step == "refs":
             print_references(write_references(args.scores, args.out), args.out)
         else:
             info, rows = apply_scores(args.batch, args.scores, args.out, s1=args.s1)
             print_apply(info, rows, args.out)
+    except RepeatNeeded as need:
+        print(repeat_message(need))
+        return REPEAT_EXIT
     except FullScoreError as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
