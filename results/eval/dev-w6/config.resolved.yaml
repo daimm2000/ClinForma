@@ -1,0 +1,54 @@
+name: dev-w6
+task_set: dev
+runs: 1
+workers: 3
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- single
+- fixed
+- adaptive
+started: '2026-12-04T17:48:39.492579'
+sessions:
+- started: '2026-12-04T17:48:39.492579'
+  ended: '2026-12-04T17:49:50.088661'
+  runs: 1
+  workers: 3
+  queued_first: 3
+  queued_reruns: 0
+  llm:
+    single:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    fixed:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    adaptive:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 8a31eb89676057059331467769d13285b578f45e
+  git_dirty: false
+  cache_dir: /private/tmp/claude-501/s/524972695661/scratchpad/w6-cache
+  cache_dir_from_env: true
+  cache_entries_start: 0
+  heldout: false
+  only_tasks:
+  - hf_readmission_30d
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 3
+  first_attempts: 3
+  first_attempts_replaying_cache: 0
