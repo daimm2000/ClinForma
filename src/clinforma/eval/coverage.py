@@ -69,8 +69,9 @@ S2a and S2b read the status of the run's score row, so the records are only as f
 the demo data's: a held-out one is refused (exit 3; the message names the commands that score it on the full data)
 unless ``--demo-preview`` is given, and for any such folder every record gets ``"preview"`` as its first key and the
 terminal output starts with ``fulldata.PREVIEW_STAMP``. A held-out folder that holds run index 1 or 2 is analysed only
-once the confirmatory data are locked, with ``lock.json`` in it (exit 3 before; ``lock.needs_lock``, plan §2: until
-the lock their score rows are not read).
+once the confirmatory data are locked, with ``lock.json`` in it that gives R (exit 3 before; ``lock.needs_lock``, plan
+§2: until the lock their score rows are not read). Once ``lock.json`` gives R, cells with a run index of R or more are
+not used (§2): they get no record (``lock.confirmatory_rows``), and the terminal says R and how many rows it left out.
 """
 
 from __future__ import annotations
@@ -570,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
     if data_lock.needs_lock(batch, counts_only, rows):     # the later run indices stay unseen until the lock (§2)
         print(f"refused: {data_lock.lock_first(batch)}", file=sys.stderr)
         return EXIT_REFUSED
+    every = len(rows)
+    rows, lock_r = data_lock.confirmatory_rows(batch, rows)   # §2: cells at run index R or more are not used
     full = None if stamp else full_suffix(batch)      # scored on the full data: its S2a condition applies
     try:
         with library_messages_silenced(True):        # ACES warnings quote configs; failures still raise
@@ -584,6 +587,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     (batch / OUTPUT).write_text("".join(json.dumps(stamped_json(r, stamp)) + "\n" for r in records))
     print(stamped(summary(records, counts_only), stamp), end="")
+    left = every - len(rows)
+    if lock_r is not None and (lock_r < data_lock.MAX_RUNS or left):
+        print(f"R = {lock_r} (lock.json): run indices {lock_r} and above are not used (analysis plan §2); {left} score "
+              f"row{'' if left == 1 else 's'} left out.")
     folders = {folder_of(r, root) for r, rec in zip(rows, records) if not rec["state_missing"]}
     n = sum(len(task_coverage(f, spans).defaults_missing) for f in folders)     # cached: no ACES run
     if n:

@@ -213,6 +213,10 @@ def test_s2a_on_the_full_data_needs_the_whole_row_set_of_one_lost_alternative(hf
     assert r["s2a"] is False and r["s2a_full"] == "equal"
     r = rec(dict(wrong, full_equal=True), alt["outcome.boundary"])   # equal on the full data, wrong on hidden ones
     assert r["s2a"] is True and r["s2a_full"] == "equal"
+    # a differing patient that no lost decision explains: not S2a, whatever the full data say
+    r = rec(dict(wrong, full_equal_alternatives=["outcome.boundary"]), alt["outcome.censoring"])
+    assert r["n_patients_explained"] < r["n_patients_differing"] and r["s2a_full"] == "alternative"
+    assert r["s2a"] is False
     # the S1 variant reads its own fields
     s1 = dict(wrong, full_equal_alternatives=[], full_equal_alternatives_s1=["outcome.boundary"])
     assert rec(s1, alt["outcome.boundary"], "_s1")["s2a"] is True and rec(s1, alt["outcome.boundary"])["s2a"] is False
@@ -449,6 +453,24 @@ def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, caps
     assert "RuntimeError" in capsys.readouterr().err
     run0 = _batch(tmp_path / "heldout-y", [_row(run_id="r1")])            # run index 0 alone needs no lock
     assert coverage.main([str(run0), "--demo-preview"]) == 1 and "RuntimeError" in capsys.readouterr().err
+
+
+def test_after_a_lock_with_r_below_3_the_runs_at_r_or_above_are_not_analysed(tmp_path, runs, capsys, monkeypatch):
+    """Cells with a run index of R or more are not used (analysis plan §2): no record is made for them."""
+    batch = _batch(tmp_path / "dev-x", [_row(run_id="r1"), _row(run_id="r2", run_index=1),
+                                       _row(run_id="r3", run_index=2)])
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "R": 2}))
+    seen = []
+
+    def analysed(rows, *args, **kwargs):
+        seen.extend(r["run_id"] for r in rows)
+        return [coverage.unanalysed(r) for r in rows]
+
+    monkeypatch.setattr(coverage, "coverage_rows", analysed)
+    assert coverage.main([str(batch)]) == 0
+    out = capsys.readouterr().out
+    assert seen == ["r1", "r2"] and len((batch / coverage.OUTPUT).read_text().splitlines()) == 2
+    assert "R = 2 (lock.json): run indices 2 and above are not used (analysis plan §2); 1 score row left out." in out
 
 
 @pytest.mark.demo_data
