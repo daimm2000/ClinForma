@@ -180,13 +180,15 @@ def test_won_and_s2b(hf):
     # the censoring sentence (non-default) came through a question whose patient does not test it
     rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.censoring", DAY30, censoring)]))
     assert rec["received"] == ["outcome.censoring"] and rec["won"] == ["outcome.censoring"] and rec["s2b"] is True
+    assert rec["received_uncovered"] == ["outcome.censoring"]
     # also through a question that does test it: not won
     rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.censoring", DAY30, censoring),
                                                     _q("outcome.censoring", DIES, censoring)]))
-    assert rec["won"] == [] and rec["s2b"] is False
-    # a default answer (outcome.boundary) is never won
+    assert rec["won"] == [] and rec["s2b"] is False and rec["received_uncovered"] == []
+    # a default answer (outcome.boundary) is never won, but it is still received only through a question that
+    # does not cover it (plan §11 counts those runs whatever the answer)
     rec = coverage.run_coverage(_row(), hf, _state([_q("outcome.boundary", DIES, _note("outcome.boundary"))]))
-    assert rec["won"] == [] and rec["s2b"] is False
+    assert rec["won"] == [] and rec["s2b"] is False and rec["received_uncovered"] == ["outcome.boundary"]
     # a wrong run can have won decisions, but s2b is for correct runs
     rec = coverage.run_coverage(_row(status="runs_but_wrong"), hf, _state([_q("outcome.censoring", DAY30, censoring)]))
     assert rec["won"] == ["outcome.censoring"] and rec["s2b"] is False
@@ -207,6 +209,7 @@ def test_a_decision_without_a_running_alternative_is_left_out(tasks):
     assert rec["left_out"] == ["codes.heart_failure", "outcome.censoring"]
     # received is about the answers, so it keeps every must-ask decision; lost and won only the ones left in
     assert rec["received"] == ["outcome.boundary", "outcome.censoring"] and rec["won"] == []
+    assert rec["received_uncovered"] == []
 
 
 @pytest.mark.demo_data

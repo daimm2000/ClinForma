@@ -31,9 +31,10 @@ in the analysis. A patient that cannot be built or run gets no row from any conf
   the hidden patients of ``timelines.yaml`` and the demo patients. ``lost`` = covered and not received. ``s2a`` is
   true for a run whose final config runs but is wrong (its score row's status is ``runs_but_wrong``) that has a lost
   decision, when every hidden patient whose rows differ from the expected rows and every demo patient whose rows
-  differ from the reference's shows a lost decision. ``won`` = the must-ask decisions with a non-default answer
-  (``tasks.yaml`` next to the task folders, ``defaults``) whose sentence the run received only through questions
-  that do not cover them; ``s2b`` is true for a correct run with a won decision. A decision that ``tasks.yaml``
+  differ from the reference's shows a lost decision. ``received_uncovered`` = the must-ask decisions whose sentence
+  the run received only through questions that do not cover them (plan §11, any answer); ``won`` = those with a
+  non-default answer (``tasks.yaml`` next to the task folders, ``defaults``); ``s2b`` is true for a correct run with
+  a won decision. A decision that ``tasks.yaml``
   does not list counts as non-default, and the summary says how many there are.
 
 **Decisions left out.** A must-ask decision whose ``alternatives/<key>.yaml`` is missing, or does not run on the demo
@@ -319,8 +320,9 @@ def run_coverage(row: dict, tc: TaskCoverage, state: dict) -> dict:
     covered_h2 = [k for k in tc.must if k in covered or k in extra]
     received = [k for k in tc.must_all if any(k in q["delivered"] for q in qs)]
     lost = [k for k in covered if k not in received]
-    won = [k for k in tc.must if k in received and tc.non_default(k)
-           and not any(k in q["covers"] for q in qs if k in q["delivered"])]
+    received_uncovered = [k for k in tc.must if k in received
+                          and not any(k in q["covers"] for q in qs if k in q["delivered"])]
+    won = [k for k in received_uncovered if tc.non_default(k)]
     status = row.get("status")
     differing = explained = None
     if status == "runs_but_wrong" and lost:
@@ -344,6 +346,7 @@ def run_coverage(row: dict, tc: TaskCoverage, state: dict) -> dict:
         "patient_recall_h2": _share(covered_h2, tc.must),
         "received": received,
         "lost": lost,
+        "received_uncovered": received_uncovered,
         "won": won,
         "s2a": bool(differing) and differing == explained,
         "s2b": status == "correct" and bool(won),
@@ -359,7 +362,8 @@ def _identity(row: dict) -> dict:
 
 
 RECORD_FIELDS = ("n_questions", "n_unscorable", "n_unbuilt", "n_filed_not_covering", "must_ask", "left_out", "covered",
-                 "covered_h2", "patient_recall", "patient_recall_h2", "received", "lost", "won", "s2a", "s2b",
+                 "covered_h2", "patient_recall", "patient_recall_h2", "received", "lost", "received_uncovered", "won",
+                 "s2a", "s2b",
                  "n_patients_differing", "n_patients_explained", "questions")
 
 
