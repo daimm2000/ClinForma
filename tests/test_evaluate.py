@@ -1506,36 +1506,51 @@ def test_no_report_skips_the_report_of_a_development_batch(lab):
 AFTER_DEC_12 = lock.parse_time("2026-12-13T00:00")
 
 
-def test_a_heldout_batch_starts_no_attempt_after_dec_12_2359(make_lab, monkeypatch):
-    """The confirmatory data are locked on Dec 12, 23:59 at the latest, and nothing is run or rerun after the lock
-    (analysis plan §2): after it the runner refuses a held-out batch, a dry run too, and says why and what comes next.
-    A run that ended unscored before it is still scored from its saved state: the lock waits for that scoring."""
+CUTOFF = "WARNING: Dec 12, 23:59 (New York) has passed"
+
+
+def test_a_heldout_batch_after_dec_12_2359_runs_with_a_warning_and_stamps_its_attempts(make_lab, monkeypatch):
+    """The confirmatory data are locked on Dec 12, 23:59 at the latest (analysis plan §2). Howie (Dec 4): a date warns
+    and stamps instead of refusing. An attempt that starts after it ends after it, and the lock leaves it out of the
+    confirmatory data with its row; a run that ended unscored before it is still scored, and that is no attempt."""
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
-    lab.plan({"single/aki_stage2/r0": ["unscored"]})
-    assert lab.run()[0] == 1                                    # before it: one cell ended unscored
-    started, attempts = lab.started(), lab.attempts()
+    lab.plan({"single/aki_stage2/r0": ["unscored"], "fixed/aki_stage2/r0": ["limit", "complete"]})
+    assert lab.run()[0] == 1                                    # before it: one cell ended unscored, one rerun is due
     monkeypatch.setattr(lock, "clock", lambda: AFTER_DEC_12)
-    for argv in ((), ("--dry-run",), ("--runs", "3")):
-        code, out = lab.run(*argv)
-        assert code == 3 and "Dec 12, 23:59 (New York) has passed" in out and "analysis plan §2" in out
-        assert f"python -m clinforma.eval.lock {lab.ev.show(lab.out)}" in out and "--score-unscored" in out
-        assert not [word for word in HIDDEN if word in out]
-    assert lab.started() == started and lab.attempts() == attempts
+    code, out = lab.run("--dry-run")
+    assert code == 0 and CUTOFF in out and "1 runs to do: 0 first attempts, 1 reruns" in out
+    code, out = lab.run()
+    assert code == 1 and out.count(CUTOFF) == 1 and "stamped after_cutoff" in out
+    assert not [word for word in HIDDEN if word in out]
+    first, second, late = lab.attempts()
+    assert (late["class"], late["after_cutoff"]) == ("complete", True) and "after_cutoff" not in first | second
+    [row] = lab.rows()
+    assert row["after_cutoff"] is True and lab.resolved()["sessions"][-1]["attempts_after_cutoff"] == 1
     code, out = lab.score()                                     # scoring runs nothing
-    assert code == 0 and len(lab.rows()) == 2
+    assert code == 0 and len(lab.rows()) == 2 and "after_cutoff" not in lab.rows()[-1]
+    # the lock leaves the attempt that started after Dec 12, 23:59 out of the confirmatory data, with its row
+    path = lab.out / "attempts.jsonl"
+    path.write_text("".join(json.dumps({**r, "started": "2026-12-13T00:05:00" if r.get("after_cutoff")
+                                        else "2026-12-06T10:00:00"}) + "\n" for r in jsonl(path)))
+    code, out = lab.lock()
+    assert code == 0 and json.loads((lab.out / "lock.json").read_text())["attempts_after_lock"] == 1
+    used, r = lock.confirmatory_rows(lab.out, lab.rows())
+    assert r == 1 and [(x["system"], x.get("after_cutoff")) for x in used] == [("single", None)]
 
 
-def test_a_session_that_reaches_dec_12_2359_starts_no_new_run(make_lab, monkeypatch):
+def test_a_session_that_reaches_dec_12_2359_goes_on_and_stamps_what_starts_after_it(make_lab, monkeypatch):
     lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
     lab.manifest()
     early = lock.parse_time("2026-12-12T23:00")
     monkeypatch.setattr(lock, "clock", lambda: early if not lab.started() else AFTER_DEC_12)   # once a run has started
-    code, out = lab.run()                                       # one worker: the next run would start after it
-    assert code == 1 and len(lab.started()) == 1 and len(lab.attempts()) == 1
-    assert "Dec 12, 23:59 (New York) has passed" in out and "no new runs start" in out
-    assert "python -m clinforma.eval.lock" in out and "Run the same command again" not in out
-    assert lab.resolved()["sessions"][-1]["stop"] == "deadline" and not [word for word in HIDDEN if word in out]
+    code, out = lab.run()                                       # one worker: the next runs start after it
+    assert code == 0 and len(lab.started()) == 4 and out.count(CUTOFF) == 1
+    assert [a.get("after_cutoff") for a in lab.attempts()] == [None, True, True, True]
+    assert [r.get("after_cutoff") for r in lab.rows()] == [None, True, True, True]
+    session = lab.resolved()["sessions"][-1]
+    assert session["stop"] is None and session["attempts_after_cutoff"] == 3
+    assert not [word for word in HIDDEN if word in out]
 
 
 def test_a_development_batch_has_no_dec_12_deadline(lab, monkeypatch):

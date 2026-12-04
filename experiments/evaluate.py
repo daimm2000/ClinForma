@@ -39,7 +39,8 @@ the six. A run that reaches MAX_USD stops the batch in the same way.
 Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``, and a row
                           that ``--score-unscored`` added carries ``scored_later`` (the time). A row carries the
-                          stamps of its attempt (``forced``: run again by ``--force``). A last line that a
+                          stamps of its attempt (``forced``: run again by ``--force``; ``after_cutoff``: a
+                          held-out attempt that started after Dec 12, 23:59). A last line that a
                           stopped runner left unfinished is ignored with a warning (its cell has no row and is run or
                           scored again), and moved to ``scores.jsonl.cut`` before the next row is appended; the
                           session or ``scored_later`` entry records its number (``scores_line_set_aside``)
@@ -85,13 +86,11 @@ Files in results/eval/<name>/
 
 Exit codes
 - 0  every cell is settled: scored, crash_system, or out of attempts
-- 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD, on Ctrl-C, or (held-out)
-     when Dec 12, 23:59 (New York) passed during the session
+- 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD or on Ctrl-C
 - 2  stopped because the provider looks unavailable; the same command resumes later
 - 3  refused before anything ran: a held-out task folder that does not match its
      manifest or whose manifest differs from the batch's first session, a config that differs
-     from the batch's first session (held-out), a held-out batch after Dec 12, 23:59 (New York; also with
-     ``--dry-run``), a held-out batch folder with a task set that is not held-out,
+     from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
      another runner at work on the batch folder, a batch folder with ``lock.json`` (also with ``--dry-run`` and
      ``--score-unscored``), ``--table`` on a held-out folder that is not scored on the full data (without
      ``--demo-preview``), ``--table`` on a held-out folder that holds run index 1 or 2 and has no ``lock.json``
@@ -135,11 +134,12 @@ refused while a runner is at work on the folder, whose rows and attempts are the
 The lock (``python -m clinforma.eval.lock <folder>``, analysis plan §2): once ``lock.json`` is in a batch folder,
 nothing is run, rerun or scored in it any more. A run, a ``--dry-run`` and ``--score-unscored`` are refused.
 The confirmatory data are locked on Dec 12, 23:59 (New York, ``lock.LATEST``) at the latest, whether ``lock.json``
-is written by then or not: after it no attempt of a held-out batch starts. A new session is refused (``--dry-run``
-too), and a session that reaches it starts no new run (the running ones finish; an attempt that ends after it is
-outside the confirmatory data, and the lock leaves it out). ``--score-unscored`` still scores a run that ended
-unscored: it runs nothing, and the lock waits for it. The time is the lock's clock (``lock.clock``). A development
-batch has no such date.
+is written by then or not. After it a held-out batch still runs, with a WARNING (Howie, Dec 4: a date warns and
+stamps instead of refusing): an attempt that starts after it is stamped ``after_cutoff``, and so is its row, and the
+session records how many there were (``attempts_after_cutoff``). Such an attempt ends after the lock, so the lock
+leaves it out of the confirmatory data with its row (``lock.after_lock``). ``--score-unscored`` scores a run that
+ended unscored before it: it runs nothing, and the lock waits for it. The time is the lock's clock (``lock.clock``).
+A development batch has no such date.
 """
 
 from __future__ import annotations
@@ -584,10 +584,11 @@ class Runner:
     """Runs the queued attempts, records each one, and decides when the batch must stop."""
 
     def __init__(self, cfg: dict, out: Path, heldout: bool, attempts: list[dict], session: int, total: int,
-                 forced: bool = False, lock_fd: int | None = None, blind: bool = False):
+                 forced: bool = False, lock_fd: int | None = None, blind: bool = False, cutoff_warned: bool = False):
         self.cfg, self.out, self.heldout, self.session, self.total, self.forced = cfg, out, heldout, session, total, forced
         self.blind = blind                          # show how many attempts settled their cell, and nothing else
-        self.deadline = data_lock.LATEST if heldout else None   # Dec 12, 23:59: no attempt starts after it (plan §2)
+        # Dec 12, 23:59 (plan §2): an attempt of a held-out batch that starts after it is stamped after_cutoff
+        self.cutoff_warned = cutoff_warned          # the warning about it has been printed
         self.inherit = () if lock_fd is None else (lock_fd,)    # every run holds the batch folder's lock (BatchLock)
         self.attempts = list(attempts)              # every attempt record of the batch, in file order
         self.runs = paths.runs_dir()
@@ -595,7 +596,7 @@ class Runner:
         self.done = 0
         self.tally: Counter = Counter()             # classes of this session's attempts
         self.streak = 0                             # infrastructure endings in a row, in completion order
-        self.stop: str | None = None                # provider_unavailable | max_usd | interrupted | deadline
+        self.stop: str | None = None                # provider_unavailable | max_usd | interrupted
         self.running: dict[int, subprocess.Popen] = {}
         self.killed: set[int] = set()
 
@@ -603,10 +604,10 @@ class Runner:
         with self.lock:
             if self.stop:
                 return
-            if self.deadline is not None and past_deadline():
-                self._stop("deadline", f"{DEADLINE}: no new runs start; the running ones finish, and an attempt that "
-                           "ends after it is outside the confirmatory data.")
-                return
+            late = self.heldout and past_deadline()
+            if late and not self.cutoff_warned:
+                self.cutoff_warned = True
+                print(CUTOFF_WARNING, flush=True)
         name = f"{job.entry.label}__{job.task_id}__r{job.run_index}.a{job.attempt}"
         score_out, log = self.out / "scores" / f"{name}.json", self.out / "logs" / f"{name}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -626,10 +627,10 @@ class Runner:
                 with self.lock:
                     self.running[pid] = proc
                 rc = proc.wait()
-        self._record(job, rc, pid, started, time.monotonic() - t0, score_out, log, known)
+        self._record(job, rc, pid, started, time.monotonic() - t0, score_out, log, known, late)
 
     def _record(self, job: Job, rc: int | None, pid: int | None, started: datetime, seconds: float,
-                score_out: Path, log: Path, known: set[str]) -> None:
+                score_out: Path, log: Path, known: set[str], late: bool = False) -> None:
         text = log.read_text(errors="replace")
         row = _read_json(score_out)
         if row and row.get("run_id"):
@@ -651,8 +652,8 @@ class Runner:
             self.running.pop(pid, None)
             if cls in failures.RERUN and (rc == -signal.SIGINT or pid in self.killed):
                 rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
-            stamps = {"forced": True} if self.forced else {}    # on the attempt record and on its row
-            rec.update(stamps)
+            stamps = {k: True for k, on in (("forced", self.forced), ("after_cutoff", late)) if on}
+            rec.update(stamps)                      # the stamps go on the attempt record and on its row
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls in failures.RERUN and end is not None and end.limit_reply_keys:
                 rec["cache_entries_set_aside"] = set_aside_limit_replies(paths.cache_dir(), end.limit_reply_keys)
@@ -973,10 +974,6 @@ def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool
         lines.append("Stopped at MAX_USD. Raise it in .env, then run the same command again.")
     elif stop == "interrupted":
         lines.append("Stopped: interrupted from the keyboard. Run the same command again to resume.")
-    elif stop == "deadline":
-        lines.append("Stopped: Dec 12, 23:59 (New York) has passed, and no attempt starts after it (analysis plan "
-                     f"§2). Lock the batch: python -m clinforma.eval.lock {where} --reference-check <folder of "
-                     "scripts/reference_check.py>")
     elif count.get("rerun") or count.get("new"):
         lines.append("Run the same command again for the cells that are left.")
     return lines
@@ -1093,24 +1090,16 @@ LOCKED = ("{out} is locked ({lock}, {at}): the confirmatory data are fixed, and 
           "the lock (analysis plan §2)")
 
 
-DEADLINE = ("Dec 12, 23:59 (New York) has passed: the confirmatory data are locked by then at the latest, and nothing "
-            "is run or rerun after the lock (analysis plan §2)")
+CUTOFF_WARNING = ("WARNING: Dec 12, 23:59 (New York) has passed: the confirmatory data are locked by then at the latest "
+                  "(analysis plan §2). The batch runs all the same: the attempts that start now, and their rows, are "
+                  "stamped after_cutoff, and an attempt that ends after the time of the lock is outside the "
+                  "confirmatory data (the lock leaves it out with its row).")
 
 
 def past_deadline() -> bool:
-    """True once Dec 12, 23:59 (New York, ``lock.LATEST``) has passed by the clock of the lock (``lock.clock``):
-    no attempt of a held-out batch starts after it."""
+    """True once Dec 12, 23:59 (New York, ``lock.LATEST``) has passed by the clock of the lock (``lock.clock``): an
+    attempt of a held-out batch that starts after it is stamped ``after_cutoff``."""
     return data_lock.clock() > data_lock.LATEST
-
-
-def deadline_refusal(out: Path) -> str:
-    """Why a held-out batch starts no attempt after Dec 12, 23:59, and what comes next: folders and commands only."""
-    b = show(out)
-    return (f"refused: {DEADLINE}. No attempt of the held-out batch {b} starts, and no plan of attempts is made. Lock "
-            f"it: python -m clinforma.eval.lock {b} --reference-check <folder of scripts/reference_check.py>; the lock "
-            "is then recorded at Dec 12, 23:59, and an attempt that ended after it is outside the confirmatory data. "
-            "A run that ended unscored before it is still scored from its saved state, which runs nothing: python "
-            f"experiments/evaluate.py --score-unscored {b}")
 
 
 def locked_refusal(out: Path) -> int | None:
@@ -1146,8 +1135,9 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     refused = locked_refusal(out)       # also for --dry-run: after the lock no plan of attempts is made
     if refused is not None:
         return refused
-    if heldout and past_deadline():     # the lock is on Dec 12, 23:59 at the latest, written or not (plan §2)
-        return refuse(deadline_refusal(out))
+    late = heldout and past_deadline()  # the lock is on Dec 12, 23:59 at the latest, written or not (plan §2)
+    if late:                            # a date warns and stamps (Howie, Dec 4)
+        print(CUTOFF_WARNING, flush=True)
     resolved, rows = read_resolved(out), load_rows(out)
     if batch_is_heldout(resolved, rows) and not heldout:
         # without this, development rows would be appended to the held-out scores and the per-task matrix,
@@ -1247,7 +1237,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             print(note, flush=True)
 
         runner = Runner(cfg, out, heldout, attempts, session=len(earlier) + 1, total=len(jobs), forced=a.force,
-                        lock_fd=lock.fd, blind=blind)
+                        lock_fd=lock.fd, blind=blind, cutoff_warned=late)
         errors = run_all(runner, jobs, int(cfg.get("workers", 1)))
         stop = runner.stop
         if errors:      # a bug or a full disk in the runner itself; the names stay out of a held-out batch's output
@@ -1261,6 +1251,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
                        first_attempts=sum(r.get("attempt") == 1 for r in mine),
                        first_attempts_replaying_cache=sum(
                            r.get("attempt") == 1 and (r.get("calls_cached_cross_run") or 0) > 0 for r in mine))
+        if any(r.get("after_cutoff") for r in mine):
+            session["attempts_after_cutoff"] = sum(bool(r.get("after_cutoff")) for r in mine)
         if _uses_cli(llm):
             session["cli_version_end"] = provenance.cli_version()
         if heldout:
