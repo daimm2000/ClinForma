@@ -6,9 +6,12 @@ What a cell does on each attempt comes from a JSON plan keyed ``<label>/<task>/r
 decided by the real ``clinforma.eval.failures``.
 """
 
+import fcntl
 import hashlib
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
@@ -728,6 +731,86 @@ def test_interrupted_attempts_do_not_trip_the_breaker(make_lab):
     lab.plan({"single/t1/r0": ["sigint"], "single/t2/r0": ["sigint"]})
     code, out = lab.run()
     assert code == 1 and "provider looks unavailable" not in out and len(lab.started()) == 3
+
+
+# ---------------------------------------------------------------------------------------------- one runner per folder
+
+def test_a_second_runner_on_the_same_batch_folder_is_refused(lab):
+    assert lab.run()[0] == 0 and not (lab.out / ".runner.lock").exists()    # a session leaves no lock file behind
+    other = os.open(lab.out / ".runner.lock", os.O_RDWR | os.O_CREAT)       # another runner is at work
+    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        code, out = lab.run("--runs", "2")
+        assert code == 3 and "another runner is working on" in out and "runs to do" not in out
+        assert len(lab.started()) == 4 and len(lab.resolved()["sessions"]) == 1
+        code, out = lab.run("--runs", "2", "--dry-run")                     # looking is allowed
+        assert code == 0 and "4 runs to do" in out
+    finally:
+        os.close(other)
+    code, out = lab.run("--runs", "2")
+    assert code == 0 and len(lab.rows()) == 8 and not (lab.out / ".runner.lock").exists()
+
+
+def test_the_runs_hold_the_lock_of_their_batch_folder(lab):
+    real, seen = subprocess.Popen, []
+
+    def popen(cmd, **kwargs):
+        if any(str(part).endswith("fake_run.py") for part in cmd):      # a run, not git or the claude CLI
+            [fd] = kwargs["pass_fds"]                   # the run inherits the lock's descriptor
+            seen.append((os.fstat(fd).st_ino == (lab.out / ".runner.lock").stat().st_ino,
+                         lab.ev.BatchLock(lab.out).acquire()))  # ... and nobody else gets the lock meanwhile
+        return real(cmd, **kwargs)
+    lab.monkeypatch.setattr(lab.ev.subprocess, "Popen", popen)
+    assert lab.run()[0] == 0 and seen == [(True, False)] * 4
+
+
+def test_the_batch_lock_lasts_while_a_run_that_inherited_it_is_alive(tmp_path):
+    ev = load_evaluate()
+    lock = ev.BatchLock(tmp_path)
+    assert lock.acquire() and not ev.BatchLock(tmp_path).acquire()
+    run = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(lock.fd,))
+    os.close(lock.fd)                   # the runner is killed: its descriptor closes, nothing is cleaned up
+    try:
+        assert not ev.BatchLock(tmp_path).acquire()             # its run goes on, and with it the lock
+    finally:
+        run.kill()
+        run.wait()
+    again = ev.BatchLock(tmp_path)
+    assert again.acquire() and (tmp_path / ".runner.lock").exists()
+    again.release()
+    assert again.fd is None and not (tmp_path / ".runner.lock").exists()
+    again.release()                                             # releasing twice is harmless
+    assert ev.BatchLock(tmp_path / "no-such-folder").acquire() is False
+
+
+def test_a_lock_file_that_its_holder_removed_is_not_the_lock(tmp_path):
+    ev = load_evaluate()
+    first = ev.BatchLock(tmp_path)
+    assert first.acquire()
+    late = os.open(tmp_path / ".runner.lock", os.O_RDWR)        # a runner that opened the file just before ...
+    first.release()                                             # ... its holder removed it and let go
+    fcntl.flock(late, fcntl.LOCK_EX | fcntl.LOCK_NB)            # a lock on a file that is no longer in the folder
+    try:
+        second = ev.BatchLock(tmp_path)
+        assert second.acquire() and os.fstat(second.fd).st_ino == (tmp_path / ".runner.lock").stat().st_ino
+        assert os.fstat(second.fd).st_ino != os.fstat(late).st_ino
+        second.release()
+    finally:
+        os.close(late)
+
+
+def test_a_new_batch_that_another_runner_started_meanwhile_is_refused(lab):
+    real = lab.ev.plan_jobs
+
+    def plan_then_lose_the_race(*args, **kwargs):
+        planned = real(*args, **kwargs)
+        lab.out.mkdir(parents=True, exist_ok=True)      # another runner starts and ends between plan and lock
+        (lab.out / "attempts.jsonl").write_text(json.dumps(record("single", "t1", 0, 1, "complete")) + "\n")
+        return planned
+    lab.monkeypatch.setattr(lab.ev, "plan_jobs", plan_then_lose_the_race)
+    code, out = lab.run()
+    assert code == 3 and "another runner" in out and lab.started() == []
+    assert not (lab.out / "config.resolved.yaml").exists() and not (lab.out / ".runner.lock").exists()
 
 
 # ---------------------------------------------------------------------------------------------- --force, --dry-run

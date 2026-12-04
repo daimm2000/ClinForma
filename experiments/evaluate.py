@@ -39,13 +39,16 @@ Files in results/eval/<name>/
                           held-out batches the manifest digest and the freeze checks)
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
 - summary.json, table.md, fig_*   the report over all score rows
+- .runner.lock            only while a runner, or a run it started, is at work on the folder: a second runner is
+                          refused, also after the first one was killed and its runs go on
 
 Exit codes
 - 0  every cell is settled: scored, crash_system, or out of attempts
 - 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD or on Ctrl-C
 - 2  stopped because the provider looks unavailable; the same command resumes later
 - 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
-     from the batch's first session (held-out), a bad config or command line
+     from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
+     another runner at work on the batch folder, a bad config or command line
 
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
 match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`` and the task-authoring kit must
@@ -55,6 +58,7 @@ equal git tag ``heldout-freeze``. Stdout shows counts and aggregate scores only 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -67,6 +71,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -94,6 +99,7 @@ BATCH_KEYS = ("task_set", "llm", "caps", "tools", "systems", "after")
 SNAPSHOT_FILES = ("summary.json", "table.md", "scores.jsonl", "attempts.jsonl", "config.resolved.yaml")
 CELL_STATES = ("scored", "rerun", "new", "waiting", "crash_system", "exhausted", "unscored")
 LIMIT_REPLY_SUFFIX = ".limit-reply"     # a response-cache entry renamed to <key>.json.limit-reply is never replayed
+LOCK_FILE = ".runner.lock"              # in the batch folder while a runner, or a run it started, is at work
 _CACHE_KEY = re.compile(r"^[0-9a-f]{8,64}$")
 
 
@@ -315,6 +321,48 @@ def _counts(counts: Mapping, order: Iterable[str] | None = None) -> str:
     return ", ".join(f"{k} {v}" for k, v in items) or "none"
 
 
+class BatchLock:
+    """One runner per batch folder: an exclusive ``flock`` on ``<folder>/.runner.lock``.
+
+    Two runners on one folder would plan the same cells, run each of them twice and append two rows for it.
+    The runner hands the lock's descriptor to every run it starts (``pass_fds``), so the folder stays locked
+    while a run of a runner that was killed is still going. A session that ends removes the file.
+    """
+
+    def __init__(self, out: str | Path):
+        self.path = Path(out) / LOCK_FILE
+        self.fd: int | None = None
+
+    def acquire(self) -> bool:
+        """Take the lock without waiting; False when it is held elsewhere or the folder does not exist."""
+        while self.fd is None:
+            try:
+                fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+            except OSError:
+                return False
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                return False
+            try:        # the holder before us may have removed the file between our open and our lock
+                current = os.stat(self.path).st_ino == os.fstat(fd).st_ino
+            except OSError:
+                current = False
+            if current:
+                self.fd = fd
+            else:
+                os.close(fd)
+        return True
+
+    def release(self) -> None:
+        """Remove the lock file and let go. Only for a runner whose runs have all ended."""
+        if self.fd is not None:
+            self.path.unlink(missing_ok=True)       # while the lock is still held: nobody else is using this file
+            os.close(self.fd)
+            self.fd = None
+
+
 # ---------------------------------------------------------------------------
 # Which attempts to start
 # ---------------------------------------------------------------------------
@@ -376,8 +424,9 @@ class Runner:
     """Runs the queued attempts, records each one, and decides when the batch must stop."""
 
     def __init__(self, cfg: dict, out: Path, heldout: bool, attempts: list[dict], session: int, total: int,
-                 forced: bool = False):
+                 forced: bool = False, lock_fd: int | None = None):
         self.cfg, self.out, self.heldout, self.session, self.total, self.forced = cfg, out, heldout, session, total, forced
+        self.inherit = () if lock_fd is None else (lock_fd,)    # every run holds the batch folder's lock (BatchLock)
         self.attempts = list(attempts)              # every attempt record of the batch, in file order
         self.runs = paths.runs_dir()
         self.lock = threading.Lock()
@@ -403,7 +452,7 @@ class Runner:
         with open(log, "x") as lf:
             try:
                 proc = subprocess.Popen(command(job, self.cfg, score_out), cwd=ROOT, env=env, stdout=lf,
-                                        stderr=subprocess.STDOUT)
+                                        stderr=subprocess.STDOUT, pass_fds=self.inherit)
             except OSError as e:
                 lf.write(f"the run could not be started: {type(e).__name__}: {e}\n")
             else:
@@ -725,7 +774,16 @@ def rebuild_table(d: Path, per_task: bool) -> int:
     return EXIT_OK
 
 
+BUSY = ("another runner is working on {out}, or a run that it started is still going: wait until it has ended, "
+        "then run the same command again")
+
+
 def run_batch(a: argparse.Namespace) -> int:
+    with ExitStack() as cleanup:        # releases the batch folder's lock however the command ends
+        return _run_batch(a, cleanup)
+
+
+def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     cfg = yaml.safe_load(Path(a.config).read_text())
     for k, v in (("name", a.name), ("task_set", a.task_set), ("runs", a.runs), ("workers", a.workers)):
         if v is not None:
@@ -737,6 +795,11 @@ def run_batch(a: argparse.Namespace) -> int:
     if a.only_tasks:
         tasks = [t for t in tasks if t.name in a.only_tasks]
     out, runs = RESULTS / cfg["name"], int(cfg.get("runs", 1))
+    lock, existed = BatchLock(out), out.is_dir()
+    if existed and not a.dry_run:       # before the folder's records are read: the plan must rest on settled records
+        if not lock.acquire():
+            return refuse(BUSY.format(out=show(out)))
+        cleanup.callback(lock.release)
     resolved, rows = read_resolved(out), load_rows(out)
     if batch_is_heldout(resolved, rows) and not heldout:
         # without this, development rows would be appended to the held-out scores and the per-task matrix,
@@ -798,6 +861,12 @@ def run_batch(a: argparse.Namespace) -> int:
     stop, session = None, None
     if jobs:
         out.mkdir(parents=True, exist_ok=True)
+        if not existed:                 # a new batch: nobody else may have started it since the plan was made
+            if not lock.acquire():
+                return refuse(BUSY.format(out=show(out)))
+            cleanup.callback(lock.release)
+            if load_attempts(out) or load_rows(out):
+                return refuse(BUSY.format(out=show(out)))
         before = runs_before(resolved)
         kept = snapshot(out, before) if 0 < before < runs else None
         if kept:
@@ -809,7 +878,8 @@ def run_batch(a: argparse.Namespace) -> int:
         for note in session_notes(session, earlier, cfg.get("after")):
             print(note, flush=True)
 
-        runner = Runner(cfg, out, heldout, attempts, session=len(earlier) + 1, total=len(jobs), forced=a.force)
+        runner = Runner(cfg, out, heldout, attempts, session=len(earlier) + 1, total=len(jobs), forced=a.force,
+                        lock_fd=lock.fd)
         errors = run_all(runner, jobs, int(cfg.get("workers", 1)))
         stop = runner.stop
         if errors:      # a bug or a full disk in the runner itself; the names stay out of a held-out batch's output
