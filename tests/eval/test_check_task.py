@@ -67,7 +67,7 @@ def test_must_ask_key_listed_twice_fails_once(tmp_path):
     key = load_task(t).must_ask[0].key
     assert f"must_ask.yaml lists {key} more than once" in rep.errors
     # the key is still checked, once
-    assert len([e for e in rep.errors if e.startswith(f"alternatives/{key}.yaml gives the reference's rows")]) == 1
+    assert len([e for e in rep.errors if e.startswith(f"alternatives/{key}.yaml is the same config as reference.yaml")]) == 1
 
 
 def test_fixed_key_aliases_rejected(tmp_path):
@@ -212,6 +212,11 @@ def test_alias_collisions():
     assert match_key("cohort.exclusion.minor", h.aliases()) is None
     msgs = alias_collisions(h)
     assert len(msgs) == 2 and all("is a full key" in m and "<name> part" in m for m in msgs)
+    assert all("of another family" in m and "Remove it" in m for m in msgs)
+    # the family prefix typed by mistake: the message gives the alias to write, since removing it loses the synonym
+    (msg,) = alias_collisions(_hidden({"codes.heart_failure": ["chf", "codes.hf"]}))
+    assert msg == ("codes.heart_failure: alias 'codes.hf' is a full key; an alias is the <name> part only. "
+                   "Write 'hf' instead")
     assert alias_collisions(_hidden({"codes.b12": ["vitamin b.12", "b.12"]})) == []      # a dot alone is fine
 
 
@@ -281,9 +286,9 @@ def test_the_other_answer_must_change_a_hidden_patient(tmp_path):
     (alt / "outcome.boundary.yaml").write_text((t / "reference.yaml").read_text())
     rep = check_task(t, run_mutation=False)
     assert not rep.ok
-    (err,) = [e for e in rep.errors if e.startswith("alternatives/outcome.boundary.yaml gives the reference's rows on every hidden patient")]
-    assert err.endswith("If no patient's rows can depend on outcome.boundary, it is not a must-ask decision: take it "
-                        "out of must_ask.yaml")
+    (err,) = [e for e in rep.errors if e.startswith("alternatives/outcome.boundary.yaml")]
+    assert err == ("alternatives/outcome.boundary.yaml is the same config as reference.yaml: change the "
+                   "outcome.boundary decision in it to the other answer (guide §2, alternatives)")
     assert rep.other_answers["outcome.boundary"]["differs_in"] == []
     assert "      differs from reference.yaml in: (nothing)" in rep.to_text()
 
@@ -295,7 +300,8 @@ def test_the_other_answer_must_change_a_hidden_patient(tmp_path):
     (alt / ".DS_Store").write_text("")
     (alt / "outcome.censoring.yaml").write_text("predicates: {}\ntrigger: nothing\nwindows: {}\n")
     rep = check_task(t, run_mutation=False)
-    assert any(e.startswith("no alternatives/outcome.boundary.yaml: write reference.yaml with the other answer") for e in rep.errors)
+    assert ("no alternatives/outcome.boundary.yaml: copy reference.yaml to that file and change only the "
+            "outcome.boundary decision to the other answer (guide §2, alternatives)") in rep.errors
     assert [w for w in rep.warnings if w.startswith("alternatives/")] == [
         "alternatives/cohort.sampling.yaml is not named <must_ask key>.yaml for a must_ask key of this task, so the file is not checked",
         "alternatives/outcome_censoring.yml is not named <must_ask key>.yaml for a must_ask key of this task, so the file is not checked"]
@@ -449,9 +455,11 @@ def test_hidden_patients_carry_discharge_time_codes_at_a_discharge(tmp_path):
     rep = check_task(t, run_mutation=False)
     assert not rep.ok
     (err,) = [e for e in rep.errors if e.startswith("patient 9000103")]
-    assert err.startswith("patient 9000103: DIAGNOSIS//ICD//10CM//I110 at 2150-05-04 07:00 is not at one of the "
-                          "patient's HOSPITAL_DISCHARGE times (2 such events)")
-    assert "so this record cannot occur: give each the time of its stay's HOSPITAL_DISCHARGE event" in err
+    assert err.startswith("patient 9000103: DIAGNOSIS//ICD//10CM//I110 at 2150-05-04 07:00, "
+                          "DIAGNOSIS//ICD//10CM//I110 at 2150-05-12 07:00: not at one of")    # both events are named
+    assert ": not at one of the patient's HOSPITAL_DISCHARGE times. In the data" in err
+    assert "Give each event the time of its stay's HOSPITAL_DISCHARGE event" in err
+    assert "check that the patient still tests the keys under its probes" in err
 
     # a code without a time, and a patient with no discharge at all
     t2 = _copy(tmp_path / "b", "hf_readmission_30d")
@@ -461,23 +469,94 @@ def test_hidden_patients_carry_discharge_time_codes_at_a_discharge(tmp_path):
         next(e for e in p["events"] if e["code"].startswith("DIAGNOSIS//"))["time"] = None
     _edit_yaml(t2 / "timelines.yaml", no_time)
     rep = check_task(t2, run_mutation=False)
-    assert any(e.startswith("patient 9000101: DIAGNOSIS//ICD//10CM//I5023 with no time is not at one of the patient's "
-                            "HOSPITAL_DISCHARGE times (1 such event)") for e in rep.errors), rep.errors
+    assert any(e.startswith("patient 9000101: DIAGNOSIS//ICD//10CM//I5023 with no time: not at one of the patient's "
+                            "HOSPITAL_DISCHARGE times.") for e in rep.errors), rep.errors
+
+    from clinforma.eval import check_task as ct
+    from clinforma.spec import Timelines
+    open_stay = Timelines.model_validate({"patients": [{"subject_id": 9000001, "expected": [], "events": [
+        {"time": "2100-01-01 00:00", "code": "MEDS_BIRTH"},
+        {"time": "2150-01-01 08:00", "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"},
+        {"time": "2150-01-01 10:00", "code": "DIAGNOSIS//ICD//10CM//I5023"}]}]})
+    (msg,) = ct.misplaced_discharge_codes(open_stay)
+    assert msg.startswith("patient 9000001: DIAGNOSIS//ICD//10CM//I5023 at 2150-01-01 10:00: the patient has no "
+                          "HOSPITAL_DISCHARGE event. In the data")
+    assert "or remove it if that stay has no discharge in the record" in msg
 
 
 @pytest.mark.demo_data
-def test_has_constraints_on_a_zero_length_window_are_refused(tmp_path):
-    """ACES 0.8.2 ignores them without a word, so the reference would not do what it says."""
+@pytest.mark.parametrize("start, end", [
+    ("index_stay.end", "start + 0h"),          # at another window's bound
+    ("index_stay.end + 1d", "start"),          # at an offset from it
+    ("trigger + 24h", "start + 0h"),           # at an offset from the trigger
+    ("trigger -> discharge", "start"),         # at an event
+    ("end", "trigger + 24h"),                  # defined from its end
+])
+def test_has_constraints_on_a_zero_length_window_are_refused(tmp_path, start, end):
+    """ACES 0.8.2 ignores them without a word, wherever the window sits, so the reference would not do what it says."""
     t = _copy(tmp_path, "hf_readmission_30d")
 
     def add(d):
-        d["windows"]["at_discharge"] = {"start": "index_stay.end", "end": "start + 0h", "start_inclusive": True,
-                                        "end_inclusive": True, "has": {"admission": "(5, None)"}}
+        d["windows"]["at_point"] = {"start": start, "end": end, "start_inclusive": True,
+                                    "end_inclusive": True, "has": {"admission": "(5, None)"}}
     _edit_yaml(t / "reference.yaml", add)
     rep = check_task(t, run_mutation=False)
     assert not rep.ok and rep.demo_rows == 81                       # the constraint changed nothing
-    assert ("reference.yaml: window at_discharge has zero length, so ACES ignores its has constraints (admission); "
+    assert ("reference.yaml: window at_point has zero length, so ACES ignores its has constraints (admission); "
             "give the window a length or move the constraints to another window") in rep.errors
+
+
+@pytest.mark.demo_data
+def test_a_window_with_a_length_keeps_its_has_constraints(tmp_path):
+    t = _copy(tmp_path, "hf_readmission_30d")
+
+    def add(d):
+        d["windows"]["next_day"] = {"start": "index_stay.end", "end": "start + 1d", "start_inclusive": True,
+                                    "end_inclusive": True, "has": {"admission": "(5, None)"}}
+    _edit_yaml(t / "reference.yaml", add)
+    rep = check_task(t, run_mutation=False)
+    assert not any("zero length" in e for e in rep.errors) and rep.demo_rows == 0
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("text, message", [
+    ("- mutant: flip_inclusive:windows.index_stay.start_inclusive\n  reason: Only a zero-length stay could tell: nobody has one.\n",
+     "mutation_waivers.yaml: not valid YAML"),
+    ("- mutant: [a, b]\n  reason: x\n", "mutation_waivers.yaml: each entry needs 'mutant' and 'reason'"),
+    ("mutant: a\nreason: x\n", "mutation_waivers.yaml: must be a list of entries with 'mutant' and 'reason'"),
+])
+def test_a_malformed_waiver_file_is_an_error_not_a_crash(tmp_path, text, message):
+    t = _copy(tmp_path, "hf_readmission_30d")
+    (t / "mutation_waivers.yaml").write_text(text)
+    rep = check_task(t, run_mutation=False)
+    assert not rep.ok and any(e.startswith(message) for e in rep.errors), rep.errors
+
+
+@pytest.mark.demo_data
+def test_an_other_answer_that_selects_nobody_gets_a_warning(tmp_path):
+    t = _copy(tmp_path, "hf_readmission_30d")
+    f = t / "alternatives" / "codes.heart_failure.yaml"
+    d = yaml.safe_load(f.read_text())
+    d["predicates"]["heart_failure"]["code"] = {"regex": "^DIAGNOSIS//ICD/(nothing)"}       # matches no code
+    f.write_text(yaml.safe_dump(d, sort_keys=False))
+    rep = check_task(t, run_mutation=False)
+    assert any(w.startswith("alternatives/codes.heart_failure.yaml gives no rows at all on the hidden patients and "
+                            "the demo data, where reference.yaml gives rows") for w in rep.warnings), rep.warnings
+    assert not any("gives no rows at all" in w for w in check_task(DEV / "hf_readmission_30d", run_mutation=False).warnings)
+
+
+@pytest.mark.demo_data
+def test_an_other_answer_written_from_another_one_gets_a_warning(tmp_path):
+    t = _copy(tmp_path, "hf_readmission_30d")
+    alt = t / "alternatives"
+    d = yaml.safe_load((alt / "outcome.censoring.yaml").read_text())
+    d["windows"]["target"]["end_inclusive"] = not d["windows"]["target"]["end_inclusive"]   # also the boundary's change
+    (alt / "outcome.censoring.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+    rep = check_task(t, run_mutation=False)
+    assert ("alternatives/outcome.censoring.yaml contains every change of alternatives/outcome.boundary.yaml "
+            "(windows.target.end_inclusive) as well as its own: write it from reference.yaml, with only the other "
+            "answer to outcome.censoring") in rep.warnings
+    assert not any("contains every change" in w for w in check_task(DEV / "hf_readmission_30d", run_mutation=False).warnings)
 
 
 # ---------------------------------------------------------------------------------------------- tasks.yaml
@@ -497,10 +576,10 @@ def test_dev_tasks_yaml_is_valid(capsys):
     rep = check_task_set(DEV / "tasks.yaml", [DEV / t for t in DEV_TASKS])
     assert rep.ok, rep.to_text()
     assert rep.n_tasks == 4 and rep.by_type == {"abnormal_lab": 1, "mortality": 1, "readmission": 2}
-    assert (rep.n_underspecified, rep.n_must_ask, rep.n_non_default) == (4, 10, 6)
+    assert (rep.n_underspecified, rep.n_must_ask, rep.n_non_default) == (4, 10, 8)
     assert rep.by_change == {"unchanged": 4}
     text = rep.to_text()
-    assert "PASS" in text and "4 tasks" in text and "10 must-ask decisions, 6 with a non-default answer" in text
+    assert "PASS" in text and "4 tasks" in text and "10 must-ask decisions, 8 with a non-default answer" in text
     assert text.splitlines()[-1] == "  changed after the first pass: 4 unchanged"
 
 
@@ -572,6 +651,11 @@ def test_tasks_yaml_must_be_a_mapping_and_exist(tmp_path):
     assert "one entry per task" in check_task_set(tmp_path / "tasks.yaml", folders).errors[0]
     (tmp_path / "tasks.yaml").write_text("a: [1\n")
     assert "does not parse" in check_task_set(tmp_path / "tasks.yaml", folders).errors[0]
+    assert "not found" in check_task_set(tmp_path, folders).errors[0]                    # a folder is not the file
+    text = (DEV / "tasks.yaml").read_text()
+    (tmp_path / "tasks.yaml").write_text(text + "hf_readmission_30d:\n  type: mortality\n")
+    err = check_task_set(tmp_path / "tasks.yaml", folders).errors[0]
+    assert "does not parse" in err and "listed more than once: hf_readmission_30d" in err
 
 
 def test_tasks_yaml_fully_specified_task_needs_no_defaults(tmp_path):
@@ -596,4 +680,4 @@ def test_cli_checks_the_task_set(tmp_path, capsys):
     path, _ = _task_set(tmp_path, lambda d: [d.pop(k) for k in list(d) if k != "meds_dev_mortality_in_icu"])
     assert main([folder, "--no-mutation", "--tasks", str(path)]) == 0
     out = capsys.readouterr().out
-    assert "check_task tasks.yaml: PASS" in out and "1 tasks: 1 mortality" in out
+    assert "check_task tasks.yaml: PASS" in out and "1 task: 1 mortality" in out

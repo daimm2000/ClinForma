@@ -76,7 +76,7 @@ class CheckReport:
     # must-ask key -> what alternatives/<key>.yaml does: {"hidden_changed": [subject ids], "demo_changed": n patients
     # (None: not compared), "differs_in": [config paths that differ from reference.yaml] (None: not compared)}
     other_answers: dict[str, dict] = field(default_factory=dict)
-    # has-constraints on codes recorded at discharge whose window ends after the prediction time
+    # uses of codes recorded at discharge after the prediction time: has constraints, window bounds, the trigger
     late_code_windows: list[dict] = field(default_factory=list)
     n_mutants: int = 0
     surviving_mutants: list[str] = field(default_factory=list)
@@ -120,6 +120,29 @@ def _read_yaml(path: Path):
     return yaml.safe_load(path.read_text())
 
 
+def _one_line(e: Exception) -> str:
+    return " ".join(str(e).split())
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A YAML loader that refuses a mapping with the same key twice (plain YAML keeps the last one silently)."""
+
+    def construct_mapping(self, node, deep=False):
+        seen, twice = set(), []
+        for key_node, _ in node.value:
+            try:
+                key = self.construct_object(key_node, deep=True)
+                if key in seen and key not in twice:
+                    twice.append(key)
+                seen.add(key)
+            except TypeError:                          # an unhashable key: the parent class reports it
+                pass
+        if twice:
+            raise yaml.constructor.ConstructorError(
+                None, None, f"listed more than once: {', '.join(map(str, twice))}", node.start_mark)
+        return super().construct_mapping(node, deep)
+
+
 def load_task(folder: str | Path) -> TaskFolder:
     """Load and validate a task folder. Raises ValueError with all problems found."""
     folder = Path(folder)
@@ -147,8 +170,17 @@ def load_task(folder: str | Path) -> TaskFolder:
     waivers = {}
     wf = folder / "mutation_waivers.yaml"
     if wf.exists():
-        for item in _read_yaml(wf) or []:
-            if not isinstance(item, dict) or not item.get("mutant") or not item.get("reason"):
+        try:
+            items = _read_yaml(wf) or []
+        except yaml.YAMLError as e:
+            problems.append(f"mutation_waivers.yaml: not valid YAML ({_one_line(e)}); put a reason that contains "
+                            "': ' in quotes")
+            items = []
+        if not isinstance(items, list):
+            problems.append("mutation_waivers.yaml: must be a list of entries with 'mutant' and 'reason'")
+            items = []
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("mutant"), str) or not item.get("reason"):
                 problems.append("mutation_waivers.yaml: each entry needs 'mutant' and 'reason'")
                 continue
             waivers[item["mutant"]] = item["reason"]
@@ -218,7 +250,10 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
             rep.fail(f"reference.yaml does not load in ACES: {e}")
             return rep
         for wname, w in ref_config.windows.items():
-            if w.has and w.start_endpoint_expr is None and w.end_endpoint_expr is None:
+            # ACES puts a window's has constraints on the bound that is defined from the other one, and drops
+            # that bound, with the constraints, when it has no offset and no event: wherever the other one is
+            own = w.end_endpoint_expr if w.root_node == "start" else w.start_endpoint_expr
+            if w.has and own is None:
                 rep.fail(f"reference.yaml: window {wname} has zero length, so ACES ignores its has constraints "
                          f"({', '.join(w.has)}); give the window a length or move the constraints to another window")
 
@@ -288,6 +323,9 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
     return rep
 
 
+MAX_EVENTS_SHOWN = 8
+
+
 def misplaced_discharge_codes(timelines: Timelines) -> list[str]:
     """Hidden patients whose diagnosis, ICD-procedure, DRG or HCPCS events are not at one of their discharge
     times, one message per patient. In the data every such event carries its admission's discharge time
@@ -300,13 +338,19 @@ def misplaced_discharge_codes(timelines: Timelines) -> list[str]:
         off = [e for e in p.events
                if e.code.startswith(LATE_PREFIXES) and (not e.time or parse_dt(e.time) not in discharges)]
         if off:
-            when = f"at {off[0].time}" if off[0].time else "with no time"
-            out.append(f"patient {p.subject_id}: {off[0].code} {when} is not at one of the patient's "
-                       f"HOSPITAL_DISCHARGE times ({len(off)} such event{'s' if len(off) > 1 else ''}). In the data, "
-                       "diagnosis, ICD-procedure, DRG and HCPCS events carry their admission's discharge time "
-                       "(demo_vocab.md §2), so this record cannot occur: give each the time of its stay's "
-                       "HOSPITAL_DISCHARGE event, then check the patient's expected rows against hidden_spec.yaml. "
-                       "If hidden_spec.yaml counts a code of the current stay before that stay's discharge, correct it")
+            shown = [f"{e.code} {f'at {e.time}' if e.time else 'with no time'}" for e in off[:MAX_EVENTS_SHOWN]]
+            if len(off) > MAX_EVENTS_SHOWN:
+                shown.append(f"and {len(off) - MAX_EVENTS_SHOWN} more")
+            problem = ("not at one of the patient's HOSPITAL_DISCHARGE times" if discharges
+                       else "the patient has no HOSPITAL_DISCHARGE event")
+            out.append(f"patient {p.subject_id}: {', '.join(shown)}: {problem}. In the data, diagnosis, "
+                       "ICD-procedure, DRG and HCPCS events carry their admission's discharge time (demo_vocab.md "
+                       "§2), so this record cannot occur. Give each event the time of its stay's HOSPITAL_DISCHARGE "
+                       "event, or remove it if that stay has no discharge in the record. Then work out the patient's "
+                       "expected rows again from hidden_spec.yaml, and check that the patient still tests the keys "
+                       "under its probes: a patient that needs the code before a prediction time carries it on an "
+                       "earlier admission. If hidden_spec.yaml or request.md counts a code of a stay before that "
+                       "stay's discharge, correct them (guide §5, check 8)")
     return out
 
 
@@ -334,8 +378,15 @@ def alias_collisions(hidden: HiddenSpec) -> list[str]:
         for alias in f.aliases:
             n = _norm_name(alias)
             if is_valid_key(alias.strip()):
-                out.append(f"{key}: alias {alias!r} is a full key; an alias is the <name> part only, and a question "
-                           "only matches keys of its own family. Remove it")
+                alias_fam, alias_name = parse_key(alias.strip())
+                if alias_fam == fam and alias_name:
+                    out.append(f"{key}: alias {alias!r} is a full key; an alias is the <name> part only. "
+                               f"Write {alias_name!r} instead")
+                else:
+                    out.append(f"{key}: alias {alias!r} is a full key of another family; an alias is the <name> "
+                               "part only, and a question only matches keys of its own family. Remove it; if the "
+                               "question could be filed under that key, write the decision's note under it as well "
+                               "(guide §2, One decision, several keys)")
                 continue
             if not n:
                 out.append(f"{key}: alias {alias!r} has no ASCII letters or digits; remove it")
@@ -376,18 +427,26 @@ def _config(text: str) -> dict | None:
     return {k: v for k, v in data.items() if k != "metadata"} if isinstance(data, dict) else None
 
 
+def _flat(node, path: str = "") -> dict:
+    """A config as {path: value}, with paths such as ``windows.target.end_inclusive``."""
+    if isinstance(node, dict) and node:
+        out = {}
+        for k, v in node.items():
+            out.update(_flat(v, f"{path}.{k}" if path else str(k)))
+        return out
+    return {path: node}
+
+
+def _config_changes(a: dict, b: dict) -> dict[str, str]:
+    """What config ``a`` changes in config ``b``: {path: a's value as text, "(absent)" for a path only b has}."""
+    fa, fb = _flat(a), _flat(b)
+    return {k: repr(fa[k]) if k in fa else "(absent)"
+            for k in fa.keys() | fb.keys() if fa.get(k, _ABSENT) != fb.get(k, _ABSENT)}
+
+
 def _config_diff(a: dict, b: dict) -> list[str]:
     """The paths, such as ``windows.target.end_inclusive``, whose values differ between two configs."""
-    def flat(node, path: str = "") -> dict:
-        if isinstance(node, dict) and node:
-            out = {}
-            for k, v in node.items():
-                out.update(flat(v, f"{path}.{k}" if path else str(k)))
-            return out
-        return {path: node}
-
-    fa, fb = flat(a), flat(b)
-    return sorted(k for k in fa.keys() | fb.keys() if fa.get(k, _ABSENT) != fb.get(k, _ABSENT))
+    return sorted(_config_changes(a, b))
 
 
 def _check_other_answers(task: TaskFolder, rep: CheckReport, ref_tl, tl_path: Path, ref_demo) -> None:
@@ -408,29 +467,41 @@ def _check_other_answers(task: TaskFolder, rep: CheckReport, ref_tl, tl_path: Pa
     configs: dict[str, dict] = {}
     for key in must:
         f = alt_dir / f"{key}.yaml"
-        if not f.exists():
-            rep.fail(f"no alternatives/{key}.yaml: write reference.yaml with the other answer to must-ask {key} "
-                     "into that file (guide §2, alternatives)")
+        if not f.is_file():
+            rep.fail(f"no alternatives/{key}.yaml: copy reference.yaml to that file and change only the {key} "
+                     "decision to the other answer (guide §2, alternatives)")
             continue
         alt = f.read_text()
         try:
-            changed = _patients_changed(run_aces_df(alt, tl_path), ref_tl)
+            alt_tl = run_aces_df(alt, tl_path)
         except AcesError as e:
             rep.fail(f"alternatives/{key}.yaml does not run on the hidden patients: {e}")
             continue
-        demo_changed = None                # stays None when the reference or this file does not run on the demo data
+        changed = _patients_changed(alt_tl, ref_tl)
+        demo_changed, alt_demo = None, None    # stay None when the reference or this file does not run on the demo data
         if ref_demo is not None:
             try:
-                demo_changed = len(_patients_changed(run_aces_df(alt, _demo_path()), ref_demo))
+                alt_demo = run_aces_df(alt, _demo_path())
+                demo_changed = len(_patients_changed(alt_demo, ref_demo))
             except AcesError as e:
                 rep.fail(f"alternatives/{key}.yaml does not run on the demo data: {e}")
         config = _config(alt)
-        if config is not None:
+        same_as_reference = config is not None and config == ref_config
+        if config is not None and not same_as_reference:
             configs[key] = config
         rep.other_answers[key] = {
             "hidden_changed": sorted(changed), "demo_changed": demo_changed,
             "differs_in": _config_diff(config, ref_config) if config is not None and ref_config is not None else None}
         same_decision = set(carriers(task.hidden_spec, key))       # the key, and the keys that carry its sentence
+        if same_as_reference:
+            rep.fail(f"alternatives/{key}.yaml is the same config as reference.yaml: change the {key} decision in "
+                     "it to the other answer (guide §2, alternatives)")
+            continue
+        if alt_tl.height == 0 and ref_tl.height and alt_demo is not None and alt_demo.height == 0 and ref_demo.height:
+            # a file that selects nobody "changes" every patient, whatever its decision is
+            rep.warnings.append(f"alternatives/{key}.yaml gives no rows at all on the hidden patients and the demo "
+                                "data, where reference.yaml gives rows: check that it is reference.yaml with only "
+                                f"the {key} decision changed")
         if not changed:
             rep.fail(f"alternatives/{key}.yaml gives the reference's rows on every hidden patient: add a hidden "
                      f"patient whose rows depend on {key}, or correct the file if it is not the other answer. If no "
@@ -446,6 +517,15 @@ def _check_other_answers(task: TaskFolder, rep: CheckReport, ref_tl, tl_path: Pa
                 rep.fail(f"alternatives/{a}.yaml and alternatives/{b}.yaml are the same config: each file changes "
                          f"only its own decision. If {a} and {b} are one decision, list it once in must_ask.yaml "
                          "(guide §2, One decision, several keys)")
+    # A file written from another alternative instead of from the reference carries that file's change too.
+    if ref_config is not None:
+        changes = {k: _config_changes(c, ref_config) for k, c in configs.items()}
+        for a in keys:
+            for b in keys:
+                if a != b and changes[b] and changes[b].items() < changes[a].items():
+                    rep.warnings.append(f"alternatives/{a}.yaml contains every change of alternatives/{b}.yaml "
+                                        f"({', '.join(sorted(changes[b]))}) as well as its own: write it from "
+                                        f"reference.yaml, with only the other answer to {a}")
 
 
 def _check_late_codes(reference_yaml: str, rep: CheckReport, tl_path: Path) -> None:
@@ -530,7 +610,7 @@ class TaskSetReport:
         lines = [f"check_task {Path(self.path).name}: {'PASS' if self.ok else 'FAIL'}"]
         if self.n_tasks:
             types = ", ".join(f"{n} {t}" for t, n in sorted(self.by_type.items()))
-            lines.append(f"  {self.n_tasks} tasks: {types}")
+            lines.append(f"  {self.n_tasks} task{'s' if self.n_tasks != 1 else ''}: {types}")
             lines.append(f"  {self.n_underspecified} underspecified, {self.n_tasks - self.n_underspecified} fully "
                          f"specified; {self.n_must_ask} must-ask decisions, {self.n_non_default} with a non-default answer")
             changes = ", ".join(f"{self.by_change[c]} {c}" for c in TASK_CHANGES if self.by_change.get(c))
@@ -550,13 +630,13 @@ def check_task_set(tasks_yaml: str | Path, folders: list[str | Path]) -> TaskSet
     """
     tasks_yaml = Path(tasks_yaml)
     rep = TaskSetReport(path=str(tasks_yaml))
-    if not tasks_yaml.exists():
+    if not tasks_yaml.is_file():
         rep.fail(f"{tasks_yaml.name} not found at {tasks_yaml}")
         return rep
     try:
-        data = yaml.safe_load(tasks_yaml.read_text())
-    except yaml.YAMLError as e:
-        rep.fail(f"{tasks_yaml.name} does not parse: {e}")
+        data = yaml.load(tasks_yaml.read_text(), Loader=_UniqueKeyLoader)
+    except (yaml.YAMLError, UnicodeError) as e:
+        rep.fail(f"{tasks_yaml.name} does not parse: {_one_line(e)}")
         return rep
     if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
         rep.fail(f"{tasks_yaml.name} must hold one entry per task: '<task_id>:' followed by its fields")
@@ -569,7 +649,7 @@ def check_task_set(tasks_yaml: str | Path, folders: list[str | Path]) -> TaskSet
         except (OSError, ValidationError, yaml.YAMLError) as e:
             rep.fail(f"{folder.name}: must_ask.yaml cannot be read: {type(e).__name__}")
             continue
-        must_ask[folder.name] = [m.key for m in items]
+        must_ask[folder.name] = list(dict.fromkeys(m.key for m in items))    # check_task reports a key listed twice
     for task_id in must_ask:
         if task_id not in data:
             rep.fail(f"no entry for {task_id}")

@@ -12,9 +12,9 @@ from the same hidden spec all repeat it.
 ``late_code_windows`` runs the config and compares times sample by sample. It reports three forms:
 
 - a ``has`` constraint on such a predicate, in a window that ends after the prediction time. On the window
-  that carries the label, a ``has`` on the label predicate itself, or on a predicate it is built from, is
-  not looked at, because an outcome may be defined by later codes; any other ``has`` there selects samples
-  like a ``has`` anywhere else;
+  that carries the label, a ``has`` on the label predicate itself is not looked at, because an outcome may
+  be defined by later codes; a ``has`` on any other predicate there, also one the label is built from,
+  selects samples like a ``has`` anywhere else;
 - a window bounded by an event of such a predicate (``start -> p``, ``end <- p``), when that event comes
   after the prediction time: the sample is dropped when the event never comes;
 - a trigger on such a predicate, when it comes after the prediction time.
@@ -175,11 +175,8 @@ def late_code_windows(config_yaml: str, data_path: str | Path) -> list[LateWindo
     if late.get(cfg.trigger.predicate):
         out.append(LateWindow("trigger", cfg.trigger.predicate, rows, after("trigger"), kind="trigger"))
     for wname, w in cfg.windows.items():
-        # has constraints; on the label window, not those on the label predicate or on a predicate it is built from
-        names = [p for p in (w.has or {}) if late.get(p)]
-        if w.label:
-            own = set(late.get(w.label, []))
-            names = [p for p in names if not set(late[p]) <= own]
+        # has constraints; on the label window, not the one on the label predicate itself
+        names = [p for p in (w.has or {}) if late.get(p) and p != w.label]
         if names:
             # ACES keeps a window's span in the summary of the bound that is defined relative to the other one
             side = "end" if w.root_node == "start" else "start"
@@ -212,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         found = late_code_windows(Path(args.config).read_text(), resolve_dataset(args.data))
     except AcesError as e:
         return cannot(str(e))
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         return cannot(f"{type(e).__name__}: {e}")
     if found and found[0].rows == 0:
         return cannot(NO_ROWS)

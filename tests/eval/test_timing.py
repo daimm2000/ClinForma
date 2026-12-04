@@ -132,8 +132,8 @@ def test_windows_to_the_record_end_and_label_windows():
     cfg["windows"]["target"]["has"] = {"heart_failure": "(None, 5)"}
     assert [f.window for f in late_code_windows(_dump(cfg), demo_data_path())] == ["hf_history"]
     cfg["predicates"]["hf_or_death"] = {"expr": "or(heart_failure, death)"}
-    cfg["windows"]["target"]["has"] = {"hf_or_death": "(None, 5)"}
-    assert [f.window for f in late_code_windows(_dump(cfg), demo_data_path())] == ["hf_history"]
+    cfg["windows"]["target"]["has"] = {"hf_or_death": "(None, 5)"}       # another predicate: a criterion again
+    assert [f.window for f in late_code_windows(_dump(cfg), demo_data_path())] == ["hf_history", "target"]
 
 
 def _hf_mortality(criterion_on: str) -> dict:

@@ -5,7 +5,7 @@ hf_readmission_30d:
   resembles_guide_example: true     # it is the guide's worked example
   changed_after_first_pass: unchanged
   defaults:
-    codes.heart_failure: default
+    codes.heart_failure: non-default
     outcome.boundary: default
     outcome.censoring: non-default
 readmission_30d_plain:
@@ -32,4 +32,4 @@ meds_dev_hyponatremia:
   defaults:
     cohort.exclusion.prior_hyponatremia: non-default
     cohort.inclusion.sodium_measured: non-default
-    codes.sodium: default
+    codes.sodium: non-default
