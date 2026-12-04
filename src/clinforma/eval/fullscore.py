@@ -71,9 +71,9 @@ alternatives that ran and whose rows equal the config's (by digest). S2a reads t
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
 - A count that others would give back by addition is withheld (``withhold``, plan §3): when a config has a
-  per-split count from 1 to 9, its tuning and held_out counts are null (train stays), and a total whose part
-  outside train is from 1 to 9 is the range of its values ("2001-2009"); when a kind of S1 span has 1 to 9 spans,
-  neither kind is written. Not closed: the identities between the row counts and the comparison counts, and what an
+  per-split count from 1 to 9, its tuning and held_out counts are null (train stays), and a total whose train
+  count is 10 or more and whose part outside train is from 1 to 9 is the range of its values ("2001-2009"); when a
+  kind of S1 span has 1 to 9 spans, neither kind is written. Not closed: the identities between the row counts and the comparison counts, and what an
   index tells about small row sets (``floor3``).
 
 Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
@@ -209,9 +209,9 @@ KEPT_SPLIT = "train"
 its reference's positive labels in the train split."""
 SPAN_KINDS = ("n_spans_hospital", "n_spans_icu")
 WITHHELD = ("A count from 1 to 9 that other counts would give back by addition is not written: when a config has a "
-            "per-split count from 1 to 9, its tuning and held_out counts are null and a total whose part outside train "
-            "is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); when a kind of S1 span has 1 to 9 spans, "
-            "neither kind is written (null).")
+            "per-split count from 1 to 9, its tuning and held_out counts are null, and a total whose train count is "
+            "10 or more and whose part outside train is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); "
+            "when a kind of S1 span has 1 to 9 spans, neither kind is written (null).")
 """What the scores file says, under ``withheld``, about the counts it withholds (``withhold``)."""
 
 INFRASTRUCTURE = (MemoryError, OSError)
@@ -308,9 +308,9 @@ def withhold_splits(entry: dict) -> dict:
 
     An exact total minus an exact train count is then 0 or at least 10, and every split pair that sums to it is
     possible, so neither the small cell nor any sum of cells can be told (tests/eval/test_fullscore_withheld.py
-    checks every case up to 24 per cell). Inequalities between sizes can still narrow a band in contrived cases
-    (e.g. a train split with one row, all other rows positive), and the identities between sizes and comparison
-    counts are not closed here (``floor3``)."""
+    checks every case of up to 45 rows, as an attacker who knows this rule). Inequalities between sizes (positives
+    and subjects never exceed rows) can still narrow a band in contrived cases, and the identities between sizes and
+    comparison counts are not closed here (``floor3``)."""
     splits = entry.get("splits")
     if not splits or not any(_is_small(v) for counts in splits.values() for v in counts.values()):
         return entry
@@ -1829,8 +1829,9 @@ def references_markdown(report: dict) -> str:
     s = report["scores"]
     out = [report["note"], "", "# References on the full data", "",
            f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
-           f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose part outside train is "
-           "from 1 to 9 is the range of its values (\"2001-2009\"); share positive comes from the counts.",
+           f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose train count is 10 or "
+           "more and whose part outside train is from 1 to 9 is the range of its values (\"2001-2009\"); share "
+           "positive comes from the counts.",
            "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
     return "\n".join(out) + "\n"
 

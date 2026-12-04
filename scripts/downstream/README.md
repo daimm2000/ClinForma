@@ -237,11 +237,11 @@ dataset's name and version fields, shard and subject counts, the export's batch,
 Small counts (analysis plan §3: every count from 1 to 9 leaves the cluster as "1-9"). The per-split counts add up
 to the totals, so one banded cell next to exact ones would be their difference. When a config has a per-split
 count from 1 to 9, its tuning and held_out counts are written null (train stays: plan §13 reads it), and a total
-whose part outside train is from 1 to 9 is written as the range of its values (`"2001-2009"`); when a kind of S1
-span has 1 to 9 spans, neither kind is written. Two channels stay open, because plan §3 lists the numbers they
-come from: the rows of a config minus the reference's equal the rows only the config has minus those only the
-reference has (also under S1, with the rows S1 leaves out), and an overlap index of small row sets narrows a small
-count (`floor3` in `fullscore.py`).
+whose train count is 10 or more and whose part outside train is from 1 to 9 is written as the range of its values
+(`"2001-2009"`); when a kind of S1 span has 1 to 9 spans, neither kind is written. Two channels stay open, because
+plan §3 lists the numbers they come from: the rows of a config minus the reference's equal the rows only the
+config has minus those only the reference has (also under S1, with the rows S1 leaves out), and an overlap index
+of small row sets narrows a small count (`floor3` in `fullscore.py`).
 
 ## Time (checked Dec 4 on the public demo)
 
