@@ -97,6 +97,11 @@ configs are different texts with the same rows, the correction takes the first i
 (then any other label), and ``config_texts_differ`` records it. The terminal shows counts only (tasks looked at,
 items written), whatever the batch.
 
+**Held-out batches.** A batch is held-out when its rows say so (``rows.is_heldout``: their task set, or the folder's
+name), when one of its task folders lies under a ``heldout`` folder, or when the ``rescore.json`` or the
+``fullscore.json`` in its folder records ``heldout`` (``fullscore`` reads ``rescore.json``'s the same way);
+``key.json`` records the answer. The errors of a held-out check name no task.
+
 **--apply.** Reads the answers and the ``key.json`` next to them. A task with patient items is corrected only when
 the judge picked the systems' side on every one of them (plan §13: "on every patient shown for it"); "unsure", the
 reference's letter or no answer on any of them leaves the whole task as it is, and the answer on its config item does
@@ -157,8 +162,8 @@ from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
 from clinforma.eval.coverage import by_subject, subjects_differing
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import (PREVIEW_KEY, cell, is_heldout, library_messages_silenced, load_rows, stamped,
-                                 stamped_json)
+from clinforma.eval.rows import (PREVIEW_KEY, RESCORE_INFO, cell, is_heldout, library_messages_silenced, load_rows,
+                                 stamped, stamped_json)
 from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import REPO_ROOT, demo_data_path, runs_dir
 from clinforma.spec import Timelines
@@ -435,6 +440,19 @@ class FullScores:
         """Whether a config's rows equal the reference's, and its counts (``COUNTS``) as the scores file writes them:
         from 1 to 9 as "1-9", None where the file withholds one."""
         return {"equal": entry.get("equal" + self.suffix), **{c: entry.get(f"n_{c}{self.suffix}") for c in COUNTS}}
+
+
+def recorded_heldout(batch: Path) -> bool:
+    """Whether a record in the batch folder calls the batch held-out: ``rescore.json`` (``rescore``) or
+    ``fullscore.json`` (``fullscore apply``), each of which records ``heldout``."""
+    for name in (RESCORE_INFO, fulldata.PROVENANCE):
+        try:
+            info = json.loads((batch / name).read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(info, dict) and info.get("heldout") is True:
+            return True
+    return False
 
 
 def applied(batch: Path, rows: list[dict]) -> bool:
@@ -1222,7 +1240,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.task_root:
         root = Path(args.task_root)
     folders = folders_of(rows, args.runs, root)
-    heldout = is_heldout(rows, batch) or any("heldout" in f.resolve().parts for f in folders.values())
+    heldout = (is_heldout(rows, batch) or any("heldout" in f.resolve().parts for f in folders.values())
+               or recorded_heldout(batch))
     parents = sorted({str(f.resolve().parent) for f in folders.values()})
     try:                                       # plan §3 and §13: the trigger reads the full data
         stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)

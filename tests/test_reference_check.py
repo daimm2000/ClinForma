@@ -682,6 +682,31 @@ def test_a_heldout_batch_without_full_data_scores_is_refused_unless_a_preview_is
 
 
 @pytest.mark.demo_data
+@pytest.mark.parametrize("record", ["rescore.json", "fullscore.json"])
+def test_a_batch_that_a_record_calls_heldout_is_checked_as_heldout(tmp_path, runs, capsys, record):
+    # rows, folder name and task folders say development; the batch's own record (rescore, or fullscore apply)
+    # says held-out: the record counts
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks))
+    if record == "rescore.json":
+        (batch / record).write_text(json.dumps({"task_root": None, "heldout": True, "variant": {}}))
+        with pytest.raises(SystemExit):                      # held-out, and no full-data scores
+            rc.main([str(batch), "--out", str(tmp_path / "refused")])
+        assert "--demo-preview" in capsys.readouterr().err and not (tmp_path / "refused").exists()
+    else:
+        _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
+        info = json.loads((batch / record).read_text())
+        assert info["heldout"] is False
+        (batch / record).write_text(json.dumps({**info, "heldout": True}))
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out), "--demo-preview"]) == 0
+    assert _key(out)["heldout"] is True and list(_key(out)["tasks"]) == [HF.name]
+    printed = capsys.readouterr()
+    assert HF.name not in printed.out + printed.err
+
+
+@pytest.mark.demo_data
 def test_the_scores_file_must_be_the_one_the_folder_was_scored_with(tmp_path, runs, capsys):
     batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
     scores = _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"})
