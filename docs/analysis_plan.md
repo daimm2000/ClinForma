@@ -693,6 +693,30 @@ departs from earlier project documents.
   repair) and the reference's rows on its separator patients; I5, at most 150,000 tokens per extra audit
   and 50,000 on average, and every run under 600,000. If any fails, or the tag is late, the arm does not
   join, and the development finding is reported as a limit.
+- Dec 4, 18:25, after the development bench of `adaptive-audit-v2` and before any held-out run (no run-0
+  output existed): its inclusion rule was evaluated on the bench of the commit tagged `audit-v2-freeze`
+  (`e59aa69`, whose source is identical to `2cdfbfa`, the commit the bench ran on). The bench replayed the
+  8 development adaptive runs of dev-m8f end to end through the variant, with samples 0, 1 and 2 (24 runs,
+  632,368 fresh tokens). I1 holds: the flag-off self-check passed 8 of 8, and in all 24 runs no fresh call
+  preceded the extra audit and the final config, stop reason and questions before it are dev-m8f's. I2
+  holds: 24 of 24 ended with `audit_pass`, with no crash, cap stop or question, and at most one repair
+  attempt. I3 holds: no repair was accepted on the three runs that were right on the full data (9 runs),
+  the demo rows of every final config are unchanged (24 of 24), and no hidden-patient pass was lost. I4
+  holds in 3 of 3 samples. I5 holds: at most 50,427 tokens per extra audit, 26,349 on average, and every
+  run under 160,000. I0: the tag was made at 18:19 and pushed at 18:24, before run 0's formal batch; this
+  entry is written before any run-0 output exists; run 0 runs from a checkout without `audit-v2`. The arm
+  therefore joins: one run per task, paired with adaptive run 0 through the response cache, after the talk
+  and before the lock. What had been seen: the development tasks, the dev-m8f runs and their full-data
+  statuses, the public demo and MEDS-DEV's task configs; no held-out task, run or score. Two departures,
+  both before the bench: the code's check that a rule-C patient has a second discharge treats an admission
+  at the first stay's end minute as the start of a new stay (the design had left that minute out); and the
+  bench ran 32,368 tokens past its budget of 600,000, which is checked before each run. The arm is
+  exploratory. Its rules were chosen from the development deviations (W3), and rules A and B follow
+  MEDS-DEV conventions that a held-out reference need not share: rule A against the authoring guide's
+  trap 5, and rule B where a reference has no new-admission clause. Primary: paired full-data correctness
+  against adaptive run 0 per (task, run index), with the discordant pairs and an exact two-sided sign test.
+  Secondary, descriptive: regressions, rules declared, failures, verdicts, accepted and rejected repairs,
+  tokens, and reference agreement on the wave's patients.
 
 ## 17. Limits known in advance
 
