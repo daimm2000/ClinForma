@@ -84,21 +84,23 @@ configs are different texts with the same rows, the correction takes the first i
 (then any other label), and ``config_texts_differ`` records it. The terminal shows counts only (tasks looked at,
 items written), whatever the batch.
 
-**--apply.** Reads the answers and the ``key.json`` next to them. A task is corrected only when the judge picked the
-systems' side on every item of it, the config item included, so a task whose configs differ on the full data only is
-corrected through that item alone; "unsure", the reference's letter or no answer on any item leaves the whole task as
-it is. The script copies the whole task set the items were built from (every task folder and its ``tasks.yaml``)
-into ``--copy-to NEW_DIR``, which must be new or empty and may not lie inside ``eval/tasks/heldout``,
-``eval/tasks/dev`` or the task set itself. In a corrected task it changes two files only: ``reference.yaml`` becomes
-the agreeing config, and in ``timelines.yaml`` the expected rows of the hidden patients on which the labellings
-differed become that config's rows (when none differed, the file stays as it was written). It checks in code, before
-anything is written, that the config gives every other hidden patient its expected rows, so those rows stay as they
-were. ``alternatives/`` and every other file are copied unchanged, so the recall measures and S2 stay those of the
-frozen references (§8, S3). Every check runs before the copy is written. ``corrections.json`` next to the answers
-lists the tasks corrected and the tasks left, with the answers per item, and the trigger of the check; after a
-stamped check (on the demo data, or on scores of another build) it starts with the same stamp, and so does the
-terminal output. The copy is then used through ``python -m clinforma.eval.rescore BATCH --out NEW --task-root
-NEW_DIR``. For a held-out batch the terminal shows counts only.
+**--apply.** Reads the answers and the ``key.json`` next to them. A task with patient items is corrected only when
+the judge picked the systems' side on every one of them (plan §13: "on every patient shown for it"); "unsure", the
+reference's letter or no answer on any of them leaves the whole task as it is, and the answer on its config item does
+not count. A task without a patient item, whose configs differ on the full data only, is decided by its config item:
+it is corrected only when the judge picked the systems' config there. ``corrections.json`` says which items decided
+each task (``decided_by``: "patient items" or "config item"). The script copies the whole task set the items were
+built from (every task folder and its ``tasks.yaml``) into ``--copy-to NEW_DIR``, which must be new or empty and may
+not lie inside ``eval/tasks/heldout``, ``eval/tasks/dev`` or the task set itself. In a corrected task it changes two
+files only: ``reference.yaml`` becomes the agreeing config, and in ``timelines.yaml`` the expected rows of the hidden
+patients on which the labellings differed become that config's rows (when none differed, the file stays as it was
+written). It checks in code, before anything is written, that the config gives every other hidden patient its
+expected rows, so those rows stay as they were. ``alternatives/`` and every other file are copied unchanged, so the
+recall measures and S2 stay those of the frozen references (§8, S3). Every check runs before the copy is written.
+``corrections.json`` next to the answers lists the tasks corrected and the tasks left, with the answers per item, and
+the trigger of the check; after a stamped check (on the demo data, or on scores of another build) it starts with the
+same stamp, and so does the terminal output. The copy is then used through ``python -m clinforma.eval.rescore BATCH
+--out NEW --task-root NEW_DIR``. For a held-out batch the terminal shows counts only.
 """
 
 from __future__ import annotations
@@ -846,12 +848,25 @@ def read_answers(answers_path: Path, key: dict) -> dict[str, str | None]:
     return out
 
 
+def deciding_items(entry: dict, items: dict[str, dict]) -> tuple[list[str], str]:
+    """The items whose answers decide a task, and which they are (plan §13): its patient items, or its config item
+    when it has no patient item (its configs differ on the full data only)."""
+    patients = [i for i in entry["items"] if items[i].get("source") != CONFIG]
+    if patients:
+        return patients, "patient items"
+    config = [i for i in entry["items"] if items[i].get("source") == CONFIG]
+    return config, "config item" if config else "no item"
+
+
 def decide(key: dict, answers: dict[str, str | None]) -> tuple[list[str], list[str]]:
-    """The tasks to correct (the systems' labelling picked on every item of the task) and the tasks left."""
+    """The tasks to correct and the tasks left. A task is corrected only when the systems' side is picked on every
+    item that decides it (``deciding_items``): on every patient item, whatever its config item says, or on its
+    config item when it has no patient item (plan §13)."""
     items = {i["id"]: i for i in key["items"]}
     corrected, left = [], []
     for task_id, entry in key["tasks"].items():
-        ok = bool(entry["items"]) and all(answers.get(i) == _other(items[i]["reference"]) for i in entry["items"])
+        deciding, _ = deciding_items(entry, items)
+        ok = bool(deciding) and all(answers.get(i) == _other(items[i]["reference"]) for i in deciding)
         (corrected if ok else left).append(task_id)
     return corrected, left
 
@@ -985,12 +1000,16 @@ def apply(answers_path: Path, copy_to: Path) -> int:
     def answers_of(t: str) -> dict:
         return {i: answers.get(i) for i in key["tasks"][t]["items"]}
 
+    def decided_by(t: str) -> str:
+        return deciding_items(key["tasks"][t], items)[1]
+
     stamp = key.get(PREVIEW_KEY)               # a check on the demo data: its corrections are a preview too
     record = {
         "copy": str(target), "task_set": str(source), "trigger": key.get("trigger"),
         "corrected": [{"task_id": t, "config_label": key["tasks"][t]["config_label"],
-                       "hidden_patients_changed": rewritten[t][1], "answers": answers_of(t)} for t in corrected],
-        "left": [{"task_id": t, "answers": answers_of(t)} for t in left],
+                       "hidden_patients_changed": rewritten[t][1], "decided_by": decided_by(t),
+                       "answers": answers_of(t)} for t in corrected],
+        "left": [{"task_id": t, "decided_by": decided_by(t), "answers": answers_of(t)} for t in left],
     }
     (answers_path.parent / "corrections.json").write_text(json.dumps(stamped_json(record, stamp), indent=1) + "\n")
     n_sys = sum(1 for i, a in answers.items() if a == _other(items[i]["reference"]))

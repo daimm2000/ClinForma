@@ -673,14 +673,51 @@ def _files(folder):
     return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
+def test_patient_items_decide_a_task_and_its_config_item_only_when_it_has_none():
+    # plan §13: a task is corrected only when the systems' labelling is picked on every patient shown for it; its
+    # config item counts only for a task with no patient item (its configs differ on the full data only)
+    def item(item_id, source, reference="A"):
+        return {"id": item_id, "source": source, "reference": reference}
+
+    key = {"items": [item("p1", "hidden"), item("p2", "demo", "B"), item("c1", "config"), item("p3", "hidden"),
+                     item("c2", "config", "B"), item("c3", "config"), item("p4", "demo")],
+           "tasks": {"patients": {"items": ["p1", "p2", "c1"]}, "one_unsure": {"items": ["p3", "c2"]},
+                     "config_only": {"items": ["c3"]},
+                     "no_config_item": {"items": ["p4"]},          # a key.json written before the config item
+                     "no_item": {"items": []}}}
+    answers = {"p1": "B", "p2": "A", "c1": "unsure", "p3": "unsure", "c2": "A", "c3": "B", "p4": "B"}
+    assert rc.decide(key, answers) == (["patients", "config_only", "no_config_item"], ["one_unsure", "no_item"])
+    answers.update(c1="A", c3="A")                       # the reference's config picked on both config items
+    assert rc.decide(key, answers) == (["patients", "no_config_item"], ["one_unsure", "config_only", "no_item"])
+    del answers["c3"]                                    # no answer
+    assert rc.decide(key, answers)[0] == ["patients", "no_config_item"]
+
+
 @pytest.mark.demo_data
-def test_apply_corrects_a_task_only_when_every_item_of_it_picked_the_systems(judged, tmp_path, capsys):
+@pytest.mark.parametrize("config_answer", ["unsure", "reference", None])
+def test_a_task_with_patient_items_is_corrected_whatever_its_config_item_says(judged, tmp_path, config_answer):
+    tasks, out, key = judged
+    items = {i["id"]: i for i in key["items"]}
+    (config_item,) = [i for i in key["tasks"][HF.name]["items"] if items[i]["source"] == "config"]
+    answer = items[config_item]["reference"] if config_answer == "reference" else config_answer
+    _answer(out, key, {HF.name: {config_item: answer}})      # every patient item of hf: the systems' labelling
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")]) == 0
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert [c["task_id"] for c in corrections["corrected"]] == [HF.name]
+    assert corrections["corrected"][0]["answers"][config_item] == answer
+    assert corrections["corrected"][0]["decided_by"] == "patient items"
+    assert (tmp_path / "corrected" / HF.name / "reference.yaml").read_text() == CENSORING
+
+
+@pytest.mark.demo_data
+def test_apply_corrects_a_task_only_when_every_patient_item_of_it_picked_the_systems(judged, tmp_path, capsys):
     from clinforma.eval.check_task import load_task
     from clinforma.eval.scorer import evaluate_config, prepare
 
     tasks, out, key = judged
     plain_items = key["tasks"][PLAIN.name]["items"]
-    # hf: every item the systems' labelling; plain: all but one, which is "unsure"
+    assert next(i for i in key["items"] if i["id"] == plain_items[0])["source"] != "config"
+    # hf: every item the systems' labelling; plain: all but one patient item, which is "unsure"
     _answer(out, key, {HF.name: "systems", PLAIN.name: {plain_items[0]: "unsure"}})
     copy = tmp_path / "corrected"
     capsys.readouterr()
@@ -711,7 +748,7 @@ def test_apply_corrects_a_task_only_when_every_item_of_it_picked_the_systems(jud
 
 
 @pytest.mark.demo_data
-@pytest.mark.parametrize("pick", ["systems", "reference", "unsure"])
+@pytest.mark.parametrize("pick", ["systems", "reference", "unsure", None])
 def test_a_task_that_differs_on_the_full_data_only_is_corrected_through_its_config_item(tmp_path, runs, pick):
     tasks = tmp_path / "tasks"
     shutil.copytree(DEV, tasks)
@@ -733,6 +770,7 @@ def test_a_task_that_differs_on_the_full_data_only_is_corrected_through_its_conf
     if pick == "systems":
         assert (copy / MORT.name / "reference.yaml").read_text() == MORT_RUN
         assert corrections["corrected"][0]["hidden_patients_changed"] == []
+    assert (corrections["corrected"] + corrections["left"])[0]["decided_by"] == "config item"
 
 
 @pytest.mark.demo_data
