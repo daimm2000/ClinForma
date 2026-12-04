@@ -56,18 +56,31 @@ def rows(task_set: str = "dev", full: bool = True) -> list[dict]:
     return out
 
 
+def _tool(tool_main, args: list[str], preview: list[str]) -> int:
+    """Runs an analysis tool; for a preview it passes --demo-preview, which confirm and describe take once they
+    have the full-data guard (package B). A tool without the option stops in argparse with 2 and runs without it."""
+    if preview:
+        try:
+            return tool_main(args + preview)
+        except SystemExit as e:
+            if e.code != 2:
+                raise
+    return tool_main(args)
+
+
 def analysed(folder, rs, full=True, demo_preview=False):
     """A batch folder with its analysis outputs, made by the tools themselves (no model call, no run state)."""
     folder.mkdir(parents=True)
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rs))
     if full:
         (folder / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": True}))
+    preview = [fulldata.PREVIEW_OPTION] if demo_preview else []
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("CLINFORMA_RUNS_DIR", str(folder.parent / "runs"))     # no saved state: nothing real is read
-        assert confirm.main([str(folder), "--interim"]) == 0
-        assert describe.main([str(folder), "--no-aces"]) == 0
+        assert _tool(confirm.main, [str(folder), "--interim"], preview) == 0
+        assert _tool(describe.main, [str(folder), "--no-aces"], preview) == 0
         write_report(folder, figures=False)
-        assert errors.main([str(folder), "--allow-missing"] + ([fulldata.PREVIEW_OPTION] if demo_preview else [])) == 0
+        assert errors.main([str(folder), "--allow-missing"] + preview) == 0
     return folder
 
 
@@ -378,8 +391,12 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
 
 
 def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):
+    # the rows of a later run come after the analysis (describe and confirm have guards of their own for such a
+    # folder): the slides refuse it before they look at any input
+    d = analysed(tmp_path / "heldout-full", rows())
     later = [dict(r, run_index=1, run_id=r["run_id"] + "-1") for r in rows()]
-    d = analysed(tmp_path / "heldout-full", rows() + later)
+    with (d / "scores.jsonl").open("a") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in later))
     capsys.readouterr()
     with pytest.raises(SystemExit):
         main([str(d)])

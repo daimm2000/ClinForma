@@ -244,8 +244,18 @@ def _wrong(row: dict) -> bool:
 def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False,
                 need_errors: bool = False) -> Inputs:
     """The four inputs, each checked against the folder's present rows; SlidesError when one is missing or made
-    from something else. ``need_errors``: the error analysis must exist (``--into`` writes its counts)."""
+    from something else. ``need_errors``: the error analysis must exist (``--into`` writes its counts). A held-out
+    folder with rows of a later run index is refused first, before any input is read (plan §2: the talk uses run 0
+    only)."""
     folder = Path(folder)
+    notes = []
+    later = sum(1 for r in rows if (r.get("run_index") or 0) > 0)
+    if later:
+        text = (f"{folder.name} holds {later} rows of a run index above 0; the talk uses run 0 only (analysis plan "
+                f"§2), and {DESCRIBE} and {SUMMARY} count every row")
+        if heldout:
+            raise SlidesError(text + ": score run 0 alone (python -m clinforma.eval.fullscore export ... --runs 1)")
+        notes.append(text + ".")
     conf = _json(folder, CONFIRM, f"python -m clinforma.eval.confirm {folder} --interim")
     if conf.get("interim") is not True or conf.get("runs") != 1:
         raise SlidesError(f"{CONFIRM} is not the interim analysis of run 0 (the talk uses run 0 only, analysis plan "
@@ -257,14 +267,6 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
     if desc.get("batch") != folder.name or desc.get("n_rows") != len(rows):
         raise SlidesError(f"{DESCRIBE} is out of date: it counts {desc.get('n_rows')} rows of {desc.get('batch')}, "
                           f"and {folder.name} holds {len(rows)}: run python -m clinforma.eval.describe {folder}")
-    notes = []
-    later = sum(1 for r in rows if (r.get("run_index") or 0) > 0)
-    if later:
-        text = (f"{folder.name} holds {later} rows of a run index above 0; the talk uses run 0 only (analysis plan "
-                f"§2), and {DESCRIBE} and {SUMMARY} count every row")
-        if heldout:
-            raise SlidesError(text + ": score run 0 alone (python -m clinforma.eval.fullscore export ... --runs 1)")
-        notes.append(text + ".")
     summary = _json(folder, SUMMARY, f"python experiments/evaluate.py --table {folder}")
     if "preview" not in summary or summary["preview"] != stamp:
         raise SlidesError(f"{SUMMARY} was not written for {folder.name} as it is now scored: run python "
