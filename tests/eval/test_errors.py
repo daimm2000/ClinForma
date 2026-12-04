@@ -1,12 +1,17 @@
 import json
+import logging
+import shutil
 
 import pytest
+import yaml
 
 from clinforma.eval import errors
 from clinforma.eval.check_task import load_task
 from clinforma.paths import REPO_ROOT
 
-PLAIN = REPO_ROOT / "eval" / "tasks" / "dev" / "readmission_30d_plain"
+DEV = REPO_ROOT / "eval" / "tasks" / "dev"
+PLAIN = DEV / "readmission_30d_plain"
+ICU = DEV / "meds_dev_mortality_in_icu"
 TARGET_EXCLUSIVE = "    start_inclusive: False\n    end_inclusive: False\n    label: admission"
 TARGET_INCLUSIVE = "    start_inclusive: False\n    end_inclusive: True\n    label: admission"
 
@@ -22,6 +27,21 @@ def test_key_causes():
                              answered=False) == {"outcome.boundary": "answer_withheld"}
 
 
+def test_key_causes_when_the_run_asked_a_question_that_matched_no_key():
+    # finding CL10: the run may have asked about the open decision under a key the simulated user could not match
+    causes = errors.key_causes({"outcome.boundary", "cohort.sampling", "outcome.window"},
+                               must_ask={"outcome.boundary", "cohort.sampling"}, asked={"cohort.sampling"}, unmatched=True)
+    assert causes == {"outcome.boundary": "asked_unmatched",      # open, no answer received
+                      "cohort.sampling": "answer_not_applied",    # an answered key is judged as before
+                      "outcome.window": "settled_wrong"}          # so is a key the request settled
+
+
+def test_categories_list_asked_unmatched_right_after_missed_question():
+    assert errors.CATEGORIES.index("asked_unmatched") == errors.CATEGORIES.index("missed_question") + 1
+    assert errors.CAUSES.index("asked_unmatched") == errors.CAUSES.index("missed_question") + 1
+    assert set(errors.CAUSES) < set(errors.CATEGORIES) == set(errors.DESCRIPTIONS)
+
+
 def test_implicated_keys_prefers_single_probe_patients():
     probes = {1: {"a"}, 2: {"a", "b"}, 3: {"c", "d"}, 4: {"e"}}
     assert errors.implicated_keys([1, 2], probes) == ({"a"}, set())
@@ -34,9 +54,17 @@ def test_run_category_priority():
     assert errors.run_category(False, {}, None, None) == "failed"
     mixed = {"a": "settled_wrong", "b": "answer_not_applied", "c": "missed_question"}
     assert errors.run_category(True, mixed, False, True) == "missed_question"
+    assert errors.run_category(True, {"a": "answer_not_applied", "b": "asked_unmatched"}, False, True) == "asked_unmatched"
     assert errors.run_category(True, {"a": "settled_wrong"}, False, False) == "settled_wrong"
     assert errors.run_category(True, {}, True, False) == "demo_only"
     assert errors.run_category(True, {}, False, True) == "other"
+
+
+def test_task_folder_follows_the_batch_runner(tmp_path):
+    assert errors.task_folder("dev", "t") == DEV / "t"
+    assert errors.task_folder("heldout", "t") == errors.task_folder(None, "t") == REPO_ROOT / "eval" / "tasks" / "heldout" / "t"
+    assert errors.task_folder(str(tmp_path), "t") == tmp_path / "t"
+    assert errors.task_folder("eval/tasks/dev", "t") == DEV / "t"         # a relative task set starts at the repo root
 
 
 def _row(asked_matched=None, **kw):
@@ -51,7 +79,8 @@ def test_analyse_run_on_a_day30_bug():
     day30_counts = task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE)
     rec = errors.analyse_run(_row(), task, day30_counts)
     # The demo has no readmission on day 30, so only the hidden boundary patients catch this bug.
-    assert rec["demo_equal"] is True and rec["hidden_failed"] >= 1
+    assert rec["demo_equal"] is True and rec["hidden_failed"] >= 1 and rec["unmatched_questions"] == 0
+    assert rec["status"] == rec["status_now"] == "runs_but_wrong"
     assert rec["causes"]["outcome.boundary"] == "missed_question" and rec["category"] == "missed_question"
     asked = errors.analyse_run(_row({"outcome.boundary": "outcome.boundary"}), task, day30_counts)
     assert asked["causes"]["outcome.boundary"] == "answer_not_applied" and asked["category"] == "answer_not_applied"
@@ -62,23 +91,158 @@ def test_analyse_run_on_a_day30_bug():
 
 
 @pytest.mark.demo_data
-def test_main_writes_files_and_hides_heldout_details(tmp_path, monkeypatch, capsys):
+def test_analyse_run_tells_an_unmatched_question_from_no_question():
     task = load_task(PLAIN)
-    runs = tmp_path / "runs"
-    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(runs))
-    for run_id, cfg in (("r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE)), ("r2", None)):
-        (runs / run_id).mkdir(parents=True)
-        (runs / run_id / "state.json").write_text(json.dumps({"final_config": cfg}))
-    rows = [_row(), _row(run_id="r2", system="single", status="failed"), _row(run_id="r3", status="correct")]
+    day30_counts = task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE)
+    # one question on another decision, matched: the open decision was not asked about under any key
+    other = errors.analyse_run(_row({"cohort.sampling": "cohort.sampling"}), task, day30_counts)
+    assert other["causes"]["outcome.boundary"] == "missed_question" and other["unmatched_questions"] == 0
+    # one question the simulated user could not match (it answered "No preference"), asked twice
+    row = _row({"outcome.day_30_rule": None, "cohort.sampling": "cohort.sampling"},
+               asked=["outcome.day_30_rule", "cohort.sampling", "outcome.day_30_rule"])
+    rec = errors.analyse_run(row, task, day30_counts)
+    assert rec["causes"]["outcome.boundary"] == "asked_unmatched" and rec["category"] == "asked_unmatched"
+    assert rec["unmatched_questions"] == 2
+
+
+def _icu_with_the_gap_under_two_keys(tmp_path):
+    """The dev ICU task with the gap's note also filed under an exclusion key, as authors are asked to do."""
+    folder = tmp_path / ICU.name
+    shutil.copytree(ICU, folder)
+    spec = yaml.safe_load((folder / "hidden_spec.yaml").read_text())
+    spec["fields"]["cohort.exclusion.early_exit"] = {
+        "value": "Same decision as timing.gap", "note": spec["fields"]["timing.gap"]["note"]}
+    (folder / "hidden_spec.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+    return load_task(folder)
+
+
+@pytest.mark.demo_data
+def test_a_must_ask_key_counts_as_asked_when_its_sentence_came_under_another_key(tmp_path):
+    task = _icu_with_the_gap_under_two_keys(tmp_path)             # must-ask: timing.gap, cohort.sampling
+    no_gap = (ICU / "alternatives" / "timing.gap.yaml").read_text()   # the config of a run that used the usual gap
+    row = dict(_row(), task_id=task.task_id)
+    missed = errors.analyse_run(row, task, no_gap)
+    assert missed["causes"] == {"timing.gap": "missed_question"}
+    # the run asked under the exclusion key and got the gap's sentence there: it was answered, and did not apply it
+    carried = errors.analyse_run(dict(row, asked_matched={"cohort.exclusion.early_exit": "cohort.exclusion.early_exit"}),
+                                 task, no_gap)
+    assert carried["causes"] == {"timing.gap": "answer_not_applied"} and carried["category"] == "answer_not_applied"
+    withheld = errors.analyse_run(dict(row, asked_matched={"cohort.exclusion.early_exit": "cohort.exclusion.early_exit"},
+                                       user="no-answers"), task, no_gap)
+    assert withheld["causes"] == {"timing.gap": "answer_withheld"}
+
+
+def _save_state(runs, run_id, final_config):
+    (runs / run_id).mkdir(parents=True)
+    (runs / run_id / "state.json").write_text(json.dumps({"final_config": final_config}))
+
+
+@pytest.fixture
+def runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    return tmp_path / "runs"
+
+
+def _write_batch(folder, rows):
+    folder.mkdir()
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return folder
+
+
+@pytest.mark.demo_data
+def test_main_writes_files_and_hides_heldout_details(tmp_path, runs, capsys):
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    _save_state(runs, "r2", None)
+    rows = [_row(run_id="r0", status="failed"),               # an earlier attempt of the same run: the last row counts
+            _row(), _row(run_id="r2", system="single", status="failed"), _row(run_id="r3", status="correct", run_index=1)]
+    crash_log = json.dumps({"label": "fixed", "task_id": PLAIN.name, "run_index": 0, "returncode": 1}) + "\n"
     for name, per_run_shown in (("dev-x", True), ("heldout-x", False)):
-        batch = tmp_path / name
-        batch.mkdir()
-        (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        batch = _write_batch(tmp_path / name, rows)
+        (batch / "errors.jsonl").write_text(crash_log)        # the batch runner's crash log (finding M1)
         assert errors.main([str(batch)]) == 0
-        out = capsys.readouterr().out
-        assert ("readmission_30d_plain" in out) is per_run_shown
-        records = [json.loads(line) for line in (batch / "errors.jsonl").read_text().splitlines()]
+        printed = capsys.readouterr()
+        assert ("readmission_30d_plain" in printed.out) is per_run_shown
+        assert "1 duplicate" in printed.err and "readmission_30d_plain" not in printed.err
+        records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
         assert sorted(r["category"] for r in records) == ["failed", "missed_question"]
-        md = (batch / "errors.md").read_text()
+        md = (batch / "error_analysis.md").read_text()
         assert "| adaptive | 1 |" in md and "| single | 1 |" in md
         assert ("| adaptive | readmission_30d_plain |" in md) is per_run_shown
+        # the crash log is left as it was, and no file takes its name or the old report's
+        assert (batch / "errors.jsonl").read_text() == crash_log and not (batch / "errors.md").exists()
+        assert sorted(p.name for p in batch.iterdir()) == ["error_analysis.jsonl", "error_analysis.md", "errors.jsonl",
+                                                           "scores.jsonl"]
+
+
+@pytest.mark.demo_data
+def test_per_run_shows_a_heldout_batch_in_full(tmp_path, runs, capsys):
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    batch = _write_batch(tmp_path / "heldout-x", [_row()])
+    assert errors.main([str(batch), "--per-run"]) == 0
+    assert "| adaptive | readmission_30d_plain |" in capsys.readouterr().out
+    assert "| adaptive | readmission_30d_plain |" in (batch / "error_analysis.md").read_text()
+
+
+@pytest.mark.demo_data
+def test_a_row_the_current_scorer_no_longer_calls_wrong_is_flagged_as_stale(tmp_path, runs, capsys):
+    """After a task folder is corrected, an old score row can call a run wrong that is right now (or the reverse)."""
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml)                             # scored wrong then, correct now
+    _save_state(runs, "r2", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    for name, shown in (("dev-x", True), ("heldout-x", False)):
+        batch = _write_batch(tmp_path / name, [_row(), _row(run_id="r2", run_index=1)])
+        assert errors.main([str(batch)]) == 0
+        printed = capsys.readouterr()
+        assert "1 of the 2 wrong runs" in printed.err and "rescore" in printed.err and PLAIN.name not in printed.err
+        records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
+        assert [(r["status"], r["status_now"]) for r in records] == [("runs_but_wrong", "correct"),
+                                                                    ("runs_but_wrong", "runs_but_wrong")]
+        md = (batch / "error_analysis.md").read_text()
+        assert "1 of the 2 wrong runs" in md and ("1 of the 2 wrong runs" in printed.out) is shown
+    fresh = _write_batch(tmp_path / "dev-y", [_row(run_id="r2")])
+    assert errors.main([str(fresh)]) == 0
+    assert "rescore" not in capsys.readouterr().err and "rescore" not in (fresh / "error_analysis.md").read_text()
+
+
+def test_a_batch_without_wrong_runs_gives_an_empty_analysis(tmp_path, runs, capsys):
+    batch = _write_batch(tmp_path / "dev-x", [_row(status="correct")])
+    assert errors.main([str(batch)]) == 0
+    assert (batch / "error_analysis.jsonl").read_text() == ""
+    assert "No wrong run" in (batch / "error_analysis.md").read_text() and "No wrong run" in capsys.readouterr().out
+
+
+def test_main_stops_when_a_wrong_run_has_no_saved_state_or_the_batch_has_no_scores(tmp_path, runs, capsys):
+    with pytest.raises(SystemExit):
+        errors.main([str(tmp_path / "no-such-batch")])
+    assert not (tmp_path / "no-such-batch").exists()
+    for name in ("dev-x", "heldout-x"):
+        batch = _write_batch(tmp_path / name, [_row(run_id="gone-1"), _row(run_id="gone-2", run_index=1),
+                                               _row(run_id="r3", status="correct", run_index=2)])
+        with pytest.raises(SystemExit):
+            errors.main([str(batch)])
+        err = capsys.readouterr().err
+        assert "2 of the 2 wrong runs" in err and "gone-1" not in err and PLAIN.name not in err
+        assert sorted(p.name for p in batch.iterdir()) == ["scores.jsonl"]
+
+
+def test_a_failure_on_a_heldout_batch_shows_no_details(tmp_path, runs, monkeypatch, capsys, caplog):
+    _save_state(runs, "r1", None)
+
+    def boom(folder):
+        logging.getLogger("aces.query").warning("No valid rows found for the trigger event 'a_quoted_predicate'.")
+        raise ValueError(f"hidden_spec.yaml of {folder.name}: a secret detail")
+
+    monkeypatch.setattr(errors, "load_task", boom)
+    batch = _write_batch(tmp_path / "heldout-x", [_row()])
+    assert errors.main([str(batch)]) == 1
+    printed = capsys.readouterr()
+    assert "ValueError" in printed.err and "secret" not in printed.out + printed.err
+    assert PLAIN.name not in printed.out + printed.err and "a_quoted_predicate" not in caplog.text
+    assert sorted(p.name for p in batch.iterdir()) == ["scores.jsonl"]
+    with pytest.raises(ValueError, match="a secret detail"):                 # asked for in full: shown in full
+        errors.main([str(batch), "--per-run"])
+    with pytest.raises(ValueError, match="a secret detail"):                 # a dev batch always fails in full view
+        errors.main([str(_write_batch(tmp_path / "dev-x", [_row()]))])
+    assert "a_quoted_predicate" in caplog.text

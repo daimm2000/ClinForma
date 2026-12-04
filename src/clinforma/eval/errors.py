@@ -3,11 +3,16 @@
 Every hidden patient is tagged with the decision points it probes (``probes`` in ``timelines.yaml``), so a
 failing patient points at decision points. Each failing key gets one cause:
 
-- ``missed_question``: the request leaves the decision open (``must_ask``) and the system did not ask about it,
-  so the config uses a value the user did not choose;
-- ``answer_not_applied``: the system asked about it (the simulated user answers every key from the hidden spec)
-  and the config still gets it wrong;
-- ``answer_withheld``: the system asked, but the run's simulated user withheld every answer (the no-answers
+- ``missed_question``: the request leaves the decision open (``must_ask``) and the run got no answer for it, while
+  every question the run asked was matched to some other decision (or it asked none);
+- ``asked_unmatched``: the request leaves the decision open and the run got no answer for it, but the run asked at
+  least one question whose key matched nothing in the hidden spec. The simulated user answers such a question
+  with "No preference", whatever it is about, so the run may have asked about this decision under a key that
+  could not be matched. Whether it did is not judged here: that takes reading the question;
+- ``answer_not_applied``: the run got the decision's answer and the config still gets it wrong. A must-ask
+  decision counts as answered when a question matched its key or another key whose note carries the same
+  sentence (``eval/decisions.py``); any other decision when a question matched its key;
+- ``answer_withheld``: the run asked in that sense, but its simulated user withheld every answer (the no-answers
   ablation, ``user: no-answers`` in the score row), so the config could only use the usual definition;
 - ``settled_wrong``: the system did not ask, and the request settled the decision or the usual definition was
   intended, yet the config gets it wrong.
@@ -17,52 +22,79 @@ by a failing patient that probes it alone; otherwise that key explains the patie
 such shared patients are listed as ``shared``.
 
 A wrong run's category is the first that applies: ``failed`` (no config, or one that does not run),
-``missed_question``, ``answer_not_applied``, ``answer_withheld``, ``settled_wrong``, ``demo_only`` (every hidden patient passes but
-the demo rows differ from the reference's: a code set or criterion the hidden patients do not probe), ``other``.
+``missed_question``, ``asked_unmatched``, ``answer_not_applied``, ``answer_withheld``, ``settled_wrong``,
+``demo_only`` (every hidden patient passes but the demo rows differ from the reference's: a code set or criterion
+the hidden patients do not probe), ``other``.
 
     python -m clinforma.eval.errors results/eval/<name> [--per-run]
 
-writes ``errors.jsonl`` (one line per wrong run) and ``errors.md`` next to the batch's ``scores.jsonl``. For a
-held-out batch it prints and writes only the counts unless ``--per-run`` is given (CLAUDE.md hard rule 2).
+writes ``error_analysis.jsonl`` (one line per wrong run) and ``error_analysis.md`` next to the batch's
+``scores.jsonl``. It never writes ``errors.jsonl`` or ``errors.md``: ``errors.jsonl`` is the batch runner's crash
+log. (Batches analysed before these two outputs were renamed still hold an older copy of this analysis under the
+old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``), and the analysis needs
+the saved state of every wrong run (``results/runs/<run_id>/state.json``). Each final config is evaluated against
+the task folder as it is now; when that gives a run another status than its score row holds, a note says how many
+such rows there are, and the batch should be rescored first (``eval/rescore.py``).
+
+For a held-out batch it prints the counts per category only, and ``error_analysis.md`` leaves out the per-run
+table, unless ``--per-run`` is given (CLAUDE.md hard rule 2). ``error_analysis.jsonl`` names every wrong run, as
+``scores.jsonl`` does.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
 from clinforma.eval.check_task import TaskFolder, load_task
-from clinforma.eval.scorer import evaluate_config, prepare
+from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
+from clinforma.eval.scorer import evaluate_config, prepare, question_credit
 from clinforma.paths import REPO_ROOT, runs_dir
 
-CATEGORIES = ("failed", "missed_question", "answer_not_applied", "answer_withheld", "settled_wrong", "demo_only",
-              "other")
-CAUSES = ("missed_question", "answer_not_applied", "answer_withheld", "settled_wrong")
+CATEGORIES = ("failed", "missed_question", "asked_unmatched", "answer_not_applied", "answer_withheld", "settled_wrong",
+              "demo_only", "other")
+CAUSES = ("missed_question", "asked_unmatched", "answer_not_applied", "answer_withheld", "settled_wrong")
 
 DESCRIPTIONS = {
     "failed": "no config, or a config that does not run",
-    "missed_question": "a decision the request left open was not asked about",
-    "answer_not_applied": "the system asked, but the config does not follow the answer",
+    "missed_question": "a decision the request left open got no answer, and every question the run asked was "
+                       "matched to another decision (or it asked none)",
+    "asked_unmatched": "a decision the request left open got no answer, and the run asked at least one question "
+                       "that matched no decision of the hidden spec (what that question was about is not judged)",
+    "answer_not_applied": "the run got the decision's answer, but the config does not follow it",
     "answer_withheld": "the system asked, but the simulated user gave no answer (no-answers ablation)",
     "settled_wrong": "a decision the request settled (or the usual one) is wrong in the config",
     "demo_only": "every hidden patient passes, but the demo rows differ (code sets or criteria)",
     "other": "hidden rows differ outside the tagged patients",
 }
 
+ANALYSIS_JSONL = "error_analysis.jsonl"
+ANALYSIS_MD = "error_analysis.md"
 
-def key_causes(failing_keys: set[str], must_ask: set[str], asked: set[str], answered: bool = True) -> dict[str, str]:
-    """The cause of each failing key; ``asked`` holds hidden-spec keys (the scorer's matches).
 
-    ``answered`` is False for a run whose simulated user withheld every answer (the no-answers ablation).
+class AnalysisError(Exception):
+    """The analysis cannot be made. The message gives counts and folders only, so it is shown for any batch."""
+
+
+def key_causes(failing_keys: set[str], must_ask: set[str], asked: set[str], answered: bool = True,
+               unmatched: bool = False) -> dict[str, str]:
+    """The cause of each failing key.
+
+    ``asked`` holds the hidden-spec keys whose answer the run received: the scorer's matches, and the must-ask
+    keys credited through a key that carries their sentence. ``answered`` is False for a run whose simulated user
+    withheld every answer (the no-answers ablation). ``unmatched`` is True when the run asked at least one
+    question that matched no hidden-spec key: an open decision that got no answer is then ``asked_unmatched``,
+    because that question may have been about it.
     """
     out = {}
     for k in sorted(failing_keys):
         if k in asked:
             out[k] = "answer_not_applied" if answered else "answer_withheld"
         elif k in must_ask:
-            out[k] = "missed_question"
+            out[k] = "asked_unmatched" if unmatched else "missed_question"
         else:
             out[k] = "settled_wrong"
     return out
@@ -96,36 +128,60 @@ def analyse_run(row: dict, task: TaskFolder, final_config: str | None) -> dict:
     ev = evaluate_config(prepare(task), final_config)
     probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
     failing, shared = implicated_keys([int(sid) for sid in ev.hidden_diffs], probes) if ev.runs else (set(), set())
-    asked = {v for v in (row.get("asked_matched") or {}).values() if v}
+    matched = row.get("asked_matched") or {}
+    credit = question_credit(task, row.get("asked") or list(matched), matched)
+    asked = {v for v in matched.values() if v} | set(credit["asked_received"])
     answered = row.get("user", "hidden-spec") == "hidden-spec"
-    causes = key_causes(failing, {m.key for m in task.must_ask}, asked, answered) if ev.runs else {}
+    causes = key_causes(failing, {m.key for m in task.must_ask}, asked, answered,
+                        unmatched=credit["n_unmatched"] > 0) if ev.runs else {}
     return {
         "run_id": row["run_id"], "system": row.get("label") or row["system"], "task_id": row["task_id"],
         "task_set": row.get("task_set"), "run_index": row.get("run_index", 0), "status": row["status"],
         "category": run_category(ev.runs, causes, ev.hidden_equal, ev.demo_equal),
         "causes": causes, "shared": sorted(shared), "hidden_failed": ev.hidden_failed, "demo_equal": ev.demo_equal,
+        "unmatched_questions": credit["n_unmatched"], "status_now": ev.status,
     }
 
 
 def task_folder(task_set: str | None, task_id: str) -> Path:
+    """The folder of a row's task: ``eval/tasks/dev`` or ``eval/tasks/heldout`` for the two named sets (a row
+    without a task set counts as held-out), else the folder the task set names. As in the batch runner, a relative
+    folder starts at the repository root."""
     if task_set in (None, "dev", "heldout"):
         return REPO_ROOT / "eval" / "tasks" / (task_set or "heldout") / task_id
-    return Path(task_set) / task_id
+    folder = Path(task_set)
+    return (folder if folder.is_absolute() else REPO_ROOT / folder) / task_id
 
 
-def analyse_batch(batch_dir: str | Path) -> list[dict]:
-    rows = [json.loads(line) for line in (Path(batch_dir) / "scores.jsonl").read_text().splitlines() if line.strip()]
+def _state_file(row: dict) -> Path:
+    return runs_dir() / str(row.get("run_id")) / "state.json"
+
+
+def analyse_rows(rows: list[dict]) -> list[dict]:
+    """One record per wrong run among the rows, in their order.
+
+    Raises AnalysisError when the saved state of a wrong run is gone: its final config is what gets analysed, and
+    an analysis that left such runs out would understate a system's wrong runs.
+    """
+    wrong = [r for r in rows if r["status"] != "correct"]
+    lost = sum(not _state_file(r).is_file() for r in wrong)
+    if lost:
+        raise AnalysisError(f"{lost} of the {len(wrong)} wrong runs have no saved state under {runs_dir()}; "
+                            "the analysis needs the final config of each")
     tasks: dict[tuple, TaskFolder] = {}
     out = []
-    for r in rows:
-        if r["status"] == "correct":
-            continue
+    for r in wrong:
         tk = (r.get("task_set"), r["task_id"])
         if tk not in tasks:
             tasks[tk] = load_task(task_folder(*tk))
-        state = json.loads((runs_dir() / r["run_id"] / "state.json").read_text())
+        state = json.loads(_state_file(r).read_text())
         out.append(analyse_run(r, tasks[tk], state.get("final_config")))
     return out
+
+
+def analyse_batch(batch_dir: str | Path) -> list[dict]:
+    """One record per wrong run of a batch, read one row per run (the last attempt of each)."""
+    return analyse_rows(load_rows(batch_dir))
 
 
 def counts(records: list[dict]) -> dict[str, Counter]:
@@ -135,7 +191,23 @@ def counts(records: list[dict]) -> dict[str, Counter]:
     return by
 
 
+def stale_note(records: list[dict]) -> str | None:
+    """A sentence for the runs whose score row no longer agrees with the scorer; None when every row does.
+
+    The analysis takes the wrong runs from the score rows and then evaluates each final config against the task
+    folders as they are now. After a task folder or the scorer is corrected the two can disagree, and the counts
+    then mix two states of the evaluation until the batch is rescored.
+    """
+    n = sum(r.get("status_now", r["status"]) != r["status"] for r in records)
+    if not n:
+        return None
+    return (f"{n} of the {len(records)} wrong runs get a different status from the current scorer and task folders "
+            "than their score row holds; rescore the batch first (`python -m clinforma.eval.rescore`).")
+
+
 def markdown(records: list[dict], title: str, per_run: bool) -> str:
+    if not records:
+        return f"## Errors: {title}\n\nNo wrong run in this batch.\n"
     by = counts(records)
     used = [c for c in CATEGORIES if any(c in cnt for cnt in by.values())]
     lines = [f"## Errors: {title}", "",
@@ -158,6 +230,8 @@ def markdown(records: list[dict], title: str, per_run: bool) -> str:
             ks = ", ".join(f"`{k}` ({c}{', shared' if k in rec.get('shared', ()) else ''})"
                            for k, c in rec["causes"].items()) or "-"
             lines.append(f"| {rec['system']} | {rec['task_id']} | {rec['run_index']} | {rec['category']} | {ks} |")
+    if stale_note(records):
+        lines += ["", "Note: " + stale_note(records)]
     return "\n".join(lines) + "\n"
 
 
@@ -168,18 +242,32 @@ def main(argv: list[str] | None = None) -> int:
                     help="list every wrong run (default for dev batches; held-out batches give counts only)")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
-    records = analyse_batch(batch)
-    heldout = any(r.get("task_set") == "heldout" for r in records) or "heldout" in batch.name
-    per_run = args.per_run or not heldout
-    (batch / "errors.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    if not (batch / "scores.jsonl").is_file():
+        ap.error(f"no scores.jsonl in {batch}")
+    rows = load_rows(batch)
+    per_run = args.per_run or not is_heldout(rows, batch)
+    try:
+        with library_messages_silenced(not per_run):
+            records = analyse_rows(rows)
+    except AnalysisError as e:
+        ap.error(str(e))
+    except Exception as e:
+        if per_run:
+            raise
+        print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch "
+              "(--per-run shows them)", file=sys.stderr)       # the message could quote a held-out task
+        return 1
+    if stale_note(records):
+        print("warning: " + stale_note(records), file=sys.stderr)
+    (batch / ANALYSIS_JSONL).write_text("".join(json.dumps(r) + "\n" for r in records))
     md = markdown(records, batch.name, per_run)
-    (batch / "errors.md").write_text(md)
-    if per_run:
+    (batch / ANALYSIS_MD).write_text(md)
+    if per_run or not records:
         print(md, end="")
     else:
         for system, cnt in sorted(counts(records).items()):
-            print(system, dict(cnt))
-    print(f"wrote {batch / 'errors.md'} and {batch / 'errors.jsonl'}")
+            print(system, {c: cnt[c] for c in CATEGORIES if c in cnt})
+    print(f"wrote {batch / ANALYSIS_MD} and {batch / ANALYSIS_JSONL}")
     return 0
 
 
