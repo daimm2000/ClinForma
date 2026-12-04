@@ -17,8 +17,10 @@ stays a development preview).
 (``errors.scored_against``: a rescored batch's ``--task-root``). For every run it takes the final config and the
 first audited config (what the scorer scores for ``pre_audit_status``; none for a run that was never audited, whose
 pre-audit config is its final one, or whose first audited config was not saved), and for every task its
-``reference.yaml``. Each distinct text is written once, as ``configs/<sha256 of the text>.yaml``; ``manifest.json``
-names the batch, the task folders, the code commit and, per run, the sha of each config (null: none).
+``reference.yaml`` and every ``alternatives/<K>.yaml`` (K: the file's stem; a task without the folder has none).
+Each distinct text is written once, as ``configs/<sha256 of the text>.yaml``; ``manifest.json`` names the batch, the
+task folders, the code commit, per task the sha of its reference and of each alternative by key, and per run the
+sha of each config (null: none).
 
 **labels** runs every distinct config on every shard of the dataset and keeps the rows of each under
 ``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
@@ -35,7 +37,11 @@ only the reference has, only the config has, and the label changes between them;
 multisets (``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys
 (``jaccard_keys``); and the share of shared keys with the same label (``label_agreement``, a key positive when any of
 its rows is). The same again under S1, with ``_s1`` appended: the rows whose prediction time lies in a same-minute
-span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides.
+span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides. The task's
+alternatives are configs of the task like the others. Per task ``alternatives`` gives one entry per key (its sha;
+whether it ran, else its error kind; rows, subjects, positives; whether its rows equal the reference's, also under
+S1), and every config that ran gets ``equal_alternatives`` and ``equal_alternatives_s1``: the sorted keys of the
+alternatives that ran and whose rows equal the config's (by digest). S2a reads them on the full data (plan §8).
 
 - Rows are multisets of (subject, prediction time, label). At one (subject, prediction time) equal rows cancel; what
   is left on the two sides is paired one to one, each pair a label change, and a row without a partner is a row
@@ -57,10 +63,15 @@ every hidden patient passes (``hidden_pass``), and ``full_equal`` (``--s1``: ``f
 correct, runs_but_wrong, or failed (no final config, or one that does not run on the full data or on the hidden
 patients); ``runs`` and ``jaccard`` are the full data's; ``pre_audit_status`` and ``pre_audit_correct`` follow the same
 rule for the pre-audit config, and ``repaired`` and ``regressed`` follow from them. So ``confirm`` and ``describe``
-read full-data correctness from the new folder unchanged.
+read full-data correctness from the new folder unchanged. ``full_equal_alternatives`` and
+``full_equal_alternatives_s1`` are the final config's ``equal_alternatives``: a list when it ran on the full data,
+None when there is none, it did not run, or the scores file has no alternatives for the task (an older export).
+``fullscore.json`` gives the number of alternatives that did not run on the full data, per task for a development
+batch and in total for a held-out one.
 
 apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
-configs that changed since the export, a config without a score, and a reference that did not run on the full data.
+configs, references or alternatives that changed since the export, a config without a score, and a reference that
+did not run on the full data.
 For a held-out batch only counts are printed.
 """
 
@@ -240,9 +251,18 @@ def rows_file(work: Path, sha: str, split: str, shard: str) -> Path:
 # Export (development Mac, no data)
 # ---------------------------------------------------------------------------
 
+def alternative_texts(folder: Path) -> dict[str, str]:
+    """A task's alternatives: ``alternatives/<K>.yaml`` by its key K (the file's stem), sorted; none without the
+    folder. Each is ``reference.yaml`` with one must-ask decision answered the other way (docs/task_authoring.md)."""
+    alts = Path(folder) / "alternatives"
+    if not alts.is_dir():
+        return {}
+    return {p.stem: p.read_text(encoding="utf-8") for p in sorted(alts.glob("*.yaml")) if p.is_file()}
+
+
 def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str, dict], dict[str, str]]:
-    """Per run its configs' shas, per task its reference's, and every text by sha. Raises FullScoreError when a run
-    has no saved state or a task folder no reference."""
+    """Per run its configs' shas, per task its reference's and its alternatives', and every text by sha. Raises
+    FullScoreError when a run has no saved state or a task folder no reference."""
     lost = sum(saved_state(r.get("run_id")) is None for r in rows)
     if lost:
         raise FullScoreError(f"{_n(lost, 'row')} without a saved run under {runs_dir()}: its configs are unknown")
@@ -259,8 +279,10 @@ def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str,
     for task_id in sorted(folders):
         folder = next(iter(folders[task_id]))
         ref = (folder / "reference.yaml").read_text(encoding="utf-8")
-        texts[config_sha(ref)] = ref
-        tasks[task_id] = {"folder": _shown(folder), "reference": config_sha(ref)}
+        alts = alternative_texts(folder)
+        texts.update({config_sha(t): t for t in (ref, *alts.values())})
+        tasks[task_id] = {"folder": _shown(folder), "reference": config_sha(ref),
+                          "alternatives": {k: config_sha(t) for k, t in alts.items()}}
     runs = []
     for r in rows:
         state = RunState.load(saved_state(r["run_id"]))
@@ -324,26 +346,45 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
 
 
 def task_configs(manifest: dict) -> dict[str, list[str]]:
-    """Per task, the shas of its configs: the reference's, and every run's final and pre-audit config."""
-    out = {t: {v["reference"]} for t, v in manifest["tasks"].items()}
+    """Per task, the shas of its configs: the reference's, the second reference's and the alternatives' (when the
+    export took them), and every run's final and pre-audit config."""
+    out = {t: {v["reference"], *(v.get("alternatives") or {}).values(),
+               *([v["second_reference"]] if v.get("second_reference") else [])}
+           for t, v in manifest["tasks"].items()}
     for r in manifest["runs"]:
         out.setdefault(r["task_id"], set()).update(s for s in (r["final"], r["pre_audit"]) if s)
     return {t: sorted(s) for t, s in sorted(out.items())}
 
 
 def print_export(manifest: dict, out: str | Path) -> None:
-    """Counts; for a development batch also one line per task."""
+    """Counts; for development tasks also one line per task."""
     per_task = task_configs(manifest)
     shas = {s for v in per_task.values() for s in v}
+    tasks = manifest["tasks"].values()
+    parts = [_n(len(tasks), "reference")]
+    if manifest.get("references_only"):
+        parts.append(_n(sum(bool(v.get("second_reference")) for v in tasks), "second reference"))
+    parts.append(_n(sum(len(v.get("alternatives") or {}) for v in tasks), "alternative"))
+    if not manifest.get("references_only"):
+        parts.append("the runs' configs")
     print(f"exported {_n(len(manifest['tasks']), 'task')}, {_n(len(manifest['runs']), 'run')} and "
-          f"{_n(len(shas), 'distinct config')} to {out}")
+          f"{_n(len(shas), 'distinct config')} to {out} ({', '.join(parts[:-1])} and {parts[-1]})")
     if manifest["heldout"]:
         return
-    print("\n| Task | Reference | Runs | Distinct configs | Final configs with the reference's text |\n|---|---|---|---|---|")
+    if manifest.get("references_only"):
+        print("\n| Task | Reference | Second reference | Alternatives |\n|---|---|---|---|")
+        for task_id, v in manifest["tasks"].items():
+            print(f"| {task_id} | {v['reference'][:12]} | {(v.get('second_reference') or 'none')[:12]} | "
+                  f"{', '.join(v.get('alternatives') or {}) or 'none'} |")
+        return
+    print("\n| Task | Reference | Alternatives | Runs | Distinct configs | Final configs with the reference's text |\n"
+          "|---|---|---|---|---|---|")
     for task_id, shas_ in per_task.items():
         ref = manifest["tasks"][task_id]["reference"]
+        n_alt = len(manifest["tasks"][task_id].get("alternatives") or {})
         runs = [r for r in manifest["runs"] if r["task_id"] == task_id]
-        print(f"| {task_id} | {ref[:12]} | {len(runs)} | {len(shas_)} | {sum(r['final'] == ref for r in runs)} |")
+        print(f"| {task_id} | {ref[:12]} | {n_alt} | {len(runs)} | {len(shas_)} | "
+              f"{sum(r['final'] == ref for r in runs)} |")
 
 
 # ---------------------------------------------------------------------------
@@ -625,6 +666,28 @@ def _comparison(c: Counter | None, digest: str, ref_digest: str | None, suffix: 
     return {k + suffix: v for k, v in out.items()}
 
 
+def _alternatives(alts: dict[str, str], entries: dict[str, dict], digest: dict[str, tuple[str, str]]) -> dict:
+    """A task's alternatives as the scores file gives them (plan §8, S2a on the full data), one entry per key K: its
+    sha; whether it ran (else its error kind); its rows, subjects and positives; whether its rows equal the
+    reference's, also under S1. Every config of the task that ran gets ``equal_alternatives`` (and
+    ``equal_alternatives_s1``): the sorted keys of the alternatives that ran and whose rows equal the config's rows,
+    by digest. A config whose text is an alternative's gives that alternative's rows, so it lists its own key."""
+    ran = {k: s for k, s in alts.items() if entries[s]["runs"]}
+    for e in entries.values():
+        if e["runs"]:
+            e["equal_alternatives"] = sorted(k for k, s in ran.items()
+                                             if hmac.compare_digest(e["digest"], digest[s][0]))
+            e["equal_alternatives_s1"] = sorted(k for k, s in ran.items()
+                                                if hmac.compare_digest(e["digest_s1"], digest[s][1]))
+    out = {}
+    for k, s in sorted(alts.items()):
+        e = entries[s]
+        out[k] = ({"sha": s, "runs": True, "n_rows": e["n_rows"], "n_subjects": e["n_subjects"],
+                   "n_positive": e["n_positive"], "equal": e["equal"], "equal_s1": e["equal_s1"]}
+                  if e["runs"] else {"sha": s, "runs": False, "error_type": e["error_type"]})
+    return out
+
+
 def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None) -> dict:
     """Every config of every task against the task's reference, shard by shard; the raw result (exact counts).
 
@@ -686,6 +749,10 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             entry.update(_comparison(s1, digest[s][1], digest.get(ref, (None, None))[1], "_s1"))
             entries[s] = entry
         tasks[t] = {"reference": ref, "reference_runs": ref in complete, "configs": entries}
+        task = manifest["tasks"].get(t, {})
+        if "alternatives" in task:                   # an export made before alternatives were exported has none
+            tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
+    kinds = Counter(sp.kind for sp in spans_all)
     kinds = Counter(sp.kind for sp in spans_all)
     return {
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
@@ -759,9 +826,16 @@ def _verdict(entry: dict | None, hidden_runs: bool | None, hidden_pass: bool | N
             "status": "correct" if correct else ("runs_but_wrong" if runs else "failed")}
 
 
-def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False) -> dict:
+def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
+             alternatives: bool = False) -> dict:
     """A score row with full-data verdicts: ``run`` is the run's manifest entry (its configs' shas), ``scores`` the
-    scores entries of its task's configs. The demo-based values stay as ``demo_<field>``."""
+    scores entries of its task's configs, ``alternatives`` whether the scores file has its task's alternatives. The
+    demo-based values stay as ``demo_<field>``.
+
+    ``full_equal_alternatives`` (and ``_s1``): the keys of the alternatives whose rows the final config gives on the
+    full data, [] for none, when the final config ran on the full data; None when there is no final config, it did
+    not run there, or the scores file has no alternatives for the task (an older export). Coverage reads them for
+    the full-data condition of S2a (plan §8)."""
     sfx = "_s1" if s1 else ""
     fe = scores[run["final"]] if run["final"] else None
     fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1)
@@ -785,6 +859,9 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False) ->
     for f in ("n_only_reference", "n_only_config", "n_label_differs", "jaccard_keys", "label_agreement"):
         for x in ("", "_s1"):
             new[f"full_{f}{x}"] = fe.get(f + x) if ran else None
+    for x in ("", "_s1"):
+        equal_alts = fe.get("equal_alternatives" + x) if ran and alternatives else None
+        new["full_equal_alternatives" + x] = list(equal_alts) if equal_alts is not None else None
     new.update({
         "full_pre_audit_runs": pre["full_runs"],
         "full_pre_audit_equal": pre["equal"],
@@ -818,6 +895,14 @@ def _crosstab(pairs: Iterable[tuple[str, str, str]]) -> dict[str, dict[str, dict
         d = out.setdefault(label, {}).setdefault(str(old), {})
         d[new] = d.get(new, 0) + 1
     return out
+
+
+def alternatives_not_run(scored: dict[str, dict], task_ids: Iterable[str]) -> dict[str, int | None]:
+    """Per task, the number of its alternatives that did not run on the full data; None when the scores file has no
+    alternatives for the task (an older export). Plan §3: a decision whose alternative does not run is left out of
+    patient-grounded recall and of S2 for every system."""
+    return {t: sum(not a.get("runs") for a in scored[t]["alternatives"].values())
+            if "alternatives" in scored.get(t, {}) else None for t in sorted(task_ids)}
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -864,9 +949,12 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     changed = sum((r["label"], r["task_id"], r["run_index"]) not in exported
                   or any(exported[(r["label"], r["task_id"], r["run_index"])][k] != r[k] for k in keys) for r in runs)
     refs_changed = sum(manifest["tasks"].get(t, {}).get("reference") != v["reference"] for t, v in tasks.items())
-    if changed or refs_changed:
-        raise FullScoreError(f"{_n(changed, 'run')} and {_n(refs_changed, 'reference')} of the batch do not match the "
-                             "export the scores were computed from: export, label and compare again")
+    alts_changed = sum("alternatives" in manifest["tasks"].get(t, {})
+                       and manifest["tasks"][t]["alternatives"] != v["alternatives"] for t, v in tasks.items())
+    if changed or refs_changed or alts_changed:
+        raise FullScoreError(f"{_n(changed, 'run')}, {_n(refs_changed, 'reference')} and the alternatives of "
+                             f"{_n(alts_changed, 'task')} of the batch do not match the export the scores were "
+                             "computed from: export, label and compare again")
     scored = doc["tasks"]
     unscored = sum(s not in scored.get(r["task_id"], {}).get("configs", {})
                    for r in runs for s in (r["final"], r["pre_audit"]) if s)
@@ -879,7 +967,12 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         raise FullScoreError(f"the reference of {_n(no_ref, 'task')} did not run on the full data, so nothing could "
                              "be compared with it: fix the task, then export, label and compare again")
 
-    new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1) for r, run in zip(rows, runs)]
+    new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1,
+                         alternatives="alternatives" in scored[r["task_id"]]) for r, run in zip(rows, runs)]
+    not_run = alternatives_not_run(scored, tasks)
+    if heldout:                                  # a total: no task named
+        known = [n for n in not_run.values() if n is not None]
+        not_run = sum(known) if known else None
     source_variant = ((rescore_info(source) or {}).get("variant") or {}).get("same_minute_free")
     meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "dataset", "export", "s1")}
     info = {
@@ -904,6 +997,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "status_changes": [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2],
                             "demo": o.get("status"), "full": n["status"]}
                            for o, n in zip(rows, new_rows) if o.get("status") != n["status"]],
+        "alternatives_not_run": not_run,
     }
     created = _first_missing(out)
     try:
@@ -972,6 +1066,14 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
         print("status changed:")
         for c in info["status_changes"]:
             print(f"  {c['label']} {c['task_id']} r{c['run_index']}: {c['demo']} -> {c['full']}")
+    not_run = info.get("alternatives_not_run")
+    if isinstance(not_run, dict):
+        known = {t: n for t, n in not_run.items() if n is not None}
+        if known:
+            print(f"alternatives that did not run on the full data: {sum(known.values())}"
+                  + "".join(f"; {t} {n}" for t, n in known.items() if n))
+    elif not_run is not None:
+        print(f"alternatives that did not run on the full data: {not_run}")
     print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
 
 

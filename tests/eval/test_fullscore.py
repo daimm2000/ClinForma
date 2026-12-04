@@ -82,7 +82,9 @@ OUTPUTS = {
     "duplicate": REFERENCE_ROWS + [(2, at(1), True)],                                   # one row twice
     "span_only": _replace(REFERENCE_ROWS, (3, at(10), True), (3, at(11), True)),       # differs inside S1's span only
 }
-CONFIGS = {name: f"kind: {name}\n" for name in [*OUTPUTS, "broken"]}
+ROWS_OF = {**OUTPUTS, "flip_again": OUTPUTS["label_flip"],                           # alternatives' texts
+           "ref_again": REFERENCE_ROWS}
+CONFIGS = {name: f"kind: {name}\n" for name in [*ROWS_OF, "broken"]}
 CONFIGS["same_rows"] = "# the reference's rows, written another way\nkind: same_rows\n"
 
 
@@ -102,18 +104,23 @@ def fake_run(cfg: str, shard: Path) -> pl.DataFrame:
     if kind == "broken":
         raise ValueError("could not read value 10002930 at 2150-01-02 10:00")   # a message that quotes data
     subjects = set(pl.read_parquet(shard, columns=["subject_id"])["subject_id"].to_list())
-    return frame([r for r in OUTPUTS[kind] if r[0] in subjects])
+    return frame([r for r in ROWS_OF[kind] if r[0] in subjects])
 
 
 def write_export(root: Path, finals: dict[str, str | None], reference: str = "reference", task: str = "t1",
-                 pres: dict[str, str | None] | None = None) -> Path:
-    """An export folder as ``fs.export`` writes it: one run per entry of ``finals`` (label -> config name)."""
+                 pres: dict[str, str | None] | None = None, alternatives: dict[str, str] | None = None) -> Path:
+    """An export folder as ``fs.export`` writes it: one run per entry of ``finals`` (label -> config name), and the
+    task's ``alternatives`` (key -> config name; None: an export made before alternatives were exported)."""
     pres = pres or {}
     texts = {CONFIGS[reference]} | {CONFIGS[n] for n in [*finals.values(), *pres.values()] if n}
+    task_entry = {"folder": f"eval/tasks/dev/{task}", "reference": sha(reference)}
+    if alternatives is not None:
+        task_entry["alternatives"] = {k: sha(n) for k, n in alternatives.items()}
+        texts |= {CONFIGS[n] for n in alternatives.values()}
     manifest = {
         "format": fs.FORMAT, "batch": "synthetic", "batch_path": "results/eval/synthetic", "git_commit": "abc1234",
         "exported_at": "2026-12-04T10:00:00", "heldout": False, "run_limit": None, "task_root": None,
-        "tasks": {task: {"folder": f"eval/tasks/dev/{task}", "reference": sha(reference)}},
+        "tasks": {task: task_entry},
         "runs": [{"label": label, "system": label.split("-")[0], "task_id": task, "run_index": 0, "run_id": f"r-{label}",
                   "audited": label in pres, "final": sha(final) if final else None,
                   "pre_audit": sha(pres[label]) if pres.get(label) else None} for label, final in finals.items()],
@@ -288,16 +295,21 @@ def batch(tmp_path, runs):
     return write_batch(tmp_path / "eval" / "dev-x", rows)
 
 
+ALTS = {p.stem: p.read_text() for p in sorted((PLAIN / "alternatives").glob("*.yaml"))}
+
+
 def test_export_writes_each_distinct_config_once_with_a_manifest(tmp_path, batch, capsys):
     out = tmp_path / "export"
     m = fs.export(batch, out)
-    shas = {fs.config_sha(t) for t in (REF, WRONG, OTHER, BIG)}
+    assert set(ALTS) == {"cohort.sampling", "outcome.boundary"}
+    shas = {fs.config_sha(t) for t in (REF, WRONG, OTHER, BIG, *ALTS.values())}
     assert {p.stem for p in (out / "configs").glob("*.yaml")} == shas
     for p in (out / "configs").glob("*.yaml"):
         assert fs.config_sha(p.read_text()) == p.stem
     assert json.loads((out / "manifest.json").read_text()) == m
     assert m["batch"] == "dev-x" and m["heldout"] is False and m["run_limit"] is None and m["task_root"] is None
-    assert m["tasks"] == {PLAIN.name: {"folder": f"eval/tasks/dev/{PLAIN.name}", "reference": fs.config_sha(REF)}}
+    assert m["tasks"] == {PLAIN.name: {"folder": f"eval/tasks/dev/{PLAIN.name}", "reference": fs.config_sha(REF),
+                                       "alternatives": {k: fs.config_sha(v) for k, v in ALTS.items()}}}
     by = {(r["label"], r["run_index"]): r for r in m["runs"]}
     assert len(by) == 6 and by[("single", 0)]["run_id"] == "r-single-0"
     assert (by[("single", 0)]["final"], by[("single", 0)]["pre_audit"], by[("single", 0)]["audited"]) == (
@@ -308,7 +320,17 @@ def test_export_writes_each_distinct_config_once_with_a_manifest(tmp_path, batch
     assert fs.task_configs(m) == {PLAIN.name: sorted(shas)}
     fs.print_export(m, out)
     shown = capsys.readouterr().out
-    assert PLAIN.name in shown and "4 distinct configs" in shown
+    assert PLAIN.name in shown and "6 distinct configs" in shown and "2 alternatives" in shown
+
+
+def test_export_takes_no_alternative_from_a_task_without_the_folder(tmp_path, batch):
+    import shutil
+    root = tmp_path / "tasks"
+    shutil.copytree(PLAIN, root / PLAIN.name, ignore=shutil.ignore_patterns("alternatives"))
+    (batch / "rescore.json").write_text(json.dumps({"task_root": str(root), "variant": {}}))
+    m = fs.export(batch, tmp_path / "export")
+    assert m["tasks"][PLAIN.name]["alternatives"] == {}
+    assert fs.task_configs(m)[PLAIN.name] == sorted({fs.config_sha(t) for t in (REF, WRONG, OTHER, BIG)})
 
 
 def test_export_keeps_the_runs_below_the_limit_and_refuses_a_lost_run(tmp_path, batch, runs):
@@ -337,8 +359,8 @@ def test_export_of_a_heldout_batch_prints_counts_only(tmp_path, batch, capsys):
     batch.rename(held)
     assert fs.main(["export", str(held), "--out", str(tmp_path / "export")]) == 0
     shown = capsys.readouterr().out
-    assert PLAIN.name not in shown and "r-single" not in shown
-    assert "1 task" in shown and "6 runs" in shown and "4 distinct configs" in shown
+    assert PLAIN.name not in shown and "r-single" not in shown and "outcome.boundary" not in shown
+    assert "1 task" in shown and "6 runs" in shown and "6 distinct configs" in shown
 
 
 # ---------------------------------------------------------------------------
@@ -515,6 +537,43 @@ def test_without_a_working_reference_nothing_is_compared(tmp_path):
     assert flip["runs"] is True and flip["n_rows"] == 7 and flip["equal"] is None and flip["equal_s1"] is None
 
 
+ALTERNATIVES = {"outcome.boundary": "flip_again", "cohort.sampling": "broken", "codes.x": "ref_again",
+                "timing.s1": "span_only"}
+
+
+def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL, alternatives=ALTERNATIVES)
+    work = tmp_path / "work"
+    assert fs.make_rows(meds, export, work, run=fake_run, log=quiet)["configs"] == 9     # labels runs them too
+    task = fs.score_configs(meds, export, work)["tasks"]["t1"]
+    alts = task["alternatives"]
+    assert list(alts) == sorted(ALTERNATIVES)
+    assert alts["cohort.sampling"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
+    assert alts["codes.x"] == {"sha": sha("ref_again"), "runs": True, "n_rows": 7, "n_subjects": 6, "n_positive": 3,
+                               "equal": True, "equal_s1": True}
+    assert (alts["outcome.boundary"]["equal"], alts["outcome.boundary"]["equal_s1"]) == (False, False)
+    assert (alts["timing.s1"]["equal"], alts["timing.s1"]["equal_s1"]) == (False, True)
+    c = task["configs"]
+    assert set(c) == {sha(n) for n in [*OUTPUTS, "broken", "flip_again", "ref_again"]}   # each scored like any config
+    flip = c[sha("label_flip")]          # a run's final config whose rows an alternative gives (another text)
+    assert (flip["equal_alternatives"], flip["equal_alternatives_s1"]) == (["outcome.boundary"], ["outcome.boundary"])
+    ref = c[sha("reference")]
+    assert (ref["equal_alternatives"], ref["equal_alternatives_s1"]) == (["codes.x"], ["codes.x", "timing.s1"])
+    assert c[sha("same_rows")]["equal_alternatives"] == ["codes.x"]
+    span = c[sha("span_only")]           # the alternative's own text: it gives its own rows
+    assert (span["equal_alternatives"], span["equal_alternatives_s1"]) == (["timing.s1"], ["codes.x", "timing.s1"])
+    for name in ("missing_row", "duplicate"):
+        assert (c[sha(name)]["equal_alternatives"], c[sha(name)]["equal_alternatives_s1"]) == ([], [])
+    assert c[sha("broken")] == {"reference": False, "runs": False, "error_type": "ValueError"}   # no rows to compare
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
+    assert doc["tasks"]["t1"]["alternatives"]["codes.x"]["n_rows"] == "1-9"
+    assert_no_small_counts(doc)
+    # an export made before alternatives were exported: nothing about them in the scores
+    task = fs.score_configs(meds, write_export(tmp_path / "old", ALL), work)["tasks"]["t1"]
+    assert "alternatives" not in task and not any("equal_alternatives" in e for e in task["configs"].values())
+
+
 def assert_no_small_counts(doc: dict) -> None:
     """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones."""
     structural = {"format", "n_shards", "run_limit"}
@@ -646,6 +705,64 @@ def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, s
     fs.apply_scores(batch, scores, out, figures=False)
     assert (out / "attempts.jsonl").read_text() == (batch / "attempts.jsonl").read_text()
     assert (out / "rescore.json").read_text() == (batch / "rescore.json").read_text()
+
+
+def with_alternatives(doc: dict) -> dict:
+    """The scores of the plain task with its two alternatives: cohort.sampling runs and gives OTHER's rows (and
+    WRONG's under S1); outcome.boundary does not run."""
+    t, alts = doc["tasks"][PLAIN.name], doc["manifest"]["tasks"][PLAIN.name]["alternatives"]
+    t["alternatives"] = {
+        "cohort.sampling": {"sha": alts["cohort.sampling"], "runs": True, "n_rows": 5000, "n_subjects": 4000,
+                            "n_positive": 700, "equal": False, "equal_s1": False},
+        "outcome.boundary": {"sha": alts["outcome.boundary"], "runs": False, "error_type": "AcesError(KeyError)"}}
+    for e in t["configs"].values():
+        if e["runs"]:
+            e.update(equal_alternatives=[], equal_alternatives_s1=[])
+    t["configs"][fs.config_sha(OTHER)].update(equal_alternatives=["cohort.sampling"],
+                                              equal_alternatives_s1=["cohort.sampling"])
+    t["configs"][fs.config_sha(WRONG)]["equal_alternatives_s1"] = ["cohort.sampling"]
+    return doc
+
+
+def test_apply_writes_which_alternatives_give_the_final_config_s_rows(tmp_path, scored):
+    batch, scores, doc = scored
+    scores.write_text(json.dumps(with_alternatives(doc)))
+    info, rows = fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
+    by = {(r["label"], r["run_index"]): r for r in read_rows(tmp_path / "out")}
+    pair = {k: (r["full_equal_alternatives"], r["full_equal_alternatives_s1"]) for k, r in by.items()}
+    assert pair[("fixed", 0)] == (["cohort.sampling"], ["cohort.sampling"])    # an alternative gives its rows
+    assert pair[("single", 0)] == pair[("fixed", 1)] == ([], [])                # none does
+    assert pair[("single", 1)] == ([], ["cohort.sampling"])                     # under S1 only
+    assert pair[("adaptive", 0)] == (None, None)                                # did not run on the full data
+    assert pair[("adaptive", 1)] == (None, None)                                # no final config
+    assert info["alternatives_not_run"] == {PLAIN.name: 1}
+    assert json.loads((tmp_path / "out" / fs.PROVENANCE).read_text())["alternatives_not_run"] == {PLAIN.name: 1}
+    held = batch.parent / "heldout-x"                                           # held-out: a total, no task named
+    batch.rename(held)
+    info, _ = fs.apply_scores(held, scores, tmp_path / "heldout-x-full", figures=False)
+    assert info["alternatives_not_run"] == 1
+
+
+def test_apply_without_alternatives_in_the_scores_writes_none(tmp_path, scored):
+    batch, scores, _ = scored                        # the scores have no alternatives for the task: an older export
+    info, rows = fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
+    assert all(r["full_equal_alternatives"] is None and r["full_equal_alternatives_s1"] is None for r in rows)
+    assert info["alternatives_not_run"] == {PLAIN.name: None}
+
+
+def test_apply_refuses_alternatives_that_changed_since_the_export(tmp_path, batch):
+    import shutil
+    root = tmp_path / "tasks"
+    shutil.copytree(PLAIN, root / PLAIN.name)
+    (batch / "rescore.json").write_text(json.dumps({"task_root": str(root), "variant": {}}))
+    m = fs.export(batch, tmp_path / "export")
+    doc = scores_for(m, {fs.config_sha(REF): entry(True, reference=True), fs.config_sha(OTHER): entry(False),
+                         fs.config_sha(WRONG): entry(False), fs.config_sha(BIG): entry(None, runs=False)})
+    (tmp_path / "s.json").write_text(json.dumps(doc))
+    fs.apply_scores(batch, tmp_path / "s.json", tmp_path / "before", figures=False)
+    (root / PLAIN.name / "alternatives" / "outcome.boundary.yaml").write_text(ALTS["outcome.boundary"] + "# edited\n")
+    with pytest.raises(fs.FullScoreError, match="alternatives"):
+        fs.apply_scores(batch, tmp_path / "s.json", tmp_path / "after", figures=False)
 
 
 def test_apply_copies_the_lock_record_of_the_confirmatory_data(tmp_path, scored):
@@ -836,3 +953,10 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
     fixed_s1 = next(r for r in rows_s1 if r["label"] == "fixed")
     assert (fixed["full_equal"], fixed_s1["full_equal_s1"]) == (False, True)          # finding CV1, both ways
     assert {r["status"] for r in rows} >= {"runs_but_wrong", "failed"}
+    # the task's alternatives ran with the rest: every final config that ran gets the keys whose rows it gives
+    alts = json.loads(scores.read_text())["tasks"][PLAIN.name]["alternatives"]
+    assert set(alts) == set(ALTS) and all(a["runs"] for a in alts.values())
+    for r in rows + rows_s1:
+        for x in ("", "_s1"):
+            assert (r["full_equal_alternatives" + x] is None) == (not r["full_runs"]), r["label"]
+            assert set(r["full_equal_alternatives" + x] or []) <= set(ALTS)
