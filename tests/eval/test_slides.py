@@ -11,9 +11,11 @@ import pytest
 
 from clinforma.eval import confirm, describe, errors, fulldata
 from clinforma.eval.report import write_report
-from clinforma.eval.slides import (BANNED, BAR, BY_HAND, KEYS, WORD_JOINER, SlidesError, _bar, _nice, chart_correctness,
+from clinforma.eval.slides import (BANNED, BAR, BY_HAND, KEYS, WORD_JOINER, Inputs, SlidesError, _bar, _nice,
+                                   chart_correctness,
                                    chart_questions_cost, ci, claim_row, clean, correctness_row, errors_line, fill_html,
-                                   fill_sheet, main, read_inputs, say_h1, say_h2, say_p, values, write_into)
+                                   fill_sheet, main, read_inputs, say_h1, say_h2, say_p, unmatched_counts, values,
+                                   write_into, claim_rows)
 from clinforma.paths import REPO_ROOT
 
 DECK = REPO_ROOT / "docs" / "slides" / "project"
@@ -117,7 +119,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
             "| H1 · runs but wrong: before − after audit | +6 points (−9 to +21) | 1–0 | k = 1; 6 needed "
             "| not testable |",
             "| H2 · must-ask answers received (key-matched): fixed, adaptive − single | fixed +50 points on every "
-            "task; adaptive +50 points on every task | 5–0 and 5–0 | k = 5 and 5; 6 needed | not testable |",
+            "task; adaptive +50 points on every task | 5–0 and 5–0 | k = 5 and 5; 6 needed | not testable |\n"
+            "| H2 · questions under an unmatched key | single 8, fixed 0, adaptive 0 |  |  |  |\n| H3 ·",
             "| H3 · tokens: adaptive / fixed | 0.41 of the tokens (0.40 to 0.41) | 8–0 | p = 0.0078 "
             "| rejected in the claimed direction |",
             "| H3 · correctness: adaptive − fixed | 0 points (−38 to +38) | 1–1 | non-inferiority "
@@ -140,7 +143,7 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
                  "| h1.before.rbw | 5 | auditor |", "| h1.after.rbw | 4 | auditor |", "| h1.runs | 16 | auditor |",
                  "| gate.repaired | 1 of 5 | auditor |", "| gate.regressed | 0 of 11 | auditor |",
                  "| ma.runs | 16 |", "| ma.correct | 12 |", "| ma.wrong | 4 |",
-                 "| acc.adaptive | 75% |", "| acc.adaptive.interval | 41–93% |", "| acc.single.interval | 7–59% |",
+                 "| acc.adaptive | 75% |", "| acc.adaptive.interval | 41–93% |",
                  "| use.tokens | 124k |", "| use.usd | $0.12 | questions-cost, use | describe.json:",
                  "| use.seconds | 64 s | questions-cost, use | summary.json: adaptive seconds_p50 (first attempts) |"):
         assert line in md, line
@@ -149,6 +152,11 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
             "−38 to +38), split 1–1; the non-inferiority check is made on the confirmatory data |") in md
     assert ("| say.P | adaptive minus single +50 points (95% interval +2 to +75), split 4–0; the two systems differed "
             "on 4 tasks; fewer than 6 cannot be tested |") in md
+    # plan §14: the questions under an unmatched key beside the must-ask answers received, on every slide with H2
+    assert ("| say.H2 | fixed minus single +50 points on every task, split 5–0; adaptive minus single +50 points on "
+            "every task, split 5–0; 5 and 5 tasks with a difference, fewer than 6 cannot be tested; questions under an "
+            "unmatched key: single 8, fixed 0, adaptive 0 | questions-cost, takeaways | confirm_interim.json: "
+            "hypotheses.H2, and unmatched_questions per system |") in md
     assert "- H3: interim, run 1 of 3: 0.41 of the tokens" in md          # confirm's own sentences, for the speaker
     assert "| errors.line | 10 wrong runs: run failed 0 · " in md and "not analysed (no saved state) 10" in md
     assert "recall" not in md.lower() and not BANNED.search(md)
@@ -207,6 +215,23 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
              comparisons={"fixed": dict(inp.conf["hypotheses"]["H2"]["comparisons"]["fixed"], p=0.01),
                           "adaptive": dict(inp.conf["hypotheses"]["H2"]["comparisons"]["adaptive"], p=0.2)})
     assert say_h2(one, labels).startswith("only one comparison was rejected: ")
+    # the counts of questions under an unmatched key go beside H2 whatever its verdict, from the same analysis: at
+    # the end of its sentence, and in the claims table in a row of their own right under it
+    unmatched = unmatched_counts(inp.conf)
+    assert unmatched == "questions under an unmatched key: single 8, fixed 0, adaptive 0"
+    for verdict in ("not testable", "not rejected", "contradicted", "rejected in the claimed direction",
+                    "rejected, condition not met", "rejected, condition not computed"):
+        h = _h(inp, "H2", verdict=verdict, p=0.04, level=0.05)
+        assert say_h2(h, labels, unmatched).endswith("; " + unmatched)
+    table = claim_rows(inp.conf)
+    assert [r[0] for r in table[2:4]] == ["H2 · must-ask answers received (key-matched): fixed, adaptive − single",
+                                          "H2 · questions under an unmatched key"]
+    assert table[3] == ["H2 · questions under an unmatched key", "single 8, fixed 0, adaptive 0"]
+    lost = json.loads(json.dumps(inp.conf))
+    lost["secondary"]["recall"]["systems"]["fixed"]["runs_without_unmatched_count"] = 2
+    del lost["secondary"]["recall"]["systems"]["adaptive"]
+    assert unmatched_counts(lost) == ("questions under an unmatched key: single 8, fixed 0 (2 runs not recorded), "
+                                      "adaptive n/a")
     for name in ("P", "H1", "H2", "H3"):
         for verdict in ("not testable", "not rejected", "contradicted", "rejected in the claimed direction",
                         "rejected, condition not met", "rejected, condition not computed"):
@@ -220,6 +245,24 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
     assert correctness_row(h3) == ["H3 · correctness: adaptive − fixed", "0 points (−38 to +38)", "1–1",
                                    "non-inferiority", "made on the confirmatory data"]
     assert correctness_row(dict(h3, non_inferior=False))[-1] == "not shown"     # the confirmatory data only
+
+
+def test_the_task_count_gives_the_reason_a_task_is_left_out(inp):
+    # plan §9: an unresolved cell is settled, and its task and run index are dropped for all three systems (a cell
+    # of a system failure is kept, as an incorrect run)
+    conf = json.loads(json.dumps(inp.conf))
+    conf.update(n_tasks=7, n_left_out=1)
+    v = values(Inputs(inp.folder, conf, inp.desc, inp.summary, inp.errors))
+    assert v["tasks.counting"] == ("7 tasks count; 1 left out, where a system's run 0 is unresolved or unscored "
+                                   "(analysis plan §9)")
+
+
+def test_the_use_slide_compares_no_systems():
+    # plan §14: every comparison carries its split; the use slide gives the adaptive graph alone, and its comparison
+    # with the single agent is P, with its split, in the claims table
+    tile = re.search(r'<p class="tile-cap">.*?</p>', (DECK / "slides" / "use.html").read_text()).group(0)
+    assert 'data-fill="acc.adaptive.interval"' in tile and "single" not in tile
+    assert not any(k.startswith("acc.single") for k in KEYS)
 
 
 def test_the_guard_refuses_a_banned_word():
@@ -249,6 +292,8 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, tmp_pa
     assert cor.count('<div class="chart"') == 1 and 'class="frame' not in cor and cor.count("<table") == 2
     assert cor.count('style="table-layout:fixed"') == 2 and "chart-note" not in cor     # the chart has its title
     assert '<td>+50 points (+2 to +75)</td><td>4–0</td><td>k = 4; 6 needed</td><td>not testable</td>' in cor
+    assert ('<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 8, fixed 0, '
+            'adaptive 0</td></tr>') in cor
     assert "<td>8–" + WORD_JOINER + "0</td>" in first["correctness.html"]            # a split is not broken
     assert '<span data-fill="tasks.counting">8 tasks count</span>' in cor
     assert ('<tr><td class="rowh">Single agent</td><td>50% (17–83%)</td><td>8 of 16</td><td>154k</td>'
@@ -290,7 +335,7 @@ def test_charts_are_one_svg_with_few_pinned_labels_and_bars_that_follow_the_valu
     cor = chart_correctness(inp.conf)
     # single 25% -> 246 + 580/4 = 391; fixed and adaptive 75% -> 681 (bar end; the rounded corner starts 4 px before)
     assert cor.count("H387.0 Q391.0") == 1 and cor.count("H677.0 Q681.0") == 2
-    assert ">Share of tasks correct (95% interval)</p>" in cor and 'height:222px"' in cor   # 3 rows at a 44-px pitch
+    assert ">Share of tasks correct (95% interval)</p>" in cor and 'height:214px"' in cor   # 3 rows at a 44-px pitch
     qc = chart_questions_cost(inp.conf)
     assert qc.count("H347.0 Q351.0") == 1 and qc.count("H482.0 Q486.0") == 2      # received 50% and 100%
     assert [t for t in re.findall(r'class="chart-tick"[^>]*>([^<]+)<', qc) if t.endswith("k")] == ["200k", "400k"]

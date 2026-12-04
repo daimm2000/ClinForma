@@ -111,13 +111,16 @@ The rules of plan §14, which `slides` applies:
    `tasks.total`.
 6. `correctness`: **Held-out results: the four claims.** The eyebrow says "interim, run 1 of 3". The claims
    table (`table.claims`): per claim the estimate with its 95% interval, the split, the test (p, or "k = …;
-   6 needed" when fewer than 6 tasks differ) and the interim verdict; H3 in two rows. A caption with
-   `tasks.counting`. Below it, accuracy per system: the chart and the table (`chart.correctness`,
+   6 needed" when fewer than 6 tasks differ) and the interim verdict; H3 in two rows; right under H2, a row
+   with the questions under an unmatched key per system (plan §14: beside the must-ask answers received; in
+   the H2 cells they would take two more lines than the slide has). A caption with `tasks.counting` and the
+   split. Below it, accuracy per system: the chart and the table (`chart.correctness`,
    `table.correctness`), each accuracy with its interval and the number of tasks.
 7. `questions-cost`: **Questions, cost and use.** The chart and the table (`chart.questions-cost`,
    `table.questions-cost`): must-ask answers received (key-matched) with Wilson intervals over the tasks
    that leave decisions open, the questions under an unmatched key, median tokens with their IQR, and
-   dollars per run at list price. The H2 and H3 sentences (`say.H2`, `say.H3`). In use: the adaptive
+   dollars per run at list price. The H2 and H3 sentences (`say.H2`, `say.H3`; `say.H2` ends with the
+   questions under an unmatched key per system, here and on `takeaways`). In use: the adaptive
    graph's median time over first attempts and its dollars per run (`use.seconds`, `use.usd`).
 8. `auditor`: **The auditor at work.** The fixed and adaptive runs of run 0 together: runs but wrong,
    correct and failed before and after the audit (`h1.*`), the runs repaired and regressed
@@ -141,8 +144,9 @@ The rules of plan §14, which `slides` applies:
   mL for fluid output and infusion amounts), and the systems saw only the demo's codes.
 - `cases`: a held-out success and failure picked by plan §13 (by hand, below), each with its base rate
   (`ma.*`), and the error categories (`errors.line`).
-- `use`: the adaptive graph's accuracy with its interval and the single agent's beside it (`acc.*`,
-  `tasks.count`), its tokens, dollars and time (`use.*`); scale, extension, user experience.
+- `use`: the adaptive graph's accuracy with its interval (`acc.*`, `tasks.count`; its comparison with the
+  single agent is P, with its split, on `correctness`), its tokens, dollars and time (`use.*`); scale,
+  extension, user experience.
 - `demo`: what to watch during the demo (the app's numbered sections do this now).
 - `decisions`: the five open decisions with the four terms (condensed onto `patients`).
 - `gap`: the statement slide on what current tools leave out (now the left half of `question`).
@@ -161,7 +165,7 @@ key.
 | `tasks.counting` | correctness, takeaways | confirm_interim.json: n_tasks, n_left_out |
 | `say.P` | takeaways | confirm_interim.json: hypotheses.P |
 | `say.H1` | auditor, takeaways | confirm_interim.json: hypotheses.H1 |
-| `say.H2` | questions-cost, takeaways | confirm_interim.json: hypotheses.H2 |
+| `say.H2` | questions-cost, takeaways | confirm_interim.json: hypotheses.H2, and unmatched_questions per system |
 | `say.H3` | questions-cost, takeaways | confirm_interim.json: hypotheses.H3 |
 | `h1.runs` | auditor | confirm_interim.json: hypotheses.H1.n_runs |
 | `h1.before.correct` | auditor | confirm_interim.json: hypotheses.H1.before |
@@ -179,12 +183,10 @@ key.
 | `ma.wrong` | cases | confirm_interim.json: secondary.accuracy of fixed and adaptive, runs but wrong and failed |
 | `acc.adaptive` | use | confirm_interim.json: secondary.accuracy, adaptive mean |
 | `acc.adaptive.interval` | use | confirm_interim.json: secondary.accuracy, adaptive low and high |
-| `acc.single` | use | confirm_interim.json: secondary.accuracy, single mean |
-| `acc.single.interval` | use | confirm_interim.json: secondary.accuracy, single low and high |
 | `use.tokens` | use | confirm_interim.json: secondary.tokens, adaptive median |
 | `use.usd` | questions-cost, use | describe.json: cost, adaptive usd_list mean |
 | `use.seconds` | questions-cost, use | summary.json: adaptive seconds_p50 (first attempts) |
-| `table.claims` | correctness | confirm_interim.json: hypotheses |
+| `table.claims` | correctness | confirm_interim.json: hypotheses, and unmatched_questions per system (H2) |
 | `chart.correctness` | correctness | confirm_interim.json: secondary.accuracy |
 | `table.correctness` | correctness | confirm_interim.json: secondary.accuracy |
 | `chart.questions-cost` | questions-cost | confirm_interim.json: secondary.recall and secondary.tokens |

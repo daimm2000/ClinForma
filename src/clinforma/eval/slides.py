@@ -87,7 +87,7 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "tasks.counting": (("correctness", "takeaways"), f"{CONFIRM}: n_tasks, n_left_out"),
     "say.P": (("takeaways",), f"{CONFIRM}: hypotheses.P"),
     "say.H1": (("auditor", "takeaways"), f"{CONFIRM}: hypotheses.H1"),
-    "say.H2": (("questions-cost", "takeaways"), f"{CONFIRM}: hypotheses.H2"),
+    "say.H2": (("questions-cost", "takeaways"), f"{CONFIRM}: hypotheses.H2, and unmatched_questions per system"),
     "say.H3": (("questions-cost", "takeaways"), f"{CONFIRM}: hypotheses.H3"),
     "h1.runs": (("auditor",), f"{CONFIRM}: hypotheses.H1.n_runs"),
     "h1.before.correct": (("auditor",), f"{CONFIRM}: hypotheses.H1.before"),
@@ -105,12 +105,10 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "ma.wrong": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs but wrong and failed"),
     "acc.adaptive": (("use",), f"{CONFIRM}: secondary.accuracy, adaptive mean"),
     "acc.adaptive.interval": (("use",), f"{CONFIRM}: secondary.accuracy, adaptive low and high"),
-    "acc.single": (("use",), f"{CONFIRM}: secondary.accuracy, single mean"),
-    "acc.single.interval": (("use",), f"{CONFIRM}: secondary.accuracy, single low and high"),
     "use.tokens": (("use",), f"{CONFIRM}: secondary.tokens, adaptive median"),
     "use.usd": (("questions-cost", "use"), f"{DESCRIBE}: cost, adaptive usd_list mean"),
     "use.seconds": (("questions-cost", "use"), f"{SUMMARY}: adaptive seconds_p50 (first attempts)"),
-    "table.claims": (("correctness",), f"{CONFIRM}: hypotheses"),
+    "table.claims": (("correctness",), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
     "chart.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
     "table.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
     "chart.questions-cost": (("questions-cost",), f"{CONFIRM}: secondary.recall and secondary.tokens"),
@@ -344,9 +342,37 @@ def say_h1(h: dict) -> str:
     return f"{v}: {counts}; {est}, {p_text(h['p'])}"
 
 
-def say_h2(h: dict, labels: dict) -> str:
+UNMATCHED = "questions under an unmatched key"
+
+
+def unmatched_by_system(conf: dict) -> str:
+    """The questions under an unmatched key per system, over the runs H2 compares (``confirm``'s
+    ``secondary.recall``): "single 8, fixed 0, adaptive 0". Plan §14 puts them beside the must-ask answers received
+    (key-matched): in the claims table in a row of their own under H2, and at the end of the H2 sentence."""
+    systems = (((conf.get("secondary") or {}).get("recall") or {}).get("systems")) or {}
+    parts = []
+    for s in SYSTEMS:
+        x = systems.get(conf["labels"].get(s, s)) or {}
+        n, missing = x.get("unmatched_questions"), x.get("runs_without_unmatched_count") or 0
+        parts.append(f"{s} {n if isinstance(n, int) and not isinstance(n, bool) else 'n/a'}"
+                     + (f" ({missing} runs not recorded)" if missing else ""))
+    return ", ".join(parts)
+
+
+def unmatched_counts(conf: dict) -> str:
+    """The same, named: "questions under an unmatched key: single 8, fixed 0, adaptive 0"."""
+    return f"{UNMATCHED}: {unmatched_by_system(conf)}"
+
+
+def say_h2(h: dict, labels: dict, unmatched: str | None = None) -> str:
+    """H2, worded by plan §14 for each verdict, with ``unmatched`` (``unmatched_counts``) at the end."""
     if not h.get("computed"):
         return f"not computed: {h.get('reason')}"
+    text = _say_h2(h, labels)
+    return f"{text}; {unmatched}" if unmatched else text
+
+
+def _say_h2(h: dict, labels: dict) -> str:
     c = h["comparisons"]
     f, a = c[labels["fixed"]], c[labels["adaptive"]]
     both = f"{_comp('fixed', f)}; {_comp('adaptive', a)}"
@@ -390,10 +416,11 @@ def say_h3(h: dict) -> str:
     return f"{_ratio(h)}; {corr}; the non-inferiority check is made on the confirmatory data"
 
 
-def say(name: str, h: dict, labels: dict) -> str:
-    """The talk's sentence on one claim, without its label "interim, run 1 of 3" (the slide puts it before)."""
+def say(name: str, h: dict, labels: dict, unmatched: str | None = None) -> str:
+    """The talk's sentence on one claim, without its label "interim, run 1 of 3" (the slide puts it before);
+    ``unmatched`` goes with H2 only."""
     if name == "H2":
-        return say_h2(h, labels)
+        return say_h2(h, labels, unmatched)
     return {"P": say_p, "H1": say_h1, "H3": say_h3}[name](h)
 
 
@@ -404,11 +431,15 @@ CLAIMS_HEAD = (("Claim", 29), ("Estimate (95% interval)", 25), ("Split", 9), ("T
 CLAIM_LABELS = {"P": f"P (primary) · correct: adaptive {MINUS} single",
                 "H1": f"H1 · runs but wrong: before {MINUS} after audit",
                 "H2": f"H2 · must-ask answers received (key-matched): fixed, adaptive {MINUS} single",
+                "H2 unmatched": f"H2 · {UNMATCHED}",
                 "H3": "H3 · tokens: adaptive / fixed",
                 "H3 correctness": f"H3 · correctness: adaptive {MINUS} fixed"}
 """The rows of the claims table: what each estimate measures and its sign. The question slide states the claims in
 full (plan §4); the fill sheet gives them as ``confirm`` words them. H3 takes two rows: the token test, which §5
-gives on run 0, and the correctness difference, whose non-inferiority check is made on the confirmatory data."""
+gives on run 0, and the correctness difference, whose non-inferiority check is made on the confirmatory data. Under
+H2 a row of two cells gives the questions under an unmatched key per system (plan §14: beside the must-ask answers
+received); its second cell spans the other columns. In the H2 cells it would take two more lines, and the slide has
+room for one."""
 NI_LATER = "made on the confirmatory data"
 
 
@@ -462,7 +493,9 @@ def correctness_row(h3: dict) -> list[str]:
 
 def claim_rows(conf: dict) -> list[list[str]]:
     h = conf["hypotheses"]
-    return [claim_row(name, h[name], conf["labels"]) for name in MEMBERS] + [correctness_row(h["H3"])]
+    rows = [claim_row(name, h[name], conf["labels"]) for name in MEMBERS]
+    rows.insert(MEMBERS.index("H2") + 1, [CLAIM_LABELS["H2 unmatched"], unmatched_by_system(conf)])
+    return rows + [correctness_row(h["H3"])]
 
 
 # -- per-system tables -----------------------------------------------------------------------------------------
@@ -523,17 +556,25 @@ def _cell(text: str) -> str:
 
 
 def _html_table(key: str, head, rows) -> str:
-    """The table with its column widths fixed (``table-layout:fixed``), as measured for one line per cell."""
+    """The table with its column widths fixed (``table-layout:fixed``), as measured for one line per cell. A row
+    with fewer cells than the head has its last cell span the columns left."""
     th = "".join(f'<th style="width:{w}%">{html.escape(h)}</th>' for h, w in head)
-    trs = "".join(f'\n<tr><td class="rowh">{_cell(r[0])}</td>' + "".join(f"<td>{_cell(c)}</td>" for c in r[1:])
-                  + "</tr>" for r in rows)
+
+    def tds(r: list[str]) -> str:
+        cells = [f"<td>{_cell(c)}</td>" for c in r[1:]]
+        if 1 < len(r) < len(head):
+            cells[-1] = f'<td colspan="{len(head) - len(r) + 1}">{_cell(r[-1])}</td>'
+        return "".join(cells)
+
+    trs = "".join(f'\n<tr><td class="rowh">{_cell(r[0])}</td>{tds(r)}</tr>' for r in rows)
     return (f'<table class="tbl" data-fill="{key}" style="table-layout:fixed">\n<tr class="tbl-hd">{th}</tr>{trs}'
             '\n</table>')
 
 
 def _md_table(head, rows) -> list[str]:
     return (["| " + " | ".join(h for h, _ in head) + " |", "|" + "---|" * len(head)]
-            + ["| " + " | ".join(c.replace("|", "\\|") for c in r) + " |" for r in rows])
+            + ["| " + " | ".join(c.replace("|", "\\|") for c in [*r, *[""] * (len(head) - len(r))]) + " |"
+               for r in rows])
 
 
 def table_claims(conf: dict) -> str:
@@ -594,10 +635,10 @@ def values(inp: Inputs) -> dict[str, str]:
     acc = sec["accuracy"]
     n, left = conf["n_tasks"], conf.get("n_left_out") or 0
     v = {"tasks.total": str(n + left), "tasks.count": str(n),
-         "tasks.counting": f"{_tasks(n)} count" + (f"; {left} left out, where a system has no settled run 0"
-                                                     if left else "")}
+         "tasks.counting": f"{_tasks(n)} count" + (f"; {left} left out, where a system's run 0 is unresolved or "
+                                                     "unscored (analysis plan §9)" if left else "")}
     for name in MEMBERS:
-        v[f"say.{name}"] = say(name, h[name], labels)
+        v[f"say.{name}"] = say(name, h[name], labels, unmatched_counts(conf))
     h1 = h["H1"]
     v["h1.runs"] = str(h1["n_runs"]) if h1.get("computed") else "n/a"
     for when in ("before", "after"):
@@ -614,10 +655,9 @@ def values(inp: Inputs) -> dict[str, str]:
     v["ma.runs"] = str(sum(a["runs"] for a in ma))
     v["ma.correct"] = str(sum(a["correct"] for a in ma))
     v["ma.wrong"] = str(sum(a["runs_but_wrong"] + a["failed"] for a in ma))
-    for s in ("adaptive", "single"):
-        a = acc.get(labels[s], {})
-        v[f"acc.{s}"] = pct(a.get("mean"))
-        v[f"acc.{s}.interval"] = ci(a.get("low"), a.get("high"))
+    a = acc.get(labels["adaptive"], {})          # the adaptive graph alone: its comparison is P, with its split
+    v["acc.adaptive"] = pct(a.get("mean"))
+    v["acc.adaptive.interval"] = ci(a.get("low"), a.get("high"))
     ad = labels["adaptive"]
     v["use.tokens"] = ktok(sec["tokens"]["systems"].get(ad, {}).get("median"))
     v["use.usd"] = _usd(desc.get("cost", {}).get(ad))
@@ -678,7 +718,7 @@ def chart_correctness(conf: dict) -> str:
     at the top says so, and the table beside it gives the numbers."""
     acc = conf["secondary"]["accuracy"]
     labs = [lab for lab in (conf["labels"][s] for s in SYSTEMS) if lab in acc]
-    x0, x1, label_w, pitch, top = 246.0, 826.0, 226, 44, 64
+    x0, x1, label_w, pitch, top = 246.0, 826.0, 226, 44, 56     # the title's 32-px line, then the first row
 
     def sx(v: float) -> float:
         return x0 + (x1 - x0) * v

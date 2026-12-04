@@ -4,7 +4,7 @@
 <h2>Use, scale and cost</h2>
 </div>
 <div class="tiles">
-<div class="card col"><p class="big"><span class="ph" data-fill="acc.adaptive">[%]</span></p><p class="tile-cap">of <span class="ph" data-fill="tasks.count">[N]</span> held-out tasks correct for the adaptive graph (95% interval <span class="ph" data-fill="acc.adaptive.interval">[lo–hi]</span>); single agent <span class="ph" data-fill="acc.single">[%]</span> (<span class="ph" data-fill="acc.single.interval">[lo–hi]</span>); interim, run 1 of 3</p></div>
+<div class="card col"><p class="big"><span class="ph" data-fill="acc.adaptive">[%]</span></p><p class="tile-cap">of <span class="ph" data-fill="tasks.count">[N]</span> held-out tasks correct for the adaptive graph (95% interval <span class="ph" data-fill="acc.adaptive.interval">[lo–hi]</span>); interim, run 1 of 3</p></div>
 <div class="card col"><p class="big"><span class="ph" data-fill="use.tokens">[tokens]</span></p><p class="tile-cap">median tokens per run for the adaptive graph, about <span class="ph" data-fill="use.usd">[$]</span> at API list price</p></div>
 <div class="card col"><p class="big"><span class="ph" data-fill="use.seconds">[s]</span></p><p class="tile-cap">median time per run for the adaptive graph, end to end, first attempts</p></div>
 </div>
@@ -15,7 +15,7 @@
 <div class="fact col"><p class="label">USER EXPERIENCE</p><p class="body">At most 4 questions, each with a concrete patient; every field shows who decided it.</p></div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma · Contributions</p><p class="foot-text pn"></p></div>
-<aside>What does ClinForma gain over the baseline, and what does it cost? The left tile gives the share of held-out tasks the adaptive graph got exactly right, with its 95% interval and the single agent beside it; it is interim, run 1 of 3. The other two tiles give the median tokens, the cost at API list price and the median time of an adaptive run.
+<aside>What does ClinForma gain over the baseline, and what does it cost? The left tile gives the share of held-out tasks the adaptive graph got exactly right, with its 95% interval; it is interim, run 1 of 3. Its comparison with the single agent is the primary claim, with its split, on the results slide. The other two tiles give the median tokens, the cost at API list price and the median time of an adaptive run.
 
 It scales because the output is an ordinary ACES config: the same file runs on full MIMIC-IV, and every config here was run on it to be scored. Adding a specialty is one prompt file, and the three tools are served over MCP, so any MCP client can use them. For the user, there are at most four questions, each with a concrete patient, and every field shows who decided it. The expensive part is the model calls, and the adaptive graph only calls the specialists a request needs.</aside>
 </section>

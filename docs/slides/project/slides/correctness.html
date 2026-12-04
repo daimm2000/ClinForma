@@ -1,4 +1,4 @@
-<section id="correctness" data-transition="fade" style="gap:24px">
+<section id="correctness" data-transition="fade" style="gap:16px">
 <div class="head">
 <p class="eyebrow">03 · EVALUATION · INTERIM, RUN 1 OF 3</p>
 <h2>Held-out results: the four claims</h2>
@@ -8,10 +8,11 @@
 <tr><td class="rowh">P (primary) · correct: adaptive − single</td><td class="cell-ph">[points (lo to hi)]</td><td class="cell-ph">[b–c]</td><td class="cell-ph">[p, or k]</td><td class="cell-ph">[verdict]</td></tr>
 <tr><td class="rowh">H1 · runs but wrong: before − after audit</td><td class="cell-ph">[points (lo to hi)]</td><td class="cell-ph">[b–c]</td><td class="cell-ph">[p, or k]</td><td class="cell-ph">[verdict]</td></tr>
 <tr><td class="rowh">H2 · must-ask answers received (key-matched): fixed, adaptive − single</td><td class="cell-ph">[fixed points (lo to hi); adaptive points (lo to hi)]</td><td class="cell-ph">[b–c and b–c]</td><td class="cell-ph">[p, the larger, or k]</td><td class="cell-ph">[verdict]</td></tr>
+<tr><td class="rowh">H2 · questions under an unmatched key</td><td class="cell-ph" colspan="4">[single n, fixed n, adaptive n]</td></tr>
 <tr><td class="rowh">H3 · tokens: adaptive / fixed</td><td class="cell-ph">[ratio of the tokens (lo to hi)]</td><td class="cell-ph">[b–c]</td><td class="cell-ph">[p, or k]</td><td class="cell-ph">[verdict]</td></tr>
 <tr><td class="rowh">H3 · correctness: adaptive − fixed</td><td class="cell-ph">[points (lo to hi)]</td><td class="cell-ph">[b–c]</td><td>non-inferiority</td><td>made on the confirmatory data</td></tr>
 </table>
-<p class="small">Interim, run 1 of 3: run 0, one run per system and task; <span class="ph" data-fill="tasks.counting">[N tasks count]</span>. Split: tasks the claimed way–the other way; a test needs 6 tasks with a difference. The confirmatory analysis is in the report.</p>
+<p class="small">Interim, run 1 of 3: <span class="ph" data-fill="tasks.counting">[N tasks count]</span>. Split: tasks the claimed way–the other way; a test needs 6 tasks with a difference.</p>
 <div class="res">
 <div class="frame res-chart" data-fill="chart.correctness">
 <p class="label">CHART FROM THE FULL-DATA FOLDER</p>
@@ -31,7 +32,7 @@
 
 Read each row as the table gives it, and say "interim, run 1 of 3" with it. A claim needs at least 6 tasks on which the two sides differ before its test can reject anything; a row that says not testable is evidence neither way, and a row that is not rejected means we could not distinguish the two, not that they are equal. The split is the number of tasks that went the claimed way and the other way.
 
-H3 has two rows: the token test, which run 0 can give, and the correctness difference, whose non-inferiority check is made on the confirmatory data.
+H3 has two rows: the token test, which run 0 can give, and the correctness difference, whose non-inferiority check is made on the confirmatory data. Under H2, the questions each system asked under a key that is none of the task's decision keys: the key-matched count cannot credit them, even when one was about a must-ask decision under another name.
 
 Below the table, the share of tasks each system got exactly right on full MIMIC-IV and on every hidden patient, each with its 95% interval over the tasks. Runs but wrong are configs that executed and still encoded the wrong task; failed counts every run without a config that runs, system failures included.
 
