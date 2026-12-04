@@ -826,7 +826,8 @@ def test_section_c_counts_the_repair_round_a_run_stopped_in(tmp_path, monkeypatc
     t = json.loads((batch / ad.ADAPTIVITY_JSON).read_text())["audit"]["totals"]["adaptive"]
     assert (t["runs_with_repair"], t["reviews_not_recorded"], t["runs_repair_questions_unknown"]) == (1, 1, 1)
     md = (batch / ad.ADAPTIVITY_MD).read_text()
-    assert "| adaptive | 1 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 | 0 | 0 | 0 (1 not recorded), 0 with a must-ask " in md
+    assert ("| adaptive | 1 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 / 0 | 0 | 0 | 0 (1 not recorded), 0 with a must-ask "
+            "answer |") in md
     assert "1 fixed or adaptive runs have no trace" in md
 
 
