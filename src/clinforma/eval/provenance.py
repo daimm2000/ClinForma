@@ -134,14 +134,26 @@ def _git(root: str | Path | None, *args: str) -> subprocess.CompletedProcess:
                           text=True, timeout=120)
 
 
+class TagNotFound(ValueError):
+    """The tag (or commit) to compare with is not in this repository: not created yet, or not fetched. There is
+    nothing to compare with, which is no failed comparison; the caller says so ("not found")."""
+
+
 def changed_paths(rev: str, paths: Sequence[str], root: str | Path | None = None) -> list[str]:
     """Files under ``paths`` that differ between revision ``rev`` and the working tree.
 
     That is what ``git diff <rev> -- <paths>`` compares (committed, staged and unstaged edits, deletions), plus
     new files git does not track yet: an untracked prompt or agent profile would be loaded like a tracked one.
-    Ignored files (``__pycache__``) do not count. Raises ValueError when git cannot compare, for example when
-    the tag does not exist, so that "cannot tell" is never read as "unchanged".
+    Ignored files (``__pycache__``) do not count. Raises TagNotFound (a ValueError) when ``rev`` is not in the
+    repository, and ValueError when git cannot compare for another reason, so that "cannot tell" is never read as
+    "unchanged".
     """
+    try:
+        known = _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"git did not run: {type(e).__name__}") from e
+    if known.returncode == 1:           # git ran and found no such revision (another failure exits with 128)
+        raise TagNotFound(f"git tag {rev} not found in this repository")
     try:
         diff = _git(root, "diff", "--name-only", rev, "--", *paths)
         new = _git(root, "ls-files", "--others", "--exclude-standard", "--", *paths)

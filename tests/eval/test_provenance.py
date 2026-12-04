@@ -203,6 +203,20 @@ def test_an_unknown_tag_is_an_error_not_a_pass(tmp_path):
         provenance.frozen_paths_unchanged(root=tmp_path)                  # not a repository at all
 
 
+def test_a_tag_that_does_not_exist_yet_is_not_found_rather_than_a_failed_comparison(tmp_path):
+    # heldout-freeze is created after the systems' tag: until then there is nothing to compare with (review finding 4)
+    root = repo(tmp_path)
+    with pytest.raises(provenance.TagNotFound, match="heldout-freeze"):
+        provenance.changed_paths("heldout-freeze", provenance.KIT_PATHS, root)
+    with pytest.raises(provenance.TagNotFound):
+        provenance.kit_unchanged_since("heldout-freeze", root)
+    with pytest.raises(ValueError) as failed:                           # git itself fails: not "not found"
+        provenance.frozen_paths_unchanged(root=tmp_path)
+    assert not isinstance(failed.value, provenance.TagNotFound)
+    git(root, "tag", "heldout-freeze")
+    assert provenance.kit_unchanged_since("heldout-freeze", root)        # once the tag exists, it is compared
+
+
 def test_git_state_gives_the_commit_and_whether_tracked_files_are_modified(tmp_path):
     root = repo(tmp_path)
     head = git(root, "rev-parse", "HEAD").strip()

@@ -1107,7 +1107,8 @@ def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_
     session = lab.resolved()["sessions"][0]
     assert session["heldout"] is True and session["manifest_sha256"] == digest
     assert session["frozen_paths_unchanged"] is True and session["kit_unchanged_since_heldout_freeze"] is True
-    assert session["frozen_paths_changed"] == session["kit_paths_changed"] == [] and "provenance_warnings" not in session
+    assert session["frozen_paths_changed"] == session["kit_paths_changed"] == session["tags_not_found"] == []
+    assert "provenance_warnings" not in session
     assert session["checks_at_end"] == "same" and "WARNING" not in out
     code, out = lab.run()
     assert code == 0 and not [word for word in HIDDEN if word in out]
@@ -1134,12 +1135,15 @@ NAMES = [f"src/clinforma/agents/a{i}.py" for i in range(7)]
 
 
 @pytest.mark.parametrize("breakage, words, key, names_key", [
-    ("frozen", "the systems' code or prompts differ from git tag system-freeze: " + ", ".join(NAMES[:5]) + " and 2 more",
+    ("frozen", "the systems' code differs from the system-freeze tag in: " + ", ".join(NAMES[:5]) + " and 2 more",
      "frozen_paths_unchanged", "frozen_paths_changed"),
-    ("kit", "the task-authoring kit differs from git tag heldout-freeze: " + ", ".join(NAMES[:5]) + " and 2 more",
+    ("kit", "the task-authoring kit differs from the heldout-freeze tag in: " + ", ".join(NAMES[:5]) + " and 2 more",
      "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
-    ("no_tag", "git tag heldout-freeze: git cannot compare the working tree: unknown revision 'heldout-freeze'",
-     "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
+    # a tag that does not exist yet is not found, which is no failed check (review finding 4)
+    ("no_tag", "git tag heldout-freeze not found (not created yet, or not fetched): the task-authoring kit is not "
+     "compared with it", "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
+    ("git_fails", "git tag heldout-freeze: git did not run: FileNotFoundError", "kit_unchanged_since_heldout_freeze",
+     "kit_paths_changed"),
 ])
 def test_a_heldout_batch_whose_code_or_kit_differs_runs_with_a_loud_warning(make_lab, monkeypatch, breakage, words,
                                                                              key, names_key):
@@ -1151,8 +1155,10 @@ def test_a_heldout_batch_whose_code_or_kit_differs_runs_with_a_loud_warning(make
         lab.checks(frozen=False, kit=True)
     elif breakage == "kit":
         lab.checks(frozen=True, kit=False)
+    elif breakage == "no_tag":
+        lab.checks(frozen=True, kit=provenance.TagNotFound("git tag heldout-freeze not found"))
     else:
-        lab.checks(frozen=True, kit=ValueError("git cannot compare the working tree: unknown revision 'heldout-freeze'"))
+        lab.checks(frozen=True, kit=ValueError("git did not run: FileNotFoundError"))
     code, out = lab.run("--dry-run")
     assert code == 0 and f"WARNING: held-out batch: {words}" in out and not lab.out.exists()
     code, out = lab.run()
@@ -1161,9 +1167,11 @@ def test_a_heldout_batch_whose_code_or_kit_differs_runs_with_a_loud_warning(make
     verified = next(line for line in out.splitlines() if line.startswith("held-out batch: task manifest verified"))
     assert ("unchanged since heldout-freeze" in verified) is (breakage == "frozen")
     assert ("unchanged since system-freeze" in verified) is (breakage != "frozen")
-    session = lab.resolved()["sessions"][0]
-    assert session[key] is (None if breakage == "no_tag" else False)
-    assert session[names_key] == (None if breakage == "no_tag" else NAMES)
+    assert ("authoring kit not compared: tag heldout-freeze not found" in verified) is (breakage == "no_tag")
+    session, unknown = lab.resolved()["sessions"][0], breakage in ("no_tag", "git_fails")
+    assert session[key] is (None if unknown else False)
+    assert session[names_key] == (None if unknown else NAMES)
+    assert session["tags_not_found"] == (["heldout-freeze"] if breakage == "no_tag" else [])
     assert session["provenance_warnings"] == [words] and session["checks_at_end"] == "same"
 
 
@@ -1225,7 +1233,7 @@ def test_a_heldout_batch_checks_its_provenance_again_at_the_end(make_lab, monkey
     monkeypatch.setattr(lab.ev.provenance, "frozen_paths_unchanged", lambda tag: next(answers))
     monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: ["src/clinforma/run.py"])
     code, out = lab.run()
-    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze: src/clinforma/run.py" in out
+    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze tag in: src/clinforma/run.py" in out
     at_end = lab.resolved()["sessions"][0]["checks_at_end"]
     assert at_end["frozen_paths_unchanged"] is False and len(at_end["problems"]) == 1
     assert at_end["frozen_paths_changed"] == ["src/clinforma/run.py"]
@@ -1818,7 +1826,7 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     lab.checks(frozen=False, kit=True)                          # a warning, not a refusal
     lab.monkeypatch.setenv("FAKE_SCORE", "fail")
     code, out = lab.score()                                     # why a cell is left: as counts, without its name
-    assert code == 1 and "WARNING: held-out batch: the systems' code or prompts differ from git tag system-freeze" in out
+    assert code == 1 and "WARNING: held-out batch: the systems' code differs from the system-freeze tag in: " in out
     assert "left: 1 (0 without a saved state, 1 whose scoring failed" in out and len(lab.rows()) == 3
     assert not [word for word in HIDDEN if word in out] and "scored_later" not in lab.resolved()
     lab.checks(frozen=True, kit=True)

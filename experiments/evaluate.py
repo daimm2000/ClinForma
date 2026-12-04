@@ -106,9 +106,12 @@ Exit codes
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
 match its MANIFEST.sha256, or the batch is refused (one batch holds one version of the tasks). The systems' code
 (``provenance.FROZEN_PATHS``) is compared with git tag ``system-freeze`` and the task-authoring kit with git tag
-``heldout-freeze``: a difference, or a tag that git cannot compare with, prints a WARNING and the batch runs all the
-same; the session entry records which files differ (``frozen_paths_changed``, ``kit_paths_changed``) and the
-warnings (``provenance_warnings``). Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
+``heldout-freeze``, and the batch runs all the same whatever they show (Howie, Dec 4): a difference prints a WARNING
+that names the files that differ ("differs from the system-freeze tag in: ..."), a tag that is not in the repository
+yet is "not found" (nothing is compared with it, which is no failed check), and a tag that git cannot compare with
+for another reason prints a WARNING too. The session entry records which files differ (``frozen_paths_changed``,
+``kit_paths_changed``), which tags were not found (``tags_not_found``) and the warnings (``provenance_warnings``).
+Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
 
 No report (``--no-report``; automatic for every session of a held-out batch): the session builds no summary.json,
 table.md or figure and prints no table. A held-out batch shows counts only, never a task: during run 0 its attempts
@@ -791,12 +794,15 @@ def heldout_checks(base: Path) -> tuple[dict, list[str], list[str]]:
 
     The task folder must match its MANIFEST.sha256, or the batch is refused: one batch holds one version of the
     tasks. The systems' code and the task-authoring kit are compared with their git tags (``system-freeze``,
-    ``heldout-freeze``): a difference, or a tag that git cannot compare with, is a warning, and the batch runs all the
-    same (Howie, Dec 4: a process rule warns and stamps instead of refusing). The facts record which files differ
-    (``frozen_paths_changed``, ``kit_paths_changed``: [] when none, None when not known). The texts carry counts, tag
-    names and repository files, never a task's name."""
+    ``heldout-freeze``), and the batch runs all the same whatever the comparison finds (Howie, Dec 4: a process rule
+    warns and stamps instead of refusing). A difference is a warning that names the files that differ ("differs from
+    the system-freeze tag in: ..."). A tag that is not in the repository (not created yet, or not fetched) is "not
+    found": nothing is compared with it, which is no failed check (``tags_not_found``), and a warning says so. A tag
+    that git cannot compare with for another reason is a warning as well. The facts record which files differ
+    (``frozen_paths_changed``, ``kit_paths_changed``: [] when none, None when not known) and which tags were not found.
+    The texts carry counts, tag names and repository files, never a task's name."""
     facts: dict = {"manifest_sha256": None, "frozen_paths_unchanged": None, "kit_unchanged_since_heldout_freeze": None,
-                   "frozen_paths_changed": None, "kit_paths_changed": None}
+                   "frozen_paths_changed": None, "kit_paths_changed": None, "tags_not_found": []}
     problems, warnings = [], []
     try:
         facts["manifest_sha256"] = provenance.verify_manifest(base)
@@ -806,24 +812,31 @@ def heldout_checks(base: Path) -> tuple[dict, list[str], list[str]]:
         problems.append(f"task set: the task folder could not be read ({type(e).__name__})")
     for key, names_key, check, tag, what, where in (
             ("frozen_paths_unchanged", "frozen_paths_changed", provenance.frozen_paths_unchanged, SYSTEM_TAG,
-             "the systems' code or prompts differ", provenance.FROZEN_PATHS),
+             "the systems' code", provenance.FROZEN_PATHS),
             ("kit_unchanged_since_heldout_freeze", "kit_paths_changed", provenance.kit_unchanged_since, HELDOUT_TAG,
-             "the task-authoring kit differs", provenance.KIT_PATHS)):
+             "the task-authoring kit", provenance.KIT_PATHS)):
         try:
             facts[key] = bool(check(tag))
+        except provenance.TagNotFound:
+            facts["tags_not_found"].append(tag)
+            warnings.append(f"git tag {tag} not found (not created yet, or not fetched): {what} is not compared with it")
+            continue
         except ValueError as e:
             warnings.append(f"git tag {tag}: {e}")
             continue
         facts[names_key] = [] if facts[key] else _changed_names(tag, where)
         if not facts[key]:
-            warnings.append(f"{what} from git tag {tag}{_listed(facts[names_key])}")
+            names = facts[names_key]
+            warnings.append(f"{what} differs from the {tag} tag" + (f" in: {_listed(names)}" if names else ""))
     return facts, problems, warnings
 
 
 def verified(checks: Mapping) -> str:
     """The line that says what the checks of a held-out batch found: never "unchanged" for what differs or for
-    what git could not compare."""
+    what git could not compare, and "not found" for a tag that is not in the repository."""
     def state(ok: bool | None, what: str, tag: str) -> str:
+        if ok is None and tag in (checks.get("tags_not_found") or ()):
+            return f"{what} not compared: tag {tag} not found"
         return {True: f"{what} unchanged since {tag}", False: f"{what} DIFFERS from {tag}"}.get(
             ok, f"{what} not compared with {tag}")
     return (f"held-out batch: task manifest verified (sha256 {checks['manifest_sha256'][:12]}), "
@@ -838,7 +851,7 @@ def warn_provenance(warnings: Iterable[str]) -> None:
         print(f"WARNING: held-out batch: {w}", flush=True)
     if warnings:
         print("The batch runs all the same: the session entry of config.resolved.yaml records it (frozen_paths_changed, "
-              "kit_paths_changed, provenance_warnings).", flush=True)
+              "kit_paths_changed, tags_not_found, provenance_warnings).", flush=True)
 
 
 TASKS_CHANGED = "the task set changed since the first session of this batch (another MANIFEST.sha256)"
@@ -860,12 +873,10 @@ def _changed_names(tag: str, where: tuple[str, ...]) -> list[str] | None:
         return None
 
 
-def _listed(names: list[str] | None, limit: int = 5) -> str:
-    """``": a, b, c and 2 more"`` for a warning; "" when there are no names."""
-    if not names:
-        return ""
+def _listed(names: list[str], limit: int = 5) -> str:
+    """``"a, b, c, d, e and 2 more"`` for a warning: the first ``limit`` names, and how many more the record holds."""
     more = f" and {len(names) - limit} more" if len(names) > limit else ""
-    return f": {', '.join(names[:limit])}{more}"
+    return f"{', '.join(names[:limit])}{more}"
 
 
 def batch_conflicts(resolved: dict, cfg: dict, llm: dict[str, dict]) -> list[str]:
