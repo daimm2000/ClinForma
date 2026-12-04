@@ -83,6 +83,36 @@ def test_verify_manifest_reads_the_usual_line_forms(tmp_path):
     assert provenance.verify_manifest(folder) == sha((folder / "MANIFEST.sha256").read_bytes())
 
 
+def test_verify_manifest_reads_paths_written_from_a_folder_above(tmp_path):
+    # `shasum -a 256 eval/tasks/heldout/*/* > eval/tasks/heldout/MANIFEST.sha256`, run at the repository root
+    folder = task_folder(tmp_path / "eval" / "tasks")
+    assert folder == tmp_path / "eval" / "tasks" / "heldout"
+    for prefix in ("eval/tasks/heldout/", "heldout/", "./tasks/heldout/"):
+        lines = (folder / "MANIFEST.sha256").read_text().replace("  ./", f"  {prefix}")
+        (folder / "MANIFEST.sha256").write_text(lines + f"{sha(b'')}  {prefix}MANIFEST.sha256\n")
+        assert provenance.verify_manifest(folder) == sha((folder / "MANIFEST.sha256").read_bytes())
+        (folder / "MANIFEST.sha256").write_text(lines.replace(prefix, "./"))
+    lines = (folder / "MANIFEST.sha256").read_text().replace("  ./", "  eval/tasks/heldout/")
+    (folder / "MANIFEST.sha256").write_text(lines)
+    (folder / "aki_48h" / "request.md").write_text("edited\n")
+    with pytest.raises(ValueError, match="1 changed, 0 missing, 0 unlisted"):
+        provenance.verify_manifest(folder)
+    # a prefix that is not the folder's own path, or that only some lines carry, is not explained away
+    (folder / "MANIFEST.sha256").write_text(lines.replace("eval/tasks/heldout/", "other/heldout/"))
+    with pytest.raises(ValueError, match="0 changed, 4 missing, 4 unlisted"):
+        provenance.verify_manifest(folder)
+    (folder / "MANIFEST.sha256").write_text(lines.replace("eval/tasks/heldout/README.md", "./README.md"))
+    with pytest.raises(ValueError, match="0 changed, 3 missing, 3 unlisted"):
+        provenance.verify_manifest(folder)
+
+
+def test_verify_manifest_skips_comment_lines(tmp_path):
+    folder = task_folder(tmp_path)
+    (folder / "MANIFEST.sha256").write_text("# frozen held-out tasks\n" + (folder / "MANIFEST.sha256").read_text()
+                                            + "   # end\n")
+    assert provenance.verify_manifest(folder) == sha((folder / "MANIFEST.sha256").read_bytes())
+
+
 def test_verify_manifest_counts_lines_it_cannot_use(tmp_path):
     folder = task_folder(tmp_path)
     with open(folder / "MANIFEST.sha256", "a") as f:

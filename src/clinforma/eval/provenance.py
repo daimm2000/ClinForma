@@ -47,12 +47,13 @@ def _file_sha256(path: Path) -> str:
 
 
 def _listed(text: str) -> tuple[dict[str, str], int]:
-    """The manifest's relative path -> hash, and how many lines could not be used."""
+    """The manifest's relative path -> hash, and how many lines could not be used. Blank lines and ``#`` comments
+    are not lines of the manifest."""
     listed: dict[str, str] = {}
     unusable = 0
     for line in text.splitlines():
         line = line.rstrip("\r")
-        if not line.strip():
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
         m = _SHASUM_LINE.match(line) or _BSD_LINE.match(line)
         path = PurePosixPath(m.group("path")) if m else None
@@ -63,6 +64,20 @@ def _listed(text: str) -> tuple[dict[str, str], int]:
     return listed, unusable
 
 
+def _from_above(listed: dict[str, str], folder: Path) -> dict[str, str]:
+    """Paths that were written from a folder above ``folder``, made relative to it.
+
+    ``shasum -a 256 eval/tasks/heldout/*/*`` at the repository root lists ``eval/tasks/heldout/<task>/<file>``.
+    When every listed path starts with the same trailing part of the folder's own path, that part is dropped.
+    """
+    tail = folder.resolve().parts
+    paths = {rel: PurePosixPath(rel).parts for rel in listed}
+    for k in range(len(tail), 0, -1):
+        if all(len(parts) > k and parts[:k] == tail[-k:] for parts in paths.values()):
+            return {PurePosixPath(*parts[k:]).as_posix(): listed[rel] for rel, parts in paths.items()}
+    return listed
+
+
 def verify_manifest(folder: str | Path) -> str:
     """Check ``folder`` against its ``MANIFEST.sha256`` and return the sha256 of the manifest file.
 
@@ -70,6 +85,9 @@ def verify_manifest(folder: str | Path) -> str:
     the manifest itself. Raises ValueError when a listed file is missing or has another hash, when the folder
     holds a file the manifest does not list, or when the manifest is absent, empty or has lines that are not
     checksum lines. The message gives counts only, never a file name.
+
+    Paths are read relative to the folder. If none of them exists that way, they may have been written from a
+    folder above (see ``_from_above``).
 
     Two kinds of entries are left out on both sides: the manifest itself (a manifest written with a shell redirect
     lists its own half-written file) and ``.DS_Store`` (Finder writes it; the task loader never reads it).
@@ -84,11 +102,13 @@ def verify_manifest(folder: str | Path) -> str:
     def is_task_file(rel: str) -> bool:
         return rel != MANIFEST and PurePosixPath(rel).name not in _NOT_TASK_FILES
 
+    present = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+    present = {rel for rel in present if is_task_file(rel)}
+    if listed and not set(listed) & present:
+        listed = _from_above(listed, folder)
     listed = {rel: h for rel, h in listed.items() if is_task_file(rel)}
     if not listed and not unusable:
         raise ValueError(f"{MANIFEST} lists no files")
-    present = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
-    present = {rel for rel in present if is_task_file(rel)}
     missing = set(listed) - present
     unlisted = present - set(listed)
     changed = [rel for rel in sorted(set(listed) & present) if _file_sha256(folder / rel) != listed[rel]]
