@@ -42,14 +42,14 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 03:00 | Where |
+| Thing | State on Dec 4, 05:45 | Where |
 |---|---|---|
 | Systems | frozen | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
 | Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session waits for Howie to paste the message. The freeze message is ready and rehearsed (W4) | `$OUT/heldout_message_2026-12-04_full_data.md`, then `$OUT/heldout_freeze_message.md` |
 | Analysis plan | amended on Dec 4 for full-data scoring and two clarifications of §9; commit `b2cb361`, sha256 `a19595ca76e8bbd3a31591908ecc45e81c635e2bc508cd49469f8d17c90d2ff2`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
-| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1); 770 tests pass. W2c runs as one workflow (Dec 4, from 02:45): packages A, B, C in the worktrees `$WT/w2c-{a,b,c}` (branches `w2c-{a,b,c}`), each implemented, reviewed and fixed; then merged into `eval-int` | `$WT/int`, `$WT/w2c-*` |
-| Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload (31 GB) is still there until W3 has passed | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json`, `$C/raw/mimiciv_3.1` |
+| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1); 770 tests pass. W2c runs as one workflow (Dec 4, from 02:45): packages A, B, C in the worktrees `$WT/w2c-{a,b,c}` (branches `w2c-{a,b,c}`), each implemented, reviewed and fixed; then merged into `eval-int`. W3 passed on `1d48512` (Dec 4, 05:35) and is repeated after the merge | `$WT/int`, `$WT/w2c-*` |
+| Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload was deleted after W3 (Dec 4, 05:38; the source is on T7) | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json` |
 | Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
 
 ## 3. Critical path
@@ -62,7 +62,7 @@ W1 to W3 must be finished before the held-out freeze arrives, so that `eval-free
 |---|---|---|
 | done Dec 4, 02:11 | W1: full build accepted | session |
 | Fri Dec 4 | the held-out message is pasted into the authoring session | Howie |
-| Fri Dec 4, night | W2: integration branch green. W3: rehearsal on a dev batch passed | session |
+| Fri Dec 4, night | W2: integration branch green. W3: rehearsal on a dev batch passed (done 05:35 on the code before W2c; repeated after the merge) | session |
 | Sat Dec 5, 12:00 | review of the held-out set done; `heldout-freeze` | Howie, authoring session |
 | Sat Dec 5, 16:00 | G1 passed; `eval-freeze`; W5: reference sizes on the full data sent to Howie | session |
 | Sat Dec 5, evening (latest Sun Dec 6, 10:00) | W7: run 0 started | session |
@@ -105,8 +105,8 @@ it matters, a stop-if line. Flags marked *(to build)* do not exist yet; pick the
 - To rebuild after a failure: read the status file only (exception type and frames). Memory:
   `--mem=512G`, `WORKERS=4`. Time: a longer `--time`. Anything else: reproduce with the public demo,
   whose log may be read.
-- Keep `$C/raw/mimiciv_3.1` until W3 has passed, then delete it (Howie was told; the source is on T7).
-  `$C/data/mimiciv_demo_buildtest` can go at the same time.
+- Done Dec 4, 05:38, after W3: `$C/raw/mimiciv_3.1` and `$C/data/mimiciv_demo_buildtest` deleted (the source is on
+  T7). A rebuild would need the raw files uploaded again.
 
 ### W2. One integration branch, `eval-int`
 
@@ -151,7 +151,7 @@ d. After `eval-freeze`, needed by Dec 8: the reference check on the full data (p
 - **Done when** the suite is green on `eval-int`, the saved development rows are reproduced by
   `rescore` apart from new fields, and W3 has passed on this branch.
 
-### W3. Rehearsal on the cluster with a development batch
+### W3. Rehearsal on the cluster with a development batch (passed Dec 4, 05:35)
 
 Purpose: prove the whole scoring path before any held-out run, time it, and see how a demo-based status
 relates to the full-data status. Needs W1 and W2b (not W2c).
@@ -175,6 +175,10 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
 - **Stop and tell Howie** (with the cross-table and the overlap table) if a development reference does
   not run on the full data, or if more than half of the development runs that the demo calls correct are
   not correct on the full data. Change no system file. He decides whether to go on as planned.
+- Dec 4, 05:35: passed on `eval-int` `1d48512` with dev-m8f (22 configs, 366 shards); each cluster job took
+  about a minute, each local step seconds; the stop rule was not met (PROGRESS, Decisions). After the W2c
+  merge, repeat steps 1 to 4 on `eval-int` (G1 asks for W3 on the code that is frozen), and submit
+  `compare` with `--kill-on-invalid-dep=yes`: under `afterok` a failed array leaves it pending for ever.
 
 ### W4. Held-out round and freeze (Howie and the authoring session; this session prepares)
 
