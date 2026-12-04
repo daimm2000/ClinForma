@@ -1,37 +1,55 @@
-"""The reference check of the analysis plan (§13, "Which tasks are looked at"): items for a blind judge, then the
-corrections his answers call for.
+"""The reference check of the analysis plan (§13, "Corrections of the tasks"): items for a blind judge, then the
+corrected copy of the task set that his answers call for (S3, §8).
 
     python scripts/reference_check.py results/eval/<batch> --out DIR [--runs 0] [--seed 20261209] [--task-root DIR]
-    python scripts/reference_check.py --apply DIR/answers.json --task-root COPY
+    python scripts/reference_check.py --apply DIR/answers.json --copy-to NEW_DIR
 
-**Which tasks.** A task is looked at when the final configs of at least two systems on run index ``--runs`` (default
-0) give the same rows on the demo data and on the hidden patients, and those rows differ from the reference's. The
-reference's rows are those of ``reference.yaml`` on the demo data and the expected rows of ``timelines.yaml`` on the
-hidden patients: the rows a run is scored against. A config that is missing, or does not run, has no rows and agrees
-with nothing. The batch is read one row per run (``eval/rows.py``) and the way it was scored (``rescore.json``: its
-task folders and the demo subjects left out); ``--task-root DIR`` takes the task folders from ``DIR/<task_id>``.
+**Which tasks are looked at.** A task is looked at when the final configs of at least two systems on run index
+``--runs`` (default 0) give the same rows on the demo data and on the hidden patients, and those rows differ from the
+reference's. The reference's rows are those of ``reference.yaml`` on the demo data and the expected rows of
+``timelines.yaml`` on the hidden patients: the rows a run is scored against. A config that is missing, or does not
+run, has no rows and agrees with nothing. The batch is read one row per run (``eval/rows.py``) and the way it was
+scored (``rescore.json``: its task folders and the demo subjects left out); ``--task-root DIR`` takes the task
+folders from ``DIR/<task_id>``.
 
-**Items.** One for each patient on which the agreeing systems' rows differ from the reference's. An item shows the
-task, the patient's events and the patient's two labellings, the reference's and the systems', as A and B in an
-order drawn from ``random.Random(--seed)``. It names no system and shows no score. A hidden patient's note and its
-probed decision points are left out, because they say which labelling the author meant, and the item shows no value
-of ``hidden_spec.yaml``: the judge opens that file himself. A hidden patient's events are shown in full. A demo
-patient has thousands, so its item shows the static events and those whose code a predicate of the reference or of
-the systems' configs tests, and ``events/<item>.csv`` holds every event.
+**Which patients are shown.** Every hidden patient on which the two labellings differ, and one demo patient for each
+kind of difference. The kinds, in this order: ``reference_only`` (a row only the reference has), ``systems_only`` (a
+row only the systems' config has), ``reference_1_systems_0`` (the same row, patient and prediction time, with label
+1 in the reference and 0 in the systems' config) and ``reference_0_systems_1`` (the reverse). A patient's kind is the
+first that applies to it. Rows are multisets, so they are compared per prediction time as multisets of labels: rows
+equal on both sides cancel; the rows left on the two sides at one prediction time are paired one to one, and each
+pair is a label change (its two rows then have opposite labels); a row left without a partner is a row only its side
+has. So a reference with two rows at a time where the systems have one equal row has a ``reference_only`` row there.
+The demo patient shown for a kind is the one with the fewest events shown in its item, the lowest subject id on a
+tie. A task therefore gives its differing hidden patients and at most four demo patients.
+
+**Items.** An item shows the task, the patient's events and the patient's two labellings, the reference's and the
+systems', as A and B in an order drawn from ``random.Random(--seed)``. It names no system, shows no score and no kind,
+and leaves out a hidden patient's note and probed decision points, because they say which labelling the author
+meant. It shows no value of ``hidden_spec.yaml``: the judge opens that file himself. A hidden patient's events are
+shown in full. A demo patient has thousands, so its item shows the static events and those whose code a predicate of
+the reference or of the agreeing configs tests, and ``events/<item>.csv`` holds every event.
 
 It writes into ``--out`` (a new or empty folder): ``items.md`` for the judge; ``answers.json``, one entry per item,
-null until the judge writes "A", "B" or "unsure"; and ``key.json``, which letter is the reference's labelling in each
-item, both labellings and the systems that agreed (the judge does not open it). The terminal shows counts only:
-tasks looked at and items written.
+null until the judge writes "A", "B" or "unsure"; and ``key.json``, which the judge does not open. ``key.json`` holds,
+per item, which letter is the reference's labelling and both labellings; per task, the agreeing systems, the config
+a correction takes, how many patients differed per source and kind and which were shown; and where the task set
+lives. When the agreeing systems' configs are different texts with the same rows, the correction takes the first in
+the order single, fixed, adaptive (then any other label), and ``config_texts_differ`` records it. The terminal shows
+counts only (tasks looked at, items written), whatever the batch.
 
-**--apply.** Reads the answers and the ``key.json`` next to them, and prints the (task, patient) corrections: the
-items on which the judge picked the systems' labelling. "unsure", the reference's letter or no answer leaves the
-reference as it is. ``--task-root COPY`` names the copy of the task set that will be corrected. Every task to
-correct must be in it, and it may not be the frozen ``eval/tasks/heldout`` or ``eval/tasks/dev``. The script edits no
-task file. It prints what to change and writes ``corrections.json`` next to the answers. For a hidden patient that is
-the patient's expected rows in ``timelines.yaml``. For a demo patient it is ``reference.yaml``, and the same decision
-in ``alternatives/``. Then ``check_task`` runs on every corrected folder, and ``rescore --task-root COPY`` gives S3
-(plan §8).
+**--apply.** Reads the answers and the ``key.json`` next to them. A task is corrected only when the judge picked the
+systems' labelling on every item of it; "unsure", the reference's letter or no answer on any item leaves the whole
+task as it is. The script copies the whole task set the items were built from (every task folder and its
+``tasks.yaml``) into ``--copy-to NEW_DIR``, which must be new or empty and may not lie inside ``eval/tasks/heldout``,
+``eval/tasks/dev`` or the task set itself. In a corrected task it changes two files only: ``reference.yaml`` becomes
+the agreeing config, and in ``timelines.yaml`` the expected rows of the hidden patients on which the labellings
+differed become that config's rows. It checks in code, before anything is written, that the config gives every other
+hidden patient its expected rows, so those rows stay as they were. ``alternatives/`` and every other file are copied
+unchanged, so the recall measures and S2 stay those of the frozen references (§8, S3). Every check runs before the
+copy is written. ``corrections.json`` next to the answers lists the tasks corrected and the tasks left, with the
+answers per item. The copy is then used through ``python -m clinforma.eval.rescore BATCH --out NEW --task-root
+NEW_DIR``. For a held-out batch the terminal shows counts only.
 """
 
 from __future__ import annotations
@@ -39,9 +57,12 @@ from __future__ import annotations
 import argparse
 import functools
 import hashlib
+import io
 import json
 import random
+import shutil
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,6 +70,10 @@ from pathlib import Path
 
 import polars as pl
 import yaml
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+from ruamel.yaml.util import load_yaml_guess_indent
 
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
@@ -57,17 +82,21 @@ from clinforma.eval.errors import scored_against, task_folder
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
 from clinforma.eval.scorer import TaskEval, prepare, without_subjects
 from clinforma.paths import REPO_ROOT, demo_data_path, runs_dir
+from clinforma.spec import Timelines
 from clinforma.tools.aces_runner import run_aces_df
+from clinforma.tools.timelines import build_timeline
 
 DEFAULT_SEED = 20261209
 SOURCES = ("hidden", "demo")
+SYSTEMS = ("single", "fixed", "adaptive")
+KINDS = ("reference_only", "systems_only", "reference_1_systems_0", "reference_0_systems_1")
 FROZEN = (REPO_ROOT / "eval" / "tasks" / "heldout", REPO_ROOT / "eval" / "tasks" / "dev")
 Rows = tuple[Counter, Counter]
 """A config's rows: on the demo data (without the subjects the batch leaves out), and on the hidden patients."""
 
 
 class CheckError(Exception):
-    """The check cannot go on. The message gives counts and folders only."""
+    """The check cannot go on. The message names no task or patient, so it is shown for any batch."""
 
 
 # ------------------------------------------------------------------------------------------------ rows
@@ -120,95 +149,75 @@ def _frozen(rows: Rows) -> tuple[frozenset, frozenset]:
     return frozenset(rows[0].items()), frozenset(rows[1].items())
 
 
+def label_order(labels: list[str]) -> list[str]:
+    """single, fixed, adaptive first, in that order; any other label after them, in the order given."""
+    return sorted(labels, key=lambda x: (SYSTEMS.index(x) if x in SYSTEMS else len(SYSTEMS), labels.index(x)))
+
+
 def agreeing_groups(rows_by_label: dict[str, Rows | None], reference: Rows) -> list[list[str]]:
     """The groups of at least two labels whose configs give the same rows, rows that differ from the reference's
-    (labels in the order given; configs without rows are in no group)."""
+    (labels in ``label_order``; configs without rows are in no group)."""
     groups: dict[tuple, list[str]] = {}
     for label, rows in rows_by_label.items():
         if rows is not None:
             groups.setdefault(_frozen(rows), []).append(label)
     ref = _frozen(reference)
-    return [labels for k, labels in groups.items() if len(labels) >= 2 and k != ref]
+    return [label_order(labels) for k, labels in groups.items() if len(labels) >= 2 and k != ref]
 
 
-# ------------------------------------------------------------------------------------------------ which tasks
+# ------------------------------------------------------------------------------------------------ kinds
 
 
-@dataclass
-class Case:
-    """A task that is looked at: the systems that agree, their rows and their configs."""
+def patient_kind(reference: Counter, systems: Counter) -> str | None:
+    """The kind of difference between one patient's rows (``KINDS``, the first that applies); None when equal.
 
-    task_id: str
-    folder: Path
-    te: TaskEval
-    labels: list[str]
-    rows: Rows
-    configs: list[str]
+    Per prediction time the labels are compared as multisets: equal rows cancel, the rows left on the two sides are
+    paired one to one as label changes, and a row left without a partner is a row only its side has.
+    """
+    def labels(rows: Counter) -> dict:
+        out: dict = {}
+        for (_, t, lab), n in rows.items():
+            out.setdefault(t, Counter())[bool(lab)] += n
+        return out
 
-
-def _final_config(row: dict) -> str | None:
-    path = runs_dir() / str(row.get("run_id")) / "state.json"
-    return json.loads(path.read_text()).get("final_config") if row.get("run_id") and path.is_file() else None
-
-
-def select(rows: list[dict], run_index: int = 0, task_root: Path | None = None,
-           exclude_demo_subjects=None) -> tuple[list[Case], dict]:
-    """The tasks looked at among the rows of one run index, and counts: tasks with rows of that run index, and
-    runs without a saved state (their configs count as missing)."""
-    by_task: dict[str, dict[str, dict]] = {}
-    for r in rows:
-        if r.get("run_index", 0) == run_index:
-            by_task.setdefault(r["task_id"], {})[r.get("label") or r["system"]] = r
-    cases, no_state = [], 0
-    for task_id in sorted(by_task):
-        folder = task_root / task_id if task_root is not None else task_folder(
-            next(iter(by_task[task_id].values())).get("task_set"), task_id)
-        te = prepared(folder, exclude_demo_subjects)
-        configs = {}
-        for label, r in by_task[task_id].items():
-            if not (runs_dir() / str(r.get("run_id")) / "state.json").is_file():
-                no_state += 1
-            configs[label] = _final_config(r)
-        rows_by_label = {label: config_rows(te, c) for label, c in configs.items()}
-        for labels in agreeing_groups(rows_by_label, reference_rows(te)):
-            cases.append(Case(task_id, folder, te, labels, rows_by_label[labels[0]], [configs[x] for x in labels]))
-    return cases, {"tasks": len(by_task), "no_state": no_state}
+    ref, sys_ = labels(reference), labels(systems)
+    found = set()
+    for t in ref.keys() | sys_.keys():
+        r, s = ref.get(t, Counter()), sys_.get(t, Counter())
+        only_r, only_s = r - s, s - r
+        n_r, n_s = sum(only_r.values()), sum(only_s.values())
+        pairs = min(n_r, n_s)
+        if pairs:          # only_r then holds one label, only_s the other
+            found.add("reference_1_systems_0" if only_r[True] else "reference_0_systems_1")
+        if n_r > pairs:
+            found.add("reference_only")
+        if n_s > pairs:
+            found.add("systems_only")
+    return next((k for k in KINDS if k in found), None)
 
 
-# ------------------------------------------------------------------------------------------------ items
+def kinds_of(te: TaskEval, rows: Rows) -> dict[str, dict[int, str]]:
+    """The kind of every differing patient: {"hidden": {subject: kind}, "demo": {subject: kind}}."""
+    ref = reference_rows(te)
+    out = {}
+    for i, source in ((1, "hidden"), (0, "demo")):
+        r, s = by_subject(ref[i]), by_subject(rows[i])
+        out[source] = {sid: patient_kind(r.get(sid, Counter()), s.get(sid, Counter()))
+                       for sid in sorted(subjects_differing(rows[i], ref[i]))}
+    return out
 
 
-def _time(t: datetime) -> str:
-    return t.strftime("%Y-%m-%d %H:%M:%S" if t.second else "%Y-%m-%d %H:%M")
+def pick_demo(kinds: dict[int, str | None], shown: dict[int, int]) -> dict[str, int]:
+    """For each kind present, in ``KINDS`` order, the patient with the fewest events shown (lowest id on a tie)."""
+    out = {}
+    for kind in KINDS:
+        of_kind = [sid for sid, k in kinds.items() if k == kind]
+        if of_kind:
+            out[kind] = min(of_kind, key=lambda sid: (shown.get(sid, 0), sid))
+    return out
 
 
-def labelling(rows: Counter) -> list[list]:
-    """A patient's rows as [prediction time, label] pairs, in time order (a row produced twice is listed twice)."""
-    return [[_time(t), bool(lab)] for (_, t, lab), n in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][2]))
-            for _ in range(n)]
-
-
-def make_items(cases: list[Case], seed: int = DEFAULT_SEED) -> list[dict]:
-    """One item per differing patient of every case, in task, source (hidden, then demo) and patient order, with the
-    reference's labelling under a letter drawn from ``random.Random(seed)``."""
-    rng = random.Random(seed)
-    items = []
-    for case in cases:
-        ref = reference_rows(case.te)
-        diff = differing_subjects(case.te, case.rows)
-        for source in SOURCES:
-            i = 0 if source == "demo" else 1
-            ref_by, sys_by = by_subject(ref[i]), by_subject(case.rows[i])
-            for sid in diff[source]:
-                letter = "A" if rng.random() < 0.5 else "B"
-                other = "B" if letter == "A" else "A"
-                items.append({
-                    "id": f"item-{len(items) + 1:03d}", "task_id": case.task_id, "folder": str(case.folder),
-                    "subject_id": sid, "source": source, "reference": letter, "labels": case.labels,
-                    "rows": {letter: labelling(ref_by.get(sid, Counter())), other: labelling(sys_by.get(sid, Counter()))},
-                    "configs": case.configs,
-                })
-    return items
+# ------------------------------------------------------------------------------------------------ events
 
 
 @functools.lru_cache(maxsize=1)
@@ -236,10 +245,6 @@ def code_exprs(config: str) -> list[pl.Expr]:
     return out
 
 
-def demo_events(subject_id: int) -> pl.DataFrame:
-    return _demo_frame(str(demo_data_path())).filter(pl.col("subject_id") == subject_id).sort("time", nulls_last=False)
-
-
 def tested_events(events: pl.DataFrame, configs: list[str]) -> pl.DataFrame:
     """The static events and those whose code a predicate of one of the configs tests (all events when the configs
     give no code to match)."""
@@ -247,6 +252,129 @@ def tested_events(events: pl.DataFrame, configs: list[str]) -> pl.DataFrame:
     if not exprs:
         return events
     return events.filter(pl.col("time").is_null() | functools.reduce(lambda a, b: a | b, exprs))
+
+
+def demo_events(subject_id: int) -> pl.DataFrame:
+    return _demo_frame(str(demo_data_path())).filter(pl.col("subject_id") == subject_id).sort("time", nulls_last=False)
+
+
+def shown_event_counts(subjects: list[int], configs: list[str]) -> dict[int, int]:
+    """How many events the item of each demo patient would show."""
+    frame = _demo_frame(str(demo_data_path())).filter(pl.col("subject_id").is_in(list(subjects)))
+    counts = tested_events(frame, configs).group_by("subject_id").len()
+    got = dict(zip(counts["subject_id"].to_list(), counts["len"].to_list()))
+    return {sid: int(got.get(sid, 0)) for sid in subjects}
+
+
+# ------------------------------------------------------------------------------------------------ which tasks
+
+
+@dataclass
+class Case:
+    """A task that is looked at: the systems that agree, their rows and their configs."""
+
+    task_id: str
+    folder: Path
+    te: TaskEval
+    labels: list[str]                     # the agreeing labels, in ``label_order``
+    rows: Rows
+    configs: dict[str, str]               # label -> final config, for the agreeing labels
+
+    @property
+    def config_label(self) -> str:
+        return self.labels[0]
+
+
+def _final_config(row: dict) -> str | None:
+    path = runs_dir() / str(row.get("run_id")) / "state.json"
+    return json.loads(path.read_text()).get("final_config") if row.get("run_id") and path.is_file() else None
+
+
+def folders_of(rows: list[dict], run_index: int, task_root: Path | None) -> dict[str, Path]:
+    """Task id -> task folder, for the rows of one run index."""
+    out = {}
+    for r in rows:
+        if r.get("run_index", 0) == run_index and r["task_id"] not in out:
+            out[r["task_id"]] = (task_root / r["task_id"] if task_root is not None
+                                 else task_folder(r.get("task_set"), r["task_id"]))
+    return out
+
+
+def select(rows: list[dict], run_index: int = 0, task_root: Path | None = None,
+           exclude_demo_subjects=None) -> tuple[list[Case], dict]:
+    """The tasks looked at among the rows of one run index, and counts: tasks with rows of that run index, and
+    runs without a saved state (their configs count as missing)."""
+    by_task: dict[str, dict[str, dict]] = {}
+    for r in rows:
+        if r.get("run_index", 0) == run_index:
+            by_task.setdefault(r["task_id"], {})[r.get("label") or r["system"]] = r
+    folders = folders_of(rows, run_index, task_root)
+    cases, no_state = [], 0
+    for task_id in sorted(by_task):
+        te = prepared(folders[task_id], exclude_demo_subjects)
+        configs = {}
+        for label, r in by_task[task_id].items():
+            if not (runs_dir() / str(r.get("run_id")) / "state.json").is_file():
+                no_state += 1
+            configs[label] = _final_config(r)
+        rows_by_label = {label: config_rows(te, c) for label, c in configs.items()}
+        for labels in agreeing_groups(rows_by_label, reference_rows(te)):
+            cases.append(Case(task_id, folders[task_id], te, labels, rows_by_label[labels[0]],
+                              {x: configs[x] for x in labels}))
+    return cases, {"tasks": len(by_task), "no_state": no_state}
+
+
+# ------------------------------------------------------------------------------------------------ items
+
+
+def _time(t: datetime) -> str:
+    return t.strftime("%Y-%m-%d %H:%M:%S" if t.second else "%Y-%m-%d %H:%M")
+
+
+def labelling(rows: Counter) -> list[list]:
+    """A patient's rows as [prediction time, label] pairs, in time order (a row produced twice is listed twice)."""
+    return [[_time(t), bool(lab)] for (_, t, lab), n in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][2]))
+            for _ in range(n)]
+
+
+def make_items(cases: list[Case], seed: int = DEFAULT_SEED) -> tuple[list[dict], dict[str, dict]]:
+    """The items of every case (hidden patients by id, then the demo patients in ``KINDS`` order), with the
+    reference's labelling under a letter drawn from ``random.Random(seed)``, and what key.json records per task."""
+    rng = random.Random(seed)
+    items: list[dict] = []
+    tasks: dict[str, dict] = {}
+    for case in cases:
+        if case.task_id in tasks:          # only possible with four or more labels in the batch
+            raise CheckError("two groups of systems agree on different rows for one task; a correction needs one")
+        ref = reference_rows(case.te)
+        kinds = kinds_of(case.te, case.rows)
+        filter_configs = [case.te.task.reference_yaml, *case.configs.values()]
+        demo_pick = pick_demo(kinds["demo"], shown_event_counts(sorted(kinds["demo"]), filter_configs))
+        chosen = [("hidden", sid, kinds["hidden"][sid]) for sid in sorted(kinds["hidden"])]
+        chosen += [("demo", sid, kind) for kind, sid in demo_pick.items()]
+        ids = []
+        for source, sid, kind in chosen:
+            i = 0 if source == "demo" else 1
+            letter = "A" if rng.random() < 0.5 else "B"
+            other = "B" if letter == "A" else "A"
+            item = {"id": f"item-{len(items) + 1:03d}", "task_id": case.task_id, "folder": str(case.folder),
+                    "subject_id": sid, "source": source, "kind": kind, "reference": letter,
+                    "rows": {letter: labelling(by_subject(ref[i]).get(sid, Counter())),
+                             other: labelling(by_subject(case.rows[i]).get(sid, Counter()))}}
+            items.append(item)
+            ids.append(item["id"])
+        config = case.configs[case.config_label]
+        tasks[case.task_id] = {
+            "folder": str(case.folder), "labels": case.labels, "config_label": case.config_label, "config": config,
+            "config_texts_differ": len(set(case.configs.values())) > 1,
+            "filter_configs": filter_configs,
+            "differing": {source: {"total": len(kinds[source]),
+                                   **{k: sum(1 for v in kinds[source].values() if v == k) for k in KINDS}}
+                          for source in SOURCES},
+            "shown": {"hidden": sorted(kinds["hidden"]), "demo": {k: demo_pick.get(k) for k in KINDS}},
+            "items": ids,
+        }
+    return items, tasks
 
 
 def _cell(value) -> str:
@@ -270,7 +398,7 @@ def _shown_labelling(rows: list[list]) -> list[str]:
     return [f"- prediction time {t}: label {'true' if lab else 'false'}" for t, lab in rows]
 
 
-def item_markdown(item: dict, out: Path) -> list[str]:
+def item_markdown(item: dict, out: Path, filter_configs: list[str]) -> list[str]:
     """One item for the judge; a demo patient's every event goes to ``out/events/<id>.csv``."""
     task = _load(str(Path(item["folder"]).resolve()))
     lines = [f"## {item['id']}", "", f"Task: `{item['task_id']}` (its `hidden_spec.yaml` is in `{item['folder']}`)", ""]
@@ -282,7 +410,7 @@ def item_markdown(item: dict, out: Path) -> list[str]:
         every = demo_events(item["subject_id"])
         (out / "events").mkdir(exist_ok=True)
         every.write_csv(out / "events" / f"{item['id']}.csv")
-        shown = tested_events(every, [(Path(item["folder"]) / "reference.yaml").read_text(), *item["configs"]])
+        shown = tested_events(every, filter_configs)
         cols = [c if c in shown.columns else None for c in ("time", "code", "numeric_value", "text_value")]
         events = [tuple(r.get(c) if c else None for c in cols) for r in shown.iter_rows(named=True)]
         lines += [f"Patient {item['subject_id']}: a MIMIC-IV demo patient. Shown: {len(events)} of its "
@@ -294,21 +422,16 @@ def item_markdown(item: dict, out: Path) -> list[str]:
     return lines + [""]
 
 
-def write_items(out: Path, items: list[dict], meta: dict) -> None:
+def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    n_tasks = len({i["task_id"] for i in items})
     md = ["# Which labelling follows the task's definition?", "",
-          f"{len(items)} item(s) from {n_tasks} task(s). For each item, open the task's `hidden_spec.yaml` and decide "
-          "which of the two labellings of the patient follows it. Write \"A\", \"B\" or \"unsure\" for the item in "
-          "`answers.json`, next to this file. Do not open `key.json`.", ""]
+          f"{len(items)} item(s) from {len(tasks)} task(s). For each item, open the task's `hidden_spec.yaml` and "
+          "decide which of the two labellings of the patient follows it. Write \"A\", \"B\" or \"unsure\" for the "
+          "item in `answers.json`, next to this file. Do not open `key.json`.", ""]
     for item in items:
-        md += item_markdown(item, out)
+        md += item_markdown(item, out, tasks[item["task_id"]]["filter_configs"])
     (out / "items.md").write_text("\n".join(md))
     (out / "answers.json").write_text(json.dumps({i["id"]: None for i in items}, indent=1) + "\n")
-    tasks: dict[str, dict] = {}
-    for i in items:
-        t = tasks.setdefault(i["task_id"], {"folder": i["folder"], "labels": []})
-        t["labels"] += [x for x in i["labels"] if x not in t["labels"]]
     (out / "key.json").write_text(json.dumps({**meta, "tasks": tasks, "items": items}, indent=1) + "\n")
 
 
@@ -340,48 +463,163 @@ def read_answers(answers_path: Path, key: dict) -> dict[str, str | None]:
     return out
 
 
-def corrections(key: dict, answers: dict[str, str | None]) -> list[dict]:
-    """The items on which the judge picked the systems' labelling, with the rows the patient should get."""
-    out = []
-    for item in key["items"]:
-        a = answers.get(item["id"])
-        if a == _other(item["reference"]):
-            out.append({"item": item["id"], "task_id": item["task_id"], "subject_id": item["subject_id"],
-                        "source": item["source"], "rows": item["rows"][a]})
-    return out
+def decide(key: dict, answers: dict[str, str | None]) -> tuple[list[str], list[str]]:
+    """The tasks to correct (the systems' labelling picked on every item of the task) and the tasks left."""
+    items = {i["id"]: i for i in key["items"]}
+    corrected, left = [], []
+    for task_id, entry in key["tasks"].items():
+        ok = bool(entry["items"]) and all(answers.get(i) == _other(items[i]["reference"]) for i in entry["items"])
+        (corrected if ok else left).append(task_id)
+    return corrected, left
 
 
-def apply(answers_path: Path, task_root: Path) -> int:
+def _yaml_rt(text: str) -> YAML:
+    """A round-trip YAML that writes ``text`` back as it was (indentation guessed from it)."""
+    _, ind, bsi = load_yaml_guess_indent(text)
+    ind, bsi = ind or 2, bsi or 0
+    y = YAML()
+    y.preserve_quotes = True
+    y.width = 4096
+    y.indent(mapping=max(ind - bsi, 2), sequence=max(ind, 2), offset=bsi)
+    return y
+
+
+def _expected_seq(rows: list[tuple[datetime, bool]]) -> CommentedSeq:
+    seq = CommentedSeq()
+    for t, lab in rows:
+        m = CommentedMap()
+        m["prediction_time"] = DoubleQuotedScalarString(_time(t))
+        m["label"] = bool(lab)
+        m.fa.set_flow_style()
+        seq.append(m)
+    if not rows:
+        seq.fa.set_flow_style()
+    return seq
+
+
+def rewrite_expected(text: str, new: dict[int, list[tuple[datetime, bool]]]) -> str:
+    """``timelines.yaml`` with the expected rows of the patients in ``new`` replaced, the rest kept as written."""
+    y = _yaml_rt(text)
+    data = y.load(text)
+    for p in data["patients"]:
+        if p["subject_id"] in new:
+            p["expected"] = _expected_seq(new[p["subject_id"]])
+    buf = io.StringIO()
+    y.dump(data, buf)
+    return buf.getvalue()
+
+
+def _without_expected(data: dict, subjects: set[int]) -> dict:
+    return {**data, "patients": [{k: v for k, v in p.items() if not (k == "expected" and p["subject_id"] in subjects)}
+                                 for p in data["patients"]]}
+
+
+def corrected_timelines(folder: Path, entry: dict) -> tuple[str, list[int]]:
+    """The corrected ``timelines.yaml`` of a task and the hidden patients whose expected rows it changes.
+
+    The agreeing config is run on the task's hidden patients. It must change exactly the hidden patients that
+    differed at the check: every other hidden patient keeps its expected rows. Raises CheckError otherwise, or when a
+    changed patient would get two rows at one prediction time (``timelines.yaml`` cannot hold that).
+    """
+    task = load_task(folder)
+    with tempfile.TemporaryDirectory(prefix="clinforma_refcheck_") as tmp:
+        res = build_timeline([p.as_timeline_input() for p in task.timelines.patients], str(Path(tmp) / "hidden.parquet"))
+        if not res["ok"]:
+            raise CheckError("the hidden patients of a task to correct do not build")
+        try:
+            rows = row_counter(run_aces_df(entry["config"], res["path"]))
+        except Exception:
+            raise CheckError("the config of a task to correct does not run on its hidden patients") from None
+    new = by_subject(rows)
+    old = {p.subject_id: Counter((p.subject_id, e.prediction_time, e.label) for e in p.expected)
+           for p in task.timelines.patients}
+    if set(new) - set(old):
+        raise CheckError("the config of a task to correct gives rows to a subject that is not a hidden patient")
+    changed = {sid for sid in old if new.get(sid, Counter()) != old[sid]}
+    recorded = set(entry["shown"]["hidden"])
+    if changed - recorded:
+        raise CheckError(f"the config of a task to correct would change {len(changed - recorded)} hidden patient(s) "
+                         "that did not differ at the check: the task set has changed since; nothing was written")
+    if recorded - changed:
+        raise CheckError(f"{len(recorded - changed)} hidden patient(s) of a task to correct that differed at the check "
+                         "no longer differ: the task set has changed since; nothing was written")
+    target = {sid: [(t, lab) for (_, t, lab), n in sorted(new.get(sid, Counter()).items(),
+                                                          key=lambda kv: (kv[0][1], kv[0][2])) for _ in range(n)]
+              for sid in changed}
+    for sid, rs in target.items():
+        if len({t for t, _ in rs}) < len(rs):
+            raise CheckError("the config of a task to correct gives a hidden patient two rows at one prediction time, "
+                             "which timelines.yaml cannot hold; nothing was written")
+    text = (folder / "timelines.yaml").read_text()
+    out = rewrite_expected(text, target)
+    # nothing but the expected rows of the changed patients may differ, and those must be the config's rows
+    before, after = yaml.safe_load(text), yaml.safe_load(out)
+    if _without_expected(before, changed) != _without_expected(after, changed):
+        raise CheckError("rewriting timelines.yaml would change more than the expected rows; nothing was written")
+    rewritten = {p.subject_id: Counter((p.subject_id, e.prediction_time, e.label) for e in p.expected)
+                 for p in Timelines.model_validate(after).patients}
+    if any(rewritten[sid] != new.get(sid, Counter()) for sid in changed):
+        raise CheckError("the rewritten expected rows are not the config's rows; nothing was written")
+    return out, sorted(changed)
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def apply(answers_path: Path, copy_to: Path) -> int:
     key_path = answers_path.parent / "key.json"
     if not key_path.is_file():
         raise CheckError(f"no key.json next to {answers_path}")
-    root = task_root.resolve()
-    if any(root == f.resolve() for f in FROZEN):
-        raise CheckError(f"{task_root} is a frozen task set: corrections go into a copy of it")
     key = json.loads(key_path.read_text())
     answers = read_answers(answers_path, key)
-    fixes = corrections(key, answers)
-    missing = sorted({c["task_id"] for c in fixes if not (task_root / c["task_id"]).is_dir()})
-    if missing:
-        raise CheckError(f"{len(missing)} task(s) to correct are not in {task_root}")
-    n_ref = sum(1 for i in key["items"] if answers.get(i["id"]) == i["reference"])
-    n = len(key["items"])
-    print(f"{len(fixes)} correction{'' if len(fixes) == 1 else 's'} of {n} item(s): {n_ref} kept the reference's "
-          f"labelling, {n - len(fixes) - n_ref} unsure or unanswered.")
-    for c in fixes:
-        rows = ", ".join(f"{t} {'true' if lab else 'false'}" for t, lab in c["rows"]) or "no row"
-        folder = task_root / c["task_id"]
-        if c["source"] == "hidden":
-            print(f"- {c['task_id']} patient {c['subject_id']} (hidden): in {folder / 'timelines.yaml'}, set the "
-                  f"patient's expected rows to: {rows}")
-        else:
-            print(f"- {c['task_id']} patient {c['subject_id']} (demo): change {folder / 'reference.yaml'}, and the "
-                  f"same decision in {folder / 'alternatives'}/, so that the patient gets: {rows}")
-    if fixes:
-        print("Then run check_task on every corrected folder, and rescore with --task-root "
-              f"{task_root} for S3 (analysis plan §8).")
-    (answers_path.parent / "corrections.json").write_text(json.dumps(fixes, indent=1) + "\n")
-    print(f"wrote {answers_path.parent / 'corrections.json'}")
+    if not key.get("task_set"):
+        raise CheckError("key.json names no single task set (its task folders lie in more than one folder)")
+    source = Path(key["task_set"])
+    target = copy_to.resolve()
+    if any(_inside(target, f.resolve()) for f in FROZEN):
+        raise CheckError("--copy-to may not lie inside eval/tasks/heldout or eval/tasks/dev")
+    if _inside(target, source.resolve()):
+        raise CheckError("--copy-to may not lie inside the task set it copies")
+    if copy_to.exists() and (not copy_to.is_dir() or any(copy_to.iterdir())):
+        raise CheckError(f"--copy-to {copy_to} exists and is not empty; give a new folder")
+    if not source.is_dir():
+        raise CheckError(f"the task set {source} named in key.json is not there")
+    corrected, left = decide(key, answers)
+    rewritten = {t: corrected_timelines(source / t, key["tasks"][t]) for t in corrected}   # every check first
+    copy_to.mkdir(parents=True, exist_ok=True)
+    for child in sorted(source.iterdir()):
+        if child.is_dir():
+            shutil.copytree(child, copy_to / child.name)
+        elif child.name == "tasks.yaml":
+            shutil.copy2(child, copy_to / child.name)
+    for t in corrected:
+        (copy_to / t / "reference.yaml").write_text(key["tasks"][t]["config"])
+        (copy_to / t / "timelines.yaml").write_text(rewritten[t][0])
+        load_task(copy_to / t)                                       # the corrected folder still loads
+    items = {i["id"]: i for i in key["items"]}
+
+    def answers_of(t: str) -> dict:
+        return {i: answers.get(i) for i in key["tasks"][t]["items"]}
+
+    record = {
+        "copy": str(target), "task_set": str(source),
+        "corrected": [{"task_id": t, "config_label": key["tasks"][t]["config_label"],
+                       "hidden_patients_changed": rewritten[t][1], "answers": answers_of(t)} for t in corrected],
+        "left": [{"task_id": t, "answers": answers_of(t)} for t in left],
+    }
+    (answers_path.parent / "corrections.json").write_text(json.dumps(record, indent=1) + "\n")
+    n_sys = sum(1 for i, a in answers.items() if a == _other(items[i]["reference"]))
+    n_ref = sum(1 for i, a in answers.items() if a == items[i]["reference"])
+    print(f"tasks corrected: {len(corrected)} of {len(key['tasks'])} looked at; items: {len(items)} (the systems' "
+          f"labelling picked on {n_sys}, the reference's on {n_ref}, unsure or unanswered {len(items) - n_sys - n_ref})")
+    if not key.get("heldout", True):
+        for t in corrected:
+            print(f"- corrected: {t} (reference.yaml from {key['tasks'][t]['config_label']}; hidden patients "
+                  f"changed: {', '.join(map(str, rewritten[t][1])) or 'none'})")
+        for t in left:
+            print(f"- left: {t}")
+    print(f"wrote the task set to {copy_to}, and {answers_path.parent / 'corrections.json'}")
     return 0
 
 
@@ -394,18 +632,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="a new or empty folder for items.md, answers.json and key.json")
     ap.add_argument("--runs", type=int, default=0, help="the run index whose final configs are compared (default 0)")
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"the seed of the A/B order (default {DEFAULT_SEED})")
-    ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (with --apply: the copy to correct)")
-    ap.add_argument("--apply", metavar="ANSWERS", help="list the corrections the judge's answers.json calls for")
+    ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (default: as the batch was scored)")
+    ap.add_argument("--apply", metavar="ANSWERS", help="write the corrected copy of the task set that answers.json "
+                                                       "calls for")
+    ap.add_argument("--copy-to", metavar="NEW_DIR", help="with --apply: a new or empty folder for the corrected copy")
     args = ap.parse_args(argv)
     if args.apply:
-        if not args.task_root:
-            ap.error("--apply needs --task-root COPY: the copy of the task set to correct")
+        if not args.copy_to:
+            ap.error("--apply needs --copy-to NEW_DIR: a new or empty folder for the corrected copy of the task set")
         try:
-            return apply(Path(args.apply), Path(args.task_root))
+            with library_messages_silenced(True):
+                return apply(Path(args.apply), Path(args.copy_to))
         except CheckError as e:
             ap.error(str(e))
     if not args.batch or not args.out:
-        ap.error("give a batch folder and --out DIR (or --apply ANSWERS --task-root COPY)")
+        ap.error("give a batch folder and --out DIR (or --apply ANSWERS --copy-to NEW_DIR)")
     batch, out = Path(args.batch), Path(args.out)
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
@@ -415,20 +656,24 @@ def main(argv: list[str] | None = None) -> int:
     root, excluded = scored_against(batch)
     if args.task_root:
         root = Path(args.task_root)
+    folders = folders_of(rows, args.runs, root)
+    heldout = is_heldout(rows, batch) or any("heldout" in f.resolve().parts for f in folders.values())
+    parents = sorted({str(f.resolve().parent) for f in folders.values()})
     try:
         with library_messages_silenced(True):
             cases, counts = select(rows, args.runs, root, excluded)
-            items = make_items(cases, args.seed)
-            write_items(out, items, {"batch": str(batch), "run_index": args.runs, "seed": args.seed,
-                                     "excluded_demo_subjects": sorted(excluded)})
+            items, tasks = make_items(cases, args.seed)
+            write_items(out, items, tasks, {"batch": str(batch), "run_index": args.runs, "seed": args.seed,
+                                            "excluded_demo_subjects": sorted(excluded), "heldout": heldout,
+                                            "task_set": parents[0] if len(parents) == 1 else None,
+                                            "task_sets": parents})
     except Exception as e:
-        if not is_heldout(rows, batch):
+        if not heldout:
             raise
         print(f"error: the check failed ({type(e).__name__}); details are not shown for a held-out batch",
               file=sys.stderr)
         return 1
-    print(f"tasks looked at: {len({c.task_id for c in cases})} of {counts['tasks']} with run-{args.runs} rows; "
-          f"items written: {len(items)}")
+    print(f"tasks looked at: {len(tasks)} of {counts['tasks']} with run-{args.runs} rows; items written: {len(items)}")
     if counts["no_state"]:
         print(f"runs without a saved state: {counts['no_state']} (no config, so they agree with nothing)")
     print(f"wrote {out / 'items.md'}, {out / 'answers.json'} and {out / 'key.json'}")

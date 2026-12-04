@@ -2,6 +2,9 @@ import importlib.util
 import json
 import shutil
 import sys
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 import yaml
@@ -18,7 +21,7 @@ PLAIN = DEV / "readmission_30d_plain"      # must-ask: cohort.sampling, outcome.
 HF = DEV / "hf_readmission_30d"
 REF = (PLAIN / "reference.yaml").read_text()
 BOUNDARY = (PLAIN / "alternatives" / "outcome.boundary.yaml").read_text()
-SAMPLING = (PLAIN / "alternatives" / "cohort.sampling.yaml").read_text()
+SAMPLING = (PLAIN / "alternatives" / "cohort.sampling.yaml").read_text()       # changes 6 hidden, 42 demo patients
 HF_REF = (HF / "reference.yaml").read_text()
 CENSORING = (HF / "alternatives" / "outcome.censoring.yaml").read_text()   # changes 3 hidden and 3 demo patients
 SYSTEMS = ("single", "fixed", "adaptive")
@@ -30,19 +33,20 @@ def runs(tmp_path, monkeypatch):
     return tmp_path / "runs"
 
 
-def _batch(tmp_path, runs, configs, task=PLAIN, run_index=0, name="dev-x", extra_rows=()):
-    """A batch with one run per system on ``task``, whose final configs are ``configs`` (None: no config)."""
-    rows = []
+def _batch(tmp_path, runs, configs, task=PLAIN, run_index=0, name="dev-x", task_set="dev", order=SYSTEMS):
+    """A batch with one run per system on ``task``, whose final configs are ``configs`` (None: no config), the
+    rows written in ``order``."""
+    rows = {}
     for system, config in zip(SYSTEMS, configs):
         run_id = f"{system}-{task.name}-r{run_index}"
         (runs / run_id).mkdir(parents=True)
         (runs / run_id / "state.json").write_text(json.dumps({"system": system, "final_config": config}))
-        rows.append({"task_id": task.name, "system": system, "run_id": run_id, "run_index": run_index,
-                     "status": "runs_but_wrong", "task_set": "dev"})
+        rows[system] = {"task_id": task.name, "system": system, "run_id": run_id, "run_index": run_index,
+                        "status": "runs_but_wrong", "task_set": task_set}
     batch = tmp_path / name
     batch.mkdir(exist_ok=True)
     with (batch / "scores.jsonl").open("a") as f:
-        f.write("".join(json.dumps(r) + "\n" for r in [*rows, *extra_rows]))
+        f.write("".join(json.dumps(rows[s]) + "\n" for s in order))
     return batch
 
 
@@ -50,46 +54,99 @@ def _key(out):
     return json.loads((out / "key.json").read_text())
 
 
+def _other(letter):
+    return "B" if letter == "A" else "A"
+
+
+# ------------------------------------------------------------------------------------------------ kinds
+
+
+T1, T2, T3 = datetime(2150, 1, 1, 8), datetime(2150, 2, 1, 8), datetime(2150, 3, 1, 8)
+
+
+def _rows(*triples):
+    return Counter((10_000_001, t, lab) for t, lab in triples)
+
+
+def test_the_kind_of_a_patient_is_the_first_kind_of_difference_it_has():
+    assert rc.patient_kind(_rows((T1, True)), _rows()) == "reference_only"
+    assert rc.patient_kind(_rows(), _rows((T1, False))) == "systems_only"
+    assert rc.patient_kind(_rows((T1, True)), _rows((T1, False))) == "reference_1_systems_0"
+    assert rc.patient_kind(_rows((T1, False)), _rows((T1, True))) == "reference_0_systems_1"
+    # several kinds: the first in the order wins
+    assert rc.patient_kind(_rows((T1, True), (T2, False)), _rows((T1, False), (T3, True))) == "reference_only"
+    assert rc.patient_kind(_rows((T1, True)), _rows((T1, False), (T3, True))) == "systems_only"
+    assert rc.patient_kind(_rows((T1, True), (T2, False)), _rows((T1, False), (T2, True))) == "reference_1_systems_0"
+    assert rc.patient_kind(_rows((T1, True), (T3, True)), _rows((T1, False))) == "reference_only"
+    # duplicate rows: equal rows cancel, the rest are paired as label changes, and what is left over is one side's
+    assert rc.patient_kind(_rows((T1, True), (T1, True)), _rows((T1, True))) == "reference_only"
+    assert rc.patient_kind(_rows((T1, True)), _rows((T1, True), (T1, False))) == "systems_only"
+    assert rc.patient_kind(_rows((T1, True), (T1, False)), _rows((T1, False), (T1, False))) == "reference_1_systems_0"
+    assert rc.patient_kind(_rows((T1, True), (T1, True)), _rows((T1, False))) == "reference_only"
+    assert rc.patient_kind(_rows((T1, True)), _rows((T1, True))) is None
+
+
+def test_the_demo_patient_shown_for_a_kind_has_the_fewest_events_shown_then_the_lowest_id():
+    kinds = {11: "systems_only", 12: "systems_only", 13: "systems_only", 14: "reference_1_systems_0", 15: None}
+    shown = {11: 40, 12: 7, 13: 7, 14: 99, 15: 1}
+    assert rc.pick_demo(kinds, shown) == {"systems_only": 12, "reference_1_systems_0": 14}
+
+
+# ------------------------------------------------------------------------------------------------ the items
+
+
 @pytest.mark.demo_data
-def test_two_systems_that_agree_and_differ_from_the_reference_send_the_task_to_the_judge(tmp_path, runs, capsys):
-    batch = _batch(tmp_path, runs, [HF_REF, CENSORING, CENSORING], task=HF)
+def test_a_task_gives_every_differing_hidden_patient_and_one_demo_patient_per_kind(tmp_path, runs, capsys):
+    batch = _batch(tmp_path, runs, [REF, SAMPLING, SAMPLING])
     out = tmp_path / "check"
     assert rc.main([str(batch), "--out", str(out)]) == 0
     key = _key(out)
-    assert list(key["tasks"]) == [HF.name] and key["tasks"][HF.name]["labels"] == ["fixed", "adaptive"]
-    items = key["items"]
-    sources = {i["source"] for i in items}
-    assert sources == {"hidden", "demo"}            # the censoring changes hidden and demo patients
-    for item in items:
-        assert item["task_id"] == HF.name and item["reference"] in ("A", "B")
-        other = "B" if item["reference"] == "A" else "A"
-        assert item["rows"][item["reference"]] != item["rows"][other]
-    # every hidden patient the alternative changes is an item, and nobody else
-    hidden_items = sorted(i["subject_id"] for i in items if i["source"] == "hidden")
-    tc = rc.prepared(HF)
-    assert hidden_items == sorted(rc.differing_subjects(tc, rc.config_rows(tc, CENSORING))["hidden"])
-    answers = json.loads((out / "answers.json").read_text())
-    assert answers == {i["id"]: None for i in items}
+    entry = key["tasks"][PLAIN.name]
+    assert entry["labels"] == ["fixed", "adaptive"] and entry["config_label"] == "fixed"
+    assert entry["config"] == SAMPLING and entry["config_texts_differ"] is False
+    te = rc.prepared(PLAIN)
+    diff = rc.differing_subjects(te, rc.config_rows(te, SAMPLING))
+    hidden = [i for i in key["items"] if i["source"] == "hidden"]
+    demo = [i for i in key["items"] if i["source"] == "demo"]
+    assert sorted(i["subject_id"] for i in hidden) == diff["hidden"] == entry["shown"]["hidden"]
+    # per source, the counts by kind add up to the differing patients
+    for source in ("hidden", "demo"):
+        counts = entry["differing"][source]
+        assert counts["total"] == len(diff[source]) == sum(counts[k] for k in rc.KINDS)
+    # at most one demo patient per kind, in the kinds' order, each the one with the fewest events shown
+    kinds_present = [k for k in rc.KINDS if entry["differing"]["demo"][k]]
+    assert [i["kind"] for i in demo] == kinds_present and 1 <= len(demo) <= 4 < len(diff["demo"])
+    shown_counts = rc.shown_event_counts(diff["demo"], [REF, SAMPLING])
+    kinds = rc.kinds_of(te, rc.config_rows(te, SAMPLING))
+    assert sorted(kinds["hidden"]) == diff["hidden"] and sorted(kinds["demo"]) == diff["demo"]
+    for item in demo:
+        same_kind = [s for s, k in kinds["demo"].items() if k == item["kind"]]
+        best = min(same_kind, key=lambda s: (shown_counts[s], s))
+        assert item["subject_id"] == best == entry["shown"]["demo"][item["kind"]]
+    assert entry["items"] == [i["id"] for i in key["items"]]
+    assert key["task_set"] == str(DEV.resolve()) and key["heldout"] is False
     printed = capsys.readouterr().out
-    assert "tasks looked at: 1" in printed and f"items written: {len(items)}" in printed
-    assert HF.name not in printed and not any(s in printed for s in SYSTEMS)
+    assert "tasks looked at: 1" in printed and f"items written: {len(key['items'])}" in printed
+    assert PLAIN.name not in printed and not any(s in printed for s in SYSTEMS)
 
 
 @pytest.mark.demo_data
-def test_items_name_no_system_and_no_score(tmp_path, runs):
+def test_items_name_no_system_and_no_score_and_hide_the_hidden_patients_notes(tmp_path, runs):
     batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF)
     out = tmp_path / "check"
     rc.main([str(batch), "--out", str(out)])
     md = (out / "items.md").read_text().lower()
-    for word in (*SYSTEMS, "correct", "score", "reference", "expected", "run_id", "probes"):
+    for word in (*SYSTEMS, "correct", "score", "reference", "expected", "run_id", "probes", "kind"):
         assert word not in md, word
     assert "labelling a" in md and "labelling b" in md and HF.name in md
-    # a hidden patient's note says why its rows follow from the spec: it is not shown
     task = yaml.safe_load((HF / "timelines.yaml").read_text())
     shown = {i["subject_id"] for i in _key(out)["items"] if i["source"] == "hidden"}
+    assert shown
     for p in task["patients"]:
         if p["subject_id"] in shown and p.get("note"):
             assert p["note"].lower() not in md
+    for item in _key(out)["items"]:
+        assert item["rows"][item["reference"]] != item["rows"][_other(item["reference"])]
 
 
 @pytest.mark.demo_data
@@ -99,12 +156,22 @@ def test_a_demo_patient_shows_the_events_the_configs_test_and_keeps_every_event_
     rc.main([str(batch), "--out", str(out)])
     demo = next(i for i in _key(out)["items"] if i["source"] == "demo")
     csv = (out / "events" / f"{demo['id']}.csv").read_text().splitlines()
-    md = (out / "items.md").read_text()
-    section = md.split(f"## {demo['id']}")[1].split("\n## ")[0]
+    section = (out / "items.md").read_text().split(f"## {demo['id']}")[1].split("\n## ")[0]
     assert "HOSPITAL_ADMISSION//" in section and "HOSPITAL_DISCHARGE//" in section
     assert "LAB//" not in section                     # the configs test no lab code
     assert len(csv) - 1 > section.count("\n| 2")       # the file holds every event, the item only the tested ones
     assert f"events/{demo['id']}.csv" in section
+
+
+@pytest.mark.demo_data
+def test_the_config_taken_is_the_first_agreeing_one_in_system_order(tmp_path, runs):
+    other_text = CENSORING + "\n# the same config, written otherwise\n"
+    batch = _batch(tmp_path, runs, [HF_REF, other_text, CENSORING], task=HF, order=("adaptive", "single", "fixed"))
+    out = tmp_path / "check"
+    rc.main([str(batch), "--out", str(out)])
+    entry = _key(out)["tasks"][HF.name]
+    assert entry["labels"] == ["fixed", "adaptive"] and entry["config_label"] == "fixed"
+    assert entry["config"] == other_text and entry["config_texts_differ"] is True
 
 
 @pytest.mark.demo_data
@@ -125,8 +192,8 @@ def test_no_task_is_looked_at_otherwise(tmp_path, runs, capsys, configs):
 
 @pytest.mark.demo_data
 def test_only_the_chosen_run_index_counts(tmp_path, runs):
-    later = _batch(tmp_path, runs, [BOUNDARY, BOUNDARY, REF], run_index=1)
-    batch = _batch(tmp_path, runs, [REF, REF, REF])            # the same batch folder: run 0 agrees with the reference
+    later = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, run_index=1)
+    batch = _batch(tmp_path, runs, [HF_REF, HF_REF, HF_REF], task=HF)       # run 0 agrees with the reference
     assert batch == later
     rc.main([str(batch), "--out", str(tmp_path / "r0")])
     assert _key(tmp_path / "r0")["items"] == []
@@ -136,7 +203,7 @@ def test_only_the_chosen_run_index_counts(tmp_path, runs):
 
 @pytest.mark.demo_data
 def test_the_order_of_a_and_b_comes_from_the_seed(tmp_path, runs):
-    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF)
+    batch = _batch(tmp_path, runs, [REF, SAMPLING, SAMPLING])
     letters = {}
     for name, seed in (("a", 1), ("b", 1), ("c", 2)):
         rc.main([str(batch), "--out", str(tmp_path / name), "--seed", str(seed)])
@@ -157,52 +224,139 @@ def test_the_out_folder_must_be_new_or_empty(tmp_path, runs):
 # ------------------------------------------------------------------------------------------------- --apply
 
 
-def _judged(tmp_path, runs):
-    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF)
+@pytest.fixture
+def judged(tmp_path, runs):
+    """A check of a batch on a copy of the dev task set: plain (fixed and adaptive agree on the sampling's other
+    answer) and hf (single and fixed agree on the censoring's)."""
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    _batch(tmp_path, runs, [REF, SAMPLING, SAMPLING], task_set=str(tasks))
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks))
     out = tmp_path / "check"
-    rc.main([str(batch), "--out", str(out)])
-    copy = tmp_path / "copy"
-    shutil.copytree(DEV, copy)
-    return out, copy, _key(out)["items"]
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    key = _key(out)
+    assert sorted(key["tasks"]) == [HF.name, PLAIN.name] and key["task_set"] == str(tasks.resolve())
+    return tasks, out, key
 
 
-@pytest.mark.demo_data
-def test_apply_lists_the_patients_on_which_the_judge_picked_the_other_labelling(tmp_path, runs, capsys):
-    out, copy, items = _judged(tmp_path, runs)
-    other = {i["id"]: ("B" if i["reference"] == "A" else "A") for i in items}
-    first, second, third = items[0], items[1], items[2]
-    answers = {i["id"]: None for i in items}
-    answers.update({first["id"]: other[first["id"]].lower(), second["id"]: second["reference"],
-                    third["id"]: "unsure"})
+def _answer(out, key, picks):
+    """Write answers.json: ``picks`` maps a task id to "systems", "reference" or a list of answers by item."""
+    answers = {}
+    for item in key["items"]:
+        how = picks.get(item["task_id"])
+        if how == "systems":
+            answers[item["id"]] = _other(item["reference"])
+        elif how == "reference":
+            answers[item["id"]] = item["reference"]
+        elif isinstance(how, dict):
+            answers[item["id"]] = how.get(item["id"], _other(item["reference"]))
+        else:
+            answers[item["id"]] = None
     (out / "answers.json").write_text(json.dumps(answers))
-    capsys.readouterr()
-    before = {p: p.read_text() for p in copy.rglob("*.yaml")}
-    assert rc.main(["--apply", str(out / "answers.json"), "--task-root", str(copy)]) == 0
-    printed = capsys.readouterr().out
-    assert "1 correction" in printed and f"patient {first['subject_id']}" in printed
-    assert f"patient {second['subject_id']}" not in printed and f"patient {third['subject_id']}" not in printed
-    corrections = json.loads((out / "corrections.json").read_text())
-    assert [(c["task_id"], c["subject_id"]) for c in corrections] == [(HF.name, first["subject_id"])]
-    assert corrections[0]["rows"] == first["rows"][other[first["id"]]]
-    assert {p: p.read_text() for p in copy.rglob("*.yaml")} == before      # no task file is edited
+
+
+def _files(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
 @pytest.mark.demo_data
-def test_apply_refuses_unknown_items_bad_answers_and_the_frozen_folders(tmp_path, runs, capsys):
-    out, copy, items = _judged(tmp_path, runs)
-    for answers in ({"item-999": "A"}, {items[0]["id"]: "maybe"}):
+def test_apply_corrects_a_task_only_when_every_item_of_it_picked_the_systems(judged, tmp_path, capsys):
+    from clinforma.eval.check_task import load_task
+    from clinforma.eval.scorer import evaluate_config, prepare
+
+    tasks, out, key = judged
+    plain_items = key["tasks"][PLAIN.name]["items"]
+    # hf: every item the systems' labelling; plain: all but one, which is "unsure"
+    _answer(out, key, {HF.name: "systems", PLAIN.name: {plain_items[0]: "unsure"}})
+    copy = tmp_path / "corrected"
+    capsys.readouterr()
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
+    printed = capsys.readouterr().out
+    assert "tasks corrected: 1 of 2" in printed
+    # the whole task set is copied; only hf's reference.yaml and timelines.yaml change
+    before, after = _files(tasks), _files(copy)
+    assert set(after) == set(before)
+    changed = {p for p in after if after[p] != before[p]}
+    assert changed == {Path(HF.name) / "reference.yaml", Path(HF.name) / "timelines.yaml"}
+    assert (copy / HF.name / "reference.yaml").read_text() == CENSORING
+    # hidden patients that differed take the config's rows; the others keep theirs
+    old, new = load_task(tasks / HF.name), load_task(copy / HF.name)
+    differing = set(key["tasks"][HF.name]["shown"]["hidden"])
+    for p_old, p_new in zip(old.timelines.patients, new.timelines.patients):
+        assert p_old.events == p_new.events and p_old.note == p_new.note and p_old.probes == p_new.probes
+        assert (p_old.expected != p_new.expected) == (p_old.subject_id in differing)
+    # scored against the copy, the agreeing systems' config is now right, and the old reference is not
+    te = prepare(new)
+    assert evaluate_config(te, CENSORING).correct and not evaluate_config(te, HF_REF).correct
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert [c["task_id"] for c in corrections["corrected"]] == [HF.name]
+    assert [c["task_id"] for c in corrections["left"]] == [PLAIN.name]
+    assert corrections["left"][0]["answers"][plain_items[0]] == "unsure"
+    assert corrections["corrected"][0]["config_label"] == "single"
+    assert corrections["corrected"][0]["hidden_patients_changed"] == sorted(differing)
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("plain", ["reference", None])
+def test_the_reference_s_letter_or_no_answer_leaves_the_task(judged, tmp_path, capsys, plain):
+    tasks, out, key = judged
+    _answer(out, key, {HF.name: "reference", PLAIN.name: plain})
+    copy = tmp_path / "corrected"
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
+    assert _files(copy) == _files(tasks)
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert corrections["corrected"] == [] and len(corrections["left"]) == 2
+    assert "tasks corrected: 0 of 2" in capsys.readouterr().out
+
+
+@pytest.mark.demo_data
+def test_apply_stops_when_a_hidden_patient_that_did_not_differ_would_change(judged, tmp_path, capsys):
+    tasks, out, key = judged
+    _answer(out, key, {HF.name: "systems"})
+    # the task set changed after the check: a hidden patient the systems did not change now expects other rows
+    differing = set(key["tasks"][HF.name]["shown"]["hidden"])
+    spec = yaml.safe_load((tasks / HF.name / "timelines.yaml").read_text())
+    p = next(p for p in spec["patients"] if p["subject_id"] not in differing and p["expected"])
+    p["expected"][0]["label"] = not p["expected"][0]["label"]
+    (tasks / HF.name / "timelines.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+    with pytest.raises(SystemExit):
+        rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")])
+    assert "did not differ" in capsys.readouterr().err
+
+
+@pytest.mark.demo_data
+def test_apply_refuses_bad_answers_and_places_it_may_not_write(judged, tmp_path, capsys):
+    tasks, out, key = judged
+    for answers in ({"item-999": "A"}, {key["items"][0]["id"]: "maybe"}):
         (out / "answers.json").write_text(json.dumps(answers))
         with pytest.raises(SystemExit):
-            rc.main(["--apply", str(out / "answers.json"), "--task-root", str(copy)])
-    (out / "answers.json").write_text(json.dumps({items[0]["id"]: "unsure"}))
-    for frozen in (DEV, REPO_ROOT / "eval" / "tasks" / "heldout"):
+            rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "new")])
+    _answer(out, key, {})
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full" / "x").write_text("")
+    for where in (tmp_path / "full", DEV / "copy", REPO_ROOT / "eval" / "tasks" / "heldout" / "copy",
+                  tasks / "copy"):
         with pytest.raises(SystemExit):
-            rc.main(["--apply", str(out / "answers.json"), "--task-root", str(frozen)])
-    # a task that needs a change must be in the copy (one that needs none may be missing)
-    shutil.rmtree(copy / HF.name)
-    assert rc.main(["--apply", str(out / "answers.json"), "--task-root", str(copy)]) == 0
-    other = "B" if items[0]["reference"] == "A" else "A"
-    (out / "answers.json").write_text(json.dumps({items[0]["id"]: other}))
+            rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(where)])
+    assert not (DEV / "copy").exists() and not (tasks / "copy").exists()
     with pytest.raises(SystemExit):
-        rc.main(["--apply", str(out / "answers.json"), "--task-root", str(copy)])
+        rc.main(["--apply", str(out / "answers.json")])             # --copy-to is required
     capsys.readouterr()
+
+
+@pytest.mark.demo_data
+def test_a_heldout_check_and_apply_print_counts_only(tmp_path, runs, capsys):
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks), name="heldout-x")
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    key = _key(out)
+    assert key["heldout"] is True
+    _answer(out, key, {HF.name: "systems"})
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")]) == 0
+    printed = capsys.readouterr()
+    text = printed.out + printed.err
+    assert "tasks corrected: 1 of 1" in text
+    for secret in (HF.name, "hf_readmission", "patient 9", *SYSTEMS):
+        assert secret not in text, secret
