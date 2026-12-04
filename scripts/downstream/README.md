@@ -131,8 +131,8 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   equal the final config's rows on the full data.
 - **S3** (corrected references): rescore with `--task-root`, export that batch, and run steps 2 and 3 again.
   Only the corrected references are new: the work folder keeps every config's rows by sha, so the other configs
-  are not run again, and a config that stopped twice in the first round stays not running (it is not repeated
-  again).
+  are not run again, and a config that the first round's repeat labelled stays as the repeat left it (a config
+  that stopped twice stays not running).
 - To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
   (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
@@ -169,8 +169,10 @@ gives. A config that stops again does not run. Code decides each case:
 - The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
   again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
   job's command or the repeat's, does not label it again: its log says how many configs it left
-  (`not labelled again: ...`). Only a higher `ATTEMPT` would label them again: a further try outside the plan,
-  which the report would have to state.
+  (`not labelled again: ...`). The first job's command (another round that shares the work folder, say) leaves
+  every config the repeat labelled as the repeat left it; the repeat's command submitted again labels again only
+  a config whose error on the repeat was its own (a broken environment mended). Only a higher `ATTEMPT` would
+  label them again: a further try outside the plan, which the report would have to state.
 - Nothing else is repeated, and no config is labelled again because of its outcome.
 
 ## References only (ROADMAP W5; plan §11 "Task checks", §13 "Downstream experiment")

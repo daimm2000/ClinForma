@@ -87,10 +87,11 @@ ROWS_OF = {**OUTPUTS, "flip_again": OUTPUTS["label_flip"],                      
            "all_false": [(s, at(1), False) for s in range(1, 7)],                    # one label only
            "all_true": [(s, at(1), True) for s in range(1, 7)],
            "no_rows": []}
-STOPS = ("oom", "aces_oom", "numpy_oom", "disk", "slow", "half")
+STOPS = ("oom", "aces_oom", "numpy_oom", "aces_numpy_oom", "disk", "slow", "half", "late_own")
 """Configs whose labels job stops (plan §9): for memory, time or the file system on every shard, and "half", which
 runs out of memory on the train shards, fails with an error of its own on held_out and gives the reference's rows on
-tuning."""
+tuning; "late_own" runs out of memory on held_out (the first failed shard in sorted order) and fails with an error
+of its own on train."""
 CONFIGS = {name: f"kind: {name}\n" for name in [*ROWS_OF, "broken", *STOPS]}
 CONFIGS["same_rows"] = "# the reference's rows, written another way\nkind: same_rows\n"
 
@@ -123,6 +124,15 @@ def fake_run(cfg: str, shard: Path) -> pl.DataFrame:
             raise AcesError(f"MemoryError: {e}") from e
     if kind == "numpy_oom":
         raise _ArrayMemoryError("Unable to allocate 3.20 GiB for an array with shape (430000000,)")
+    if kind == "aces_numpy_oom":                        # numpy's memory error inside ACES's error
+        try:
+            raise _ArrayMemoryError("Unable to allocate 3.20 GiB for an array with shape (430000000,)")
+        except MemoryError as e:
+            raise AcesError(f"{type(e).__name__}: {e}") from e
+    if kind == "late_own" and shard.parent.name == "held_out":
+        raise MemoryError()
+    if kind == "late_own" and shard.parent.name == "train":
+        raise KeyError("subject 10002930")
     if kind == "disk":
         raise OSError(28, "No space left on device")
     if kind == "slow":
@@ -440,6 +450,29 @@ def test_export_of_a_heldout_task_root_shows_counts_only(tmp_path, capsys):
     assert json.loads((tmp_path / "export" / "manifest.json").read_text())["heldout"] is True
 
 
+def test_a_task_root_is_heldout_by_a_part_of_its_path_before_or_after_symlinks(tmp_path):
+    real, dev = tmp_path / "heldout" / "tasks", tmp_path / "dev"
+    real.mkdir(parents=True)
+    dev.mkdir()
+    (tmp_path / "links").mkdir()
+    (tmp_path / "links" / "mytasks").symlink_to(real, target_is_directory=True)     # resolved: a heldout part
+    (tmp_path / "links" / "heldout").symlink_to(dev, target_is_directory=True)      # named heldout
+    assert fs.task_root_heldout(real) and fs.task_root_heldout(tmp_path / "links" / "mytasks")
+    assert fs.task_root_heldout(tmp_path / "links" / "heldout") and not fs.task_root_heldout(dev)
+
+
+def test_an_unexpected_error_on_a_heldout_task_root_shows_its_type_only(tmp_path, capsys):
+    root = dev_root(tmp_path, "heldout")
+    (root / PLAIN.name / "reference.yaml").write_bytes(b"\xff\xfekind: x\n")           # not UTF-8
+    assert fs.main(["export", "--tasks", str(root), "--out", str(tmp_path / "e")]) == 1
+    err = capsys.readouterr().err
+    assert "UnicodeDecodeError" in err and "not shown" in err and "0xff" not in err and PLAIN.name not in err
+    dev = dev_root(tmp_path, "dev")
+    (dev / PLAIN.name / "reference.yaml").write_bytes(b"\xff\xfekind: x\n")
+    with pytest.raises(UnicodeDecodeError):                           # development tasks: the error as it is
+        fs.main(["export", "--tasks", str(dev), "--out", str(tmp_path / "e2")])
+
+
 def test_export_of_a_heldout_task_root_stays_outside_the_repository(tmp_path, monkeypatch):
     root = dev_root(tmp_path, "heldout")
     monkeypatch.setattr(fs, "REPO_ROOT", tmp_path)                    # as if tmp_path were the repository
@@ -752,6 +785,28 @@ def test_memory_time_and_file_system_errors_are_failures_of_the_job():
     for kind in ("ValueError", "KeyError", "AcesError", "AcesError(KeyError)", "ComputeError", fs.JOB_STOPPED_TWICE,
                  ""):
         assert not fs.infrastructure_kind(kind), kind
+    # numpy's memory error inside ACES's error: its name is no built-in one, so only the exception's cause tells
+    e = _raised("aces_numpy_oom")
+    assert isinstance(e, AcesError) and isinstance(e.__cause__, _ArrayMemoryError)
+    assert fs.error_type(e) == "AcesError(_ArrayMemoryError)" and fs.infrastructure_error(e)
+    assert not fs.infrastructure_kind(fs.error_type(e))
+
+
+def test_labels_take_a_failure_of_the_job_from_its_cause_and_a_config_s_own_error_first(tmp_path):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", {"single": "reference", "fixed": "aces_numpy_oom",
+                                                "adaptive": "late_own"})
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    errors = json.loads((work / "errors.json").read_text())
+    assert errors[sha("aces_numpy_oom")] == {"error_type": "AcesError(_ArrayMemoryError)", "n_shards_failed": 4,
+                                             "error_types": ["AcesError(_ArrayMemoryError)"], "infrastructure": True}
+    # out of memory on held_out, the first failed shard in sorted order, and an error of its own on train: its own
+    assert errors[sha("late_own")] == {"error_type": "KeyError", "n_shards_failed": 3,
+                                       "error_types": ["KeyError", "MemoryError"], "infrastructure": False}
+    with pytest.raises(fs.RepeatNeeded) as e:
+        fs.score_configs(meds, export, work)
+    assert e.value.configs == [sha("aces_numpy_oom")]                 # "late_own" does not run: no repeat
 
 
 def _attempt(work: Path, name: str) -> dict:
@@ -862,52 +917,64 @@ def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
     assert c[sha("label_flip")]["runs"] is True and c[sha("broken")]["error_type"] == "ValueError"
     # the killed repeat submitted again does not label it a third time, and compare --attempt 1 asks for no repeat
     res = fs.make_rows(meds, export, work, run=killed, log=quiet, only=[sha("missing_row")], attempt=2)
-    assert (res["configs_stopped_twice"], res["written"], res["failed"]) == (1, 0, 0)
+    assert (res["configs_not_labelled_again"], res["configs_stopped_twice"], res["written"], res["failed"]) == (
+        1, 1, 0, 0)
     assert fs.score_configs(meds, export, work)["tasks"]["t1"]["configs"][sha("missing_row")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
 
 
 def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
-    """Plan §9: the labels job is repeated once. A config whose labels stopped on the repeat too is not labelled again
-    by a labels call of the first attempt or of the repeat's (the same commands submitted again, or another round that
-    shares the work folder), and compare counts it as not running whatever its --attempt."""
+    """Plan §9: the labels job is repeated once, and the run's outcome is what the finished repeat gives. Once the
+    repeat has labelled a config whose labels are not complete, a labels call of a lower attempt (the first job's
+    command submitted again, or another round that shares the work folder) does not label it, a config that stopped
+    again is not labelled by the repeat's command submitted again either, and compare counts it as not running
+    whatever its --attempt. Only the repeat's own command labels again a config whose error is its own (a broken
+    environment mended)."""
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", STOPPED)
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    calls, lines = [], []
 
-    def repeat(cfg, shard):              # four times the memory and time: "slow" finishes, the others stop again
-        return fake_run(cfg.replace("slow", "reference"), shard)
+    def recorded(f):
+        def run(cfg, shard):
+            calls.append(re.search(r"kind: (\w+)", cfg)[1])
+            return f(cfg, shard)
+        return run
 
+    def repeat(cfg, shard):   # four times the memory and time: "slow" finishes, "disk" meets an error of its own,
+        return fake_run(cfg.replace("slow", "reference").replace("disk", "broken"), shard)   # the others stop again
+
+    fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet)     # before the repeat the first job resumes
+    assert set(calls) == {*JOB_STOPS, "half", "broken"}
+    assert all(_attempt(work, n) == {"attempt": 1} for n in JOB_STOPS)
     fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
-    twice = ("oom", "aces_oom", "numpy_oom", "disk")
-    marks = {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in twice}
+    twice = ("oom", "aces_oom", "numpy_oom")
+    marks = {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")}
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)          # compare --attempt 1 again
     c = doc["tasks"]["t1"]["configs"]
     for n in twice:
         assert c[sha(n)] == {"reference": False, "runs": False, "error_type": fs.JOB_STOPPED_TWICE}, n
+    assert c[sha("disk")] == {"reference": False, "runs": False, "error_type": "ValueError"}   # what the repeat gave
     assert c[sha("slow")]["equal"] is True and doc["attempt"] == 1
     assert not fs.repeat_path(tmp_path / "s.json").exists()
-    calls, lines = [], []
-
-    def run(cfg, shard):
-        calls.append(re.search(r"kind: (\w+)", cfg)[1])
-        return fake_run(cfg, shard)
-
-    res = fs.make_rows(meds, export, work, run=run, log=lines.append)               # the first job submitted again
-    assert set(calls) == {"half", "broken"}                  # errors of their own are tried again, as before
-    assert res["configs_stopped_twice"] == 4 and res["configs_failed"] == 6
-    assert any(line.startswith("not labelled again: 4 configs whose labels stopped on the repeat too")
-               for line in lines), lines
     calls.clear()
-    res = fs.make_rows(meds, export, work, run=run, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
-    assert calls == [] and res["configs_stopped_twice"] == 4                       # the repeat submitted again
-    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in twice} == marks        # the marks stay
-    assert all(_attempt(work, n) == {"attempt": 2} for n in twice)
+    res = fs.make_rows(meds, export, work, run=recorded(fake_run), log=lines.append)   # the first job submitted again
+    assert set(calls) == {"half", "broken"}                  # errors of their own, never repeated: tried again
+    assert (res["configs_not_labelled_again"], res["configs_stopped_twice"], res["configs_failed"]) == (4, 3, 6)
+    assert any(line.startswith("not labelled again: 4 configs that the repeat labelled") for line in lines), lines
+    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks   # marks stay
+    calls.clear()
+    res = fs.make_rows(meds, export, work, run=recorded(repeat), log=quiet, only=[sha(n) for n in JOB_STOPS],
+                       attempt=2)                                                   # the repeat submitted again
+    assert set(calls) == {"disk"} and (res["configs_not_labelled_again"], res["configs_stopped_twice"]) == (3, 3)
+    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks
+    assert all(_attempt(work, n) == {"attempt": 2} for n in (*twice, "disk"))
     assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
     # a further try is a decision outside plan §9: only an explicitly higher --attempt labels such a config again
-    fs.make_rows(meds, export, work, run=run, log=quiet, only=[sha("oom")], attempt=3)
+    calls.clear()
+    fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
     assert set(calls) == {"oom"} and _attempt(work, "oom") == {"attempt": 3}
 
 
@@ -1025,6 +1092,13 @@ def test_a_reference_that_stops_twice_leaves_the_batch_unscored(tmp_path, batch)
     assert not (tmp_path / "out").exists()
 
 
+def test_sha_prefixes_grow_until_each_names_one_config():
+    a, b, c = "abcdef0123456789" + "a" * 48, "abcdef0123456789" + "b" * 48, "f" * 64
+    assert fs.sha_prefixes([c, a], [a, b, c]) == [a[:17], c[:12]]
+    assert fs.select_configs([a, b, c], fs.sha_prefixes([a, b], [a, b, c])) == [a, b]
+    assert fs.sha_prefixes([a], [a, b, c], length=20) == [a[:20]]
+
+
 def test_the_repeat_asks_four_times_the_labels_job_s_memory_and_time(tmp_path):
     assert fs.job_resources(fs.LABELS_JOB) == ("48G", "04:00:00")
     assert [fs.scale_memory(m) for m in ("48G", "500M", "1T", "4096")] == ["192G", "2000M", "4T", "16384"]
@@ -1140,6 +1214,38 @@ def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie
         first = (out / f).read_text().splitlines()[0]
         assert "For Howie" in first and "held-out per-task values" in first, f
     assert json.loads((out / "references.json").read_text())["tasks"]["t1"]["reference"]["runs"] is True
+
+
+def test_refs_read_each_count_where_it_is_written_and_any_heldout_mark(tmp_path):
+    """The reference's positives in the train split come from the split, not the total (plan §13); a second
+    reference compared with a reference that did not run differs from nothing; any one held-out mark (the manifest,
+    the export, the task root or the output folder) makes the report held-out."""
+    import copy
+    ref = {"reference": True, "runs": True, "n_rows": 2250, "n_subjects": 2000, "n_positive": 150,
+           "splits": {"train": {"n_rows": 2000, "n_subjects": 1800, "n_positive": 120},
+                      "tuning": {"n_rows": 250, "n_subjects": 200, "n_positive": 30},
+                      "held_out": {"n_rows": 0, "n_subjects": 0, "n_positive": 0}},
+           "one_label": False, "equal": True, "equal_s1": True, "n_rows_removed_s1": 20}
+    second = {**ref, "reference": False, "equal": None, "equal_s1": None, "n_only_reference": None,
+              "n_only_config": None, "n_label_differs": None}
+    doc = {"tasks": {"a": {"reference": "r", "reference_runs": True, "configs": {"r": ref}},
+                     "b": {"reference": "x", "reference_runs": False,
+                           "configs": {"x": {"reference": True, "runs": False, "error_type": "ValueError"},
+                                       "g": second}}},
+           "manifest": {"tasks": {"a": {"folder": "f/a", "second_reference": None},
+                                  "b": {"folder": "f/b", "second_reference": "g"}},
+                        "heldout": False, "task_root": "eval/tasks/dev"},
+           "export": {"heldout": False}}
+    report = fs.references_report(doc)
+    assert report["tasks"]["a"]["reference"]["n_positive_train"] == 120 and report["heldout"] is False
+    c = report["counts"]
+    assert (c["second_references"], c["references_differ"], c["references_differ_s1"]) == (1, 0, 0)
+    for mark in (lambda d: d["manifest"].update(heldout=True), lambda d: d["export"].update(heldout=True),
+                 lambda d: d["manifest"].update(task_root="eval/tasks/heldout")):
+        d = copy.deepcopy(doc)
+        mark(d)
+        assert fs.references_report(d)["heldout"] is True
+    assert fs.references_report(doc, out=tmp_path / "heldout-refs")["heldout"] is True
 
 
 def test_share_positive_comes_from_the_published_counts_only():
@@ -1330,6 +1436,26 @@ def test_apply_writes_which_alternatives_give_the_final_config_s_rows(tmp_path, 
     batch.rename(held)
     info, _ = fs.apply_scores(held, scores, tmp_path / "heldout-x-full", figures=False)
     assert info["alternatives_not_run"] == 1
+
+
+def test_alternatives_not_run_are_counted_per_task_and_as_a_total_for_heldout(tmp_path, scored):
+    scored_tasks = {"t1": {"alternatives": {"a": {"runs": False}, "b": {"runs": False}, "c": {"runs": True}}},
+                    "t2": {"alternatives": {"a": {"runs": True}}}, "t3": {"configs": {}}}
+    assert fs.alternatives_not_run(scored_tasks, ["t3", "t1", "t2"]) == {"t1": 2, "t2": 0, "t3": None}
+    batch, scores, doc = scored
+    doc = with_alternatives(doc)
+    alts = doc["tasks"][PLAIN.name]["alternatives"]
+    alts["cohort.sampling"] = {"sha": alts["cohort.sampling"]["sha"], "runs": False, "error_type": "MemoryError"}
+    for e in doc["tasks"][PLAIN.name]["configs"].values():
+        if e["runs"]:
+            e.update(equal_alternatives=[], equal_alternatives_s1=[])
+    scores.write_text(json.dumps(doc))
+    assert fs.apply_scores(batch, scores, tmp_path / "dev-full", figures=False)[0]["alternatives_not_run"] == {
+        PLAIN.name: 2}
+    held = batch.parent / "heldout-x"
+    batch.rename(held)
+    info, _ = fs.apply_scores(held, scores, tmp_path / "heldout-x-full", figures=False)
+    assert info["alternatives_not_run"] == 2                  # both of the one task's: the total, not a count of tasks
 
 
 def test_apply_without_alternatives_in_the_scores_writes_none(tmp_path, scored):

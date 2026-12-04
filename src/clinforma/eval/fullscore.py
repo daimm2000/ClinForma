@@ -86,7 +86,8 @@ With ``--attempt 2`` or more such a config does not run, with the one error kind
 reference this means apply refuses the batch. compare refuses instead when such a config was not labelled again by a
 labels call with ``--attempt 2`` or more (the repeat has not run). The scores file records ``attempt``. The job is
 repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again, compare
-counts it as not running at any ``--attempt``, and labels does not label it again (only a higher ``--attempt`` would:
+counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of a lower attempt
+leaves every config the repeat labelled as the repeat left it (only a higher ``--attempt`` labels such configs again:
 a further try, outside the plan). compare refuses, at any ``--attempt``, a config that no labels call has started on
 (no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
 
@@ -813,10 +814,13 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     counts and seconds per config; the rows stay in ``work``. ``attempt`` (2 for the repeat that compare --attempt 1
     asks for) is recorded per config that has shards to label (``WORK/attempts/<sha>.json``).
 
-    The job is repeated once (plan §9): a config whose labels stopped for memory, time or the file system after a
-    labels call of attempt 2 or more had started on it is not labelled again (its error mark stays; compare counts it
-    as not running), unless ``attempt`` is higher than the recorded one, a further try outside the plan. Configs with
-    an error of their own are tried again, as before."""
+    The job is repeated once (plan §9). Once a labels call of attempt 2 or more (the repeat) has started on a config
+    whose labels are not complete, the config is left as the repeat left it (its error mark stays): a config whose
+    labels stopped again is not labelled again (compare counts it as not running), and a call of a lower attempt (the
+    first job's command submitted again, or another round that shares the work folder) does not label it at all. Only
+    a call of the repeat's own attempt labels again a config whose error is its own (a broken environment mended,
+    say), and a call of a higher attempt any such config: a further try, outside the plan. Configs that no repeat has
+    labelled are tried again whatever their error, as before."""
     if attempt < 1:
         raise FullScoreError("--attempt is 1 for the first labels job and 2 for its repeat")
     work = _outside_repository(work)
@@ -825,12 +829,16 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     shards = sorted_shards(meds_root)
     work.mkdir(parents=True, exist_ok=True)
     _bind_dataset(work, meds_root)
-    jobs, done, twice = [], 0, []
+    jobs, done, held, held_stopped = [], 0, [], 0
     for sha in chosen:
         recorded = labelled_attempt(work, sha)
-        if recorded >= 2 and attempt <= recorded and labels_stopped(work, sha, shards):
-            twice.append(sha)
-            continue
+        if recorded >= 2 and attempt <= recorded:              # the repeat has labelled it: repeated once (plan §9)
+            stopped = labels_stopped(work, sha, shards)
+            if stopped or (attempt < recorded and not all(rows_file(work, sha, sp, sh).is_file()
+                                                          for sp, sh, _ in shards)):
+                held.append(sha)
+                held_stopped += stopped
+                continue
         for split, shard, fp in shards:
             out = rows_file(work, sha, split, shard)
             if out.is_file():
@@ -839,9 +847,10 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
                 jobs.append((sha, configs[sha], str(fp), str(out), run))
     log(f"{_n(len(chosen), 'config')} x {_n(len(shards), 'shard')}: {done} already written, {len(jobs)} to run "
         f"({workers} at a time)")
-    if twice:
-        log(f"not labelled again: {_n(len(twice), 'config')} whose labels stopped on the repeat too (analysis plan §9: "
-            "the labels job is repeated once; compare counts them as not running)")
+    if held:
+        log(f"not labelled again: {_n(len(held), 'config')} that the repeat labelled, left as it left them "
+            f"({held_stopped} stopped again: compare counts them as not running); analysis plan §9: the labels job is "
+            "repeated once")
     for sha in sorted({j[0] for j in jobs}):
         _record_attempt(work, sha, attempt)
     t0 = time.perf_counter()
@@ -876,7 +885,7 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
            "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
            "configs_failed": sum(s in errors for s in chosen),
            "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
-           "configs_stopped_twice": len(twice),
+           "configs_not_labelled_again": len(held), "configs_stopped_twice": held_stopped,
            "wall_seconds": round(wall, 2), "seconds": {s: round(v, 2) for s, v in seconds.items()}}
     log(timing_line(out))
     return out
