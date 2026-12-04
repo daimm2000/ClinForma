@@ -37,8 +37,9 @@ The four members (plan §4, §5)
   larger p-value and k the smaller k. Extra condition: both differences above zero on ``patient_recall_h2``
   (``coverage.jsonl``) on the same tasks and runs; without that file the condition is "not computed" and a
   rejected H2 is "rejected, condition not computed", never "supported".
-- H3: mean log ``tokens_spent``, adaptive minus fixed; claimed below zero. Extra condition: the non-inferiority
-  check (``analysis.non_inferior``) on all tasks. ``--interim`` gives no non-inferiority verdict.
+- H3: mean log ``tokens_spent``, adaptive minus fixed; claimed below zero, so its split counts the tasks with fewer
+  tokens first (fewer-more). Extra condition: the non-inferiority check (``analysis.non_inferior``) on all tasks.
+  ``--interim`` gives no non-inferiority verdict.
 
 The clarification measures (plan §3, §5, §6, §11) are defined once, in ``clarification``, and ``describe`` reports
 them from it: key-matched recall under any carrying key and under the must-ask key alone, and patient-grounded
@@ -310,7 +311,15 @@ def _mean(xs: Sequence) -> Fraction | float | None:
 
 
 def _split(values: Sequence) -> tuple[int, int]:
+    """The tasks above zero, then below: the claimed way first for a member claimed above zero (plan §14)."""
     return sum(1 for v in values if v > 0), sum(1 for v in values if v < 0)
+
+
+def _split_fewer(values: Sequence) -> tuple[int, int]:
+    """H3's split, the claimed way first (plan §14): the tasks on which the adaptive graph used fewer tokens than the
+    fixed workflow (log ratio below zero), then more; confirm.md labels it (fewer-more)."""
+    more, fewer = _split(values)
+    return fewer, more
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +454,7 @@ def _h3(sel: Selection, interim: bool) -> dict:
     p, k = an.sign_flip_p(tok["values"])
     return {"computed": True, "n_tasks": len(tok["values"]), "left_out": tok["left_out"],
             "per_task": dict(zip(tok["used"], tok["values"])), "p": p, "k": k,
-            "estimate": _mean(tok["values"]) if tok["values"] else 0.0, "split": _split(tok["values"]),
+            "estimate": _mean(tok["values"]) if tok["values"] else 0.0, "split": _split_fewer(tok["values"]),
             "ratio": tok["ratio"], "low": tok["low"], "high": tok["high"],
             "list_price": {"ratio": usd["ratio"], "low": usd["low"], "high": usd["high"], "n_tasks": len(usd["values"])},
             "difference": correctness, "non_inferior": None if interim else an.non_inferior(xa, xf), **counts}

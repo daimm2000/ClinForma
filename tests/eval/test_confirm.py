@@ -288,6 +288,21 @@ def test_h3_token_test_rejected_but_non_inferiority_fails():
     assert "list price" in h3["sentence"]
 
 
+def test_h3_split_counts_the_tasks_with_fewer_tokens_first(tmp_path):
+    # plan §14: every comparison carries its split, the tasks that went the claimed way first; H3 claims that the
+    # adaptive graph uses fewer tokens than the fixed workflow, so its split is (fewer, more), as confirm.md labels it
+    rows = []
+    for i, t in enumerate(tasks(8)):        # adaptive fewer tokens on 6 tasks, more on 2
+        rows += [row(S, t), row(X, t, correct=True, tokens=100_000),
+                 row(A, t, correct=True, tokens=50_000 if i < 6 else 200_000)]
+    h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]
+    assert tuple(h3["split"]) == (6, 2)
+    b = _write(tmp_path / "dev-x", rows)
+    assert cf.main([str(b)]) == 0
+    assert tuple(json.loads((b / "confirm.json").read_text())["hypotheses"]["H3"]["split"]) == (6, 2)
+    assert "| 8; split 6-2 (fewer-more) |" in (b / "confirm.md").read_text()
+
+
 def test_h3_token_test_not_rejected_wording():
     rows = batch({t: (1, 1, 1) for t in tasks(3)})
     h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]

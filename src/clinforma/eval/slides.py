@@ -551,7 +551,7 @@ def claim_row(name: str, h: dict, labels: dict) -> list[str]:
     else:
         est = (f"{h['ratio']:.2f} of the tokens ({h['low']:.2f} to {h['high']:.2f})"
                if _num(h.get("ratio")) is not None and _num(h.get("low")) is not None else _ratio(h))
-        split = _split(reversed(h["split"]))      # confirm counts (more tokens, fewer tokens); the claim is fewer
+        split = _split(h["split"])                # confirm counts (fewer tokens, more tokens): the claimed way first
     return [claim, est, split, _test(name, h, labels), h["verdict"]]
 
 
