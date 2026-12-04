@@ -16,8 +16,12 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
 - ``config.resolved.yaml``: a copy of the batch's (with ``--only-labels``, its ``systems`` list keeps only those
   labels, so the runs the new batch plans are the runs it holds);
 - ``rescore.json``: where the rows came from, how they were scored (the task root and the variant), how many
-  were rescored or copied, and, for every Score field the source rows already had, in how many rows its value
-  changed. The error analysis reads it to analyse the new batch the way it was scored;
+  were rescored or copied, for every Score field the source rows already had, in how many rows its value
+  changed, and how many runs the batch runner attempted that have no score row (``runs_without_row``). The
+  error analysis reads it to analyse the new batch the way it was scored;
+- ``attempts.jsonl`` and ``errors.jsonl``: the batch runner's own lines about its attempts and its crashed runs,
+  when the batch has them (with ``--only-labels``, the lines of those labels). A run that crashed has no score
+  row, so without them the new folder could not tell that the run was ever tried;
 - ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows.
 
 Options:
@@ -58,6 +62,11 @@ from clinforma.state import RunState
 
 SCORE_FIELDS = tuple(f for f in Score.model_fields if f != "details")
 """What a score row holds of a Score: every field but the per-patient details, which stay in the run folder."""
+
+
+RUNNER_LOGS = ("attempts.jsonl", "errors.jsonl")
+"""Where the batch runner records its runs besides the score rows: one line per attempt, or (the runner before it
+recorded attempts) one line per crashed run. They are the only trace of a run that left no score row."""
 
 
 class RescoreError(Exception):
@@ -163,6 +172,37 @@ def missing_task_folders(rows: list[dict], task_root: str | Path | None = None) 
     return sorted(f for f in folders if not f.is_dir())
 
 
+def runner_records(source: Path, name: str, only_labels: list[str] | None = None) -> list[dict]:
+    """The records of one of the batch runner's logs (``RUNNER_LOGS``) in a batch folder, in file order.
+
+    Left out: a line that is not a JSON object (a killed runner can cut its last line short); a record of the
+    error analysis, which once wrote under the crash log's name ``errors.jsonl`` and gives every record a
+    ``category``; and, with ``only_labels``, the records of other labels.
+    """
+    path = source / name
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or "category" in rec:
+            continue
+        if only_labels is not None and (rec.get("label") or rec.get("system")) not in only_labels:
+            continue
+        out.append(rec)
+    return out
+
+
+def without_row(records: Iterable[dict], rows: list[dict]) -> int:
+    """How many runs the batch runner's records name that have no score row among ``rows``: runs that crashed or
+    ended without a score and were not redone since. A record that names no run is passed over."""
+    named = {(r.get("label") or r.get("system"), r.get("task_id"), r.get("run_index", 0)) for r in records}
+    return len({c for c in named if c[0] is not None and c[1] is not None} - {cell(r) for r in rows})
+
+
 def _label(entry: str | dict) -> str:
     """The label of one ``systems`` entry of a batch config: a bare system name, or a mapping with its own label."""
     return entry if isinstance(entry, str) else entry.get("label") or entry["system"]
@@ -238,10 +278,15 @@ def _batch_config(source: Path) -> dict | None:
     return config if isinstance(config, dict) else None
 
 
-def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool) -> None:
-    """The new batch folder: rows, the batch config, what the rescoring did, and the report."""
+def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
+           logs: dict[str, list[dict]] | None = None) -> None:
+    """The new batch folder: rows, the batch runner's logs, the batch config, what the rescoring did, and the
+    report."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res.rows))
+    for name, records in (logs or {}).items():
+        if records:
+            (out / name).write_text("".join(json.dumps(r) + "\n" for r in records))
     config = _batch_config(source)
     if config is not None and info["only_labels"] is not None:
         config = config_for(config, info["only_labels"])
@@ -319,10 +364,12 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     try:
         with library_messages_silenced(heldout):
             res = rescore_rows(kept, task_root=root, exclude_demo_subjects=excluded if same_minute_free else None)
+            logs = {name: runner_records(source, name, only_labels) for name in RUNNER_LOGS}
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
-                        changed=res.changed(), changed_by_label=res.changed_by_label())
+                        changed=res.changed(), changed_by_label=res.changed_by_label(),
+                        runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
             try:
-                _write(source, out, res, info, figures)
+                _write(source, out, res, info, figures, logs)
             except BaseException:                              # an interrupt too: a half-built folder blocks the retry
                 _discard(out, created)
                 raise
@@ -345,6 +392,9 @@ def _print_result(info: dict, res: Rescored, out: Path) -> None:
     if info["variant"]["same_minute_free"]:
         n = len(info["variant"]["excluded_demo_subjects"])
         print(f"same-minute-free: {_n(n, 'demo subject')} left out of the demo comparison")
+    if info["runs_without_row"]:
+        print(f"{_n(info['runs_without_row'], 'run')} that the batch runner attempted left no score row (crashed, or "
+              "never scored): not in the rows or the table; the runner's own lines about them are copied")
     if not info["changed"]:
         print("no field of the source rows changed")
     else:

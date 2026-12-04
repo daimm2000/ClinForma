@@ -362,6 +362,92 @@ def test_a_report_that_fails_leaves_no_half_written_folder_and_the_same_command_
 
 
 # ---------------------------------------------------------------------------
+# The batch runner's own logs: the only trace of a run that left no score row
+# ---------------------------------------------------------------------------
+
+def crash(label, run_index=0, **kw):
+    """A line of the batch runner's crash log."""
+    return {"label": label, "task_id": PLAIN.name, "run_index": run_index, "returncode": 1, "seconds": 3.5,
+            "log": f"results/eval/dev-x/logs/{label}__{PLAIN.name}__r{run_index}.log", "at": "2026-12-06T10:00:00", **kw}
+
+
+def attempt(label, run_index=0, cls="crash_system", n=1):
+    """A line of a runner that records every attempt of a run."""
+    return {"label": label, "task_id": PLAIN.name, "run_index": run_index, "attempt": n, "class": cls}
+
+
+def old_analysis(label):
+    """A record of the error analysis from when it still wrote under the crash log's name."""
+    return {"run_id": "r1", "system": label, "task_id": PLAIN.name, "task_set": "dev", "run_index": 0,
+            "status": "failed", "category": "failed", "causes": {}, "shared": []}
+
+
+def lines(records):
+    return "".join(json.dumps(r) + "\n" for r in records)
+
+
+def test_runner_records_are_the_runner_s_lines_only(tmp_path):
+    assert rescore.RUNNER_LOGS == ("attempts.jsonl", "errors.jsonl")
+    assert rescore.runner_records(tmp_path, "errors.jsonl") == []                 # no such log
+    kept = [crash("single"), crash("fixed", 1)]
+    (tmp_path / "errors.jsonl").write_text(
+        lines([kept[0], old_analysis("adaptive")]) + '[1, 2]\n\n' + lines([kept[1]]) + '{"label": "fixed", "task_')
+    # not the earlier error analysis, not a line that is no record, not the line a killed runner cut short
+    assert rescore.runner_records(tmp_path, "errors.jsonl") == kept
+    assert rescore.runner_records(tmp_path, "errors.jsonl", only_labels=["fixed", "adaptive"]) == kept[1:]
+    assert rescore.runner_records(tmp_path, "errors.jsonl", only_labels=[]) == []
+
+
+def test_without_row_counts_the_cells_the_runner_names_that_have_no_score_row():
+    rows = [old_row("r1", "single"), old_row("r2", "adaptive-no-answers")]
+    records = [crash("single"),                                   # redone since: it has a row
+               crash("fixed"), attempt("fixed"),                  # one cell, named twice
+               attempt("adaptive-no-answers", 1, "infra"), attempt("adaptive-no-answers", 1, "infra", n=2),
+               {"note": "not a run"}, {"label": "fixed"}]
+    assert rescore.without_row(records, rows) == 2
+    assert rescore.without_row([], rows) == 0 and rescore.without_row(records[:1], rows) == 0
+
+
+def test_the_runner_s_logs_come_along_and_the_runs_without_a_row_are_counted(tmp_path, runs, capsys):
+    rows = [old_row("r-gone-1", "single"), old_row("r-gone-2", "adaptive")]       # no saved runs: nothing is scored
+    crashes = [crash("single"), crash("fixed")]                   # single was redone and scored; fixed never was
+    attempts = [attempt("fixed"), attempt("adaptive", 1, "infra"), attempt("adaptive", 1, "infra", n=2)]
+    for name, shown in (("dev-x", True), ("heldout-x", False)):
+        src = write_batch(tmp_path / name, rows)
+        (src / "errors.jsonl").write_text(lines(crashes))
+        (src / "attempts.jsonl").write_text(lines(attempts))
+        before = snapshot(src)
+        out = tmp_path / f"{name}-r1"
+        assert rescore.main([str(src), "--out", str(out)]) == 0
+        assert snapshot(src) == before
+        assert [json.loads(x) for x in (out / "errors.jsonl").read_text().splitlines()] == crashes
+        assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == attempts
+        assert json.loads((out / "rescore.json").read_text())["runs_without_row"] == 2   # fixed r0, adaptive r1
+        printed = capsys.readouterr()
+        assert "2 runs" in printed.out and "no score row" in printed.out
+        assert (PLAIN.name in printed.out) is shown and PLAIN.name not in printed.err
+
+
+def test_only_labels_keeps_the_runner_s_lines_of_those_labels(tmp_path, runs):
+    src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single"), old_row("r-gone-2", "adaptive")])
+    (src / "errors.jsonl").write_text(lines([crash("single", 1), crash("fixed"), crash("adaptive", 1)]))
+    out = tmp_path / "dev-x-single"
+    info, _ = rescore.rescore_batch(src, out, only_labels=["single"], figures=False)
+    assert [json.loads(x) for x in (out / "errors.jsonl").read_text().splitlines()] == [crash("single", 1)]
+    assert info["runs_without_row"] == 1 and not (out / "attempts.jsonl").exists()
+
+
+def test_an_earlier_error_analysis_under_the_crash_log_s_name_is_not_taken_for_crashes(tmp_path, runs, capsys):
+    # dev-ablation and dev-m8f still hold that analysis as errors.jsonl (finding M1)
+    src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single")])
+    (src / "errors.jsonl").write_text(lines([old_analysis("single"), old_analysis("fixed")]))
+    out = tmp_path / "dev-x-r1"
+    assert rescore.main([str(src), "--out", str(out)]) == 0
+    assert not (out / "errors.jsonl").exists() and "no score row" not in capsys.readouterr().out
+    assert json.loads((out / "rescore.json").read_text())["runs_without_row"] == 0
+
+
+# ---------------------------------------------------------------------------
 # The same-minute-free variant (finding CV1)
 # ---------------------------------------------------------------------------
 
