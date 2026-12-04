@@ -17,10 +17,16 @@ from pathlib import Path, PurePosixPath
 from clinforma.llm import LLMConfig
 from clinforma.paths import REPO_ROOT
 
-# The three compared systems (frozen at git tag ``system-freeze``). A change here changes what is being evaluated.
+# The three compared systems (frozen at git tag ``system-freeze``). A change here changes what is being evaluated:
+# the systems themselves, and what an attempt runs them with: the run CLI (``python -m clinforma.run``), the MCP
+# server it starts for the tools, the trace and paths modules, the packages' __init__ files and the simulated user
+# that answers the systems' questions. Every module that these import is here or in ``KIT_PATHS``
+# (tests/eval/test_provenance.py), apart from the scorer, which run.py calls once the system has ended.
 FROZEN_PATHS = ("src/clinforma/agents", "src/clinforma/prompts", "src/clinforma/llm.py",
                 "src/clinforma/orchestrator.py", "src/clinforma/state.py", "src/clinforma/audit.py",
-                "src/clinforma/tools", "src/clinforma/spec.py")
+                "src/clinforma/tools", "src/clinforma/spec.py", "src/clinforma/__init__.py",
+                "src/clinforma/mcp_server.py", "src/clinforma/run.py", "src/clinforma/trace.py",
+                "src/clinforma/paths.py", "src/clinforma/eval/__init__.py", "src/clinforma/eval/simulated_user.py")
 # The task-authoring kit: the held-out tasks were checked with it, and compare.py and decisions.py also decide
 # how a run is scored. A change here after the tasks are frozen changes what a score means.
 KIT_PATHS = ("src/clinforma/eval/check_task.py", "src/clinforma/eval/timing.py", "src/clinforma/eval/mutation.py",
@@ -128,14 +134,26 @@ def _git(root: str | Path | None, *args: str) -> subprocess.CompletedProcess:
                           text=True, timeout=120)
 
 
+class TagNotFound(ValueError):
+    """The tag (or commit) to compare with is not in this repository: not created yet, or not fetched. There is
+    nothing to compare with, which is no failed comparison; the caller says so ("not found")."""
+
+
 def changed_paths(rev: str, paths: Sequence[str], root: str | Path | None = None) -> list[str]:
     """Files under ``paths`` that differ between revision ``rev`` and the working tree.
 
     That is what ``git diff <rev> -- <paths>`` compares (committed, staged and unstaged edits, deletions), plus
     new files git does not track yet: an untracked prompt or agent profile would be loaded like a tracked one.
-    Ignored files (``__pycache__``) do not count. Raises ValueError when git cannot compare, for example when
-    the tag does not exist, so that "cannot tell" is never read as "unchanged".
+    Ignored files (``__pycache__``) do not count. Raises TagNotFound (a ValueError) when ``rev`` is not in the
+    repository, and ValueError when git cannot compare for another reason, so that "cannot tell" is never read as
+    "unchanged".
     """
+    try:
+        known = _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"git did not run: {type(e).__name__}") from e
+    if known.returncode == 1:           # git ran and found no such revision (another failure exits with 128)
+        raise TagNotFound(f"git tag {rev} not found in this repository")
     try:
         diff = _git(root, "diff", "--name-only", rev, "--", *paths)
         new = _git(root, "ls-files", "--others", "--exclude-standard", "--", *paths)

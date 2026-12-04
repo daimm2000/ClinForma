@@ -27,6 +27,7 @@ from clinforma.llm import (
     LLMError,
     SpendCapReached,
     SpendLedger,
+    TransientLLMError,
 )
 from clinforma.paths import REPO_ROOT
 from clinforma.trace import Trace
@@ -219,6 +220,39 @@ def test_one_limit_message_among_the_rejected_replies_is_enough(tmp_path):
     assert classify_attempt(scored(run_dir), run_dir, "") == "infra"
 
 
+def _llm_call_keys(run_dir: Path) -> list[str]:
+    return [json.loads(line)["cache_key"] for line in (run_dir / "trace.jsonl").read_text().splitlines()
+            if '"llm_call"' in line]
+
+
+def test_a_limit_message_before_another_final_error_is_no_model_reply_either(tmp_path):
+    # the limit message came back as the reply, then the retries failed until the client gave up: the run ends on an
+    # LLMError, not on a validation error, and the limit message must still not count as a reply (review finding 1/5)
+    timeout = TransientLLMError("claude CLI timed out after 600s")
+    run_dir, _ = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT] + [timeout] * 4))
+    assert error_of(run_dir).startswith("LLMError: giving up after 4 attempts: claude CLI timed out")
+    end = failures.read_run_end(run_dir)
+    assert (end.calls, end.calls_cached, end.calls_fresh, end.retries) == (1, 0, 0, 3)
+    assert end.limit_replies and end.limit_reply_keys == tuple(_llm_call_keys(run_dir))
+    assert classify_attempt(scored(run_dir), run_dir, "") == "infra"
+    assert not failures.counted({"class": "infra", **failures.attempt_facts(end)})     # it does not use up the cell
+
+    # the model's own replies of the role still count; only the limit message is singled out
+    run_dir, _ = run_with(tmp_path, FakeBackend([{"code": "A"}, HIT_YOUR_LIMIT] + [timeout] * 4), calls=2, name="two")
+    end = failures.read_run_end(run_dir)
+    assert (end.calls, end.calls_fresh) == (2, 1) and end.limit_reply_keys == tuple(_llm_call_keys(run_dir)[1:])
+
+    # a crash inside the model call after the limit message: the same
+    run_dir, log = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT, RuntimeError("the reply stream ended early")]),
+                            name="crash")
+    end = failures.read_run_end(run_dir)
+    assert (end.stopped, end.calls, end.calls_fresh, len(end.limit_reply_keys)) == ("crash", 1, 0, 1)
+    assert classify_attempt(None, run_dir, log) == "infra"
+    # a run that ended without an error singles out nothing: a limit message it rejected was followed by a reply
+    fine, _ = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT, {"code": "A"}]), name="fine")
+    assert failures.read_run_end(fine).limit_reply_keys == () and failures.read_run_end(fine).calls_fresh == 2
+
+
 def test_the_failing_role_comes_from_the_error_not_from_the_last_call(tmp_path):
     # another role's call returned after the planner's last rejected reply (roles can overlap in the trace)
     records = [{"kind": "run_start"}] + [_call("planner", f"k{i}", output=HIT_YOUR_LIMIT) for i in range(3)] + [
@@ -328,11 +362,65 @@ def test_transport_errors_by_name_are_infra_missing(tmp_path, error):
 def test_a_crash_that_names_a_code_like_a_status_number_stays_a_system_crash(tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    for error in ("KeyError: 'DIAGNOSIS//ICD//9CM//429'", "ValueError: 4290 rows", "IndexError: list index out of range"):
+    for error in ("KeyError: 'DIAGNOSIS//ICD//9CM//429'", "ValueError: 4290 rows", "IndexError: list index out of range",
+                  # a status number or limit words in the message of an error of the system (review finding 1/0)
+                  "IndexError: index 503 is out of bounds for axis 0 with size 12",
+                  "ValueError: cohort window of 429 days is longer than the record",
+                  "RuntimeError: too many requests for one predicate", "RuntimeError: step limit reached",
+                  "ValidationError: 1 validation error for Window\nend_inclusive\n  Input should be a valid boolean "
+                  "[type=bool_parsing, input_value=503, input_type=int]"):
         (run_dir / "state.json").write_text(json.dumps({"status": "failed", "stopped": "crash", "error": error}))
-        assert classify_attempt(None, run_dir, "") == "crash_system"
+        assert classify_attempt(None, run_dir, "") == "crash_system", error
     (run_dir / "state.json").write_text(json.dumps({"status": "failed", "stopped": "crash",
                                                     "error": "ClientError: 429 RESOURCE_EXHAUSTED rate limit"}))
+    assert classify_attempt(None, run_dir, "") == "infra"          # an error type of a provider's SDK
+
+
+class _Window(BaseModel):
+    end_inclusive: bool
+
+
+def _invalid_window():
+    _Window.model_validate({"end_inclusive": 503})     # pydantic quotes the value it rejected: input_value=503
+
+
+@pytest.mark.parametrize("fail", [IndexError("index 503 is out of bounds for axis 0 with size 12"),
+                                  ValueError("cohort window of 429 days is longer than the record"),
+                                  RuntimeError("too many requests for one predicate"),
+                                  RuntimeError("step limit reached"), _invalid_window])
+def test_a_crash_raised_in_system_code_is_crash_system_whatever_its_message_names(tmp_path, fail):
+    # the words of a limit or a status number do not make a provider failure of an error that system code raised:
+    # rerun, it would replay its cache and crash the same way until the cell is dropped for every system
+    def system_code():
+        if isinstance(fail, BaseException):
+            raise fail
+        fail()
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    try:
+        system_code()
+    except Exception as e:
+        (run_dir / "state.json").write_text(json.dumps(ended(e)))
+        log = traceback.format_exc()
+    assert failures.limit_wording(error_of(run_dir)) and "_backend_call" not in log
+    assert classify_attempt(None, run_dir, log) == "crash_system"
+    assert classify_attempt(None, run_dir, "") == "crash_system"            # the log is not needed for that
+    assert classify_attempt({"run_id": "run", "stopped": "crash"}, run_dir, log) == "system_error"
+
+
+def test_an_error_type_of_a_provider_sdk_is_infra_without_a_model_call_in_the_log(tmp_path):
+    errors = pytest.importorskip("google.genai.errors")
+    sdk = {name for name, obj in vars(errors).items() if isinstance(obj, type) and issubclass(obj, errors.APIError)}
+    assert {"APIError", "ClientError", "ServerError"} <= sdk <= failures.PROVIDER_ERROR_TYPES
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    try:
+        raise errors.ServerError(503, {"error": {"code": 503, "message": "The model is overloaded.",
+                                                 "status": "UNAVAILABLE"}})
+    except errors.APIError as e:
+        (run_dir / "state.json").write_text(json.dumps(ended(e)))
+    assert error_of(run_dir).startswith("ServerError: 503 UNAVAILABLE")
     assert classify_attempt(None, run_dir, "") == "infra"
 
 
@@ -530,24 +618,59 @@ def test_endings_written_by_the_real_orchestrator(tmp_path, monkeypatch):
 def _attempt(cell=("fixed", "t1", 0), attempt=1, cls="infra", started="2026-12-06T10:00:00", seconds=60.0, **kw):
     label, task, run_index = cell
     rec = {"label": label, "task_id": task, "run_index": run_index, "attempt": attempt, "class": cls, "scored": True,
-           "started": started, "seconds": seconds, "error": "LLMError: claude CLI error (success): Prompt is too long",
-           "end_role": "planner", "calls": 3, "calls_cached": 0}
+           "started": started, "seconds": seconds, "stopped": "error",
+           "error": "LLMError: claude CLI error (success): Prompt is too long", "end_role": "planner", "calls": 3,
+           "calls_cached": 0}
     rec.update(kw)
     return rec
 
 
-def test_same_failure_needs_the_same_role_and_message_on_two_scored_infra_attempts():
+def test_same_failure_needs_the_same_role_and_message_on_two_infrastructure_failures_that_left_a_saved_state():
     first, second = _attempt(), _attempt(attempt=2, started="2026-12-06T12:00:00")
     assert failures.same_failure(first, second)
     assert not failures.same_failure(first, _attempt(attempt=2, end_role="implementer"))
     assert not failures.same_failure(first, _attempt(attempt=2, error="LLMError: claude CLI error (success): Execution error"))
-    assert not failures.same_failure(_attempt(scored=False), second)
-    assert not failures.same_failure(_attempt(cls="infra_missing"), second)
     assert not failures.same_failure(None, second)
     assert not failures.same_failure(_attempt(error=None), _attempt(attempt=2, error=None))
     # ids and times inside the message do not make two failures different
     assert failures.same_failure(_attempt(error="LLMError: x request_id req_011CSHoEeqs5C35K2UUqR7Fy"),
                                  _attempt(attempt=2, error="LLMError: x request_id req_022ZZtopq5C35K2UUqR7Fy"))
+    # a score row is not needed: a crash leaves none, but its saved state tells where and how it ended (plan §9)
+    assert failures.same_failure(_attempt(scored=False), second) and failures.same_failure(first, _attempt(scored=False))
+    assert failures.same_failure(_attempt(cls="infra_missing"), _attempt(attempt=2, cls="infra_missing"))
+    # no saved state (killed, or never started), the spend cap, the keyboard, or a class that is no rerun
+    for other in (_attempt(stopped=None), _attempt(stopped="spend_cap"), _attempt(interrupted=True),
+                  _attempt(cls="crash_system"), _attempt(cls="complete"), _attempt(cls="system_error")):
+        assert not failures.same_failure(other, second) and not failures.same_failure(first, {**other, "attempt": 2}), other
+
+
+def test_a_crash_without_a_score_row_can_be_the_same_failure_twice():
+    # the same crash inside the model call, or the same memory error, at the same place (review finding 1/4)
+    for crash in (dict(cls="infra", stopped="crash", error="RuntimeError: the reply stream ended early"),
+                  dict(cls="infra_missing", stopped="crash", error="MemoryError", end_role="implementer")):
+        first = _attempt(scored=False, calls=4, **crash)
+        second = _attempt(attempt=2, started="2026-12-06T12:00:00", scored=False, calls=4, **crash)
+        between = _attempt(("single", "t2", 0), cls="complete", started="2026-12-06T10:05:00", calls=9)
+        assert failures.same_failure(first, second) and failures.repeated_system_failure([first, between], second)
+        assert not failures.repeated_system_failure([first], second)        # nothing shows the provider was up
+
+
+def test_two_failures_in_which_no_model_call_returned_are_never_the_same_failure():
+    # plan §9 asks that "the last model call that returned had the same role in both": without a call that returned
+    # there is no such role, so a provider SDK error at a cell's first call, twice, stays an infrastructure failure
+    # however equal the two messages are (review finding 5)
+    crash = dict(cls="infra", scored=False, stopped="crash", error="UnknownApiResponseError: Failed to parse response "
+                 "as JSON", end_role=None, calls=0)
+    first, second = _attempt(**crash), _attempt(attempt=2, started="2026-12-06T12:00:00", **crash)
+    between = _attempt(("single", "t2", 0), cls="complete", started="2026-12-06T10:05:00", calls=9)
+    assert not failures.same_failure(first, second)
+    assert not failures.repeated_system_failure([first, between], second)
+    returned = {"end_role": "planner", "calls": 2}                          # a call returned in one attempt only
+    assert not failures.same_failure({**first, **returned}, second)
+    assert not failures.same_failure(first, {**second, **returned})
+    # with a call that returned in both, at the same role, it is the same failure
+    assert failures.same_failure({**first, **returned}, {**second, **returned})
+    assert failures.repeated_system_failure([{**first, **returned}, between], {**second, **returned})
 
 
 def test_rejected_limit_messages_are_never_the_same_failure():

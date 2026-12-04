@@ -6,7 +6,9 @@ that run in every total and narrow every interval. So every reader takes its row
 one row per cell: the last one in the file, that is, the latest attempt.
 
 Rows are plain dicts. A row written before a Score field existed simply lacks that key; nothing here needs any
-key beyond ``task_id`` and ``system``.
+key beyond ``task_id`` and ``system``. A line that is not JSON fails loudly, except a last line that a stopped runner
+left unfinished: it is ignored with a warning, and the runner moves it to ``scores.jsonl.cut`` before it appends the
+next row (``set_aside_cut_line``).
 
 The tools that read a batch also share the rule for what they may show of it: ``is_heldout`` says when only
 aggregate numbers may be printed, and ``library_messages_silenced`` keeps library log messages off the console
@@ -50,20 +52,87 @@ def cell(row: dict) -> Cell:
 def read_rows(path: str | Path) -> list[dict]:
     """Every row in file order, duplicates included; an empty list when there is no scores file.
 
-    A line that is not JSON raises ValueError: dropping it silently would shrink a system's denominator.
+    A line that is not JSON raises ValueError: dropping it silently would shrink a system's denominator. The one
+    exception is a last line that no newline closes (``cut_last_line``): a runner was stopped while it wrote that
+    row, before it wrote the attempt's record, so its cell is not settled and is run (or scored) again. That line is
+    ignored, and one line on stderr says so (``_warn_cut``).
     """
     p = scores_path(path)
     if not p.exists():
         return []
+    text = p.read_text()
+    lines = text.splitlines()
     out = []
-    for i, line in enumerate(p.read_text().splitlines(), 1):
+    for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
         try:
             out.append(json.loads(line))
         except json.JSONDecodeError as e:
+            if i == len(lines) and not text.endswith("\n"):
+                _warn_cut(p, i)
+                continue
             raise ValueError(f"{p}: line {i} is not JSON ({e.msg})") from e
     return out
+
+
+CUT_SUFFIX = ".cut"
+"""``set_aside_cut_line`` moves a cut last line of ``scores.jsonl`` to ``scores.jsonl.cut``."""
+
+_WARNED_CUT: set[tuple[Path, int]] = set()
+"""(scores file, line number) pairs whose cut last line this process has already reported on stderr."""
+
+
+def _warn_cut(scores: Path, line: int) -> None:
+    """Say on stderr, once per file and line in a process, that the last line of a scores file was cut short and is
+    ignored. The line number only: the line names a task, and a held-out batch may show aggregate numbers only."""
+    key = (scores.resolve(), line)
+    if key in _WARNED_CUT:
+        return
+    _WARNED_CUT.add(key)
+    print(f"warning: {scores}: line {line} was cut short (its writer was stopped before the line was complete) and "
+          "is ignored: its cell has no score row", file=sys.stderr)
+
+
+def _cut_tail(data: bytes) -> bytes | None:
+    """The last line of a file's content when it was cut short: not closed by a newline, not blank, and not JSON."""
+    tail = data.rpartition(b"\n")[2]
+    if not tail.strip():
+        return None
+    try:
+        json.loads(tail.decode("utf-8", errors="replace"))
+    except ValueError:
+        return tail
+    return None
+
+
+def cut_last_line(path: str | Path) -> int | None:
+    """The number of the last line of a scores file when that line was cut short (``_cut_tail``); None when it was
+    not, or when there is no file."""
+    p = scores_path(path)
+    data = p.read_bytes() if p.is_file() else b""
+    return data.count(b"\n") + 1 if _cut_tail(data) is not None else None
+
+
+def set_aside_cut_line(path: str | Path) -> int | None:
+    """Move a cut last line of a scores file (``cut_last_line``) to ``<file>.cut`` and return its line number; None
+    when there is none, and then nothing is written.
+
+    The runner appends a row after closing a cut last line with a newline, which would leave the cut line in the
+    middle of the file, where it fails every reader. So the runner calls this before it appends. The line is kept
+    (appended to ``<file>.cut``, closed by a newline) before the scores file is cut back to its last full line.
+    """
+    p = scores_path(path)
+    data = p.read_bytes() if p.is_file() else b""
+    tail = _cut_tail(data)
+    if tail is None:
+        return None
+    line = data.count(b"\n") + 1
+    with open(p.with_name(p.name + CUT_SUFFIX), "ab") as f:
+        f.write(tail + b"\n")
+    with open(p, "r+b") as f:
+        f.truncate(len(data) - len(tail))
+    return line
 
 
 def duplicates(path: str | Path) -> list[Cell]:

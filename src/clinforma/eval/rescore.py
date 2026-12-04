@@ -25,9 +25,10 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   attempted that have no score row (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from``
   (``--runs`` or ``lock.json``), and ``left_out_runs``, how many rows of the kept labels it left out (None for a
   held-out batch, whose later rows are not counted); ``source_rows`` then counts the rows below the limit. Once the
-  batch is locked, the rows of the attempts that ended after the time of the lock are left out too, with the
-  runner's records of those attempts (``lock.after_lock``: outside the confirmatory data), and
-  ``left_out_after_lock`` counts them. The error analysis reads it to analyse the new batch the way it was scored;
+  batch is locked, the rows from after the lock are left out too (``lock.without_after_lock``: outside the
+  confirmatory data): those of the attempts that ended after the time of the lock or were made after it, with the
+  runner's records of those attempts, and those scored after it (stamped ``after_lock``); ``left_out_after_lock``
+  counts them. The error analysis reads it to analyse the new batch the way it was scored;
 - ``attempts.jsonl``, the batch runner's line per attempt, and ``errors.jsonl``, the crash log of batches run before
   attempts.jsonl existed (a line per crashed run), when the batch has them (with ``--only-labels``, the lines of
   those labels, and every note such as the lock's). A run that crashed has no score row, so without them the new
@@ -564,9 +565,9 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
                                                         "left out"))
     late = info.get("left_out_after_lock")
     if late:
-        print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
-              "left out: outside the confirmatory data (analysis plan §2; lock.json), with the runner's records of "
-              f"{'it' if late == 1 else 'them'}")
+        print(f"{_n(late, 'row')} from after the lock left out (analysis plan §2; lock.json): the rows of attempts "
+              "that ended after the time of the lock or were made after it, which stay behind with their records in "
+              "the attempt log, and the rows scored after it (stamped after_lock) are outside the confirmatory data")
     if info["variant"]["same_minute_free"]:
         spans = info["variant"]["excluded_demo_spans"]
         subjects = len({sp["subject_id"] for sp in spans})

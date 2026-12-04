@@ -563,22 +563,27 @@ LATE = {"started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0}      # starte
 
 def test_the_attempts_that_ended_after_the_lock_stay_behind_with_their_rows(tmp_path, runs, capsys):
     """A lock made after Dec 12, 23:59 is recorded then, and an attempt that ended later is outside the confirmatory
-    data (lock.after_lock): the rescoring leaves its row and its record behind, and counts the rows."""
+    data (lock.after_lock): the rescoring leaves its row and its record behind, and counts the rows. So is a row that
+    --score-unscored added after the lock (stamped after_lock): its run ended before the lock, so the attempt's
+    record goes into the copy, as the lock saw it (ended unscored), and the row stays behind."""
     src = write_batch(tmp_path / "heldout-y", [old_row("r-gone-1", "single", attempt=1),
-                                              old_row("r-gone-2", "fixed", attempt=2)])
+                                              old_row("r-gone-2", "fixed", attempt=2),
+                                              old_row("r-gone-3", "adaptive", attempt=1, after_lock=True,
+                                                      scored_later="2026-12-14T10:00:00")])
     records = [dict(attempt("single", 0, "complete"), **EARLY), dict(attempt("fixed", 0, "infra"), **EARLY),
-               dict(attempt("fixed", 0, "complete", n=2), **LATE)]
+               dict(attempt("fixed", 0, "complete", n=2), **LATE), dict(attempt("adaptive", 0, "unscored"), **EARLY)]
     (src / "attempts.jsonl").write_text(lines(records + [LOCK_NOTE]))
     (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
                                                "R": 1}))
     out = tmp_path / "heldout-y-r"
     assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
     printed = capsys.readouterr().out
-    assert "1 row of an attempt that ended after the time of the lock left out" in printed
+    assert "2 rows from after the lock left out" in printed and "scored after it (stamped after_lock)" in printed
     assert [r["run_id"] for r in read_rows(out)] == ["r-gone-1"]
-    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == records[:2] + [LOCK_NOTE]
+    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == (
+        records[:2] + records[3:] + [LOCK_NOTE])
     info = json.loads((out / "rescore.json").read_text())
-    assert (info["left_out_after_lock"], info["source_rows"], info["rows"]) == (1, 1, 1)
+    assert (info["left_out_after_lock"], info["source_rows"], info["rows"]) == (2, 1, 1)
     plain = write_batch(tmp_path / "dev-y", [old_row("r-gone-1", "single", attempt=1)])      # no lock: nothing left
     info, _ = rescore.rescore_batch(plain, tmp_path / "dev-y-r", figures=False)
     assert info["left_out_after_lock"] == 0

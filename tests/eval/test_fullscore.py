@@ -476,7 +476,7 @@ def test_export_and_apply_leave_out_an_attempt_that_ended_after_the_lock(tmp_pat
     assert (info["rows"], info["left_out"], info["left_out_after_lock"]) == (5, 3, 1)
     copied = [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()]
     assert len(copied) == 6 and all(a["attempt"] == 1 for a in copied)       # the late rerun stays behind
-    assert "1 row of an attempt that ended after the time of the lock left out" in capsys.readouterr().out
+    assert "1 row from after the lock left out" in capsys.readouterr().out
 
 
 DEV_TASKS = sorted(p.name for p in DEV.iterdir() if (p / "request.md").is_file())

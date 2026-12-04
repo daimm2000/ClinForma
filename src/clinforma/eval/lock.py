@@ -6,17 +6,20 @@ When (plan §2). The confirmatory data are locked at the first moment when (i) e
 settled and the reference check of §13 is closed, and (ii) once Dec 12, 23:59 (America/New_York) has passed, at the
 latest: on Dec 12, 23:59 at the latest. A lock made later is recorded at Dec 12, 23:59 (``LATEST``), and the cells
 are taken as they stood then: an attempt that ended after it is outside the confirmatory data, and so is its score
-row (``after_lock``). The batch runner starts no attempt of a held-out batch after it; a run that started before it
-may end after it. A cell is settled by the batch runner's own rule (``failures.grid_states``, the rule the runner
-plans by; settled are ``failures.SETTLED_STATES``: scored, a system crash, out of attempts). The cells are the
-batch's whole grid as its ``config.resolved.yaml`` gives it: every system label, every task folder of its task set
-(``task_dirs``, the runner's), and run indices 0, 1 and 2. The reference check is closed when ``DIR/answers.json``
-answers every item of ``DIR/key.json`` ("A", "B" or "unsure", read as ``scripts/reference_check.py`` reads them),
-when ``key.json`` lists no item (no task needed the check), or when Dec 9, 23:59 has passed. DIR is the ``--out``
-folder of ``scripts/reference_check.py``, built for this batch: its ``key.json`` must say the same held-out or
-development status, the same task folder and (when its batch folder is there to read) the same batch name as this
-batch's ``config.resolved.yaml``; a check of another batch is refused. Without ``--reference-check`` the check is
-closed only by the date.
+row (``after_lock``). A run that started before it may end after it, and the batch runner still starts attempts of
+a held-out batch after it, with a WARNING (Howie, Dec 4: a date warns and stamps instead of refusing): it stamps
+them and their rows ``after_cutoff``, and they end after it, so they are outside the confirmatory data as well. A
+cell is settled by the batch runner's own rule (``failures.grid_states``, the rule the runner plans by; settled are
+``failures.SETTLED_STATES``: scored, a system crash, out of attempts; a cell out of attempts is run once more only
+when ``--retry-exhausted`` asks for it, with a WARNING, and that attempt is stamped ``retry_exhausted``). The cells
+are the batch's whole grid as its ``config.resolved.yaml`` gives it: every system label, every task folder of its
+task set (``task_dirs``, the runner's), and run indices 0, 1 and 2. The reference check is closed when
+``DIR/answers.json`` answers every item of ``DIR/key.json`` ("A", "B" or "unsure", read as
+``scripts/reference_check.py`` reads them), when ``key.json`` lists no item (no task needed the check), or when Dec
+9, 23:59 has passed. DIR is the ``--out`` folder of ``scripts/reference_check.py``, built for this batch: its
+``key.json`` must say the same held-out or development status, the same task folder and (when its batch folder is
+there to read) the same batch name as this batch's ``config.resolved.yaml``; a check of another batch is refused.
+Without ``--reference-check`` the check is closed only by the date.
 
 R (plan §2, §9). R is the largest of 3, 2, 1 such that every cell with a run index below R is settled at the
 lock. At the lock a cell whose rerun is still due is unresolved, and an unresolved cell is settled (§9); the
@@ -28,7 +31,8 @@ Runs that ended unscored (plan §9: scored from the saved state, never rerun). T
 only the scoring is missing, which runs nothing: ``python experiments/evaluate.py --score-unscored <folder>``. So
 once Dec 12, 23:59 has passed the lock still waits for that scoring rather than lose the run index; a cell whose
 saved state cannot be scored is left with ``--leave-unscored`` (it then counts as not settled, and ``lock.json``
-records ``unscored_left``).
+records ``unscored_left``). A cell that ``--score-unscored`` scores after the lock all the same (with a WARNING) gets
+a row stamped ``after_lock``, which stays outside the confirmatory data: R and the counts were taken without it.
 
 The time of the lock (§2: the attempt log records it). It is the clock's (``clock``), or ``--now`` for a lock
 recorded late, at the first moment when the batch could be locked, and Dec 12, 23:59 at the latest: a later time,
@@ -37,8 +41,9 @@ not lie in the future, nor, before Dec 12, 23:59, before the last attempt of the
 ``seconds``) or a row of it was scored later (``scored_later``), nor, for a lock because every cell is settled,
 before the reference check closed (the time ``answers.json`` was written when the answers close it, ``key.json``'s
 when it lists no item): such a lock would put runs or answers after it. A lock at Dec 12, 23:59 leaves out the
-attempts that ended after it instead, and a row scored later of a run that ended before it is kept (the lock
-waits for that scoring, above). Times that the runner recorded without a zone are the machine's own.
+attempts that ended after it instead, and a row scored later of a run that ended before it is kept when it was
+scored before the lock was written (the lock waits for that scoring, above; a row scored after it is stamped
+``after_lock`` and left out). Times that the runner recorded without a zone are the machine's own.
 
 What it writes, only when the batch may be locked: ``lock.json`` in the batch folder (the time of the lock, the
 condition that locked it, R, the reference check, counts of the cells by run index and state as they stood at the
@@ -54,15 +59,22 @@ written again from the lock's note in the attempt log (``rebuilt_from_note``), a
 The lock is taken while no runner works on the folder (``BatchLock``, the runner's ``.runner.lock``).
 
 After the lock (§2: nothing is run or rerun after it; the tables are built once, after it):
-- ``experiments/evaluate.py`` runs, reruns and scores nothing more in the folder: any ``lock.json``, readable or
-  not, forbids it (``locked``); and after Dec 12, 23:59 it starts no attempt of a held-out batch, ``lock.json`` or
-  not (``--score-unscored`` still scores a run that ended before it);
-- a held-out folder that holds run index 1 or 2 (a score row or an attempt) gets a table, a description, its
-  coverage or a rescored report only with a ``lock.json`` that gives R (``needs_lock``). ``rescore`` copies
-  ``lock.json`` into the folder it writes;
-- the tables use the run indices below R only, and leave out the attempts that ended after the time of the lock
-  with their score rows (``confirmatory_rows``, ``beyond_lock``, ``without_after_lock``); ``rescore`` and
-  ``fullscore`` leave both out of the folders they write, and ``confirm`` and ``report`` out of their counts;
+- ``experiments/evaluate.py`` runs, reruns and scores in a folder that holds a ``lock.json``, readable or not
+  (``locked``), all the same, with a WARNING (Howie, Dec 4: a process rule warns and stamps instead of refusing):
+  the attempts and rows it makes there are stamped ``after_lock``, and so is its session or ``scored_later`` entry.
+  After Dec 12, 23:59 an attempt of a held-out batch is stamped ``after_cutoff``, ``lock.json`` or not, while
+  ``--score-unscored``, which starts no attempt, scores a run that ended unscored without a stamp until
+  ``lock.json`` is written (the lock waits for that scoring);
+- a held-out folder that holds run index 1 or 2 (a score row or an attempt) gets a description, its coverage or a
+  rescored report only with a ``lock.json`` that gives R (``needs_lock``); without one, ``--table`` builds only an
+  exploratory table, stamped "Before the lock: exploratory." and with a WARNING. ``rescore`` copies ``lock.json``
+  into the folder it writes;
+- the tables use the run indices below R only, and leave out what comes after the lock: the attempts that ended
+  after the time of the lock or were made after it (stamped ``after_lock``), with their score rows, and the rows
+  scored after it (stamped ``after_lock``: their runs ended before the lock, but R and the counts were taken without
+  them) (``after_lock``, ``without_after_lock``, ``confirmatory_rows``, ``beyond_lock``). ``rescore`` and
+  ``fullscore`` leave them out of the folders they write, ``confirm`` and ``report`` out of their counts, and
+  ``--table`` refuses a folder that holds any of them;
 - ``confirm`` of a held-out batch, other than ``--interim``, needs ``lock.json`` and uses its R.
 
 Exit codes: 0 locked (now or before); 1 not yet, nothing written; 2 usage; 3 refused (no batch folder, its grid is
@@ -210,8 +222,9 @@ class BatchLock:
 
 def read_lock(folder: str | Path) -> dict | None:
     """The content of the folder's ``lock.json``; None when the folder has none. A file that cannot be read counts
-    as a lock here (``{"unreadable": True}``): a step that the lock forbids stays forbidden. A step that waits for
-    the lock asks ``lock_r`` instead, which needs a readable R."""
+    as a lock here (``{"unreadable": True}``): what the batch runner runs, reruns or scores in the folder is still
+    stamped ``after_lock``, with a WARNING. A step that waits for the lock asks ``lock_r`` instead, which needs a
+    readable R."""
     path = Path(folder) / LOCK
     if not path.is_file():
         return None
@@ -223,7 +236,9 @@ def read_lock(folder: str | Path) -> dict | None:
 
 
 def locked(folder: str | Path) -> bool:
-    """True when the folder holds a ``lock.json``, readable or not: nothing may be run, rerun or scored in it."""
+    """True when the folder holds a ``lock.json``, readable or not. The plan runs, reruns and scores nothing in a
+    locked folder; the batch runner does so all the same with a WARNING and stamps it ``after_lock`` (Howie, Dec 4:
+    a process rule warns and stamps instead of refusing)."""
     return read_lock(folder) is not None
 
 
@@ -293,21 +308,40 @@ def ended_after(records: Iterable[object], moment: datetime) -> set[tuple]:
 
 
 def after_lock(folder: str | Path, records: Iterable[object] | None = None) -> set[tuple]:
-    """The attempts of the folder (``records``, or its attempt log) that ended after the time of its lock
-    (``locked_at``), as ``attempt_key``: they are outside the confirmatory data, and so are their score rows. Only a
-    lock made after Dec 12, 23:59 can leave such attempts: it is recorded at that moment, and a run that started
-    before it may have ended after it. Empty without a lock that gives a time."""
-    at = _local((read_lock(folder) or {}).get("locked_at"))
-    if at is None:
+    """The attempts of the folder (``records``, or its attempt log) made after its lock, as ``attempt_key``: they are
+    outside the confirmatory data, and so are their score rows. These are the attempts that ended after the time of
+    the lock (``locked_at``) and those that the batch runner stamped ``after_lock`` (made in the locked folder, which
+    the runner does with a WARNING: Howie, Dec 4, a process rule warns and stamps), whatever the machine's clock said.
+    A lock made after Dec 12, 23:59 is recorded at that moment, so a run that started before it may have ended after
+    it; an attempt that starts after Dec 12, 23:59 (stamped ``after_cutoff``) or in the locked folder ends after it.
+    Empty without a ``lock.json``; without a time that can be read, the stamped attempts only."""
+    info = read_lock(folder)
+    if info is None:
         return set()
-    return ended_after(log_records(folder) if records is None else records, at)
+    records = log_records(folder) if records is None else list(records)
+    at = _local(info.get("locked_at"))
+    stamped = {attempt_key(a) for a in failures.attempt_records(records) if a.get("after_lock")}
+    return stamped | (ended_after(records, at) if at is not None else set())
+
+
+def _outside(rec: Mapping, late: set[tuple]) -> bool:
+    """True for a score row or an attempt record of a locked folder that is outside its confirmatory data: of an
+    attempt of ``late`` (``after_lock``), or stamped ``after_lock`` itself. A row that ``--score-unscored`` adds in the
+    locked folder is stamped so: its run ended before the lock, but the lock's R and counts were taken without it. A
+    note of the log is no attempt and never outside."""
+    return failures.is_attempt(rec) and (bool(rec.get("after_lock")) or attempt_key(rec) in late)
 
 
 def without_after_lock(folder: str | Path, items: Iterable[Mapping], records: Iterable[object] | None = None) -> list:
-    """``items`` (score rows or records of the attempt log) without those of the attempts that ended after the time of
-    the folder's lock (``after_lock``); a note of the log stays."""
-    items, late = list(items), after_lock(folder, records)
-    return [x for x in items if not (late and failures.is_attempt(x) and attempt_key(x) in late)]
+    """``items`` (score rows or records of the attempt log) without those outside the confirmatory data of the
+    folder's lock (``_outside``): the attempts that ended after the time of the lock or were made after it
+    (``after_lock``, from ``records`` or the attempt log) with their rows, and the rows and records stamped
+    ``after_lock`` (a row scored after the lock). A note of the log stays. Without a ``lock.json``, every item."""
+    items = list(items)
+    if read_lock(folder) is None:
+        return items
+    late = after_lock(folder, records)
+    return [x for x in items if not _outside(x, late)]
 
 
 def later_runs(folder: str | Path, rows: Iterable[Mapping] | None = None) -> bool:
@@ -328,23 +362,24 @@ def needs_lock(folder: str | Path, heldout: bool, rows: Iterable[Mapping] | None
 def confirmatory_rows(folder: str | Path, rows: Iterable[Mapping]) -> tuple[list, int | None]:
     """(the rows a table of the folder uses, R of the lock or None). Once ``lock.json`` gives R, the confirmatory
     data hold run indices 0 to R-1 and cells with a run index of R or more are not used (plan §2): their rows are
-    left out, and so are the rows of attempts that ended after the time of the lock (``after_lock``). Without such
-    a lock every row is used."""
+    left out, and so are the rows of attempts that ended after the time of the lock or were made after it, and the
+    rows scored after it (``without_after_lock``: stamped ``after_lock``). Without such a lock every row is used."""
     rows, r = list(rows), lock_r(folder)
     return (rows, None) if r is None else ([x for x in without_after_lock(folder, rows) if _run_index(x) < r], r)
 
 
 def beyond_lock(folder: str | Path, rows: Iterable[Mapping] | None = None) -> tuple[int | None, int]:
     """(R of the lock or None, how many score rows and attempt records of the folder are not confirmatory data: at a
-    run index of R or more, or of an attempt that ended after the time of the lock, ``after_lock``). ``rows``
-    defaults to the folder's rows; the attempt log's notes are no attempts."""
+    run index of R or more, or outside the lock's data as ``without_after_lock`` leaves them out: of an attempt that
+    ended after the time of the lock or was made after it, or a row scored after it). ``rows`` defaults to the
+    folder's rows; the attempt log's notes are no attempts."""
     r = lock_r(folder)
     if r is None:
         return None, 0
     rows = read_rows(folder) if rows is None else rows
     records = log_records(folder)
     late = after_lock(folder, records)
-    return r, sum(_run_index(x) >= r or attempt_key(x) in late for x in [*rows, *failures.attempt_records(records)])
+    return r, sum(_run_index(x) >= r or _outside(x, late) for x in [*rows, *failures.attempt_records(records)])
 
 
 def runner_batch(folder: str | Path) -> bool:

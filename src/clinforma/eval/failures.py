@@ -13,11 +13,19 @@ Classes
                     validation on every retry (``LLMValidationError``), or the same provider error came back at the
                     same place on a rerun although the provider was working (``repeated_system_failure``).
 - ``infra``         scored or not; the model provider failed: transient retries exhausted, a usage or rate limit,
-                    the CLI missing or failing, a timeout, the spend cap, an exception raised inside the model call.
-                    Also a validation failure whose rejected replies were the provider's limit messages: llm.py
-                    caches such a reply like any other, so the runner takes those entries out of the response
-                    cache (``RunEnd.limit_reply_keys``) and the rerun asks the provider again.
-- ``crash_system``  no score; the process died on an exception that is not an infrastructure error.
+                    the CLI missing or failing, a timeout, the spend cap, an exception raised inside the model call
+                    (the last traceback of the log passes through llm.py's backend call) or one of a provider SDK's
+                    error types (``PROVIDER_ERROR_TYPES``). Also a validation failure whose rejected replies were the
+                    provider's limit messages: llm.py caches such a reply like any other, so the runner takes those
+                    entries out of the response cache (``RunEnd.limit_reply_keys``) and the rerun asks the provider
+                    again. A run that ended on another error (the client gave up after transient errors, a crash)
+                    is read the same way: a limit message among the failing role's replies is no model reply, and
+                    its cache entry is taken out too.
+- ``crash_system``  no score; the process died on an exception that is not an infrastructure error. That holds
+                    whatever the message names: an error that system code raised stays the system's when it quotes
+                    429, 503 or a limit ("index 503 is out of bounds", "step limit reached"). Also an
+                    infrastructure failure without a score row that came back the same at the same place on a
+                    rerun although the provider was working (``repeated_system_failure``).
 - ``infra_missing`` no score; no usable run folder (the process died before or without a checkpoint, or was
                     killed), or the run died on an OS, connection or memory error.
 - ``unscored``      no score; the run itself ended (normally, at the cap or on a validation failure) and the
@@ -147,7 +155,8 @@ class RunEnd:
     calls_fresh: int | None = None              # ... that the provider answered in this run with a model reply:
     #                                             not served from the cache, and not one of ``limit_reply_keys``
     retries: int | None = None                  # transient provider errors that llm.py retried
-    limit_replies: bool = False                 # the replies that failed validation were provider limit messages
+    limit_replies: bool = False                 # provider limit messages were among the failing role's replies: the
+    #                                             last ones of a validation failure, any kept one of another error
     limit_reply_keys: tuple[str, ...] = ()      # the trace's cache keys (prefixes) of those limit messages
 
 
@@ -218,6 +227,9 @@ def read_run_end(run_dir: str | Path | None) -> RunEnd | None:
         role = m.group("role")
         final = list(replies.get(role, ()))[-int(m.group("n")):]
         limits = [reply for reply in final if _limit_message(reply[0])]
+    elif error:     # another error ended the run (the client gave up after transient errors, a crash): a limit
+        #             message among the failing role's replies is no model reply either, and must not be replayed
+        limits = [reply for reply in replies.get(role, ()) if _limit_message(reply[0])]
     fresh = calls - cached - sum(not was_cached for _, was_cached, _ in limits)
     keys = tuple(sorted({key for _, _, key in limits if isinstance(key, str) and key}))
     return RunEnd(status=state.get("status"), stopped=state.get("stopped"), error=error, role=role, calls=calls,
@@ -296,15 +308,31 @@ _ENV_NAME = re.compile(r"Timeout|TimedOut|Connect|Network|Transport|Protocol|Pro
                        r"|Cancelled")
 _ENV_MESSAGE = re.compile(r"can't start new thread|cannot allocate memory|out of memory|too many open files", re.I)
 _ERROR_TYPE = re.compile(r"^\s*(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*(?::|$)")
+# The errors that a provider's SDK raises for a reply it could not give: google.genai's APIError family and its
+# unknown-response error, and httpx's status error. Told by name, so that a crash whose log is gone still counts as
+# the provider's. Any other crash is the provider's only when it was raised inside the model call.
+PROVIDER_ERROR_TYPES = frozenset({"APIError", "ClientError", "ServerError", "UnknownApiResponseError",
+                                  "HTTPStatusError"})
 _BACKEND_FRAME = re.compile(rf'llm\.py", line \d+, in (?:\w+\.)*{LLMClient._backend_call.__name__}\b')
 _TRACEBACK = "Traceback (most recent call last):"
 
 
+def _error_type(error: str) -> str:
+    """The exception's name at the start of ``error`` (``"KeyError: 'x'"`` -> ``KeyError``); "" when there is none."""
+    m = _ERROR_TYPE.match(error)
+    return m.group(1) if m else ""
+
+
 def _environment_error(error: str) -> bool:
     """True for an OS, connection or memory error, told by the exception's name at the start of ``error``."""
-    m = _ERROR_TYPE.match(error)
-    name = m.group(1) if m else ""
+    name = _error_type(error)
     return name in _ENV_TYPES or bool(_ENV_NAME.search(name)) or bool(_ENV_MESSAGE.search(error))
+
+
+def _provider_error(error: str) -> bool:
+    """True when the exception at the start of ``error`` is one that a provider's SDK raises (``PROVIDER_ERROR_TYPES``).
+    The message is not looked at: an error of the system may name 429, 503 or a limit as well."""
+    return _error_type(error) in PROVIDER_ERROR_TYPES
 
 
 def _raised_in_model_call(log_text: str) -> bool:
@@ -327,10 +355,10 @@ def _ending(row: Mapping | None, end: RunEnd | None, log_text: str) -> str:
         if error.startswith(LLMValidationError.__name__ + ":") and not (known and end.limit_replies):
             return "validation"
         return "provider"
-    if stopped == "crash":
+    if stopped == "crash":                  # not an LLMError: the provider's only when it came from the model call
         if _environment_error(error):
             return "environment"
-        return "provider" if _raised_in_model_call(log_text) or limit_wording(error) else "crash"
+        return "provider" if _raised_in_model_call(log_text) or _provider_error(error) else "crash"
     return "normal"
 
 
@@ -366,25 +394,41 @@ def _cell(rec: Mapping) -> tuple:
     return (rec.get("label"), rec.get("task_id"), rec.get("run_index", 0))
 
 
-def same_failure(previous: Mapping | None, current: Mapping) -> bool:
-    """True when two attempt records show one failure twice: both scored, both ``infra``, ended at the same role
-    with the same message, and neither the message nor the replies say that the provider was unavailable.
+def _left_saved_state(rec: Mapping) -> bool:
+    """True when an attempt's run saved how it ended (``stopped``), whether or not it was scored. A killed run, or
+    one that never started, saved nothing to compare; nor does a run stopped by the keyboard or by the spend cap say
+    anything about its own request."""
+    return rec.get("stopped") not in (None, "spend_cap") and not rec.get("interrupted")
 
-    The last condition matters. While a usage limit or an outage lasts, every rerun fails at the same call with
-    the same words; that says nothing about the system and must stay a rerun, not become a failure. A limit
+
+def same_failure(previous: Mapping | None, current: Mapping) -> bool:
+    """True when two attempt records show one failure twice: both infrastructure failures (``RERUN``) that left a
+    saved state, scored or not, ended at the same role with the same message, and neither the message nor the
+    replies say that the provider was unavailable.
+
+    A crash never has a score row (the orchestrator saves the state, then raises again), so a saved state is what
+    is asked for (analysis plan §9: infrastructure failures that left a saved state).
+
+    The role is that of the last model call that returned (``end_role``; plan §9: "the last model call that returned
+    had the same role in both"). An attempt in which no model call returned has no such role, so it is never the same
+    failure as another: two provider errors at a cell's first call say nothing about the cell's request.
+
+    The condition on the provider matters. While a usage limit or an outage lasts, every rerun fails at the same call
+    with the same words; that says nothing about the system and must stay a rerun, not become a failure. A limit
     message that came back as a reply leaves a validation error whose words do not mention a limit, so the
     record's ``limit_replies`` is looked at too.
     """
-    if not previous or previous.get("class") != "infra" or current.get("class") != "infra":
+    if not previous or previous.get("class") not in RERUN or current.get("class") not in RERUN:
         return False
-    if not (previous.get("scored") and current.get("scored")):
+    if not (_left_saved_state(previous) and _left_saved_state(current)):
         return False
     if previous.get("limit_replies") or current.get("limit_replies"):
         return False
     a, b = normalize_error(previous.get("error")), normalize_error(current.get("error"))
     if not a or a != b or unavailable_wording(a):
         return False
-    return previous.get("end_role") == current.get("end_role")
+    role = previous.get("end_role")
+    return role is not None and role == current.get("end_role")
 
 
 def _ended(rec: Mapping) -> datetime | None:
@@ -410,8 +454,9 @@ def provider_answered_since(attempts: Iterable[Mapping], moment: datetime, cell:
 
 def repeated_system_failure(attempts: Iterable[Mapping], current: Mapping) -> bool:
     """True when ``current`` repeats the failure of the same cell's previous attempt and the provider is known to
-    have worked in between. Such an attempt is a ``system_error``: the error belongs to this cell's request (for
-    example a prompt the provider rejects every time), and it is not rerun again.
+    have worked in between. Such an attempt is a failure of the system: the error belongs to this cell's request
+    (for example a prompt the provider rejects every time), and it is not rerun again. With a score row it is a
+    ``system_error``; without one (a crash) it is ``crash_system``.
 
     ``attempts`` are the batch's earlier attempt records in file order. Without another cell's fresh reply after
     the previous attempt ended, nothing separates a failure of the system from an outage that is still on, and

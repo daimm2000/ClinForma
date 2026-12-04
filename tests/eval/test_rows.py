@@ -72,6 +72,48 @@ def test_a_malformed_line_fails_loudly_instead_of_shrinking_a_denominator(tmp_pa
         rows.load_rows(batch)
 
 
+CUT = '{"system": "single", "task_id": "b", "run_in'          # a runner was stopped while it wrote this row
+
+
+def test_a_cut_last_line_is_ignored_with_one_warning_that_names_no_cell(tmp_path, capsys):
+    # it has no attempt record (the runner writes the row first), so its cell is not settled and is run again
+    batch = write(tmp_path / "b", [row("single", "a"), row("fixed", "a")])
+    with (batch / "scores.jsonl").open("a") as f:
+        f.write(CUT)
+    assert rows.read_rows(batch) == rows.load_rows(batch) == [row("single", "a"), row("fixed", "a")]
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "line 3" in err and "cut short" in err       # once per file in a process
+    assert '"b"' not in err and "run_in" not in err                              # never the line: it names a task
+    assert rows.cut_last_line(batch) == 3 and rows.cut_last_line(tmp_path / "missing") is None
+
+
+def test_only_an_unclosed_last_line_counts_as_cut(tmp_path):
+    batch = write(tmp_path / "b", [row("single", "a")])
+    with (batch / "scores.jsonl").open("a") as f:
+        f.write(json.dumps(row("fixed", "a")))                  # complete, only its newline is missing: a row
+    assert rows.read_rows(batch) == [row("single", "a"), row("fixed", "a")] and rows.cut_last_line(batch) is None
+    with (batch / "scores.jsonl").open("a") as f:
+        f.write("\n" + CUT + "\n")                              # closed by a newline: a malformed line, not a cut one
+    with pytest.raises(ValueError, match="scores.jsonl: line 3"):
+        rows.read_rows(batch)
+    assert rows.cut_last_line(batch) is None
+
+
+def test_set_aside_cut_line_moves_the_cut_line_to_a_file_of_its_own(tmp_path):
+    batch = write(tmp_path / "b", [row("single", "a")])
+    kept = (batch / "scores.jsonl").read_bytes()
+    with (batch / "scores.jsonl").open("a") as f:
+        f.write(CUT)
+    assert rows.set_aside_cut_line(batch) == 2
+    assert (batch / "scores.jsonl").read_bytes() == kept                 # what was there before the cut line
+    assert (batch / "scores.jsonl.cut").read_text() == CUT + "\n"         # kept, not deleted
+    assert rows.set_aside_cut_line(batch) is None and (batch / "scores.jsonl").read_bytes() == kept
+    (batch / "scores.jsonl").write_text(CUT)                              # the first line itself was cut
+    assert rows.set_aside_cut_line(batch / "scores.jsonl") == 1
+    assert (batch / "scores.jsonl").read_text() == "" and (batch / "scores.jsonl.cut").read_text() == CUT + "\n" + CUT + "\n"
+    assert rows.set_aside_cut_line(tmp_path / "missing") is None and not (tmp_path / "missing").exists()
+
+
 def test_report_load_rows_delegates(tmp_path, capsys):
     batch = write(tmp_path / "b", [row("single", "a", tokens=1), row("single", "a", tokens=2)])
     assert report.load_rows(batch) == [row("single", "a", tokens=2)]

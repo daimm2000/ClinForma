@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from clinforma.eval import failures, fulldata, lock, provenance
+from clinforma.eval import confirm, failures, fulldata, lock, provenance
 from clinforma.eval.report import summarize
 from clinforma.paths import REPO_ROOT
 
@@ -71,6 +71,7 @@ ENDS = {
     "killed": ("running", None, None),
 }
 status, stopped, error = ENDS[end]
+error = step.get("error", error)          # another message for the same ending
 run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{system}-{task}-r{run_index}-{os.urandom(2).hex()}"
 run_dir = Path(os.environ["CLINFORMA_RUNS_DIR"]) / run_id
 run_dir.mkdir(parents=True)
@@ -93,8 +94,10 @@ with open(run_dir / "trace.jsonl", "w") as f:
 (run_dir / "state.json").write_text(json.dumps({"status": status, "stopped": stopped, "error": error}))
 if end == "killed":
     os.kill(os.getpid(), signal.SIGKILL)
-if end == "crash":
-    print('Traceback (most recent call last):\n  File "/x/agents/workflow.py", line 10, in run\n    w["window"]\n' + error)
+if end == "crash":                        # "in_model_call": raised inside llm.py's backend call, else in system code
+    frame = ('  File "/x/clinforma/llm.py", line 593, in _backend_call\n    return self.backend.call(system, prompt)\n'
+             if step.get("in_model_call") else '  File "/x/agents/workflow.py", line 10, in run\n    w["window"]\n')
+    print("Traceback (most recent call last):\n" + frame + error)
     sys.exit(1)
 if end == "unscored" or step.get("no_score"):      # the run ended, then its process died while scoring
     print('Traceback (most recent call last):\n  File "/x/eval/scorer.py", line 5, in score_run\nValueError: boom')
@@ -451,6 +454,60 @@ def test_a_cell_gets_three_attempts_and_no_more(lab):
     assert len(lab.started()) == 4 + 2 and ("fixed", "t1", 0) not in {cell(r) for r in lab.rows()}
 
 
+def test_an_exhausted_cell_runs_again_only_with_retry_exhausted_and_is_stamped(lab):
+    # Howie, Dec 4: a limit on retries warns and stamps; an exhausted cell is run again only when that is asked for
+    lab.plan({"fixed/t1/r0": ["limit", "limit", "limit", "limit", "complete"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    code, out = lab.run()                                       # out of attempts: not run again by itself
+    assert code == 0 and "0 runs to do" in out and "--retry-exhausted" in out and "WARNING: --retry" not in out
+    code, out = lab.run("--retry-exhausted")                    # one more attempt per command, stamped
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns" in out
+    assert "WARNING: --retry-exhausted: 1 cells that are out of attempts" in out and "cells: scored 3, exhausted 1" in out
+    retry = lab.of("fixed", "t1")[-1]
+    assert (retry["attempt"], retry["class"], retry["retry_exhausted"]) == (4, "infra", True)
+    assert lab.resolved()["sessions"][-1]["retry_exhausted"] == 1
+    code, out = lab.run("--retry-exhausted")
+    assert code == 0 and "cells: scored 4" in out
+    [row] = [r for r in lab.rows() if cell(r) == ("fixed", "t1", 0)]
+    assert (row["attempt"], row["retry_exhausted"]) == (5, True) and lab.of("fixed", "t1")[-1]["retry_exhausted"]
+    assert not [r for r in lab.rows() + lab.attempts() if r.get("retry_exhausted") and cell(r) != ("fixed", "t1", 0)]
+    assert "retry_exhausted" not in lab.resolved()["sessions"][0]
+    code, out = lab.run("--retry-exhausted")                    # nothing is exhausted any more
+    assert code == 0 and "0 runs to do" in out and "no cell is out of attempts" in out
+
+
+def test_the_warning_about_cells_out_of_attempts_names_the_flag_that_runs_them(lab):
+    # --force runs an exhausted cell again as well: the warning names the flag given, and the cells it runs again
+    # are not listed as cells that are not run again (review finding 6)
+    lab.plan({"fixed/t1/r0": ["limit", "limit", "limit", "complete"], "single/t2/r0": ["crash"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    code, out = lab.run("--dry-run")                            # neither flag: listed, and not run again
+    assert "cells without a score that are not run again: crash_system 1, exhausted 1" in out and "WARNING" not in out
+    code, out = lab.run("--dry-run", "--retry-exhausted")
+    assert "WARNING: --retry-exhausted: 1 cells that are out of attempts" in out
+    assert "cells without a score that are not run again: crash_system 1\n" in out
+    code, out = lab.run("--dry-run", "--force", "--retry-exhausted")
+    assert "WARNING: --force and --retry-exhausted: 1 cells that are out of attempts" in out
+    code, out = lab.run("--force")
+    assert code == 0 and "WARNING: --force: 1 cells that are out of attempts" in out
+    assert "--retry-exhausted" not in out.split("WARNING: --force: ")[1].split("\n")[0]
+    assert "not run again" not in out                           # --force runs every cell again
+    assert (lab.of("fixed", "t1")[-1]["retry_exhausted"], lab.of("fixed", "t1")[-1]["forced"]) == (True, True)
+
+
+def test_a_heldout_extension_retries_an_exhausted_cell_without_showing_how_many(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    assert lab.run()[0] == 0
+    lab.plan({"single/aki_stage2/r1": ["limit", "limit", "limit", "complete"]})
+    assert [lab.run("--runs", "2")[0] for _ in range(3)] == [1, 1, 0]   # the extension: settled counts only
+    code, out = lab.run("--runs", "2", "--retry-exhausted")
+    assert code == 0 and "WARNING: --retry-exhausted: cells that are out of attempts" in out
+    named = out.replace("--retry-exhausted", "").replace("stamped retry_exhausted", "")   # the flag and the stamp
+    assert not [word for word in SHOWN + HIDDEN if word in named]
+    assert lab.attempts()[-1]["retry_exhausted"] is True and lab.rows()[-1]["retry_exhausted"] is True
+
+
 def test_the_last_attempt_is_announced(lab):
     lab.plan({"fixed/t1/r0": ["limit"]})
     outs = [lab.run()[1] for _ in range(3)]
@@ -521,6 +578,38 @@ def test_the_same_error_at_the_same_place_twice_is_a_system_error(lab):
     last = lab.attempts()[-1]
     assert (last["class"], last["repeat_of"], last["attempt"]) == ("system_error", 1, 2)
     assert "0 runs to do" in lab.run()[1] and len(lab.started()) == 5
+
+
+def test_the_same_crash_at_the_same_place_twice_is_a_system_crash(lab):
+    # a crash leaves no score row but a saved state: repeated while the provider worked, it is the system's own
+    # failure, and as it has no row it is crash_system (review finding 1/4)
+    lab.plan({"single/t1/r0": [{"end": "crash", "error": "RuntimeError: the reply stream ended early",
+                                "in_model_call": True}],
+              "fixed/t2/r0": [{"end": "crash", "error": "MemoryError"}]})
+    code, out = lab.run()               # the other cells get fresh replies in between
+    assert code == 1 and [a["class"] for a in lab.of("single", "t1")] == ["infra"]
+    assert [a["class"] for a in lab.of("fixed", "t2")] == ["infra_missing"]
+    code, out = lab.run()
+    assert code == 0 and "crash_system 2" in out
+    for label, task in (("single", "t1"), ("fixed", "t2")):
+        last = lab.of(label, task)[-1]
+        assert (last["class"], last["repeat_of"], last["attempt"], last["scored"]) == ("crash_system", 1, 2, False)
+    assert len(lab.rows()) == 2 and {cell(r) for r in lab.rows()} == {("fixed", "t1", 0), ("single", "t2", 0)}
+    code, out = lab.run()
+    assert code == 0 and "0 runs to do" in out and len(lab.started()) == 6
+
+
+def test_a_provider_crash_before_any_model_call_returned_is_run_again_not_a_system_crash(lab):
+    # no model call returned in either attempt, so they did not end at one role (plan §9): no repeated failure,
+    # however equal the two errors are, although the other cells got fresh replies in between (review finding 5)
+    step = {"end": "crash", "error": "UnknownApiResponseError: Failed to parse response as JSON", "in_model_call": True,
+            "calls": 0}
+    lab.plan({"single/t1/r0": [step, step, "complete"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    assert [(a["class"], a["end_role"], a.get("repeat_of")) for a in lab.of("single", "t1")] == [
+        ("infra", None, None), ("infra", None, None), ("complete", "implementer", None)]
+    [row] = [r for r in lab.rows() if cell(r) == ("single", "t1", 0)]
+    assert (row["attempt"], row["failure_class"]) == (3, "complete")
 
 
 def test_proof_that_the_provider_worked_can_come_from_the_same_session(lab):
@@ -648,6 +737,20 @@ def test_a_system_crash_is_recorded_once_and_never_run_again(lab):
     assert code == 0 and "0 runs to do" in out and len(lab.started()) == 4
 
 
+def test_a_system_crash_that_quotes_a_status_number_or_a_limit_is_never_run_again(lab):
+    # rerun as a provider failure, it would replay its cache and crash the same way until the cell is dropped
+    lab.plan({"single/t1/r0": [{"end": "crash", "error": "ValueError: cohort window of 429 days is longer than the record"}],
+              "fixed/t1/r0": [{"end": "crash", "error": "RuntimeError: step limit reached"}],
+              "single/t2/r0": [{"end": "crash", "error": "RuntimeError: the reply stream ended early (503)",
+                                "in_model_call": True}, "complete"]})
+    code, out = lab.run()
+    assert code == 1 and "crash_system 2" in out
+    assert [a["class"] for a in lab.of("single", "t1")] == [a["class"] for a in lab.of("fixed", "t1")] == ["crash_system"]
+    assert [a["class"] for a in lab.of("single", "t2")] == ["infra"]        # raised inside the model call: the provider
+    code, out = lab.run()
+    assert code == 0 and lab.started()[4:] == ["single/t2/r0/a2"]
+
+
 def test_a_run_that_ended_but_was_not_scored_is_not_run_again(lab):
     lab.plan({"single/t1/r0": ["unscored"]})
     code, out = lab.run()
@@ -684,6 +787,43 @@ def test_a_cut_short_last_line_does_not_swallow_the_next_record(lab):
     code, _ = lab.run()
     assert code == 0 and len(lab.ev.load_attempts(lab.out)) == 4
     assert lab.ev.load_attempts(lab.tmp / "nowhere") == []
+
+
+CUT_ROW = '{"task_id": "t2", "system": "fixed", "run_id": "20261206-100000-fixed-t2-r0-ab12", "run_in'
+
+
+def test_a_cut_last_score_row_is_ignored_and_set_aside_before_the_next_row(lab):
+    # a runner stopped while it wrote fixed/t2's row: the row has no attempt record, so the cell is run again
+    # (review finding 1/12: every resume, --table and --score-unscored stopped on a traceback)
+    lab.plan({"fixed/t2/r0": ["limit", "complete"]})
+    assert lab.run()[0] == 1
+    with (lab.out / "scores.jsonl").open("a") as f:
+        f.write(CUT_ROW)
+    code, out = lab.run("--dry-run")                        # read, and left as it is
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns (3 cells already scored)" in out
+    assert (lab.out / "scores.jsonl").read_text().endswith('"run_in') and "WARNING: line 4 of" not in out
+    code, out = lab.run()
+    [warning] = [line for line in out.splitlines() if line.startswith("WARNING: line 4 of")]
+    assert code == 0 and "scores.jsonl.cut" in warning and "t2" not in warning and "fixed" not in warning
+    assert (lab.out / "scores.jsonl.cut").read_text() == CUT_ROW + "\n"
+    assert sorted(cell(r) for r in lab.rows()) == [("fixed", "t1", 0), ("fixed", "t2", 0), ("single", "t1", 0),
+                                                   ("single", "t2", 0)]
+    assert lab.resolved()["sessions"][-1]["scores_line_set_aside"] == 4
+    assert lab.run("--table", str(lab.out))[0] == 0
+
+
+def test_table_and_score_unscored_read_past_a_cut_last_row(lab):
+    lab.plan({"single/t1/r0": ["unscored"]})
+    lab.run()
+    with (lab.out / "scores.jsonl").open("a") as f:
+        f.write(CUT_ROW)
+    code = lab.ev.main(["--table", str(lab.out)])
+    captured = lab.capsys.readouterr()
+    assert code == 0 and "| single |" in captured.out and "line 4" in captured.err and "run_in" not in captured.err
+    assert (lab.out / "scores.jsonl").read_text().endswith('"run_in')       # the table appends nothing
+    code, out = lab.score()
+    assert code == 0 and "scored from the saved state: 1" in out and "WARNING: line 4 of" in out
+    assert len(lab.rows()) == 4 and lab.resolved()["scored_later"][0]["scores_line_set_aside"] == 4
 
 
 def test_a_run_that_cannot_be_started_is_an_attempt_without_a_run(make_lab):
@@ -925,15 +1065,22 @@ def test_force_runs_scored_cells_of_a_development_batch_again(lab):
     assert code == 0 and "4 runs to do" in out
     assert sorted(r["attempt"] for r in lab.rows()) == [1, 1, 1, 1, 2, 2, 2, 2]
     assert len(lab.logs()) == 8 and all(a.get("forced") for a in lab.attempts()[4:])
+    assert [r.get("forced") for r in lab.rows()] == [None] * 4 + [True] * 4     # a row carries its attempt's stamp
     assert "0 runs to do" in lab.run()[1]
 
 
-def test_force_is_refused_for_a_heldout_batch(make_lab):
+def test_force_on_a_heldout_batch_warns_and_stamps_what_it_runs(make_lab):
+    # Howie, Dec 4: a process rule warns and stamps instead of refusing; the formal run's rows stay in the file
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
+    assert lab.run()[0] == 0
     code, out = lab.run("--force")
-    assert code == 3 and "--force is refused for a held-out batch" in out
-    assert lab.started() == [] and not lab.out.exists()
+    assert code == 0 and "WARNING: --force on a held-out batch" in out and "2 runs to do: 0 first attempts, 2 reruns" in out
+    assert not [word for word in HIDDEN if word in out]
+    assert [a.get("forced") for a in lab.attempts()] == [None, None, True, True]
+    assert [(r["attempt"], r.get("forced")) for r in lab.rows()] == [(1, None), (1, None), (2, True), (2, True)]
+    assert lab.resolved()["sessions"][-1]["force"] is True and "force" not in lab.resolved()["sessions"][0]
+    assert "0 runs to do" in lab.run()[1]
 
 
 def test_dry_run_lists_the_jobs_of_a_development_batch_and_writes_nothing(lab):
@@ -972,13 +1119,16 @@ def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_
     assert code == 1
     assert not [word for word in HIDDEN if word in out]
     # no demo-based report from the first session on (analysis plan §3): counts, and the way to the full data
-    assert "attempts this session: settled 3, not settled 1" in out and "complete" not in out and "| System" not in out
+    assert "[4/4] complete 3, infra 1" in out and "attempts this session: complete 3, infra 1" in out
+    assert "cells: scored 3, rerun 1" in out and "| System" not in out
     assert not (lab.out / "table.md").exists() and not (lab.out / "summary.json").exists()
     assert "No report is built or printed for a held-out batch" in out and "fullscore export" in out
     session = lab.resolved()["sessions"][0]
     assert session["heldout"] is True and session["manifest_sha256"] == digest
     assert session["frozen_paths_unchanged"] is True and session["kit_unchanged_since_heldout_freeze"] is True
-    assert session["checks_at_end"] == "same"
+    assert session["frozen_paths_changed"] == session["kit_paths_changed"] == session["tags_not_found"] == []
+    assert "provenance_warnings" not in session
+    assert session["checks_at_end"] == "same" and "WARNING" not in out
     code, out = lab.run()
     assert code == 0 and not [word for word in HIDDEN if word in out]
     assert len(lab.rows()) == 4 and lab.resolved()["sessions"][1]["manifest_sha256"] == digest
@@ -987,36 +1137,66 @@ def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_
 @pytest.mark.parametrize("breakage, words", [
     ("manifest", "1 changed, 0 missing, 0 unlisted"),
     ("no_manifest", "no MANIFEST.sha256"),
-    ("frozen", "differ from git tag system-freeze"),
-    ("kit", "differs from git tag heldout-freeze"),
-    ("no_tag", "unknown revision 'heldout-freeze'"),
 ])
-def test_a_heldout_batch_is_refused_when_a_provenance_check_fails(make_lab, breakage, words):
+def test_a_heldout_batch_is_refused_when_its_task_folder_does_not_match_its_manifest(make_lab, breakage, words):
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
     if breakage == "manifest":
         (lab.tasks / "aki_stage2" / "request.md").write_text("edited after the freeze\n")
-    elif breakage == "no_manifest":
-        (lab.tasks / "MANIFEST.sha256").unlink()
-    elif breakage == "frozen":
-        lab.checks(frozen=False, kit=True)
-    elif breakage == "kit":
-        lab.checks(frozen=True, kit=False)
     else:
-        lab.checks(frozen=True, kit=ValueError("git cannot compare the working tree: unknown revision 'heldout-freeze'"))
+        (lab.tasks / "MANIFEST.sha256").unlink()
     code, out = lab.run()
     assert code == 3 and "held-out batch refused" in out and words in out
     assert lab.started() == [] and not lab.out.exists() and "aki_stage2" not in out
 
 
-def test_the_refusal_names_the_changed_system_files(make_lab, monkeypatch):
+NAMES = [f"src/clinforma/agents/a{i}.py" for i in range(7)]
+
+
+@pytest.mark.parametrize("breakage, words, key, names_key", [
+    ("frozen", "the systems' code differs from the system-freeze tag in: " + ", ".join(NAMES[:5]) + " and 2 more",
+     "frozen_paths_unchanged", "frozen_paths_changed"),
+    ("kit", "the task-authoring kit differs from the heldout-freeze tag in: " + ", ".join(NAMES[:5]) + " and 2 more",
+     "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
+    # a tag that does not exist yet is not found, which is no failed check (review finding 4)
+    ("no_tag", "git tag heldout-freeze not found (not created yet, or not fetched): the task-authoring kit is not "
+     "compared with it", "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
+    ("git_fails", "git tag heldout-freeze: git did not run: FileNotFoundError", "kit_unchanged_since_heldout_freeze",
+     "kit_paths_changed"),
+])
+def test_a_heldout_batch_whose_code_or_kit_differs_runs_with_a_loud_warning(make_lab, monkeypatch, breakage, words,
+                                                                             key, names_key):
+    # a process rule warns and stamps instead of refusing (Howie, Dec 4): the session records what differs
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
-    lab.checks(frozen=False, kit=True)
-    names = [f"src/clinforma/agents/a{i}.py" for i in range(7)]
-    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: names)
+    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: NAMES)
+    if breakage == "frozen":
+        lab.checks(frozen=False, kit=True)
+    elif breakage == "kit":
+        lab.checks(frozen=True, kit=False)
+    elif breakage == "no_tag":
+        lab.checks(frozen=True, kit=provenance.TagNotFound("git tag heldout-freeze not found"))
+    else:
+        lab.checks(frozen=True, kit=ValueError("git did not run: FileNotFoundError"))
+    code, out = lab.run("--dry-run")
+    assert code == 0 and f"WARNING: held-out batch: {words}" in out and not lab.out.exists()
+    assert "The batch would run all the same; nothing is recorded." in out and "records it" not in out
     code, out = lab.run()
-    assert code == 3 and "differ from git tag system-freeze: " + ", ".join(names[:5]) + " and 2 more" in out
+    assert code == 0 and f"WARNING: held-out batch: {words}" in out
+    assert "The batch runs all the same: the session entry of config.resolved.yaml records it" in out
+    assert len(lab.rows()) == 2 and "aki_stage2" not in out
+    code, out = lab.run()                                       # nothing is left to run: no session entry
+    assert code == 0 and "This command goes on all the same; nothing is recorded." in out
+    assert len(lab.resolved()["sessions"]) == 1
+    verified = next(line for line in out.splitlines() if line.startswith("held-out batch: task manifest verified"))
+    assert ("unchanged since heldout-freeze" in verified) is (breakage == "frozen")
+    assert ("unchanged since system-freeze" in verified) is (breakage != "frozen")
+    assert ("authoring kit not compared: tag heldout-freeze not found" in verified) is (breakage == "no_tag")
+    session, unknown = lab.resolved()["sessions"][0], breakage in ("no_tag", "git_fails")
+    assert session[key] is (None if unknown else False)
+    assert session[names_key] == (None if unknown else NAMES)
+    assert session["tags_not_found"] == (["heldout-freeze"] if breakage == "no_tag" else [])
+    assert session["provenance_warnings"] == [words] and session["checks_at_end"] == "same"
 
 
 def test_the_real_checks_run_when_nothing_replaces_them(make_lab, monkeypatch):
@@ -1075,10 +1255,12 @@ def test_a_heldout_batch_checks_its_provenance_again_at_the_end(make_lab, monkey
     lab.manifest()
     answers = iter([True, False])                               # a frozen file is edited while the batch runs
     monkeypatch.setattr(lab.ev.provenance, "frozen_paths_unchanged", lambda tag: next(answers))
+    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: ["src/clinforma/run.py"])
     code, out = lab.run()
-    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze" in out
+    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze tag in: src/clinforma/run.py" in out
     at_end = lab.resolved()["sessions"][0]["checks_at_end"]
     assert at_end["frozen_paths_unchanged"] is False and len(at_end["problems"]) == 1
+    assert at_end["frozen_paths_changed"] == ["src/clinforma/run.py"]
     assert lab.resolved()["sessions"][0]["frozen_paths_unchanged"] is True
 
 
@@ -1156,14 +1338,15 @@ def test_rows_of_reruns_are_counted_next_to_the_time_columns(lab):
 
 def test_the_cells_cover_the_whole_grid_of_the_batch(make_lab):
     lab = make_lab(systems=("adaptive",))
+    lab.plan({"adaptive/t1/r1": ["limit", "complete"]})
     code, out = lab.run("--only-tasks", "t2", "--runs", "2")    # one task of two: the other cells are planned too
     assert code == 0 and "cells: scored 2" in out
     assert "WARNING: cells without a score row: 2 of 4 planned (adaptive: new 2)." in out
     assert summary_of(lab)["cells"] == {"runs": 2, "tasks": 2, "rows_not_planned": 0,
                                         "labels": {"adaptive": {**ZERO, "planned": 4, "scored": 2, "new": 2}}}
     code, out = lab.run()                                       # the config's one run: the batch still has two
-    assert code == 0 and summary_of(lab)["cells"]["runs"] == 2
-    assert "WARNING: cells without a score row: 1 of 4 planned (adaptive: new 1)." in out
+    assert code == 1 and summary_of(lab)["cells"]["runs"] == 2
+    assert "WARNING: cells without a score row: 1 of 4 planned (adaptive: rerun 1)." in out
 
     ablation = {"name": "b-ablation", "after": "b", "runs": 2,
                 "systems": [{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}]}
@@ -1256,7 +1439,7 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
     lab.manifest()
     code, out = lab.run()                                       # run index 0: no demo-based report (plan §3)
-    assert code == 0 and "| System |" not in out and "cells: settled 4, not settled 0" in out
+    assert code == 0 and "| System |" not in out and "cells: scored 4" in out
     assert not (lab.out / "table.md").exists() and not (lab.out / "summary.json").exists()
     assert "fullscore export" in out and "goes beyond" not in out
 
@@ -1283,12 +1466,21 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert code == 0 and "analysis plan" in asked and "clinforma.eval.lock" in asked and "(--no-report)" not in asked
     assert not (lab.out / "table.md").exists()
 
-    assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 3     # out of habit, before the lock
-    refusal = lab.capsys.readouterr().out
-    assert "python -m clinforma.eval.lock" in refusal and "lock.json" in refusal and "analysis plan" in refusal
-    assert "| System |" not in refusal and not (lab.out / "table.md").exists()
-    assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 3     # the flag is no lock
-    assert "lock.json" in lab.capsys.readouterr().out and not (lab.out / "table.md").exists()
+    assert lab.ev.main(["--table", str(lab.out)]) == 3           # demo-based: refused, before the lock as after it
+    assert "fullscore export" in lab.capsys.readouterr().out and not (lab.out / "table.md").exists()
+    # Howie, Dec 4: before the lock the table is built all the same, as an exploratory one, and says so (plan §2)
+    assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 0     # out of habit, before the lock
+    shown, table = lab.capsys.readouterr().out, (lab.out / "table.md").read_text()
+    assert "WARNING" in shown and "python -m clinforma.eval.lock" in shown and "lock.json" in shown
+    for text in (shown, table):                                 # in the header, after the preview stamp
+        head, _, body = text.partition("| System |")
+        assert body and text.startswith(fulldata.PREVIEW_STAMP) and lab.ev.BEFORE_LOCK in head
+    summary = json.loads((lab.out / "summary.json").read_text())
+    assert list(summary)[:2] == ["preview", "before_lock"] and summary["before_lock"] == lab.ev.BEFORE_LOCK
+    assert summary["systems"]["fixed"]["n_runs"] == 6           # every run index the folder holds
+    assert not list(lab.out.glob("fig_*")) and not [word for word in HIDDEN if word in shown]
+    assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 0     # the flag is no lock
+    assert lab.ev.BEFORE_LOCK in lab.capsys.readouterr().out
 
     lab.ran_on_dec_6()
     assert lab.lock("--now", "2026-12-08T09:00")[0] == 1                    # the reference check is still open
@@ -1300,14 +1492,30 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     lab.monkeypatch.setattr(lab.ev, "write_report", lambda *a, **k: asked.append(k.get("figures")) or forced(*a, **k))
     assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 0     # a preview, after the lock
     assert asked == [False]
-    assert json.loads((lab.out / "summary.json").read_text())["systems"]["fixed"]["n_runs"] == 6
+    summary = json.loads((lab.out / "summary.json").read_text())
+    assert summary["systems"]["fixed"]["n_runs"] == 6 and "before_lock" not in summary
     shown = lab.capsys.readouterr().out
-    assert shown.startswith(fulldata.PREVIEW_STAMP) and "| System |" in shown
+    assert shown.startswith(fulldata.PREVIEW_STAMP) and "| System |" in shown and lab.ev.BEFORE_LOCK not in shown
+    assert lab.ev.BEFORE_LOCK not in (lab.out / "table.md").read_text()
     assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 0     # still accepted
     lab.capsys.readouterr()
     rows, attempts = lab.rows(), lab.attempts()
-    code, out = lab.run("--runs", "3")                          # nothing is run or rerun after the lock
-    assert code == 3 and "is locked" in out and lab.rows() == rows and lab.attempts() == attempts
+    code, out = lab.run("--runs", "3")                          # nothing is left to run: the lock only warns
+    assert code == 0 and "WARNING" in out and "is locked" in out and "0 runs to do" in out
+    assert lab.rows() == rows and lab.attempts() == attempts
+
+
+def test_a_table_before_the_lock_of_a_folder_scored_on_the_full_data_is_stamped_exploratory(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    assert lab.run()[0] == 0 and lab.run("--runs", "2")[0] == 0         # run indices 0 and 1, no lock
+    lab.monkeypatch.setattr(lab.ev.fulldata, "check", lambda *a, **k: None)     # as if fullscore apply wrote it
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    shown, table = lab.capsys.readouterr().out, (lab.out / "table.md").read_text()
+    assert table.startswith(lab.ev.BEFORE_LOCK) and shown.startswith(lab.ev.BEFORE_LOCK) and "WARNING" in shown
+    summary = json.loads((lab.out / "summary.json").read_text())
+    assert list(summary)[:2] == ["preview", "before_lock"] and summary["preview"] is None
+    assert summary["systems"]["fixed"]["n_runs"] == 4 and not list(lab.out.glob("fig_*"))   # no figure: no stamp
 
 
 def test_after_a_lock_with_r_below_3_no_table_counts_a_later_run_index(lab):
@@ -1344,23 +1552,72 @@ def test_the_table_of_a_development_batch_needs_no_lock(lab):
     assert "| single | 4 |" in lab.capsys.readouterr().out
 
 
-def test_a_locked_batch_runs_reruns_and_scores_nothing_more(lab):
-    lab.plan({"single/t1/r0": ["limit"]})
-    assert lab.run()[0] == 1                                    # one rerun is due
+def test_a_locked_batch_runs_reruns_and_scores_with_a_warning_and_stamps_after_lock(lab):
+    # Howie, Dec 4: the lock warns and stamps instead of refusing; an attempt after it is outside the confirmatory data
+    lab.plan({"single/t1/r0": ["limit", "complete"], "fixed/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1                                    # one rerun is due, one cell ended unscored
     lab.ran_on_dec_6()
     before = (lab.out / "attempts.jsonl").read_text()
-    code, out = lab.lock("--now", "2026-12-13T00:00")          # Dec 12, 23:59 has passed
+    code, out = lab.lock("--now", "2026-12-13T00:00", "--leave-unscored")      # Dec 12, 23:59 has passed
     assert code == 0 and "R = 1" in out                         # run indices 1 and 2 were never run
     note = lab.attempts()[-1]
     assert (lab.out / "attempts.jsonl").read_text().startswith(before) and note["kind"] == "lock"
-    for argv in ((), ("--dry-run",), ("--runs", "3")):
-        code, out = lab.run(*argv)
-        assert code == 3 and "is locked (lock.json, 2026-12-12T23:59:00-05:00)" in out and "analysis plan §2" in out
+    locked = f"WARNING: {lab.ev.show(lab.out)} is locked (lock.json, 2026-12-12T23:59:00-05:00)"
+    code, out = lab.run("--dry-run")
+    assert code == 0 and locked in out and "analysis plan (§2)" in out and "1 runs to do: 0 first attempts, 1 reruns" in out
+    assert len(lab.started()) == 4
+    code, out = lab.run()
+    assert code == 1 and locked in out and "stamped after_lock" in out                 # the unscored cell is left
+    late = lab.attempts()[-1]
+    assert (late["class"], late["attempt"], late["after_lock"]) == ("complete", 2, True)
+    assert lab.resolved()["sessions"][-1]["after_lock"] is True and "after_lock" not in lab.resolved()["sessions"][0]
+    assert [r.get("after_lock") for r in lab.rows()] == [None, None, True]
     code, out = lab.score()
-    assert code == 3 and "is locked" in out
-    assert len(lab.started()) == 4 and len(lab.attempts()) == 5 and len(lab.rows()) == 3
-    assert lab.ev.main(["--table", str(lab.out)]) == 0          # the tables are built after the lock
-    assert "| System |" in lab.capsys.readouterr().out
+    assert code == 0 and locked in out and "stamped after_lock" in out
+    assert lab.rows()[-1]["after_lock"] is True and lab.rows()[-1]["scored_later"]
+    assert lab.resolved()["scored_later"][-1]["after_lock"] is True
+    # the rerun ended after the time of the lock: the lock leaves it out of the confirmatory data, with its row
+    path = lab.out / "attempts.jsonl"
+    path.write_text("".join(json.dumps({**r, "started": "2026-12-14T10:00:00"} if r.get("after_lock") else r) + "\n"
+                            for r in jsonl(path)))
+    assert lock.after_lock(lab.out) == {("single", "t1", 0, 2)}
+    used, r = lock.confirmatory_rows(lab.out, lab.rows())
+    assert r == 1 and ("single", "t1", 0) not in {cell(x) for x in used}
+    assert lab.ev.main(["--table", str(lab.out)]) == 3          # its table would count that attempt: refused
+    assert "after the time of the lock" in lab.capsys.readouterr().out
+
+
+def test_a_row_scored_after_the_lock_stays_outside_the_confirmatory_data(lab):
+    """Review finding 1 (probe test_p5). A cell of run index 0 ends unscored and its saved state cannot be scored; the
+    lock, after Dec 12, 23:59, leaves it (--leave-unscored, R = 1). A later --score-unscored scores it after all: the
+    run ended before the lock, but the lock's R and counts were taken without the row, so every reader leaves it
+    out, and --table refuses the folder that holds it instead of counting it."""
+    lab.plan({"fixed/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1
+    lab.ran_on_dec_6()
+    lab.monkeypatch.setenv("FAKE_SCORE", "fail")
+    assert lab.score()[0] == 1                                  # the saved state cannot be scored: left at the lock
+    code, out = lab.lock("--now", "2026-12-13T00:00", "--leave-unscored")
+    info = json.loads((lab.out / "lock.json").read_text())
+    assert code == 0 and (info["R"], info["unscored_left"]) == (1, 1)
+    used, r = lock.confirmatory_rows(lab.out, lab.rows())
+    assert r == 1 and len(used) == 3 and lock.beyond_lock(lab.out) == (1, 0)
+    lab.monkeypatch.delenv("FAKE_SCORE")
+    code, out = lab.score()                                     # scored after the lock: it warns and stamps
+    assert code == 0 and "stamped after_lock" in out and "outside the confirmatory data" in out
+    shown = lab.ev.show(lab.out)
+    copy = f"python -m clinforma.eval.rescore {shown} --out {shown}-r --runs 1"
+    closing = out.split("unscored cells:")[1]                   # the closing lines name the copy, not --table
+    assert copy in closing and "--table" not in closing
+    [late] = [x for x in lab.rows() if cell(x) == ("fixed", "t1", 0)]
+    assert late["after_lock"] is True and late["scored_later"]
+    assert lock.confirmatory_rows(lab.out, lab.rows()) == (used, 1)
+    assert lock.without_after_lock(lab.out, lab.rows()) == used and lock.beyond_lock(lab.out) == (1, 1)
+    inputs = confirm.read_batch(lab.out)                        # the confirmatory analysis reads it as the lock did
+    assert late not in inputs.rows and ("fixed", "t1", 0) in inputs.unscored
+    assert lab.ev.main(["--table", str(lab.out)]) == 3          # its table would count the row: refused
+    refusal = lab.capsys.readouterr().out
+    assert "scored after it" in refusal and "| System |" not in refusal and copy in refusal
 
 
 def test_the_lock_note_is_no_attempt_for_the_runner(lab):
@@ -1403,36 +1660,51 @@ def test_no_report_skips_the_report_of_a_development_batch(lab):
 AFTER_DEC_12 = lock.parse_time("2026-12-13T00:00")
 
 
-def test_a_heldout_batch_starts_no_attempt_after_dec_12_2359(make_lab, monkeypatch):
-    """The confirmatory data are locked on Dec 12, 23:59 at the latest, and nothing is run or rerun after the lock
-    (analysis plan §2): after it the runner refuses a held-out batch, a dry run too, and says why and what comes next.
-    A run that ended unscored before it is still scored from its saved state: the lock waits for that scoring."""
+CUTOFF = "WARNING: Dec 12, 23:59 (New York) has passed"
+
+
+def test_a_heldout_batch_after_dec_12_2359_runs_with_a_warning_and_stamps_its_attempts(make_lab, monkeypatch):
+    """The confirmatory data are locked on Dec 12, 23:59 at the latest (analysis plan §2). Howie (Dec 4): a date warns
+    and stamps instead of refusing. An attempt that starts after it ends after it, and the lock leaves it out of the
+    confirmatory data with its row; a run that ended unscored before it is still scored, and that is no attempt."""
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
-    lab.plan({"single/aki_stage2/r0": ["unscored"]})
-    assert lab.run()[0] == 1                                    # before it: one cell ended unscored
-    started, attempts = lab.started(), lab.attempts()
+    lab.plan({"single/aki_stage2/r0": ["unscored"], "fixed/aki_stage2/r0": ["limit", "complete"]})
+    assert lab.run()[0] == 1                                    # before it: one cell ended unscored, one rerun is due
     monkeypatch.setattr(lock, "clock", lambda: AFTER_DEC_12)
-    for argv in ((), ("--dry-run",), ("--runs", "3")):
-        code, out = lab.run(*argv)
-        assert code == 3 and "Dec 12, 23:59 (New York) has passed" in out and "analysis plan §2" in out
-        assert f"python -m clinforma.eval.lock {lab.ev.show(lab.out)}" in out and "--score-unscored" in out
-        assert not [word for word in HIDDEN if word in out]
-    assert lab.started() == started and lab.attempts() == attempts
+    code, out = lab.run("--dry-run")
+    assert code == 0 and CUTOFF in out and "1 runs to do: 0 first attempts, 1 reruns" in out
+    code, out = lab.run()
+    assert code == 1 and out.count(CUTOFF) == 1 and "stamped after_cutoff" in out
+    assert not [word for word in HIDDEN if word in out]
+    first, second, late = lab.attempts()
+    assert (late["class"], late["after_cutoff"]) == ("complete", True) and "after_cutoff" not in first | second
+    [row] = lab.rows()
+    assert row["after_cutoff"] is True and lab.resolved()["sessions"][-1]["attempts_after_cutoff"] == 1
     code, out = lab.score()                                     # scoring runs nothing
-    assert code == 0 and len(lab.rows()) == 2
+    assert code == 0 and len(lab.rows()) == 2 and "after_cutoff" not in lab.rows()[-1]
+    # the lock leaves the attempt that started after Dec 12, 23:59 out of the confirmatory data, with its row
+    path = lab.out / "attempts.jsonl"
+    path.write_text("".join(json.dumps({**r, "started": "2026-12-13T00:05:00" if r.get("after_cutoff")
+                                        else "2026-12-06T10:00:00"}) + "\n" for r in jsonl(path)))
+    code, out = lab.lock()
+    assert code == 0 and json.loads((lab.out / "lock.json").read_text())["attempts_after_lock"] == 1
+    used, r = lock.confirmatory_rows(lab.out, lab.rows())
+    assert r == 1 and [(x["system"], x.get("after_cutoff")) for x in used] == [("single", None)]
 
 
-def test_a_session_that_reaches_dec_12_2359_starts_no_new_run(make_lab, monkeypatch):
+def test_a_session_that_reaches_dec_12_2359_goes_on_and_stamps_what_starts_after_it(make_lab, monkeypatch):
     lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
     lab.manifest()
     early = lock.parse_time("2026-12-12T23:00")
     monkeypatch.setattr(lock, "clock", lambda: early if not lab.started() else AFTER_DEC_12)   # once a run has started
-    code, out = lab.run()                                       # one worker: the next run would start after it
-    assert code == 1 and len(lab.started()) == 1 and len(lab.attempts()) == 1
-    assert "Dec 12, 23:59 (New York) has passed" in out and "no new runs start" in out
-    assert "python -m clinforma.eval.lock" in out and "Run the same command again" not in out
-    assert lab.resolved()["sessions"][-1]["stop"] == "deadline" and not [word for word in HIDDEN if word in out]
+    code, out = lab.run()                                       # one worker: the next runs start after it
+    assert code == 0 and len(lab.started()) == 4 and out.count(CUTOFF) == 1
+    assert [a.get("after_cutoff") for a in lab.attempts()] == [None, True, True, True]
+    assert [r.get("after_cutoff") for r in lab.rows()] == [None, True, True, True]
+    session = lab.resolved()["sessions"][-1]
+    assert session["stop"] is None and session["attempts_after_cutoff"] == 3
+    assert not [word for word in HIDDEN if word in out]
 
 
 def test_a_development_batch_has_no_dec_12_deadline(lab, monkeypatch):
@@ -1440,15 +1712,47 @@ def test_a_development_batch_has_no_dec_12_deadline(lab, monkeypatch):
     assert lab.run()[0] == 0 and len(lab.started()) == 4
 
 
-def test_no_report_on_a_heldout_batch_shows_settled_counts_only(make_lab):
+def test_no_report_on_a_heldout_batch_shows_counts_by_class_during_run_0(make_lab):
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
     lab.plan({"single/aki_stage2/r0": ["crash"], "fixed/aki_stage2/r0": ["unscored"]})
     code, out = lab.run("--no-report")
-    assert code == 1 and not [word for word in SHOWN + HIDDEN if word in out]
-    assert "[2/2] settled 1, not settled 1" in out and "cells: settled 1, not settled 1" in out
-    assert "unscored" in out                                    # the operator must know that a re-score is due
+    assert code == 1 and not [word for word in HIDDEN if word in out]
+    assert "[2/2] crash_system 1, unscored 1" in out and "cells: crash_system 1, unscored 1" in out
+    assert "crash_system: the run died on an error of the system" in out
+    assert "--score-unscored" in out                            # the operator must know that a re-score is due
     assert not (lab.out / "summary.json").exists()
+
+
+def test_a_heldout_session_of_run_0_shows_its_attempts_and_cells_by_class(make_lab):
+    # a cell that is run again and again must be visible while run 0 runs (review finding 1/11); a task never is
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"fixed/aki_stage2/r0": ["limit"], "single/aki_stage2/r0": ["validation"]})
+    outs = [lab.run() for _ in range(4)]
+    assert [code for code, _ in outs] == [1, 1, 0, 0]
+    assert not [word for _, out in outs for word in HIDDEN if word in out]
+    first, second, third, fourth = (out for _, out in outs)
+    assert "[2/2] system_error 1, infra 1" in first and "cells: scored 1, rerun 1" in first
+    assert "1 runs to do: 0 first attempts, 1 reruns (1 cells already scored)" in second
+    assert "attempts this session: infra 1" in second and "cells: scored 1, rerun 1" in second
+    assert "cells: scored 1, exhausted 1" in third and "exhausted: every attempt ended" in third
+    assert "cells without a score that are not run again: exhausted 1" in fourth and "0 runs to do" in fourth
+
+
+def test_a_first_heldout_session_that_names_runs_above_1_shows_settled_counts_only(make_lab):
+    # run indices 1 and 2 stay unseen until the lock (plan §2), also when the first session already names them
+    # (an operator slip: the plan runs run 0 first; review finding 3)
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"single/aki_stage2/r1": ["validation"], "fixed/aki_stage2/r2": ["crash"]})
+    code, out = lab.run("--runs", "3")
+    assert code == 0 and not [word for word in SHOWN + HIDDEN if word in out]
+    assert "6 runs to do: 6 first attempts, 0 reruns (0 cells already settled)" in out
+    assert "[6/6] settled 6, not settled 0" in out and "attempts this session: settled 6, not settled 0" in out
+    assert "cells: settled 6, not settled 0" in out
+    code, out = lab.run("--runs", "2")                          # fewer runs named: the batch still holds run index 2
+    assert code == 0 and "cells: settled 6, not settled 0" in out and not [w for w in SHOWN + HIDDEN if w in out]
 
 
 def test_extended_compares_the_runs_with_those_of_the_first_session():
@@ -1510,6 +1814,25 @@ def test_a_row_scored_later_carries_the_label_and_the_user_mode_of_its_entry(mak
     assert lab.logs("*.score.log") == ["adaptive-no-answers__t1__r0.a1.score.log"]
 
 
+@pytest.mark.parametrize("stamp", ["retry_exhausted", "forced"])
+def test_a_row_scored_later_carries_the_stamps_of_its_attempt(lab, stamp):
+    # a row carries the stamps of its attempt, also when --score-unscored writes it after the run (review finding 2)
+    if stamp == "retry_exhausted":                              # out of attempts, then retried: it ends unscored
+        lab.plan({"fixed/t1/r0": ["limit", "limit", "limit", "unscored"]})
+        assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+        assert lab.run("--retry-exhausted")[0] == 1
+    else:                                                       # a system crash, run again by --force: unscored
+        lab.plan({"fixed/t1/r0": ["crash", "unscored"]})
+        assert lab.run()[0] == 0
+        assert lab.run("--force")[0] == 1
+    last = lab.of("fixed", "t1")[-1]
+    assert (last["class"], last[stamp]) == ("unscored", True)
+    assert lab.score()[0] == 0
+    [row] = [r for r in lab.rows() if cell(r) == ("fixed", "t1", 0)]
+    assert (row["attempt"], row["failure_class"], row[stamp]) == (last["attempt"], "complete", True)
+    assert row["scored_later"] and not [k for k in lab.ev.STAMPS if k != stamp and k in row]
+
+
 def test_a_saved_state_that_cannot_be_scored_stays_unscored(lab):
     lab.plan({"single/t1/r0": ["unscored"]})
     assert lab.run()[0] == 1
@@ -1557,14 +1880,16 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     assert code == 3 and "changed since the first session" in out and len(lab.rows()) == 3
     request.write_text(text)
     lab.manifest()
-    lab.checks(frozen=False, kit=True)
-    code, out = lab.score()
-    assert code == 3 and "system-freeze" in out and len(lab.rows()) == 3
-    lab.checks(frozen=True, kit=True)
+    lab.checks(frozen=False, kit=True)                          # a warning, not a refusal
     lab.monkeypatch.setenv("FAKE_SCORE", "fail")
     code, out = lab.score()                                     # why a cell is left: as counts, without its name
-    assert code == 1 and "left: 1 (0 without a saved state, 1 whose scoring failed" in out
-    assert not [word for word in HIDDEN if word in out]
+    assert code == 1 and "WARNING: held-out batch: the systems' code differs from the system-freeze tag in: " in out
+    # the warning names the record that keeps it: the scored_later entry, not a session entry (review finding 6)
+    assert ("The scoring goes on all the same: if a cell is scored, the scored_later entry of config.resolved.yaml "
+            "records it") in out and "session entry" not in out
+    assert "left: 1 (0 without a saved state, 1 whose scoring failed" in out and len(lab.rows()) == 3
+    assert not [word for word in HIDDEN if word in out] and "scored_later" not in lab.resolved()
+    lab.checks(frozen=True, kit=True)
     lab.monkeypatch.delenv("FAKE_SCORE")
     code, out = lab.score()
     assert code == 0 and "unscored cells: 1; scored from the saved state: 1; left: 0\n" in out
@@ -1574,6 +1899,10 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     [entry] = lab.resolved()["scored_later"]
     assert entry["manifest_sha256"] == lab.resolved()["sessions"][0]["manifest_sha256"]
     assert entry["frozen_paths_unchanged"] is True and entry["kit_unchanged_since_heldout_freeze"] is True
+    lab.checks(frozen=False, kit=True)
+    code, out = lab.score()                                     # nothing is left to score: nothing is written
+    assert code == 0 and "This command goes on all the same; nothing is recorded." in out
+    assert "records it" not in out and len(lab.resolved()["scored_later"]) == 1
 
 
 def test_score_unscored_is_refused_while_a_runner_holds_the_folder(lab):
@@ -1854,6 +2183,26 @@ def test_raising_runs_snapshots_the_report_of_the_earlier_runs(lab):
     assert json.loads((lab.out / "snapshots" / "runs3" / "summary.json").read_text())["systems"]["single"]["n_runs"] == 6
 
 
+def test_a_resume_with_fewer_runs_plans_every_run_index_the_batch_has(make_lab):
+    # after the extension (--runs 3), the command of run index 0 typed again planned run index 0 alone, said that
+    # every cell was settled and exited 0 while a cell of run index 1 was due (review finding 1/6)
+    lab = make_lab(tasks=("t1",))
+    assert lab.run()[0] == 0                                    # run index 0
+    lab.plan({"fixed/t1/r1": ["limit", "limit", "complete"]})
+    code, out = lab.run("--runs", "3")
+    assert code == 1 and [a["class"] for a in lab.of("fixed", "t1", 1)] == ["infra"]
+    code, out = lab.run("--dry-run")
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns" in out and "  fixed t1 r1 (attempt 2)" in out
+    note = "note: this batch has run indices 0 to 2 (runs 3 in an earlier session), and all of them are planned"
+    code, out = lab.run()                                       # the cell fails again: not finished
+    assert code == 1 and note in out and "1 runs to do: 0 first attempts, 1 reruns (5 cells already scored)" in out
+    assert [a["class"] for a in lab.of("fixed", "t1", 1)] == ["infra", "infra"]
+    assert lab.resolved()["sessions"][-1]["runs"] == 3 and lab.resolved()["runs"] == 1
+    code, out = lab.run()
+    assert code == 0 and [a["class"] for a in lab.of("fixed", "t1", 1)] == ["infra", "infra", "complete"]
+    assert len(lab.rows()) == 6 and "0 runs to do" in lab.run()[1]
+
+
 def test_lowering_runs_snapshots_nothing(lab):
     lab.plan({"fixed/t1/r0": ["limit", "complete"]})
     assert lab.run("--runs", "2")[0] == 1
@@ -2077,6 +2426,12 @@ def test_plan_jobs_queues_new_cells_and_reruns_in_grid_order():
     forced, _ = ev.plan_jobs(entries, tasks, 1, rows, attempts, force=True)
     assert [(j.entry.label, j.task_id, j.attempt) for j in forced] == [("single", "a", 1), ("fixed", "a", 2),
                                                                       ("single", "b", 4), ("fixed", "b", 2)]
+    assert [j.retry_exhausted for j in forced] == [False, False, True, False]   # --force runs it again: marked so
+    retried, again = ev.plan_jobs(entries, tasks, 2, rows, attempts, retry_exhausted=True)
+    assert again == states and [j for j in retried if not j.retry_exhausted] == jobs    # the rest as without it
+    assert [(j.entry.label, j.task_id, j.run_index, j.attempt, j.retry_exhausted) for j in retried] == [   # grid order
+        ("fixed", "a", 0, 2, False), ("single", "b", 0, 4, True), ("fixed", "a", 1, 2, False),
+        ("single", "b", 1, 1, False), ("fixed", "b", 1, 1, False)]
 
 
 def test_plan_jobs_counts_only_attempts_that_got_a_fresh_reply():
@@ -2120,12 +2475,15 @@ def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
     assert [line.split(":")[0] for line in blind] == ["unscored", "Run the same command again for the cells that are left."]
     assert ev.guidance({"scored": 3, "rerun": 1}, None, "x") == ["Run the same command again for the cells that are left."]
     [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/b")
-    assert "results/eval/b/attempts.jsonl" in line
+    assert "results/eval/b/attempts.jsonl" in line and "Howie" not in line
     assert "python scripts/preflight.py" in line and "live reply" in line       # analysis plan §9
+    [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/heldout", heldout=True)
+    assert "results/eval/heldout/attempts.jsonl" in line and "names held-out tasks: for Howie's eyes only" in line
     assert "MAX_USD" in ev.guidance({"new": 2}, "max_usd", "x")[0]
     assert "interrupted" in ev.guidance({"new": 2}, "interrupted", "x")[0]
     lines = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1}, None, "x")
     assert [line.split(":")[0] for line in lines] == ["crash_system", "exhausted", "unscored"]
+    assert "the same command with --retry-exhausted" in lines[1] and "retry_exhausted" in lines[1]
     assert "python experiments/evaluate.py --score-unscored x" in lines[2] == blind[0]
 
 
