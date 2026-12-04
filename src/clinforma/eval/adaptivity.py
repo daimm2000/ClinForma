@@ -307,8 +307,8 @@ token cap, the spend cap, a model error, a crash: ``orchestrator``) stops the ru
 
 
 def stopped_in_repair(state: RunState) -> bool:
-    """Whether the run stopped inside a repair round, the one that follows its last audit round: that round did not
-    pass every patient, and the run did not end by its workflow (``WORKFLOW_ENDS``)."""
+    """Whether the run stopped inside the repair round that follows its last audit round: that audit did not pass
+    every patient, and the run did not end by its workflow (``WORKFLOW_ENDS``) but stopped wherever it was."""
     reports = state.audit_reports
     return bool(reports) and not reports[-1].all_passed and state.stopped not in WORKFLOW_ENDS
 
