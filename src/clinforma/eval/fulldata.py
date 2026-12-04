@@ -23,9 +23,10 @@ of the labels job, analysis plan §9) is not scored on the full data either: its
 never as correct. ``check`` returns ``PARTIAL_STAMP`` and a line with the pending counts (``pending_note``), and
 refuses a held-out one without ``demo_preview`` as above. Steps taken beyond the analysis plan (``fullscore.json``:
 ``beyond_plan``; at an explicit request a further attempt of the labels job, a relabel, a later run index before the
-lock; by apply the runs of a task whose reference did not run, left out) stamp every output too: a folder scored on the full data then gets ``BEYOND_PLAN_STAMP`` and one line
-per step, and any other folder gets those lines after its stamp (decided Dec 4: a process rule warns and stamps
-instead of refusing; results are labelled by what produced them).
+lock; by apply the runs of a task whose reference did not run, left out) stamp every output too: a folder scored on
+the full data then gets ``BEYOND_PLAN_STAMP`` and one line per step, and any other folder gets those lines after its
+stamp (decided Dec 4: a process rule warns and stamps instead of refusing; results are labelled by what produced
+them).
 
 So a demo-based status cannot reach a results table by accident (docs/ROADMAP.md, W2c.1). The one table that sets the
 demo-based status beside the full-data one reads it from the ``demo_*`` fields of a full-data folder.

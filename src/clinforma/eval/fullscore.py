@@ -125,12 +125,12 @@ Once the repeat has labelled it, such a config that stopped again does not run, 
 them pending instead (beyond the plan: recorded under ``beyond_plan``). The scores file records ``attempt``. The job
 is repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again,
 compare counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1
-leaves every config the repeat labelled as the repeat left it. Beyond the plan, at an explicit request (decided Dec 4: a process rule warns
-and stamps instead of refusing): ``--attempt`` 3 or more (above ``MAX_ATTEMPT``) is a further try, and ``labels
---relabel`` labels again the configs that the rule leaves; each warns, is recorded per config, and the scores file
-lists it under ``beyond_plan`` (``attempt_notes``), after the notes of the export. An ``--attempt`` below 1 is
-refused. compare refuses, at any ``--attempt``, a config that no labels call has started on (no rows, no error
-mark, no recorded attempt): the labels job has not run for it, or still runs.
+leaves every config the repeat labelled as the repeat left it. Beyond the plan, at an explicit request (decided
+Dec 4: a process rule warns and stamps instead of refusing): ``--attempt`` 3 or more (above ``MAX_ATTEMPT``) is a
+further try, and ``labels --relabel`` labels again the configs that the rule leaves; each warns, is recorded per
+config, and the scores file lists it under ``beyond_plan`` (``attempt_notes``), after the notes of the export. An
+``--attempt`` below 1 is refused. compare refuses, at any ``--attempt``, a config that no labels call has started on
+(no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
 
 A file at compare's ``--out`` is the last compare's: an older one is moved aside when compare starts
 (``<name>.before-<time>.json``), and a repeat file once compare has written scores. ``--error-file FILE`` (labels and
@@ -930,9 +930,9 @@ def _batch_heldout(rows: list[dict], batch: Path, out: Path | None = None, root:
 LATER_RUNS_OPTION = "--later-runs"
 """The option of export and apply that takes run index 1 and 2 of a held-out batch before the lock: beyond plan §2
 (decided Dec 4: a process rule warns and stamps instead of refusing)."""
-LATER_RUNS_EXPORT_NOTE = ("the export holds the configs of run index 1 and 2 of a held-out batch before its confirmatory "
-                          "data were locked (export --later-runs): analysis plan §2 scores them on the full data only "
-                          "after the lock")
+LATER_RUNS_EXPORT_NOTE = ("the export holds the configs of run index 1 and 2 of a held-out batch before its "
+                          "confirmatory data were locked (export --later-runs): analysis plan §2 scores them on the "
+                          "full data only after the lock")
 
 
 def export_limit(batch: Path, rows: list[dict], heldout: bool, runs: int | None,
@@ -2008,8 +2008,8 @@ LIMIT_EXPORT = "the export's limit"
 LIMIT_LOCK = "R of the lock (lock.json)"
 LIMIT_BEFORE_LOCK = ("before the lock, run index 0 alone: the score rows of run index 1 and 2 of a held-out batch are "
                      "not read until the confirmatory data are locked (analysis plan §2)")
-LIMIT_LATER_RUNS = ("before the lock, at an explicit request beyond analysis plan §2 (--later-runs): run index 1 and 2 "
-                    "of a held-out batch too")
+LIMIT_LATER_RUNS = ("before the lock, at an explicit request beyond analysis plan §2 (--later-runs): run index 1 "
+                    "and 2 of a held-out batch too")
 
 
 def later_runs_note(rows: int) -> str:
@@ -2159,8 +2159,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
 
 
 REPORT_WRITTEN = "summary.json and table.md"
-REPORT_WAITS = ("waits for the lock: a held-out folder with run index 1 or 2 gets no table before its confirmatory data "
-                "are locked (analysis plan §2); apply again once the batch is locked")
+REPORT_WAITS = ("waits for the lock: a held-out folder with run index 1 or 2 gets no table before its confirmatory "
+                "data are locked (analysis plan §2); apply again once the batch is locked")
 """``fullscore.json``'s ``report``: whether apply wrote the folder's report (``report.write_report``)."""
 
 
@@ -2217,8 +2217,8 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     if info.get("partial"):
         p = info["pending"]
         print(f"warning: partial scores: {_n(p['rows'], 'row')} and {_n(p['alternatives'], 'alternative')} pending "
-              f"(their labels job waits for its repeat, analysis plan §9): a pending run counts as failed and never as "
-              f"correct, and {_shown(Path(out))} is not a result until the repeat, compare --attempt 2 and apply "
+              "(their labels job waits for its repeat, analysis plan §9): a pending run counts as failed and never "
+              f"as correct, and {_shown(Path(out))} is not a result until the repeat, compare --attempt 2 and apply "
               "again")
     if info["source_same_minute_free"] is not None and bool(info["source_same_minute_free"]) != (info["variant"] == "s1"):
         print(f"note: the demo-based values of the source rows were scored "
@@ -2441,8 +2441,8 @@ def references_lines(report: dict) -> list[str]:
              f"{c['references_one_label']}"]
     head = [f"beyond the analysis plan, as asked for: {note}" for note in report["scores"].get(BEYOND_PLAN) or []]
     if report["scores"].get("partial"):
-        head.append(f"PARTIAL: {report['scores'].get('n_pending')} configs of the scores file are pending (their labels "
-                    "job waits for the repeat, analysis plan §9): references "
+        head.append(f"PARTIAL: {report['scores'].get('n_pending')} configs of the scores file are pending (their "
+                    "labels job waits for the repeat, analysis plan §9): references "
                     f"{c.get('references_pending', 0)}, second references {c.get('second_references_pending', 0)}, "
                     f"alternatives {c.get('alternatives_pending', 0)}")
     lines = head + lines
@@ -2613,8 +2613,8 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
     lab.add_argument("--attempt", type=int, default=1, metavar="N",
-                     help="1, or 2 for the repeat that compare asks for (recorded per config); 3 or more "
-                          "is a further try beyond analysis plan §9, which repeats the labels job once: allowed with a "
+                     help="1, or 2 for the repeat that compare asks for (recorded per config); 3 or more is a "
+                          "further try beyond analysis plan §9, which repeats the labels job once: allowed with a "
                           "warning, and the scores file records it")
     lab.add_argument("--relabel", action="store_true",
                      help="label again the configs that the repeat has labelled and that analysis plan §9 leaves as "
