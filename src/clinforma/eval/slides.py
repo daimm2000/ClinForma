@@ -32,7 +32,8 @@ demo data) carries ``fulldata.PREVIEW_STAMP`` at the top of the fill sheet and o
 The talk uses run 0 only (plan §2): ``confirm_interim.json`` must be the interim analysis of this folder, and a
 held-out folder may hold no row of a later run index, because ``describe.json`` and ``summary.json`` count every
 row. Each input must have been made from the folder's present rows (``SlidesError`` says which is out of date and
-the command that remakes it).
+the command that remakes it); for ``confirm_interim.json`` the slides redo confirm's interim analysis of those rows
+and compare what the talk shows of it (``confirm_drift``).
 
 The fill sheet gives every value with its source (``KEYS``). ``--into`` writes them into the slides of
 ``docs/slides/project/slides``: every element marked ``data-fill="KEY"`` (a value, a table or a chart), so a
@@ -57,6 +58,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from clinforma.eval.confirm import analyse, jsonable, read_batch
 from clinforma.eval.errors import COUNTS_JSON, FULL_ONLY, NO_STATE, system_failure
 from clinforma.eval.fulldata import PREVIEW_OPTION, PROVENANCE, DemoPreviewRefused, check
 from clinforma.eval.rows import is_heldout, load_rows
@@ -240,10 +242,48 @@ def _wrong(row: dict) -> bool:
     return row["status"] != "correct" or system_failure(row)
 
 
+DRIFT_COUNTS = ("runs", "correct", "runs_but_wrong", "failed", "system_failures")
+DRIFT_CLAIM = ("computed", "k", "split", "estimate")
+
+
+def confirm_drift(folder: str | Path, conf: dict) -> list[str]:
+    """How ``confirm_interim.json`` differs from the interim analysis of the folder's present rows, made by
+    confirm's own reading and selection of the cells (``read_batch``, ``analyse``; analysis plan §2 and §9): the
+    tasks and cells kept, each system's runs that were correct, ran but were wrong, failed and were system failures,
+    and each claim's k, split and estimate. A rescoring that leaves the number of rows and of wrong runs as it was
+    still changes one of these. Counts only, so nothing names a task. Empty when the two agree."""
+    labels = [(conf.get("labels") or {}).get(s, s) for s in SYSTEMS]
+    try:
+        now = read_batch(folder, labels, interim=True)
+        res = jsonable(analyse(now.rows, labels=labels, runs=1, crashed=now.crashed, unresolved=now.unresolved,
+                               unscored=now.unscored, coverage=now.coverage, interim=True))
+    except ValueError as e:                     # confirm itself stops here: no file can be from these rows
+        return [f"the present rows give no interim analysis ({e})"]
+    out = []
+
+    def differ(what: str, was, now_) -> None:
+        if was != now_:
+            out.append(f"{what} {was} in the file, {now_} now")
+
+    for key in ("n_tasks", "n_cells"):
+        differ(key, conf.get(key), res.get(key))
+    acc_was = (conf.get("secondary") or {}).get("accuracy") or {}
+    acc_now = res["secondary"]["accuracy"]
+    for s, lab in zip(SYSTEMS, labels):
+        for key in DRIFT_COUNTS:
+            differ(f"{s} {key}", (acc_was.get(lab) or {}).get(key), acc_now[lab].get(key))
+    for name in MEMBERS:
+        was = (conf.get("hypotheses") or {}).get(name) or {}
+        for key in DRIFT_CLAIM:
+            differ(f"{name} {key}", was.get(key), res["hypotheses"][name].get(key))
+    return out
+
+
 def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False,
                 need_errors: bool = False) -> Inputs:
-    """The four inputs, each checked against the folder's present rows; SlidesError when one is missing or made
-    from something else. ``need_errors``: the error analysis must exist (``--into`` writes its counts). A held-out
+    """The four inputs, each checked against the folder's present rows (``confirm_drift`` for the interim
+    analysis); SlidesError when one is missing or made from something else. ``need_errors``: the error analysis
+    must exist (``--into`` writes its counts). A held-out
     folder with rows of a later run index is refused first, before any input is read (plan §2: the talk uses run 0
     only)."""
     folder = Path(folder)
@@ -262,6 +302,11 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
     if conf.get("batch") != folder.name:
         raise SlidesError(f"{CONFIRM} was made for {conf.get('batch')}, not for {folder.name}: run python -m "
                           f"clinforma.eval.confirm {folder} --interim")
+    drift = confirm_drift(folder, conf)
+    if drift:
+        more = f"; {len(drift) - 3} more" if len(drift) > 3 else ""
+        raise SlidesError(f"{CONFIRM} is out of date: it was not made from {folder.name}'s present rows "
+                          f"({'; '.join(drift[:3])}{more}): run python -m clinforma.eval.confirm {folder} --interim")
     desc = _json(folder, DESCRIBE, f"python -m clinforma.eval.describe {folder}")
     if desc.get("batch") != folder.name or desc.get("n_rows") != len(rows):
         raise SlidesError(f"{DESCRIBE} is out of date: it counts {desc.get('n_rows')} rows of {desc.get('batch')}, "

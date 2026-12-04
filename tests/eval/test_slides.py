@@ -11,7 +11,8 @@ import pytest
 
 from clinforma.eval import confirm, describe, errors, fulldata
 from clinforma.eval.report import write_report
-from clinforma.eval.slides import (BANNED, BAR, BY_HAND, KEYS, WORD_JOINER, Inputs, SlidesError, _bar, _nice,
+from clinforma.eval.rows import load_rows
+from clinforma.eval.slides import (BANNED, BAR, BY_HAND, KEYS, WORD_JOINER, Inputs, SlidesError, _bar, _nice, _wrong,
                                    chart_correctness,
                                    chart_questions_cost, ci, claim_row, clean, correctness_row, errors_line, fill_html,
                                    fill_sheet, main, read_inputs, say_h1, say_h2, say_p, unmatched_counts, values,
@@ -462,6 +463,41 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
     with pytest.raises(SystemExit):
         main([str(d), "--into", str(deck_copy(tmp_path))])
     assert "has no error_counts.json" in capsys.readouterr().err
+
+
+def _rescored(folder, changes: dict) -> None:
+    """Rewrites scores.jsonl in place: each (system, task) in ``changes`` becomes correct (True) or runs-but-wrong
+    (False), as a rescoring would leave it. The row count stays as it was."""
+    out = []
+    for line in (folder / "scores.jsonl").read_text().splitlines():
+        r = json.loads(line)
+        c = changes.get((r["label"], r["task_id"]))
+        if c is not None:
+            status = "correct" if c else "runs_but_wrong"
+            r.update(status=status, correct=c, runs=True, demo_status=status, demo_correct=c, full_equal=c,
+                     full_runs=True, pre_audit_status=status, pre_audit_correct=c, repaired=False,
+                     full_n_only_reference=0 if c else "1-9", full_n_only_config=0 if c else 12)
+        out.append(json.dumps(r) + "\n")
+    (folder / "scores.jsonl").write_text("".join(out))
+
+
+@pytest.mark.parametrize("changes", [
+    {("single", "h03"): False, ("fixed", "h04"): True},       # each system's count changes; rows and wrong runs not
+    {("single", "h03"): False, ("single", "h05"): True},      # every system keeps its counts; P's split changes
+])
+def test_an_interim_analysis_of_other_rows_is_refused_when_the_counts_of_rows_and_wrong_runs_agree(
+        full, tmp_path, capsys, changes):
+    d = tmp_path / "heldout-full"
+    shutil.copytree(full, d)
+    wrong = sum(_wrong(r) for r in load_rows(d))
+    _rescored(d, changes)
+    assert len(load_rows(d)) == 24 and sum(_wrong(r) for r in load_rows(d)) == wrong
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main([str(d)])
+    err = capsys.readouterr().err
+    assert "confirm_interim.json is out of date" in err and "python -m clinforma.eval.confirm" in err
+    assert not any(t in err for t in PATTERN)                      # counts only: no task of a held-out folder
 
 
 def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):

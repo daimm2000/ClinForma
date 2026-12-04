@@ -23,7 +23,8 @@ results/eval/heldout-full` writes it again. The fill sheet gives every value wit
 every value, both tables and both native charts into the slides, so a re-run replaces them. Only the case
 placeholders are filled by hand (the last table below). Then publish the changed files.
 
-`slides` refuses a folder whose inputs were made from other rows, a held-out folder with rows of a later run
+`slides` refuses a folder whose inputs were made from other rows (it redoes confirm's interim analysis of the
+present rows and compares the counts, splits and estimates it shows), a held-out folder with rows of a later run
 index, and a held-out folder not scored on the full data. `--demo-preview` lets such a folder through as a
 preview, and `--allow-dev` writes a development batch into a copy of the deck (a batch is held-out only when its
 folder name, the task set of every row and `fullscore.json` all say so); both put a red line at the top of every
