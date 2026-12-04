@@ -302,7 +302,8 @@ Fixed now. They do not change whether a claim is supported.
   must-ask key gets that key's whole sentence, also when the question did not test the decision (an answer
   won). A patient *shows* a must-ask decision K when `reference.yaml` and `alternatives/<K>.yaml` give it
   different rows.
-  - *S2a* counts as correct every wrong run that is possibly lost. The run has at least one lost
+  - *S2a* counts as correct every run that runs but is wrong and is possibly lost (a failed run has no
+    rows to explain). The run has at least one lost
     decision: a must-ask decision that one of its questions covered (§3) and whose sentence it did not
     receive. And every hidden patient on which its rows differ from the expected rows, and every demo
     patient on which they differ from the reference's rows, shows a lost decision.
@@ -312,7 +313,9 @@ Fixed now. They do not change whether a claim is supported.
   - S2a, S2b and both together are reported for every system, with the runs listed. None of them is a
     bound, because coverage is itself measured with error (§3).
 - **S3. Corrected references.** Only if a reference is corrected after the freeze (§13): every table
-  computed with the corrected references, beside the tables on the frozen ones.
+  that depends on correctness, computed with the corrected references, beside the tables on the frozen
+  ones. The recall measures and the S2 flags are taken over from the frozen references, because the
+  corrected copy keeps the frozen `alternatives/` files.
 - **S4. Unresolved cells.** Only if a cell stays unresolved after its reruns (§9): that task and run index
   are put back for all three systems, with the unresolved cell counted as incorrect and the other cells as
   scored. It covers correctness only. For recall and tokens the report gives the number of dropped cells
@@ -439,17 +442,25 @@ value of choosing questions, or anything about the single agent.
     corrected in the task set itself by the authoring session, the set is frozen again under a new tag,
     and §16 records it.
   - *Once the batch has started* the frozen folders are never edited and no task is removed. The verdicts
-    of §5 are computed on the frozen references. A correction is a changed copy of `reference.yaml` or of
-    an expected row in a copy of the task set, used only through `rescore --task-root` for S3 (§8). It is
-    made only where the frozen file contradicts `hidden_spec.yaml`. The same correction is made in the
-    task's `alternatives/` files, and `check_task` is run on the corrected copy. A defect in
+    of §5 are computed on the frozen references. A correction is made only in a copy of the task set, only
+    by the rule below, and is used only through `rescore --task-root` for S3 (§8). A defect in
     `hidden_spec.yaml`, in the request or in a note is reported as a limitation and changes no score.
   - *Which tasks are looked at, by Dec 9.* Each task on which at least two systems' run-0 final configs
     give the same rows on the demo data and on the hidden patients, and those rows differ from the
-    reference's. Howie judges each differing patient against `hidden_spec.yaml`. A script shows him the
-    patient's events and the two labellings as A and B in random order, with no system name and no score.
-    The reference is corrected only for patients on which he picks the other labelling; "unsure" leaves
-    it. No correction is proposed in any other way or after Dec 9.
+    reference's. Howie judges patients of that task against `hidden_spec.yaml`: every hidden patient on
+    which the two labellings differ, and one demo patient for each kind of difference. The kinds are, in
+    this order: a row only the reference has; a row only the systems' config has; the same row with
+    label 1 in the reference and 0 in the systems' config; the reverse. A patient's kind is the first
+    that applies to it. The demo patient shown for a kind is the one with the fewest events shown, the
+    lowest subject id on a tie. A script shows him each patient's events and the two labellings as A and
+    B in random order, with no system name and no score.
+  - *What is corrected.* A task is corrected only when he picks the systems' labelling on every patient
+    shown for it; "unsure" or the reference's labelling on any of them leaves the task as it is. The
+    corrected copy takes the agreeing systems' config as `reference.yaml` and that config's rows as the
+    expected rows of the hidden patients. This changes the reference on every differing patient of the
+    task, also on those he did not see. The script writes the copy; nobody edits it by hand. No
+    correction is proposed in any other way or after Dec 9. If he has not judged by then, S3 is not run
+    and the report says so.
   - This trigger does not treat the systems alike: the two multi-agent systems share most of their parts
     and are the pair most likely to agree, and a correction can only add correct runs. This is why the
     corrected tables are a sensitivity analysis and the frozen ones decide. The report gives the number of
@@ -536,6 +547,13 @@ departs from earlier project documents.
   both directions and from the executed `alternatives/` files; S1 by rows instead of by patient;
   corrections of references as a sensitivity analysis instead of the main tables; the wording for every
   result pattern; the analysis code and its test vectors under `eval-freeze`.
+- Dec 4, after the reference check and S2 were first run on the development batches (no held-out result
+  existed). One development task gave 50 differing patients, 47 of them demo patients with about ten
+  thousand events each, which no one can judge by Dec 9. The judge now sees every differing hidden
+  patient and one demo patient per kind of difference; a task is corrected as a whole, by a script, to
+  the agreeing systems' config; S3 repeats the tables that depend on correctness. S2a is limited to runs
+  that run but are wrong. In the coverage measures a question whose patient cannot be built counts as
+  unscorable, and a decision that `tasks.yaml` does not list counts as non-default in S2b.
 
 ## 17. Limits known in advance
 
