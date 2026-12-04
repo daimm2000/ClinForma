@@ -46,6 +46,11 @@ def summarize_label(rows: list[dict]) -> dict:
         "recall": mean([r["recall"] for r in rows if r.get("must_ask")]),
         "precision": mean([r["precision"] for r in rows if r.get("n_questions")]),
         "questions": mean([r.get("n_questions", 0) for r in rows]),
+        "questions_total": sum(r.get("n_questions", 0) for r in rows),
+        # questions whose key matched no hidden-spec key (plan §14 reports them beside key-matched recall);
+        # None when no row carries the field (rows scored before it existed)
+        "unmatched": (sum(r["n_unmatched"] for r in rows if r.get("n_unmatched") is not None)
+                      if any(r.get("n_unmatched") is not None for r in rows) else None),
         "rejected": sum(r.get("n_rejected", 0) for r in rows),
         "audit_agree": mean([r.get("audit_agree") for r in rows]),
         "pre_audit_wrong": sum(not r["pre_audit_correct"] for r in pre),
@@ -111,19 +116,25 @@ def _num(x: float, fmt: str = "{:.0f}") -> str:
     return "–" if x is None or (isinstance(x, float) and math.isnan(x)) else fmt.format(x)
 
 
+def _unmatched(s: dict) -> str:
+    """Questions under an unmatched key, out of all questions; "–" for rows scored before the field existed."""
+    return "–" if s.get("unmatched") is None else f"{s['unmatched']} of {s['questions_total']}"
+
+
 def markdown(summary: dict, title: str = "") -> str:
     lines = [f"## {title}" if title else "", ""] if title else []
     lines += [
-        "| System | Runs | Correct (95% CI) | Runs but wrong | Failed | Clar. recall | Clar. precision | Questions "
+        "| System | Runs | Correct (95% CI) | Runs but wrong | Failed | Must-ask answers received (key-matched) "
+        "| Questions under an unmatched key | Clar. precision | Questions "
         "| Audit agree | Repaired | Regressed | Tokens median [IQR] | Calls | Time p50 / p90 (s) | $ list / run |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for lab in summary["labels"]:
         s = summary["systems"][lab]
         lines.append(
             f"| {lab} | {s['n_runs']} | {s['correct']}/{s['n_runs']} = {_pct(s['accuracy'])} "
             f"({_pct(s['ci_low'])}–{_pct(s['ci_high'])}) | {_pct(s['runs_but_wrong'])} | {_pct(s['failed'])} "
-            f"| {_pct(s['recall'])} | {_pct(s['precision'])} | {_num(s['questions'], '{:.1f}')} "
+            f"| {_pct(s['recall'])} | {_unmatched(s)} | {_pct(s['precision'])} | {_num(s['questions'], '{:.1f}')} "
             f"| {_pct(s['audit_agree'])} | {s['repaired']}/{s['pre_audit_wrong']} | {s['regressed']}/{s['pre_audit_right']} "
             f"| {_num(s['tokens_median'] / 1000, '{:.0f}k')} [{_num(s['tokens_q1'] / 1000, '{:.0f}k')}–"
             f"{_num(s['tokens_q3'] / 1000, '{:.0f}k')}] | {_num(s['calls_median'])} "
@@ -133,7 +144,10 @@ def markdown(summary: dict, title: str = "") -> str:
         for p in summary["paired"]:
             lines.append(f"- {p['a']} vs {p['b']}: {p['tasks']} tasks, only {p['a']} correct {p['only_a']}, "
                          f"only {p['b']} correct {p['only_b']}, p = {p['p']:.3f}")
-    lines += ["", "Repaired = wrong before the audit and right after (out of runs wrong before the audit); "
+    lines += ["", "Must-ask answers received (key-matched) = per run on an underspecified task, the share of "
+              "must-ask decisions whose sentence a logged answer contains (plan §3); the questions under an unmatched "
+              "key were answered \"No preference\" and are counted beside it.",
+              "", "Repaired = wrong before the audit and right after (out of runs wrong before the audit); "
               "regressed = right before and wrong after (out of runs right before). Audit agree = share of the "
               "auditor's expected rows that the reference config reproduces on the auditor's own patients."]
     return "\n".join(lines).strip() + "\n"
