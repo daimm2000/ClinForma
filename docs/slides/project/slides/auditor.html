@@ -1,26 +1,24 @@
-<section id="auditor" data-transition="fade" style="gap:32px">
+<section id="auditor" data-transition="fade" style="gap:28px">
 <div class="head">
 <p class="eyebrow">03 · EVALUATION</p>
 <h2>The auditor at work</h2>
 </div>
-<p class="small-ink">Dev example (plain 30-day readmission, adaptive, an earlier development version). The first config ran without errors and was wrong in three ways.</p>
+<p class="small-ink">Fixed workflow and adaptive graph, run 0. The config before the audit is what the run would have returned without an auditor.</p>
 <div class="steps">
-<div class="card step"><p class="label">FIRST CONFIG</p><p class="step-val">275 rows</p><p class="step-text">53 positive on the demo, no errors. Every discharge is a sample, day 30 counts, in-hospital deaths are kept.</p></div>
+<div class="card step"><p class="label">BEFORE THE AUDIT</p><p class="step-val"><span class="ph" data-fill="h1.before.rbw">[n]</span></p><p class="step-text">of <span class="ph" data-fill="h1.runs">[n]</span> runs ran but were wrong; correct <span class="ph" data-fill="h1.before.correct">[n]</span>, failed <span class="ph" data-fill="h1.before.failed">[n]</span>.</p></div>
 <div class="step-gap"><x-connector class="arrow" style="width:48px"></x-connector></div>
-<div class="card step"><p class="label">ROUND 1</p><p class="step-val">7 / 8</p><p class="step-text">patients pass. The in-hospital-death patient fails. Review: spec ambiguity, sent to the planner, who asks the user 3 questions.</p></div>
-<div class="step-gap"><x-connector class="arrow" style="width:48px"></x-connector></div>
-<div class="card step"><p class="label">ROUND 2</p><p class="step-val">4 / 8</p><p class="step-text">pass. The new config is right; four expectations still follow the old spec. Review: expectation errors, sent to the auditor.</p></div>
-<div class="step-gap"><x-connector class="arrow" style="width:48px"></x-connector></div>
-<div class="card step"><p class="label">ROUND 3</p><p class="step-val">8 / 8</p><p class="step-text">pass. Accepted: 95 rows, 15 positive, identical to the reference; every hidden patient matches.</p></div>
+<div class="card step"><p class="label">AFTER THE AUDIT</p><p class="step-val"><span class="ph" data-fill="h1.after.rbw">[n]</span></p><p class="step-text">ran but were wrong; correct <span class="ph" data-fill="h1.after.correct">[n]</span>, failed <span class="ph" data-fill="h1.after.failed">[n]</span>. Repaired <span class="ph" data-fill="gate.repaired">[x of y]</span> runs that were wrong before the audit; regressed <span class="ph" data-fill="gate.regressed">[x of y]</span> that were correct.</p></div>
+<div class="step-gap"></div>
+<div class="card step" style="flex:1.4"><p class="label">THE REPAIRED CASE (PLAN §13)</p><p class="step-text"><span class="ph">[The first adaptive or fixed run, by task id, whose config ran but was wrong before the audit and is correct after it: what the audit caught and where code routed the repair. If there is none, say so and show the first silent failure.]</span></p></div>
 </div>
-<p class="claim">H1, held-out runs with the auditor (fixed and adaptive): correct before the audit <span class="ph">[k/2N]</span>, after it <span class="ph">[k/2N]</span> · repaired <span class="ph">[x/y]</span> · regressed <span class="ph">[x/y]</span></p>
-<p class="small">Why the wrong held-out runs are wrong: decision not asked <span class="ph">[n]</span> · asked, answer not applied <span class="ph">[n]</span> · settled decision wrong <span class="ph">[n]</span> · demo rows only <span class="ph">[n]</span> · run failed <span class="ph">[n]</span></p>
+<p class="small-ink"><b>H1, interim, run 1 of 3:</b> <span class="ph" data-fill="say.H1">[runs but wrong before and after; estimate, interval, split and the verdict]</span>.</p>
+<p class="small">Wrong final configs that passed the audit: <span class="ph" data-fill="gate.passed">[x of y]</span>. Why the wrong runs of all three systems are wrong: <span class="ph" data-fill="errors.line">[the error categories]</span>.</p>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>The auditor at work, on a dev task with an earlier development version. The first config ran on the demo without a single error: 275 rows, 53 positive. It was wrong in three ways: it used every discharge, counted day 30, and kept stays that ended in death.
+<aside>The auditor at work, on the held-out runs of the fixed workflow and the adaptive graph. The config a run submitted to the audit first is what the same run would have returned without an auditor, so before against after is the ablation of the auditor, at no extra cost.
 
-The auditor’s in-hospital-death patient failed. The review called it a spec ambiguity, and code sent it to the planner, who asked the user three questions. The new config was right, but four expectations still followed the old spec; the review called them expectation errors and the auditor corrected them. All eight passed, and the final config was identical to the reference. Without the audit, the first config would have been accepted.
+Before the audit, the left card; after it, the middle card, with the runs the audit repaired and the runs it broke. Then the case: the first run, by the rule we fixed in advance, that ran but was wrong before the audit and is correct after it; if there is none, say so, and show the first silent failure instead.
 
-H1 on the held-out tasks: the config before the audit is what the same run would have returned without an auditor, so before against after is the ablation of the auditor, at no extra cost. Correct before [k of 2N], after [k of 2N]; repaired [x of y], regressed [x of y]. [Say whether that supports H1; per system if asked.]
+H1: read the H1 line as it stands, with "interim, run 1 of 3". We expected H1 to be hard to test with one run, because repairs are rare.
 
-Why the wrong runs are wrong, from the hidden patients each one fails: [most fall in one category; name it]. The counts come from python -m clinforma.eval.errors results/eval/heldout.</aside>
+Why the wrong runs are wrong, from the hidden patients each one fails: the counts come from python -m clinforma.eval.errors on the full-data folder. A run that passes every hidden patient and still differs on full MIMIC-IV is wrong only beyond the hidden patients.</aside>
 </section>

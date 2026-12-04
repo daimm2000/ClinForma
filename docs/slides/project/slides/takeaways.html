@@ -1,22 +1,23 @@
-<section id="takeaways" class="dark bare" data-transition="fade" style="gap:32px">
+<section id="takeaways" class="dark bare" data-transition="fade" style="gap:24px">
 <div class="head">
-<p class="eyebrow on-dark">TAKEAWAYS</p>
+<p class="eyebrow on-dark">TAKEAWAYS · INTERIM, RUN 1 OF 3</p>
 <h2>Takeaways, limits and next steps</h2>
 </div>
-<div class="take">
-<div class="take-row"><p class="take-id">H1</p><p class="take-text"><span class="ph-dark">[The auditor: correct before and after the audit, repaired and regressed, in one sentence]</span></p></div>
-<div class="take-row"><p class="take-id">H2</p><p class="take-text"><span class="ph-dark">[Clarification recall of the two multi-agent systems against the single agent]</span></p></div>
-<div class="take-row"><p class="take-id">H3</p><p class="take-text"><span class="ph-dark">[Adaptive against fixed: correctness and tokens]</span></p></div>
+<div class="take" style="gap:8px">
+<div class="take-row" style="padding-top:10px"><p class="take-id">P</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.P">[adaptive minus single, interval, split, verdict]</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">H1</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.H1">[runs but wrong before and after the audit, verdict]</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">H2</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.H2">[must-ask answers received (key-matched), verdict]</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">H3</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.H3">[ratio of the tokens; correctness difference]</span>.</p></div>
 </div>
-<p class="lim-dark"><b>Limits:</b> <span class="ph-dark">[N]</span> tasks, one run each today · a simulated user · one model at one effort level · more prompt iterations for the multi-agent systems · one person reviewed the held-out tasks · a 100-patient demo · 4 questions can be too few (a dev task with 5 open decisions was never solved)</p>
-<p class="next">Next, for the report: three runs per task, the no-answers ablation, and XGBoost and RETAIN models trained on each system’s cohort from full MIMIC-IV, tested against the reference labels.</p>
+<p class="lim-dark"><b>Limits:</b> <span class="ph-dark" data-fill="tasks.counting">[N tasks count]</span>, one run each today · strict equality on full MIMIC-IV 3.1 · the systems saw only the demo’s codes · a simulated user · one model · more prompt iterations for the multi-agent systems · 4 questions can be too few</p>
+<p class="lim-dark"><b>Next, for the report:</b> three runs per task and the confirmatory analysis, the no-answers ablation, XGBoost and RETAIN on full MIMIC-IV.</p>
 <div class="spacer"></div>
 <p class="thanks">Thank you. Questions?</p>
-<aside>To sum up, in the order we wrote the hypotheses. H1, the auditor: [correct before and after the audit, what it repaired, and whether it broke anything]. H2: [recall of the two multi-agent systems against the single agent]. H3: [adaptive against fixed on correctness and tokens; a tie is a tie].
+<aside>To sum up, the four claims in the order we wrote them, each on run 0: interim, run 1 of 3. Read each line as it stands. P is the comparison with the baseline; H1 is about the auditor; H2 about the answers the systems received; H3 about tokens, with its correctness check left to the confirmatory data.
 
-The limits: few tasks with one run each today, a simulated user, one model, more prompt iterations for the multi-agent systems, one reviewer for the held-out tasks, a small demo dataset, and a question cap that can be too small: a dev task with five open decisions was never solved.
+The limits: few tasks with one run each today; equality on full MIMIC-IV is strict, so one differing row makes a run wrong, and the report gives an overlap table that shows how far the wrong runs are; the systems saw only the codes of the 100 demo patients; a simulated user; one model; more prompt iterations for the multi-agent systems; one reviewer for the held-out tasks; and a question cap that can be too small.
 
-For the report we run every task three times, add the no-answers ablation, and train XGBoost and RETAIN models on each system’s cohort from full MIMIC-IV, tested against the reference labels, to see what label errors do to a downstream model.
+For the report we run every task three times and make the confirmatory analysis, add the no-answers ablation, and train XGBoost and RETAIN models on each system’s cohort from full MIMIC-IV, tested against the reference labels, to see what label errors do to a downstream model.
 
-[End on the main number and what it means for a researcher who builds a dataset.] Thank you.</aside>
+End on the primary claim and what it means for a researcher who builds a dataset. Thank you.</aside>
 </section>

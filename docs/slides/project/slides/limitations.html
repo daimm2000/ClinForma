@@ -4,15 +4,17 @@
 <h2>Limitations</h2>
 </div>
 <div class="grid3">
-<div class="card"><p class="lim-t">Few tasks</p><p class="lim-d"><span class="ph">[N]</span> held-out tasks, one run each for today (three in the report), so the intervals are wide.</p></div>
-<div class="card"><p class="lim-t">A simulated user</p><p class="lim-d">It answers from the reference spec, one sentence per decision; real users answer less consistently.</p></div>
-<div class="card"><p class="lim-t">One model</p><p class="lim-d">claude-sonnet-5-5 at one effort level; the command-line client cannot set the temperature.</p></div>
+<div class="card"><p class="lim-t">Few tasks</p><p class="lim-d"><span class="ph" data-fill="tasks.total">[N]</span> held-out tasks, one run each for today (three in the report), so the intervals are wide.</p></div>
+<div class="card"><p class="lim-t">One model, a simulated user</p><p class="lim-d">claude-sonnet-5-5 at one effort level. The user answers from the reference spec, one sentence per decision; real users answer less consistently.</p></div>
 <div class="card"><p class="lim-t">Unequal prompt effort</p><p class="lim-d">The multi-agent prompts had more development iterations than the single-agent prompt; all three share the domain notes and the question rule.</p></div>
 <div class="card"><p class="lim-t">One reviewer</p><p class="lim-d">One person reviewed the held-out tasks that an isolated session drafted; the proposal planned a second teammate’s check.</p></div>
-<div class="card"><p class="lim-t">Small demo data</p><p class="lim-d">100 patients, so some tasks have few positives; the hidden patients test the boundaries.</p></div>
+<div class="card"><p class="lim-t">Strict equality</p><p class="lim-d">On full MIMIC-IV one differing row makes a run wrong; an overlap table in the report shows how far the wrong runs are.</p></div>
+<div class="card"><p class="lim-t">Demo codes, two versions</p><p class="lim-d">The systems saw only the demo’s codes. Demo MIMIC-IV 2.2, full data 3.1, one ETL version; 96 demo codes are spelled differently in the full data (ml vs mL for fluid output and infusion amounts).</p></div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>Limitations. The two that matter most come first: we have few tasks, so the intervals are wide; and the user is simulated from the reference spec, so real users will answer less consistently.
+<aside>Limitations. The two that matter most come first: we have few tasks, so the intervals are wide; and the user is simulated from the reference spec, so real users will answer less consistently. We also used one model at one effort level, because the command-line client cannot set the temperature.
 
-We also used one model at one effort level, because the command-line client cannot set the temperature. The multi-agent prompts got more development iterations than the single-agent prompt; we limited this by giving all three systems the same domain notes and the same question rule. One person reviewed the held-out tasks that an isolated session drafted, where the proposal planned a second teammate’s check; the tasks were frozen and blocked from the development session. And the demo has 100 patients, so some tasks have few positives; the hidden patients test the boundaries.</aside>
+The multi-agent prompts got more development iterations than the single-agent prompt; we limited this by giving all three systems the same domain notes and the same question rule. One person reviewed the held-out tasks that an isolated session drafted, where the proposal planned a second teammate’s check; the tasks were frozen and blocked from the development session.
+
+Scoring on full MIMIC-IV is strict: one differing row makes a run wrong, and the report gives an overlap table that shows how far the wrong runs are from the reference. The systems and the task authors saw only the codes of the 100 demo patients. The demo is MIMIC-IV 2.2 and the full data 3.1, built with one ETL version; 96 of the demo's codes do not occur in the full data, mostly the unit of fluid-output events and infusion amounts, written ml in the demo and mL in the full data, so a config that copies such a code from the demo selects nothing there.</aside>
 </section>
