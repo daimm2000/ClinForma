@@ -321,3 +321,21 @@ def test_summary_notes_a_wrong_run_whose_config_now_matches_the_reference():
            "n_patients_differing": 0, "patient_recall": 1.0, "patient_recall_h2": 1.0}
     assert "rescore the batch first" in coverage.summary([rec], counts_only=True)
     assert "rescore" not in coverage.summary([dict(rec, n_patients_differing=3)], counts_only=True)
+
+
+@pytest.mark.demo_data
+def test_a_rescored_batch_is_read_with_the_task_folders_and_demo_subjects_it_was_scored_with(tmp_path, tasks, runs,
+                                                                                               capsys):
+    (tasks / HF.name / "alternatives" / "codes.heart_failure.yaml").unlink()
+    _save(runs, "r1", _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))]))
+    batch = _batch(tmp_path / "dev-x", [_row(run_id="r1")])
+    strict = coverage.task_coverage(tasks / HF.name)
+    demo_shown = sorted(s for s in strict.shows if s >= 10_000_000)
+    assert demo_shown                                   # the censoring changes demo patients
+    variant = {"excluded_demo_subjects": demo_shown[:1]}
+    (batch / "rescore.json").write_text(json.dumps({"task_root": str(tasks), "variant": variant}))
+    assert coverage.main([str(batch)]) == 0
+    assert json.loads((batch / coverage.OUTPUT).read_text())["left_out"] == ["codes.heart_failure"]
+    without = coverage.task_coverage(tasks / HF.name, demo_shown[:1])
+    assert demo_shown[0] not in without.shows and set(without.shows) == set(strict.shows) - {demo_shown[0]}
+    capsys.readouterr()
