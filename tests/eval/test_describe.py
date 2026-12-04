@@ -565,6 +565,75 @@ def test_describe_reads_the_coverage_records_of_the_batch(m8f, tmp_path, capsys)
     assert "Decisions asked about (by example patient)" in md and "not computed (no `coverage.jsonl`" not in md
 
 
+def _clarification_fixture(tmp_path, labels=("single", "fixed", "adaptive")):
+    """A development batch where the per-run and the per-task means differ, and where the runs of H2 are not
+    every scored run: a run without a key-matched recall, a fully specified task, and a run index 2 that only one
+    task has (R = 2)."""
+    rec = {"single": {"t00": (1.0, 0.5, 0.0), "t01": (1.0, None), "t02": (0.0, 0.0), "t03": (0.5, 1.0)},
+           "fixed": {"t00": (1.0, 1.0, 1.0), "t01": (0.5, 0.5), "t02": (1.0, 0.0), "t03": (None, 1.0)},
+           "adaptive": {"t00": (0.5, 1.0, 0.5), "t01": (1.0, 1.0), "t02": (1.0, 0.5), "t03": (1.0, 1.0)}}
+    rows, cov = [], []
+    for system, lab in zip(("single", "fixed", "adaptive"), labels):
+        cells = [(t, i, r, True) for t, rs in rec[system].items() for i, r in enumerate(rs)]
+        for t, i, r, under in cells + [("f00", 0, None, False), ("f00", 1, None, False)]:
+            status = "correct" if r == 1.0 else "runs_but_wrong"
+            rows.append({"system": system, "label": lab, "task_id": t, "run_index": i, "run_id": f"{lab}-{t}-{i}",
+                         "status": status, "correct": r == 1.0, "runs": True, "recall": r,
+                         "recall_one_key": None if r is None else r / 2, "must_ask": ["k1", "k2"] if under else [],
+                         "n_questions": 2 if under else 0, "tokens_spent": 1000 + 100 * i, "usd_list": 0.01,
+                         "audited": True, "pre_audit_status": status, "task_set": str(tmp_path / "no-tasks")})
+            cov.append({"label": lab, "task_id": t, "run_index": i, "status": status, "n_unscorable": 1,
+                        "patient_recall": 0.25 if r is None else 1 - r, "patient_recall_h2": 0.0, "s2a": False,
+                        "s2b": False})
+    batch = tmp_path / "dev-clarification"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / describe.COVERAGE).write_text("".join(json.dumps(c) + "\n" for c in cov))
+    return batch
+
+
+def test_describe_and_confirm_give_the_same_clarification_measures(tmp_path, monkeypatch, capsys):
+    """Plan §3, §4, §6, §11: one measure, computed once, in both reports."""
+    from clinforma.eval import confirm
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path)
+    assert confirm.main([str(batch)]) == 0 and describe.main([str(batch), "--no-aces"]) == 0
+    capsys.readouterr()
+    conf = json.loads((batch / "confirm.json").read_text())["secondary"]["recall"]
+    desc = json.loads((batch / describe.DESCRIBE_JSON).read_text())
+    per_task = desc["clarification_per_task"]
+    assert per_task["computed"] and per_task["runs"] == 2 and per_task["n_tasks"] == conf["n_tasks"] == 4
+    assert per_task["rule"] == conf["rule"]
+    for lab in ("single", "fixed", "adaptive"):
+        c, d = conf["systems"][lab], per_task["systems"][lab]
+        assert (d["recall_any_key"]["mean"], d["recall_any_key"]["mean_exact"]) == (c["mean"], c["mean_exact"])
+        assert d["recall_must_ask_key"] == c["must_ask_key"]
+        assert d["patient_recall"]["mean"] == c["patient_grounded"]["mean"]
+        assert d["patient_recall"]["n_tasks"] == c["patient_grounded"]["n_tasks"]
+        assert d["unscorable_questions"] == c["unscorable_questions"] and d["runs"] == c["runs"]
+    single = per_task["systems"]["single"]
+    assert single["recall_any_key"]["mean_exact"] == "5/8"      # (3/4 + 1 + 0 + 3/4) / 4 over tasks
+    assert desc["clarification"]["single"]["recall_any_key"]["mean"] == 0.5     # per run, every scored run: kept
+    assert single["unscorable_questions"] == 7                  # runs of H2; every scored run gives 11
+    assert desc["clarification"]["single"]["coverage"]["unscorable"]["sum"] == 11
+    md, cmd = (batch / describe.DESCRIBE_MD).read_text(), (batch / "confirm.md").read_text()
+    assert "| single | 7 | 62.5% (4 tasks) | 31.2% (4 tasks) | 37.5% (4 tasks) | 7 |" in md
+    assert "| single | 62.5% |" in cmd and "| 31.2% (4 tasks) |" in cmd and "| 37.5% (" in cmd and " | 7 |" in cmd
+    assert "As in confirm.md: " + confirm.CLARIFICATION_RULE in md
+    assert "Must-ask answers received (key-matched), any carrying key, mean per run" in md
+    assert "Unscorable questions, every scored run" in md
+
+
+def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    batch = _clarification_fixture(tmp_path, labels=("single", "fixed", "single"))      # two systems, one label
+    desc = describe.describe_batch(batch, aces=False)
+    assert desc["clarification_per_task"] == {
+        "computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    assert ("The clarification measures of the analysis are not computed: the batch does not have one label per "
+            "system single, fixed and adaptive.") in describe.markdown(desc)
+
+
 @pytest.mark.demo_data
 def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
     batch = tmp_path / "dev-m8f-old"

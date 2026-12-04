@@ -13,12 +13,17 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
   the share of wrong final configs that passed the audit, and the share of correct final configs that ran into the
   repair cap. For the single agent the same table runs from its first self-tested config and is labelled
   "self-test". Runs that were never audited or self-tested have their own row, outside the denominators;
+- ``clarification_per_task``: must-ask answers received (key-matched) under any carrying key and under the must-ask
+  key alone, decisions asked about (patient-grounded recall) and unscorable questions, as the confirmatory analysis
+  computes them (``confirm.clarification``: the mean over underspecified tasks of the per-task mean, over the runs
+  of H2 and the runs that analysis uses), so that describe.md and confirm.md give the same numbers (plan §3, §4,
+  §6, §11);
 - ``clarification_table``: questions per run on underspecified and on fully specified tasks, must-ask answers
-  received (key-matched) under any carrying key and under the must-ask key alone, questions under an unmatched key,
-  answers received only through a carrying key, precision; and, when the batch folder has ``coverage.jsonl``, the
-  columns read from it: both patient-grounded recalls, unscorable questions, questions filed under a must-ask key
-  whose patient does not cover it, correct runs that received a must-ask answer only through questions that did not
-  cover it, and the S2a and S2b flags;
+  received (key-matched) under any carrying key and under the must-ask key alone as means per run (labelled so),
+  questions under an unmatched key, answers received only through a carrying key, precision; and, when the batch
+  folder has ``coverage.jsonl``, the columns read from it: both patient-grounded recalls per run, unscorable
+  questions over every scored run, questions filed under a must-ask key whose patient does not cover it, correct runs
+  that received a must-ask answer only through questions that did not cover it, and the S2a and S2b flags;
 - ``cost_table``: tokens per run split into specialist calls and all other calls, specialists called per task,
   model seconds next to wall-clock seconds, calls and list-price dollars;
 - ``routing_table``: for each adaptive run, the specialists triage selected against the profiles that the task's
@@ -71,6 +76,7 @@ from pathlib import Path
 
 import yaml
 
+from clinforma.eval import confirm as cf
 from clinforma.eval import fulldata
 from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
@@ -441,6 +447,32 @@ def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, Tas
             }
         out[lab] = entry
     return out
+
+
+def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, dict] | None) -> dict:
+    """The clarification measures as the confirmatory analysis computes them, on the runs it uses: one definition
+    (``confirm.clarification``), so that the two reports give the same numbers (plan §3, §4, §6, §11).
+
+    The runs are those of ``confirm.select``: run indices below R (the R of ``lock.json`` once the batch is locked,
+    else the largest R whose cells are all settled, ``confirm.choose_runs``), and the task and run index pairs that
+    every system has. Only for a batch with one label per system single, fixed and adaptive; for any other batch
+    (an ablation) ``computed`` is False and ``reason`` says why. Means are floats with the exact fraction beside
+    them (``mean_exact``), as in confirm.json. The coverage records are those describe reads: the batch's own
+    ``coverage.jsonl``, which confirm reads, unless ``--coverage`` names another file.
+    """
+    by_system: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        by_system[r.get("system")].add(cell(r)[0])
+    labels = tuple(next(iter(by_system[s])) for s in cf.SYSTEMS if len(by_system.get(s, ())) == 1)
+    if sorted(by_system, key=str) != sorted(cf.SYSTEMS) or len(set(labels)) != len(cf.SYSTEMS):
+        return {"computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    inputs = cf.read_batch(batch, labels)
+    lock_r = data_lock.lock_r(batch)
+    runs = lock_r or cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved)
+    sel = cf.select(inputs.rows, labels, runs, inputs.crashed, inputs.unresolved)
+    return {"computed": True, "runs": runs,
+            "runs_rule": "R of the lock" if lock_r else "largest R whose cells are all settled",
+            **cf.jsonable(cf.clarification(sel, coverage))}
 
 
 # ---------------------------------------------------------------------------
@@ -884,6 +916,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "outcome": outcome_table(runs, labels),
         "gate": gate,
         "clarification": clarification_table(runs, labels, tasks, cov),
+        "clarification_per_task": clarification_per_task(batch, rows, cov),
         "cost": cost_table(runs, labels),
         "routing": routing_table(runs, tasks),
         "groups": groups_table(runs, labels, tasks),
@@ -1047,9 +1080,10 @@ def markdown(desc: dict) -> str:
                      _mean_cell(c["recall_any_key"]), _mean_cell(c["recall_must_ask_key"]),
                      f"{_sum_cell(c['unmatched'])} of {c['questions']}", _sum_cell(c["carrier_only"]),
                      _mean_cell(c["precision"]), c["rejected"]])
+    out += _clarification_per_task_markdown(desc.get("clarification_per_task"), labels)
     out += _table(["System", "Runs (underspecified)", "Questions per run", "Runs (fully specified)",
-                   "Questions per run", "Must-ask answers received (key-matched), any carrying key",
-                   "... under the must-ask key alone", "Questions under an unmatched key",
+                   "Questions per run", "Must-ask answers received (key-matched), any carrying key, mean per run",
+                   "... under the must-ask key alone, mean per run", "Questions under an unmatched key",
                    "Must-ask answers received only through a carrying key", "Precision (descriptive)",
                    "Rejected questions"], rows)
     if desc["coverage"] is None:
@@ -1062,14 +1096,17 @@ def markdown(desc: dict) -> str:
             rows.append([lab, _mean_cell(cv["patient_recall"]), _mean_cell(cv["patient_recall_h2"]),
                          _sum_cell(cv["unscorable"]), _sum_cell(cv["filed_not_covering"]),
                          _sum_cell(cv["correct_runs_received_uncovered"]), cv["s2a"], cv["s2b"], cv["missing"]])
-        out += _table(["System", "Decisions asked about (by example patient)",
-                       "... with unscorable questions counted as for H2 (plan §5)", "Unscorable questions",
+        out += _table(["System", "Decisions asked about (by example patient), mean per run",
+                       "... with unscorable questions counted as for H2 (plan §5), mean per run",
+                       "Unscorable questions, every scored run",
                        "Questions under a must-ask key whose patient has a row and does not cover it",
                        "Correct runs that received a must-ask answer only through questions that did not cover it",
                        "S2a: wrong runs possibly lost", "S2b: correct runs possibly won (non-default answer)",
                        "Runs not in coverage.jsonl"], rows)
     out += ["Received is read from the logged answers: the answer contains the decision's sentence (plan §3). "
-            "Recall columns are means over the runs on underspecified tasks.", ""]
+            "The columns marked per run are means over the runs on underspecified tasks, and every scored run is "
+            "counted in the other columns: descriptive figures beside the measures above, which the analysis uses.",
+            ""]
 
     # Cost
     out += ["## Cost", ""]
@@ -1190,6 +1227,30 @@ def markdown(desc: dict) -> str:
                    "Latency p50 / p90 (s)", "$ list per run / total"], rows)
     out += _full_data_markdown(desc, labels)
     return "\n".join(out).rstrip() + "\n"
+
+
+def _share_cell(s: dict | None) -> str:
+    if s is None:
+        return "not computed (no `coverage.jsonl`)"
+    return "–" if s["mean"] is None else f"{float(s['mean']) * 100:.1f}% ({s['n_tasks']} tasks)"
+
+
+def _clarification_per_task_markdown(c: dict | None, labels: list[str]) -> list[str]:
+    """The clarification measures as confirm.md gives them; one line when they are not computed."""
+    if not c:
+        return []
+    if not c["computed"]:
+        return [f"The clarification measures of the analysis are not computed: {c['reason']}.", ""]
+    by_label = c["systems"]
+    rows = [[lab, by_label[lab]["runs"], _share_cell(by_label[lab]["recall_any_key"]),
+             _share_cell(by_label[lab]["recall_must_ask_key"]), _share_cell(by_label[lab]["patient_recall"]),
+             "not computed" if by_label[lab]["unscorable_questions"] is None else by_label[lab]["unscorable_questions"]]
+            for lab in labels if lab in by_label]
+    return (_table(["System", "Runs", "Must-ask answers received (key-matched), any carrying key",
+                    "... under the must-ask key alone", "Decisions asked about (by example patient)",
+                    "Unscorable questions in these runs"], rows)
+            + [f"As in confirm.md: {c['rule']}; run indices 0 to {c['runs'] - 1} ({c['runs_rule']}), the task and "
+               "run index pairs that every system has.", ""])
 
 
 def _near_cell(s: dict) -> str:

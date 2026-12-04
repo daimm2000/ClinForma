@@ -336,6 +336,33 @@ def test_accuracy_differences_and_recall_estimates():
     assert sec["recall"]["differences"]["fixed vs single"]["low"] is None     # all per-task differences equal
 
 
+def test_clarification_is_the_per_task_mean_over_the_runs_of_h2():
+    """Plan §6: the mean over underspecified tasks of the per-task mean; §5: unscorable questions in the same runs."""
+    rec = {S: {"u1": (1.0, 0.0), "u2": (1.0, None)}, X: {"u1": (1.0, 1.0), "u2": (0.5, 0.5)},
+           A: {"u1": (0.5, 1.0), "u2": (1.0, 1.0)}}
+    rows = [row(lab, t, i, recall=r, must_ask=["k1", "k2"], recall_one_key=None if r is None else r / 2)
+            for lab, by_task in rec.items() for t, rs in by_task.items() for i, r in enumerate(rs)]
+    rows += [row(lab, "full", i) for lab in (S, X, A) for i in (0, 1)]          # fully specified: not in the measures
+    cov = [{"label": cf.cell(r)[0], "task_id": r["task_id"], "run_index": r["run_index"], "n_unscorable": 1,
+            "patient_recall": None if r["recall"] is None else 1 - r["recall"]} for r in rows
+           if not (cf.cell(r)[0] == A and r["task_id"] == "u2")]                 # adaptive has none on u2
+    sel = cf.select(rows, runs=2)
+    out = cf.clarification(sel, {cf.cell(c): c for c in cov})
+    s = out["systems"][S]
+    assert out["rule"] == cf.CLARIFICATION_RULE and out["n_tasks"] == 2
+    assert s["recall_any_key"] == {"mean": F(3, 4), "n_tasks": 2}       # (1/2 + 1) / 2; per run it would be 2/3
+    assert s["recall_must_ask_key"] == {"mean": F(3, 8), "n_tasks": 2}
+    assert s["patient_recall"] == {"mean": F(1, 2), "n_tasks": 1}       # u2 left out: adaptive has no record there
+    assert (s["runs"], s["unscorable_questions"]) == (3, 3)             # not the run without a recall, nor "full"
+    assert out["systems"][A]["unscorable_questions"] == 2               # the runs of H2 that have a record
+    bare = cf.clarification(sel, None)["systems"][X]
+    assert bare["patient_recall"] is None and bare["unscorable_questions"] is None and bare["runs"] == 4
+    recall = cf.analyse(rows, runs=2, coverage=cov)["secondary"]["recall"]
+    assert recall["systems"][S]["mean"] == F(3, 4) and recall["systems"][S]["unscorable_questions"] == 3
+    assert recall["systems"][S]["must_ask_key"] == {"mean": F(3, 8), "n_tasks": 2}
+    assert recall["rule"] == cf.CLARIFICATION_RULE
+
+
 def test_tokens_medians_and_quartiles_per_run():
     rows = [row(S, "a", tokens=100), row(X, "a", tokens=200), row(A, "a", tokens=100),
             row(S, "a", 1, tokens=300), row(X, "a", 1, tokens=400), row(A, "a", 1, tokens=300)]

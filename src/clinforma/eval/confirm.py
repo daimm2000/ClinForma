@@ -38,6 +38,11 @@ The four members (plan §4, §5)
 - H3: mean log ``tokens_spent``, adaptive minus fixed; claimed below zero. Extra condition: the non-inferiority
   check (``analysis.non_inferior``) on all tasks. ``--interim`` gives no non-inferiority verdict.
 
+The clarification measures (plan §3, §5, §6, §11) are defined once, in ``clarification``, and ``describe`` reports
+them from it: key-matched recall under any carrying key and under the must-ask key alone, and patient-grounded
+recall, each the mean over underspecified tasks of the per-task mean over the runs of H2; and the unscorable
+questions of those same runs, per system.
+
 Held-out batches (``rows.is_heldout``) show counts and aggregate results only, on stdout and in both files: no
 task id, no per-task value. ``--list`` writes the task lists into the files (never to stdout).
 
@@ -112,6 +117,7 @@ class Run:
     at_cap: bool = False            # stopped at the token cap
     unmatched: int | None = None    # questions under an unmatched key
     origin: str = "row"             # row | crash (a system crash without a row) | unresolved (put back by S4)
+    recall_one_key: Fraction | None = None      # key-matched recall under the must-ask key alone, exact
 
     @property
     def cell(self) -> Cell:
@@ -151,7 +157,7 @@ def run_from_row(row: Mapping, failure_classes: Sequence[str] = SYSTEM_FAILURE_C
     return Run(label, task, ri, correct, status, before, exact(row.get("recall")), _positive(row.get("tokens_spent")),
                _positive(row.get("usd_list")), failure,
                row.get("stopped") == "budget" or row.get("failure_class") == "budget",
-               unmatched if isinstance(unmatched, int) else None)
+               unmatched if isinstance(unmatched, int) else None, recall_one_key=exact(row.get("recall_one_key")))
 
 
 def _missing_run(c: Cell, origin: str) -> Run:
@@ -341,8 +347,9 @@ def _h1(sel: Selection) -> dict:
 
 def _recall_means(sel: Selection, field: str = "recall", coverage: Mapping[Cell, Mapping] | None = None):
     """Per underspecified task, each label's mean recall over the runs that have one; tasks where a label has
-    none are left out. ``field`` other than "recall" reads that field from ``coverage`` for the runs that have a
-    key-matched recall (the same tasks and runs)."""
+    none are left out. ``field`` "recall_one_key" reads the recall under the must-ask key alone from the row, and
+    any other ``field`` is read from ``coverage``, for the runs that have a key-matched recall (the same tasks and
+    runs)."""
     means: dict[str, dict[str, Fraction]] = {}
     left, missing = [], 0
     for t in sel.underspecified:
@@ -354,12 +361,12 @@ def _recall_means(sel: Selection, field: str = "recall", coverage: Mapping[Cell,
                     continue
                 if field == "recall":
                     vals.append(r.recall)
+                    continue
+                v = r.recall_one_key if field == "recall_one_key" else exact((coverage.get(r.cell) or {}).get(field))
+                if v is None:
+                    missing += 1
                 else:
-                    v = exact((coverage.get(r.cell) or {}).get(field))
-                    if v is None:
-                        missing += 1
-                    else:
-                        vals.append(v)
+                    vals.append(v)
             m[lab] = _mean(vals)
         if any(v is None for v in m.values()):
             left.append(t)
@@ -645,6 +652,42 @@ def _sentences(h: dict[str, dict], labels: Sequence[str], interim: bool) -> None
 # Secondary comparisons (plan §6)
 # ---------------------------------------------------------------------------
 
+CLARIFICATION_RULE = ("the mean over underspecified tasks of the per-task mean (plan §6), over the runs that have "
+                      "a key-matched recall, on the tasks where every system has one: the tasks and runs of H2 "
+                      "(§4, §5)")
+
+
+def clarification(sel: Selection, coverage: Mapping[Cell, Mapping] | None) -> dict:
+    """The clarification measures, defined once for ``confirm`` and ``describe`` (plan §3, §4, §5, §6, §11).
+
+    Per system: must-ask answers received (key-matched) under any carrying key and under the must-ask key alone,
+    and decisions asked about (patient-grounded recall, from ``coverage``), each the mean over underspecified tasks
+    of the per-task mean (§6), over the runs of H2 (``CLARIFICATION_RULE``); and the unscorable questions of those
+    same runs (§5: H2's condition is computed on the same tasks and runs, with unscorable questions counted against
+    the claim, and their number is reported per system). Each measure gives its number of tasks: a task where one
+    system lacks the value is left out of that measure. Without ``coverage`` the patient-grounded recall and the
+    unscorable questions are None.
+    """
+    means = _recall_means(sel)[0]
+    one = _recall_means(sel, "recall_one_key")[0]
+    patient = _recall_means(sel, "patient_recall", coverage)[0] if coverage is not None else None
+    out = {"rule": CLARIFICATION_RULE, "n_tasks": len(means), "systems": {}}
+    for lab in sel.labels:
+        runs = [r for t in means for r in sel.cells[(t, lab)] if r.recall is not None]
+        unscorable = ([(coverage.get(r.cell) or {}).get("n_unscorable") for r in runs]
+                      if coverage is not None else [])
+        out["systems"][lab] = {
+            "runs": len(runs),
+            "recall_any_key": {"mean": _mean([m[lab] for m in means.values()]), "n_tasks": len(means)},
+            "recall_must_ask_key": {"mean": _mean([m[lab] for m in one.values()]), "n_tasks": len(one)},
+            "patient_recall": (None if patient is None else
+                               {"mean": _mean([m[lab] for m in patient.values()]), "n_tasks": len(patient)}),
+            "unscorable_questions": (sum(u for u in unscorable if isinstance(u, int))
+                                     if any(isinstance(u, int) for u in unscorable) else None),
+        }
+    return out
+
+
 def _secondary(sel: Selection, h3: dict, coverage: Mapping[Cell, Mapping] | None) -> dict:
     s, f, a = sel.labels
     acc = {}
@@ -663,21 +706,23 @@ def _secondary(sel: Selection, h3: dict, coverage: Mapping[Cell, Mapping] | None
                                 "low": d.low, "high": d.high, "split": d.split, "table": d.table,
                                 "opposite_signs": d.mean_difference * d.majority_difference < 0}
     means, _, _ = _recall_means(sel)
-    recall = {"n_tasks": len(means), "systems": {}, "differences": {}}
+    clar = clarification(sel, coverage)
+    recall = {"n_tasks": len(means), "rule": clar["rule"], "systems": {}, "differences": {}}
     pmeans = _recall_means(sel, "patient_recall", coverage)[0] if coverage is not None else None
     for lab in sel.labels:
         vals = [m[lab] for m in means.values()]
         low, high = an.accuracy_interval(vals)
+        c = clar["systems"][lab]
         sys_ = {"mean": _mean(vals), "low": low, "high": high,
                 "unmatched_questions": sum(r.unmatched or 0 for r in sel.of(lab)),
-                "runs_without_unmatched_count": sum(1 for r in sel.of(lab) if r.unmatched is None)}
+                "runs_without_unmatched_count": sum(1 for r in sel.of(lab) if r.unmatched is None),
+                "runs": c["runs"], "must_ask_key": c["recall_must_ask_key"]}
         if pmeans is not None:
             pv = [m[lab] for m in pmeans.values()]
             pl, ph = an.accuracy_interval(pv)
             sys_["patient_grounded"] = {"mean": _mean(pv), "low": pl, "high": ph, "n_tasks": len(pv)}
-            unscorable = [(coverage.get(r.cell) or {}).get("n_unscorable") for r in sel.of(lab)]
-            if any(isinstance(u, int) for u in unscorable):
-                sys_["unscorable_questions"] = sum(u for u in unscorable if isinstance(u, int))
+            if c["unscorable_questions"] is not None:       # in the runs of H2 (plan §5), as describe counts them
+                sys_["unscorable_questions"] = c["unscorable_questions"]
         recall["systems"][lab] = sys_
     for x, y in ((f, s), (a, s), (a, f)):
         c = _comparison(means, x, y)
@@ -1047,14 +1092,18 @@ def markdown(res: Mapping, title: str = "") -> str:
                  f"{_pts(d['low'])} to {_pts(d['high'])}{note} | {d['split'][0]}-{d['split'][1]} | "
                  f"{', '.join(map(str, d['table']))} |")
     rec = sec["recall"]
-    L += ["", f"Must-ask answers received (key-matched), over {rec['n_tasks']} underspecified tasks:", "",
-          "| System | Mean | 95% interval (Wilson, n = tasks) | Questions under unmatched keys | "
-          "Decisions asked about (by example patient) | Unscorable questions |", "|---|---|---|---|---|---|"]
+    L += ["", f"Must-ask answers received (key-matched), over {rec['n_tasks']} underspecified tasks: "
+              f"{rec.get('rule', CLARIFICATION_RULE)}. Unscorable questions are counted in the same runs.", "",
+          "| System | Mean | 95% interval (Wilson, n = tasks) | Under the must-ask key alone | "
+          "Questions under unmatched keys | Decisions asked about (by example patient) | Unscorable questions |",
+          "|---|---|---|---|---|---|---|"]
     for lab in labels:
         x = rec["systems"][lab]
         pg = x.get("patient_grounded")
         pg_text = f"{_pct(pg['mean'])} ({_pct(pg['low'])} to {_pct(pg['high'])})" if pg else f"not computed (no {COVERAGE})"
-        L.append(f"| {lab} | {_pct(x['mean'])} | {_pct(x['low'])} to {_pct(x['high'])} | "
+        one = x.get("must_ask_key") or {}
+        one_text = f"{_pct(one['mean'])} ({one['n_tasks']} tasks)" if one.get("mean") is not None else "not recorded"
+        L.append(f"| {lab} | {_pct(x['mean'])} | {_pct(x['low'])} to {_pct(x['high'])} | {one_text} | "
                  f"{x['unmatched_questions']} | {pg_text} | {x.get('unscorable_questions', 'n/a')} |")
     L += ["", "| Difference in recall | Mean | 95% interval (t, over tasks) | Split |", "|---|---|---|---|"]
     for name, d in rec["differences"].items():
