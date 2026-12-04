@@ -1093,10 +1093,13 @@ def _runs(items: list[list]) -> str:
 
 def markdown(desc: dict) -> str:
     labels = desc["labels"]
-    counted = desc.get("n_counted", desc["n_rows"])
+    sel = desc.get("selection")
+    if sel and sel.get("computed"):
+        counted = f"{desc['n_counted']} runs counted, as confirm counts them, from {desc['n_rows']} score rows"
+    else:           # no cell selection (an ablation batch; or a file made before it existed): every row
+        counted = f"{desc['n_rows']} scored runs" + (", every row counted" if sel else "")
     out = [f"# Descriptive tables: {desc['batch']}", "",
-           f"{counted} runs counted, as confirm counts them, from {desc['n_rows']} score rows; systems: "
-           f"{', '.join(labels)}. Counts only; no test is made here (docs/analysis_plan.md §11)."
+           f"{counted}; systems: {', '.join(labels)}. Counts only; no test is made here (docs/analysis_plan.md §11)."
            + (HELDOUT_NOTE if desc["heldout"] else ""), ""]
     notes = []
     chosen = cf.selection_note(desc.get("selection"))

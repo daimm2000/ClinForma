@@ -814,8 +814,12 @@ def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, m
     desc = describe.describe_batch(batch, aces=False)
     assert desc["clarification_per_task"] == {
         "computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    md = describe.markdown(desc)
     assert ("The clarification measures of the analysis are not computed: the batch does not have one label per "
-            "system single, fixed and adaptive.") in describe.markdown(desc)
+            "system single, fixed and adaptive.") in md
+    # no cell selection either (an ablation batch): the first line says every row is counted, not confirm's cells
+    assert f"{desc['n_rows']} scored runs, every row counted; systems:" in md
+    assert "as confirm counts them" not in md and "Every row is counted, not the cells confirm keeps" in md
 
 
 @pytest.mark.demo_data
