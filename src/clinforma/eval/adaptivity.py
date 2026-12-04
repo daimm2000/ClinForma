@@ -305,14 +305,19 @@ WORKFLOW_ENDS = ("audit_pass", "repair_cap", "no_audit")
 token cap, the spend cap, a model error, a crash: ``orchestrator``) stops the run wherever it is."""
 
 
-def began_repair(state: RunState) -> bool:
-    """Whether the run began a repair round: it finished one (``repair_rounds``), or its last audit round did not
-    pass every patient and the run did not end by its workflow (``WORKFLOW_ENDS``), so it stopped inside the repair
-    round that followed. ``workflow.run_adaptive`` and ``run_fixed`` count a round only at its end: a run stopped at
-    the token cap after the auditor's review and the consultation it led to still says ``repair_rounds`` 0."""
+def stopped_in_repair(state: RunState) -> bool:
+    """Whether the run stopped inside a repair round, the one that follows its last audit round: that round did not
+    pass every patient, and the run did not end by its workflow (``WORKFLOW_ENDS``)."""
     reports = state.audit_reports
-    return state.repair_rounds > 0 or (bool(reports) and not reports[-1].all_passed
-                                       and state.stopped not in WORKFLOW_ENDS)
+    return bool(reports) and not reports[-1].all_passed and state.stopped not in WORKFLOW_ENDS
+
+
+def began_repair(state: RunState) -> bool:
+    """Whether the run began a repair round: it finished one (``repair_rounds``), or it stopped inside one
+    (``stopped_in_repair``). ``workflow.run_adaptive`` and ``run_fixed`` count a round only at its end: a run
+    stopped at the token cap after the auditor's review and the consultation it led to still says
+    ``repair_rounds`` 0."""
+    return state.repair_rounds > 0 or stopped_in_repair(state)
 
 
 def _trace_rounds(state: RunState, trace: list[dict] | None) -> list[int] | None:
@@ -408,17 +413,34 @@ def _route(sent_to: object) -> tuple[str, str | None]:
 
 
 def expected_reviews(state: RunState) -> set[tuple[str, int]]:
-    """The reviews a run's trace records, as (who reviewed, repair round): in the adaptive graph the auditor reviews
-    the failures of each repair round whose audit round ran (``workflow.run_adaptive``; a config that failed on the
-    patients goes back to the implementer unreviewed); in the fixed workflow the specialists review the config in
-    every repair round (``workflow.run_fixed``). Traces written before the reviews were recorded (December 3, before
-    13:21) have none."""
+    """The reviews a run made in the repair rounds it finished (``repair_rounds``), which its trace records, as (who
+    reviewed, repair round): in the adaptive graph the auditor reviews the failures of each repair round whose audit
+    round ran (``workflow.run_adaptive``; a config that failed on the patients goes back to the implementer
+    unreviewed); in the fixed workflow the specialists review the config in every repair round
+    (``workflow.run_fixed``). Traces written before the reviews were recorded (December 3, before 13:21) have none.
+    The review of a round the run stopped inside is ``unfinished_review``."""
     reports = state.audit_reports
     if state.system == "adaptive":
         return {("auditor", r) for r in range(1, state.repair_rounds + 1) if r <= len(reports) and reports[r - 1].ok}
     if state.system == "fixed":
         return {("specialists", r) for r in range(1, state.repair_rounds + 1)}
     return set()
+
+
+def unfinished_review(state: RunState) -> tuple[str, int] | None:
+    """The review of the repair round the run stopped inside (``stopped_in_repair``), as (who reviewed, repair
+    round), which the run may or may not have made before it stopped, so that only its trace can say: the
+    auditor's when that round's audit ran (the adaptive graph sends a config that failed on the patients back to
+    the implementer unreviewed), the specialists' in the fixed workflow (after the implementer, in every round).
+    None when the run stopped inside no repair round, or that round has no review."""
+    if not stopped_in_repair(state):
+        return None
+    rnd = state.repair_rounds + 1
+    if state.system == "adaptive":
+        return ("auditor", rnd) if state.audit_reports[-1].ok else None
+    if state.system == "fixed":
+        return ("specialists", rnd)
+    return None
 
 
 def audit_facts(state: RunState | None, trace: list[dict] | None, questions: list[dict] | None) -> dict | None:
@@ -431,15 +453,17 @@ def audit_facts(state: RunState | None, trace: list[dict] | None, questions: lis
     owner it was sent to asked the user in that round), the ``consultations`` (one per owner and round) and the
     specialists' review ``issues`` of the fixed workflow; ``repair_questions``, the questions asked in a repair
     round (``_question_rounds``). A run whose trace lacks a review it should hold (``expected_reviews``: no trace, or
-    one written before the reviews were recorded) has the review fields as None (``recorded`` False); a run without
-    a review needs no trace."""
+    one written before the reviews were recorded) has the review fields as None (``recorded`` False), and so has a
+    run without a trace that stopped inside a repair round whose review it may have made (``unfinished_review``); a
+    run without a review needs no trace."""
     if state is None:
         return None
     reports = state.audit_reports
     ran = [r for r in reports if r.ok]
     reviews = [e for e in trace or [] if e.get("kind") == "review"]
     expected = expected_reviews(state)
-    recorded = not expected or (trace is not None and expected <= {(e.get("by"), e.get("round")) for e in reviews})
+    recorded = ((not expected and unfinished_review(state) is None)
+                or (trace is not None and expected <= {(e.get("by"), e.get("round")) for e in reviews}))
     rounds_known = questions is not None and all(q["round"] is not None for q in questions)
 
     def asked(rnd: int, owner: str) -> bool | None:
