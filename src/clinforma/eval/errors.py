@@ -444,8 +444,10 @@ def markdown(records: list[dict], title: str, per_run: bool, stamp: str | None =
     head = [stamp, ""] if stamp else []
     chosen = cf.selection_note(selection)
     tail = ["", "Runs: " + chosen] if chosen else []
-    if not records:
-        return "\n".join(head + [f"## Errors: {title}", "", "No wrong run in this batch."] + tail) + "\n"
+    if not records:         # with confirm's selection the batch may still hold wrong runs: those it does not count
+        none = ("No wrong run among the runs confirm counts." if selection and selection.get("computed")
+                else "No wrong run in this batch.")
+        return "\n".join(head + [f"## Errors: {title}", "", none] + tail) + "\n"
     by = counts(records)
     used = [c for c in CATEGORIES if any(c in cnt for cnt in by.values())]
     full = any("full_variant" in r for r in records)

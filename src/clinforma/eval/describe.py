@@ -390,7 +390,7 @@ def gate_table(runs: list[Run], labels: list[str]) -> dict:
         correct = [r for r in checked if r.status == "correct"]
         out[lab] = {
             "system": system,
-            "kind": "self-test" if system == "single" else "audit",
+            "kind": None if system is None else "self-test" if system == "single" else "audit",    # None: no run
             "runs": len(rs),
             "checked": len(checked),
             "not_checked": sum(is_checked(r) is False for r in rs),
@@ -969,7 +969,8 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
     the task and run index pairs that every system has, and a crashed cell as a failed run; ``selection`` says how
     many were left out. A crashed cell without a saved state (``confirm.crash_placeholder``) counts in the outcome,
     the gate, the groups and the other metrics, and in none of the tables of what a run did (questions, cost,
-    routing, decisions), whose values it does not have, as ``report.summarize_label`` counts it.
+    routing, decisions), whose values it does not have, as ``report.summarize_label`` counts it. When confirm counts
+    no run (no task keeps a run index for all three systems), every table is empty and ``selection`` says why.
 
     ``runs_below`` gives R (1: run index 0 alone, as the slides read a folder that holds later run indices): only the
     rows below it are read. By default R is the R of ``lock.json``, else the largest R whose cells are all settled.
@@ -987,9 +988,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         raise ValueError(f"no rows below R = {lock_r} of {batch / data_lock.LOCK}" if lock_r else
                          f"no rows below run index {runs_below} in {batch / 'scores.jsonl'}")
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
-    counted = cf.counted_rows(batch, runs=runs_below)          # plan §9: the runs that confirm counts
-    if not counted.rows:
-        raise ValueError("no task keeps a run index for all three systems (analysis plan §9)")
+    counted = cf.counted_rows(batch, runs=runs_below)          # plan §9: the runs that confirm counts (maybe none)
     labels = label_order(batch, rows)
     runs = [Run(r, load_state(r.get("run_id"))) for r in counted.rows]
     real = [r for r in runs if not r.row.get("no_row")]        # without crash placeholders: nothing of them is known
@@ -1164,7 +1163,7 @@ def markdown(desc: dict) -> str:
     for lab in labels:
         g = desc["gate"][lab]
         m = g["before_after"]
-        rows.append([lab, g["kind"], g["checked"],
+        rows.append([lab, g["kind"] or "–", g["checked"],
                      *(f"{m[b]['correct']} / {m[b]['runs_but_wrong']} / {m[b]['failed']}" for b in STATUSES),
                      g["repaired"], g["regressed"],
                      _frac(g["wrong_final_passed"], g["wrong_final"]) + (f" ({g['wrong_final_unknown']} unknown)"
@@ -1262,7 +1261,7 @@ def markdown(desc: dict) -> str:
             "in sequence in the fixed workflow.", ""]
 
     # Routing
-    out += ["## Routing (adaptive runs)", ""] + _routing_markdown(desc["routing"])
+    out += ["## Routing (adaptive runs)", ""] + _routing_markdown(desc["routing"], _no_adaptive_run(desc))
 
     # Groups
     out += ["## Groups", ""]
@@ -1352,19 +1351,26 @@ def _routing_totals(routing: dict) -> list[str]:
             for lab, tot in routing["totals"].items()]
 
 
-def _routing_markdown(routing: dict) -> list[str]:
+def _no_adaptive_run(desc: dict) -> str:
+    """What the routing section says without an adaptive run: with confirm's cell selection, the batch may still
+    hold adaptive runs that it does not count."""
+    counted = (desc.get("selection") or {}).get("computed")
+    return f"No adaptive run {'among the runs confirm counts' if counted else 'in this batch'}."
+
+
+def _routing_markdown(routing: dict, none: str = "No adaptive run in this batch.") -> list[str]:
     """The routing section: per task and run group (plan §11), or, for a held-out description (``_heldout_safe``),
-    the totals and counts alone."""
+    the totals and counts alone; ``none`` without an adaptive run (``_no_adaptive_run``)."""
     if "tasks" not in routing:
         if not routing["n_tasks"]:
-            return ["No adaptive run in this batch.", ""]
+            return [none, ""]
         counts = (f"- {routing['n_tasks']} tasks; tasks whose runs disagree: {routing['tasks_disagreeing']}; tasks "
                   f"without clinical areas in `tasks.yaml`: {routing['tasks_without_areas']}; areas that map to no "
                   f"profile: {routing['n_unmapped_areas']}")
         return (_routing_totals(routing) + [counts, "", f"The routing per task names held-out tasks: `--per-task` "
                                             f"writes it into {TASKS_MD}, for Howie's eyes only. " + ROUTING_RULE, ""])
     if not routing["tasks"]:
-        return ["No adaptive run in this batch.", ""]
+        return [none, ""]
     rows = []
     for e in routing["tasks"]:
         for g in e["groups"]:
@@ -1393,7 +1399,7 @@ def tasks_markdown(desc: dict) -> str:
     Howie's eyes only: ``main`` puts ``rows.FOR_HOWIE`` on its first line, and none of it is printed."""
     out = [f"# Per-task tables: {desc['batch']}", "",
            "The tasks behind the counts of describe.md, and the routing per task (docs/analysis_plan.md §11).", "",
-           "## Routing per task (adaptive runs)", ""] + _routing_markdown(desc["routing"])
+           "## Routing per task (adaptive runs)", ""] + _routing_markdown(desc["routing"], _no_adaptive_run(desc))
     runs = []
     for lab in desc["labels"]:
         o = desc["outcome"][lab]

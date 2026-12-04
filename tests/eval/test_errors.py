@@ -700,6 +700,29 @@ def test_a_crashed_cell_is_a_failed_run_whatever_its_config_and_needs_no_saved_s
     assert errors.stale_note(records) is None and errors.missing_note(records) is None
 
 
+def test_without_a_run_that_confirm_counts_the_errors_say_so_and_give_the_selection(tmp_path, runs, capsys):
+    """Plan §9: with no task that keeps a run index for all three systems, confirm counts no run. The batch has a
+    wrong run, so the analysis says that no wrong run is among the runs confirm counts, not that the batch has none,
+    and keeps the selection note, which says why (every task left out)."""
+    rows = [_row(run_id="single-a", system="single", task_id="a", status="correct"),
+            _row(run_id="fixed-b", system="fixed", task_id="b", status="correct"),
+            _row(run_id="adaptive-c", system="adaptive", task_id="c")]          # wrong, but its task is left out
+    batch = _write_batch(tmp_path / "dev-x", rows)
+    assert errors.main([str(batch)]) == 0
+    printed = capsys.readouterr().out
+    md = (batch / errors.ANALYSIS_MD).read_text()
+    assert "No wrong run among the runs confirm counts." in md and "No wrong run in this batch." not in md
+    assert "Runs: The runs that confirm counts" in md and "3 tasks left out: a, b, c." in md
+    assert "No wrong run among the runs confirm counts." in printed
+    counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+    assert counts["n_wrong"] == 0 and (counts["selection"]["runs_counted"], counts["selection"]["left_out_tasks"]) == (
+        0, 3)
+    # every row counted (an ablation batch, or no selection at all): the batch itself has no wrong run
+    assert "No wrong run in this batch." in errors.markdown([], "dev-y", True)
+    assert "No wrong run in this batch." in errors.markdown([], "dev-y", True, selection={
+        "computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"})
+
+
 def test_errors_count_the_runs_confirm_counts(tmp_path, runs, capsys):
     """Plan §9: a task and run index pair without a cell of every system is out of the analysis, and so is a task
     that keeps no run index; a crashed cell counts as a failed run. error_counts.json records how many were left out

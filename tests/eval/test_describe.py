@@ -859,6 +859,33 @@ def test_a_dev_batch_never_looks_for_a_task_folder_in_the_heldout_set(tmp_path, 
     assert touched == []
 
 
+def test_without_a_run_that_confirm_counts_describe_gives_the_selection_and_empty_tables(tmp_path, monkeypatch,
+                                                                                        capsys):
+    """Plan §9: with no task that keeps a run index for all three systems, confirm counts no run, and neither do the
+    tables; the description is still written, with the selection note that says every task was left out."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row("single", "a"), _row("fixed", "b"), _row("adaptive", "c", "runs_but_wrong")]
+    batch = tmp_path / "dev-no-shared-task"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    desc = describe.describe_batch(batch, aces=False)
+    assert (desc["n_rows"], desc["n_counted"]) == (3, 0)
+    assert (desc["selection"]["runs_counted"], desc["selection"]["left_out_tasks"]) == (0, 3)
+    assert all(desc["outcome"][lab]["runs"] == 0 and desc["cost"][lab]["runs"] == 0 for lab in labs)
+    assert describe.main([str(batch), "--no-aces"]) == 0
+    capsys.readouterr()
+    md = (batch / describe.DESCRIBE_MD).read_text()
+    assert "0 runs counted, as confirm counts them, from 3 score rows" in md and "3 tasks left out: a, b, c." in md
+    assert "## Outcome" in md and "No adaptive run among the runs confirm counts." in md    # c's run is not counted
+    assert desc["gate"]["single"]["kind"] is None and "| single | – | 0 |" in md            # no run: no check
+    held = tmp_path / "heldout-no-shared-task"                    # counts only: no task named
+    shutil.copytree(batch, held, ignore=shutil.ignore_patterns("describe.*"))
+    assert describe.main([str(held), "--no-aces", fulldata.PREVIEW_OPTION]) == 0
+    printed = capsys.readouterr().out
+    assert "3 tasks left out." in printed and "a, b, c" not in printed
+
+
 def test_a_runs_below_above_the_r_of_the_lock_describes_the_run_indices_below_the_lock(tmp_path, monkeypatch):
     """Plan §2: the rows below the lock's R are read, and the runs counted are those of the same run indices: the R
     given, at most the lock's, as the selection's rule says."""
