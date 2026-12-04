@@ -6,6 +6,7 @@
 #SBATCH --mem=48G
 #SBATCH --time=04:00:00
 #SBATCH --array=0-7
+#SBATCH --kill-on-invalid-dep=yes
 #SBATCH --output=/groups/mm6677_gp/hg2817/clinforma/logs/private/slurm-%x-%A_%a.out
 # Full-data scoring step 2 (scripts/downstream/README.md, "Full-data scoring"): the ACES rows of every config of an
 # export on every shard, one slice of the configs per array task. Resumable: shards already written are skipped, so
@@ -18,6 +19,8 @@
 # the repeat of a job that stopped for memory, time or the file system (default 1); FS_WORK=<folder> replaces the work
 # folder. compare --attempt 1 writes the repeat's exact lines (analysis plan §9): do not repeat it by hand.
 # The repeat's --mem and --time are four times the values above, read from this file: change them here only.
+# --kill-on-invalid-dep=yes: submitted with a --dependency that can no longer be met, the job is cancelled, not left
+# pending for ever (the README's steps and the repeat submit it without one; the option does nothing then).
 # Exit code 2 (a refusal): the reason is in $STATUS/<status name>.error.txt (counts, folders and config shas only).
 set -euo pipefail
 source /groups/mm6677_gp/hg2817/clinforma/code/current/scripts/downstream/c2b2/env.sh

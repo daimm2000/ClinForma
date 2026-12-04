@@ -9,7 +9,7 @@ import yaml
 
 from clinforma.eval import fulldata, rescore
 from clinforma.eval.check_task import load_task
-from clinforma.eval.rows import cell, read_rows
+from clinforma.eval.rows import FOR_HOWIE, FOR_HOWIE_KEY, cell, read_rows
 from clinforma.eval.scorer import Score
 from clinforma.paths import REPO_ROOT, runs_dir
 from clinforma.spec import TaskSpec
@@ -223,6 +223,7 @@ def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monk
     assert info["variant"] == {"same_minute_free": False, "excluded_demo_spans": []}
     assert info["verdict_changes"] == [
         {"label": "adaptive", "task_id": PLAIN.name, "run_index": 0, "old": "runs_but_wrong", "new": "correct"}]
+    assert "verdict_changes_count" not in info and not (out / "logs").exists()      # a development batch: the list
     assert info["only_labels"] is None and info["task_root"] is None and info["heldout"] is False
 
     summary = json.loads((out / "summary.json").read_text())
@@ -271,11 +272,21 @@ def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch
     assert "| adaptive |" not in printed.out and not (out / "table.md").exists() and not (out / "summary.json").exists()
     assert printed.out.startswith(fulldata.PREVIEW_STAMP) and "no report" in printed.out
     assert f"fullscore export {out}" in printed.out and f"fullscore apply {out}" in printed.out
+    assert fulldata.HELDOUT_EXPORT in printed.out              # the export is never committed
     new = read_rows(out)
     assert new[0]["must_ask"] == [must[0]["key"]] and new[0]["task_set"] == "heldout"   # the folder under --task-root
     info = json.loads((out / "rescore.json").read_text())
     assert info["heldout"] is True and Path(info["task_root"]) == root.resolve() and info["changed"]["must_ask"] == 2
     assert info["report"] is False
+    # the rows whose status changed name held-out tasks: rescore.json, which may be committed, gets their number; the
+    # list goes to logs/ (git ignores results/eval/*/logs/), its first key saying whose eyes it is for
+    assert "verdict_changes" not in info and info["verdict_changes_count"] == 1
+    assert PLAIN.name not in (out / "rescore.json").read_text()
+    listed = json.loads((out / "logs" / "verdict_changes.json").read_text())
+    assert list(listed)[0] == FOR_HOWIE_KEY and listed[FOR_HOWIE_KEY] == FOR_HOWIE
+    assert listed["verdict_changes"] == [
+        {"label": "adaptive", "task_id": PLAIN.name, "run_index": 0, "old": "runs_but_wrong", "new": "correct"}]
+    assert f"1 row changed status: listed in {out / 'logs' / 'verdict_changes.json'}, for Howie's eyes" in printed.out
     preview = tmp_path / "eval" / "formal-r2"                              # asked for: a stamped preview, no figure
     assert rescore.main([str(src), "--out", str(preview), "--task-root", str(root), "--demo-preview"]) == 0
     printed = capsys.readouterr()
@@ -544,6 +555,33 @@ def test_after_the_lock_a_rescoring_keeps_the_run_indices_below_r(tmp_path, runs
     run0 = write_batch(tmp_path / "heldout-y", [old_row("r-gone-1", "single")])     # run index 0 alone: no lock needed
     assert rescore.main([str(run0), "--out", str(tmp_path / "heldout-y-r1"), "--demo-preview"]) == 0
     assert (tmp_path / "heldout-y-r1" / "table.md").exists()
+
+
+EARLY = {"started": "2026-12-06T10:00:00-05:00", "seconds": 5.0}
+LATE = {"started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0}      # started before Dec 12, 23:59, ended after
+
+
+def test_the_attempts_that_ended_after_the_lock_stay_behind_with_their_rows(tmp_path, runs, capsys):
+    """A lock made after Dec 12, 23:59 is recorded then, and an attempt that ended later is outside the confirmatory
+    data (lock.after_lock): the rescoring leaves its row and its record behind, and counts the rows."""
+    src = write_batch(tmp_path / "heldout-y", [old_row("r-gone-1", "single", attempt=1),
+                                              old_row("r-gone-2", "fixed", attempt=2)])
+    records = [dict(attempt("single", 0, "complete"), **EARLY), dict(attempt("fixed", 0, "infra"), **EARLY),
+               dict(attempt("fixed", 0, "complete", n=2), **LATE)]
+    (src / "attempts.jsonl").write_text(lines(records + [LOCK_NOTE]))
+    (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
+                                               "R": 1}))
+    out = tmp_path / "heldout-y-r"
+    assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
+    printed = capsys.readouterr().out
+    assert "1 row of an attempt that ended after the time of the lock left out" in printed
+    assert [r["run_id"] for r in read_rows(out)] == ["r-gone-1"]
+    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == records[:2] + [LOCK_NOTE]
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["left_out_after_lock"], info["source_rows"], info["rows"]) == (1, 1, 1)
+    plain = write_batch(tmp_path / "dev-y", [old_row("r-gone-1", "single", attempt=1)])      # no lock: nothing left
+    info, _ = rescore.rescore_batch(plain, tmp_path / "dev-y-r", figures=False)
+    assert info["left_out_after_lock"] == 0
 
 
 def test_runs_keeps_the_run_indices_below_it_in_a_development_batch(tmp_path, runs, capsys):

@@ -55,7 +55,7 @@ def batch(folder, rows, full=False):
     folder.mkdir()
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     if full:
-        (folder / fulldata.PROVENANCE).write_text("{}")
+        (folder / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     return folder
 
 
@@ -153,6 +153,40 @@ def test_a_heldout_batch_not_scored_on_the_full_data_is_refused_unless_a_preview
     main([str(REPLAY), "--batch", str(full)])
     md = capsys.readouterr().out
     assert md.startswith(HELDOUT_LINE + "\n\n## ") and "DEMO PREVIEW" not in md
+
+
+def heldout_three_runs(tmp_path, name, run_index=0):
+    """A held-out batch scored on the full data, whose task set is a scratch folder (hard rule 2), with run indices 0
+    to 2: the saved run's row at ``run_index`` and two other runs at the other run indices."""
+    held = str(tmp_path / "heldout")
+    others = [i for i in range(3) if i != run_index]
+    rows = [dict(ROW, task_set=held, run_index=run_index, **FULL)]
+    rows += [dict(ROW, run_id=f"another-run-{i}", task_set=held, run_index=i, **FULL) for i in others]
+    return batch(tmp_path / name, rows, full=True)
+
+
+def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, capsys):
+    # plan §2: until the lock their score rows are not read; refused before the run's row is looked up
+    d = heldout_three_runs(tmp_path, "heldout-full")
+    out = tmp_path / "cs.md"
+    with pytest.raises(SystemExit) as stop:
+        main([str(REPLAY), "--batch", str(d), "--out", str(out)])
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "not locked yet" in err and "python -m clinforma.eval.lock" in err
+    assert not out.exists()
+
+
+def test_a_locked_heldout_batch_gives_the_rows_below_r_only(tmp_path, capsys):
+    d = heldout_three_runs(tmp_path, "heldout-full")
+    (d / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
+    main([str(REPLAY), "--batch", str(d)])
+    assert f"Run `{RUN_ID}`: **runs_but_wrong** on full MIMIC-IV" in capsys.readouterr().out
+    late = heldout_three_runs(tmp_path, "heldout-late-full", run_index=2)      # the run's own row is at R
+    (late / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
+    with pytest.raises(SystemExit):
+        main([str(REPLAY), "--batch", str(late)])
+    assert "run indices of 2 or more are not used (analysis plan §2)" in capsys.readouterr().err
 
 
 def test_a_batch_without_the_run_is_an_error(tmp_path, capsys):

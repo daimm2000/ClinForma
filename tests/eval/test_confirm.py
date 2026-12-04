@@ -288,6 +288,21 @@ def test_h3_token_test_rejected_but_non_inferiority_fails():
     assert "list price" in h3["sentence"]
 
 
+def test_h3_split_counts_the_tasks_with_fewer_tokens_first(tmp_path):
+    # plan §14: every comparison carries its split, the tasks that went the claimed way first; H3 claims that the
+    # adaptive graph uses fewer tokens than the fixed workflow, so its split is (fewer, more), as confirm.md labels it
+    rows = []
+    for i, t in enumerate(tasks(8)):        # adaptive fewer tokens on 6 tasks, more on 2
+        rows += [row(S, t), row(X, t, correct=True, tokens=100_000),
+                 row(A, t, correct=True, tokens=50_000 if i < 6 else 200_000)]
+    h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]
+    assert tuple(h3["split"]) == (6, 2)
+    b = _write(tmp_path / "dev-x", rows)
+    assert cf.main([str(b)]) == 0
+    assert tuple(json.loads((b / "confirm.json").read_text())["hypotheses"]["H3"]["split"]) == (6, 2)
+    assert "| 8; split 6-2 (fewer-more) |" in (b / "confirm.md").read_text()
+
+
 def test_h3_token_test_not_rejected_wording():
     rows = batch({t: (1, 1, 1) for t in tasks(3)})
     h3 = cf.analyse(rows, runs=1)["hypotheses"]["H3"]
@@ -557,6 +572,29 @@ def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
     assert (two.crashed, two.unresolved, two.unscored, two.sessions) == (one.crashed, one.unresolved, one.unscored,
                                                                          one.sessions)
     assert one.crashed == {(S, "t06", 0)} and not one.unresolved and len(two.sessions) == 1
+    # the functions that count crashed cells and attempts skip a note themselves, whatever cell or class it names
+    named = [dict(note, label=S, task_id="t06", run_index=0), dict(note, label=X, task_id="t06", run_index=0,
+                                                                     **{"class": "crash_system"})]
+    assert cf.attempt_cells(attempts + named, rows) == ({(S, "t06", 0)}, set(), set())
+    assert [s["attempts"] for s in cf.attempt_sessions(attempts + named + [note])] == [1]
+
+
+def test_an_attempt_that_ended_after_the_lock_and_its_row_are_not_read(tmp_path):
+    """A lock made after Dec 12, 23:59 is recorded then; a rerun that ended later is outside the confirmatory data
+    (lock.after_lock), with its row: its cell had a rerun outstanding at the lock, so it is unresolved (plan §9)."""
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    late_row = dict(next(r for r in _six_up() if r["label"] == S and r["task_id"] == "t06"), attempt=2)
+    attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "infra",
+                 "started": "2026-12-06T10:00:00-05:00", "seconds": 5.0},
+                {"label": S, "task_id": "t06", "run_index": 0, "attempt": 2, "class": "complete",
+                 "started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0}]
+    b = _write(tmp_path / "dev-x", rows + [late_row], attempts=attempts)
+    assert (S, "t06", 0) in {cf.cell(r) for r in cf.read_batch(b).rows}       # no lock: every row
+    (b / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
+                                             "R": 1}))
+    inputs = cf.read_batch(b)
+    assert (S, "t06", 0) not in {cf.cell(r) for r in inputs.rows} and inputs.unresolved == {(S, "t06", 0)}
+    assert [s["attempts"] for s in inputs.sessions] == [1]
 
 
 def test_a_cut_short_line_of_the_attempt_log_is_passed_over_and_counted(tmp_path):
@@ -694,7 +732,7 @@ def test_s2_flags_of_a_full_data_folder_come_from_coverage_computed_on_its_rows(
     rows = _full(_six_up())
     copied = _coverage(1.0, s2a={(S, "t00")})                     # records without s2a_data, as before the field
     b = _write(tmp_path / "dev-x-full", rows, coverage=copied)
-    (b / fulldata.PROVENANCE).write_text("{}")
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     assert cf.main([str(b)]) == 0
     sens = json.loads((b / "confirm.json").read_text())["sensitivity"]
     assert sens["S2a"]["run"] is False and sens["S2b"]["run"] is False and sens["S2a+S2b"]["run"] is False
@@ -723,7 +761,7 @@ def test_a_development_batch_is_a_preview_and_says_so_first_everywhere(tmp_path,
 
 def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path, capsys):
     b = _write(tmp_path / "dev-x-full", _full(_six_up()))
-    (b / fulldata.PROVENANCE).write_text("{}")
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     assert cf.main([str(b)]) == 0
     out = capsys.readouterr().out
     assert fulldata.PREVIEW_STAMP not in out + (b / "confirm.md").read_text()
@@ -744,7 +782,7 @@ def test_a_heldout_batch_without_full_data_scores_is_refused_unless_previewed(tm
 
 def test_an_s1_or_s3_batch_on_the_demo_data_makes_the_analysis_a_preview(tmp_path, capsys):
     b = _write(tmp_path / "dev-x-full", _full(_six_up()))
-    (b / fulldata.PROVENANCE).write_text("{}")
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     s1 = _write(tmp_path / "dev-x-s1", _six_up())                 # rescored on the demo data, not applied
     assert cf.main([str(b), "--s1", str(s1)]) == 0
     assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP)

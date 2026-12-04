@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from clinforma.audit import AuditReport
+from clinforma.eval import fulldata
 from clinforma.eval import fullscore as fs
 from clinforma.eval.rows import read_rows
 from clinforma.paths import REPO_ROOT, demo_data_path, meds_dataset_dir, runs_dir
@@ -356,6 +357,7 @@ def test_export_writes_each_distinct_config_once_with_a_manifest(tmp_path, batch
     fs.print_export(m, out)
     shown = capsys.readouterr().out
     assert PLAIN.name in shown and "6 distinct configs" in shown and "2 alternatives" in shown
+    assert fulldata.HELDOUT_EXPORT not in shown               # a development export is committed (the README)
 
 
 def test_export_takes_no_alternative_from_a_task_without_the_folder(tmp_path, batch):
@@ -392,10 +394,89 @@ def test_export_takes_the_reference_from_the_task_folders_the_batch_was_scored_a
 def test_export_of_a_heldout_batch_prints_counts_only(tmp_path, batch, capsys):
     held = tmp_path / "eval" / "heldout-x"
     batch.rename(held)
-    assert fs.main(["export", str(held), "--out", str(tmp_path / "export")]) == 0
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "export"), "--runs", "1"]) == 0    # before the lock
     shown = capsys.readouterr().out
     assert PLAIN.name not in shown and "r-single" not in shown and "outcome.boundary" not in shown
-    assert "1 task" in shown and "6 runs" in shown and "6 distinct configs" in shown
+    assert "1 task" in shown and "3 runs" in shown and "6 distinct configs" in shown
+    assert fulldata.HELDOUT_EXPORT in shown                   # held-out references and configs: never committed
+
+
+def three_runs(tmp_path: Path, name: str = "heldout-x") -> Path:
+    """A batch with run indices 0 to 2 of the three systems on the plain task, each run saved; held-out when its
+    folder's name says so (a scratch folder with synthetic rows: CLAUDE.md hard rule 2)."""
+    rows = []
+    for i in range(3):
+        for system in ("single", "fixed", "adaptive"):
+            save(f"r-{system}-{i}", REF, system=system)
+            rows.append(row(system, i))
+    return write_batch(tmp_path / "eval" / name, rows)
+
+
+LOCKED_R2 = {"locked_at": "2026-12-10T08:00:00-05:00", "condition": "settled", "R": 2}
+
+
+def test_export_of_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, capsys):
+    # plan §2 and ROADMAP W9: no full-data scoring of run index 1 or 2 before the lock; as rescore, run index 0
+    # alone (--runs 1) until then
+    held = three_runs(tmp_path)
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e0")]) == 2
+    err = capsys.readouterr().err
+    assert "not locked yet" in err and "--runs 1" in err and "an export" in err
+    assert not (tmp_path / "e0").exists()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e2"), "--runs", "2"]) == 2
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e1"), "--runs", "1"]) == 0
+    m = json.loads((tmp_path / "e1" / "manifest.json").read_text())
+    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and len(m["runs"]) == 3
+
+
+def test_export_of_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
+    held = three_runs(tmp_path)
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e")]) == 0
+    m = json.loads((tmp_path / "e" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and {r["run_index"] for r in m["runs"]} == {0, 1} and len(m["runs"]) == 6
+    capsys.readouterr()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e3"), "--runs", "3"]) == 2
+    assert "beyond R = 2" in capsys.readouterr().err and not (tmp_path / "e3").exists()
+
+
+LOCKED_AT_LATEST = {"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline", "R": 2}
+
+
+def with_a_late_rerun(folder: Path) -> None:
+    """The fixed run at run index 1 becomes a rerun (attempt 2) that started before Dec 12, 23:59 and ended after
+    it; every other row is a first attempt that ended on Dec 6. The attempt log says so."""
+    rows = [dict(r, attempt=2 if (r["label"], r["run_index"]) == ("fixed", 1) else 1) for r in read_rows(folder)]
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    early = {"started": "2026-12-06T10:00:00-05:00", "seconds": 5.0}
+    records = [{"label": r["label"], "task_id": r["task_id"], "run_index": r["run_index"], "attempt": 1,
+                "class": "infra" if r["attempt"] == 2 else "complete", **early} for r in rows]
+    records.append({"label": "fixed", "task_id": PLAIN.name, "run_index": 1, "attempt": 2, "class": "complete",
+                    "started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0})
+    (folder / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in records))
+
+
+def test_export_and_apply_leave_out_an_attempt_that_ended_after_the_lock(tmp_path, runs, capsys):
+    # a lock made after Dec 12, 23:59 is recorded then; an attempt that ended later is outside the confirmatory data
+    # (lock.after_lock), with its row, as the run indices at R or above are
+    held = three_runs(tmp_path)
+    with_a_late_rerun(held)
+    (held / "lock.json").write_text(json.dumps(LOCKED_AT_LATEST))
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e")]) == 0
+    m = json.loads((tmp_path / "e" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and len(m["runs"]) == 5 and ("fixed", 1) not in {
+        (r["label"], r["run_index"]) for r in m["runs"]}
+    held2, scores = _all_runs_scored(tmp_path / "b", runs)
+    with_a_late_rerun(held2)
+    (held2 / "lock.json").write_text(json.dumps(LOCKED_AT_LATEST))
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held2), "--scores", str(scores), "--out", str(out)]) == 0
+    assert ("fixed", 1) not in {(r["label"], r["run_index"]) for r in read_rows(out)} and len(read_rows(out)) == 5
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["left_out"], info["left_out_after_lock"]) == (5, 3, 1)
+    copied = [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()]
+    assert len(copied) == 6 and all(a["attempt"] == 1 for a in copied)       # the late rerun stays behind
+    assert "1 row of an attempt that ended after the time of the lock left out" in capsys.readouterr().out
 
 
 DEV_TASKS = sorted(p.name for p in DEV.iterdir() if (p / "request.md").is_file())
@@ -1030,10 +1111,13 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
     assert all(_attempt(work, n) == {"attempt": 2} for n in (*twice, "disk"))
     assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
-    # a further try is a decision outside plan §9: only an explicitly higher --attempt labels such a config again
+    # a further try would be outside plan §9, and --attempt 3 is refused: nothing is labelled, nothing recorded
     calls.clear()
-    fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
-    assert set(calls) == {"oom"} and _attempt(work, "oom") == {"attempt": 3}
+    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
+        fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
+    assert not calls and _attempt(work, "oom") == {"attempt": 2}
+    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
+        fs.score_configs(meds, export, work, attempt=3)
 
 
 def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_aside(tmp_path):
@@ -1101,6 +1185,26 @@ def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, m
     with pytest.raises(ValueError):
         fs.main(compare)
     assert not err.exists()
+
+
+def test_an_attempt_other_than_one_or_two_is_refused_with_its_reason_in_the_error_file(tmp_path):
+    """Plan §9: the labels job is repeated once, so --attempt is 1 (the first job) or 2 (its repeat). labels and
+    compare refuse any other (exit code 2), with the reason in --error-file as other refusals; labels labels nothing
+    and records no attempt."""
+    assert fs.MAX_ATTEMPT == 2
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL)
+    work, out, err = tmp_path / "work", tmp_path / "s" / "full_scores.json", tmp_path / "status" / "job.error.txt"
+    common = ["--meds-root", str(meds), "--export", str(export), "--work", str(work), "--error-file", str(err)]
+    for attempt in ("3", "0"):
+        assert fs.main(["labels", *common, "--attempt", attempt]) == 2
+        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first labels job and 2 for its "
+                                          f"repeat, not {attempt}: the labels job is repeated once")
+        assert not work.exists()
+        assert fs.main(["compare", *common, "--out", str(out), "--attempt", attempt]) == 2
+        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first compare and 2 after the "
+                                          f"repeat of the labels job, not {attempt}: the labels job is repeated once")
+        assert not out.exists() and not fs.repeat_path(out).exists()
 
 
 def test_compare_refuses_configs_that_no_labels_call_has_started_on(tmp_path, capsys):
@@ -1351,8 +1455,8 @@ def assert_no_small_counts(doc: dict) -> None:
 def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = True) -> dict:
     """A scores document as compare writes it, with the given entries for the configs of the plain task."""
     return {"format": fs.FORMAT, "created": "2026-12-05T10:00:00", "code_commit": "def5678",
-            "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "n_shards": 300,
-                        "n_subjects": 300000},
+            "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "etl_name": "MEDS_transforms",
+                        "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 366, "n_subjects": 364627},
             "export": {"batch": manifest["batch"], "git_commit": manifest["git_commit"]},
             "s1": {"n_spans": 1000, "n_spans_hospital": 900, "n_spans_icu": 100, "n_subjects_with_span": 900},
             "tasks": {PLAIN.name: {"reference": manifest["tasks"][PLAIN.name]["reference"],
@@ -1433,6 +1537,7 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     prov = json.loads((out / fs.PROVENANCE).read_text())
     assert prov == info and prov["source"].endswith("dev-x") and prov["rows"] == 6
     assert prov["scores"]["dataset"]["dataset_version"] == "3.1:0.5.0" and prov["scores"]["code_commit"] == "def5678"
+    assert prov["scores"]["full_data"] is True and fulldata.check(out) is None      # the accepted full build
     assert prov["crosstab"]["fixed"] == {"correct": {"runs_but_wrong": 1, "correct": 1}}
     assert prov["crosstab"]["adaptive"] == {"runs_but_wrong": {"failed": 1}, "failed": {"failed": 1}}
     assert prov["changed"]["status"] == 2 and prov["status_changes"] and prov["status_changes_count"] == 2
@@ -1460,6 +1565,28 @@ def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, s
     fs.apply_scores(batch, scores, out, figures=False)
     assert (out / "attempts.jsonl").read_text() == (batch / "attempts.jsonl").read_text()
     assert (out / "rescore.json").read_text() == (batch / "rescore.json").read_text()
+
+
+def test_apply_carries_over_no_file_computed_from_demo_statuses(tmp_path, scored, capsys):
+    # coverage.jsonl's S2 flags read the status of the run's row (eval/coverage.py), which in the source is the demo
+    # data's: it stays behind, and coverage runs on the new folder (ROADMAP W7.4). What apply copies holds no status:
+    # the runner's logs, the batch config, rescore.json (the task folders and the variant the rows were scored with)
+    batch, scores, _ = scored
+    cov = {"preview": "DEMO PREVIEW", "label": "fixed", "task_id": PLAIN.name, "run_index": 0, "patient_recall": 1.0,
+           "s2a": False, "s2b": True, "s2a_data": "demo"}
+    (batch / "coverage.jsonl").write_text(json.dumps(cov) + "\n")
+    (batch / "attempts.jsonl").write_text(json.dumps({"label": "single", "task_id": PLAIN.name, "run_index": 0,
+                                                      "class": "complete"}) + "\n")
+    (batch / "rescore.json").write_text(json.dumps({"task_root": None, "variant": {"same_minute_free": False}}))
+    out = tmp_path / "out"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    assert not (out / "coverage.jsonl").exists()
+    assert sorted(p.name for p in out.iterdir() if not p.name.startswith("fig_")) == [
+        "attempts.jsonl", "config.resolved.yaml", fs.PROVENANCE, "rescore.json", "scores.jsonl", "summary.json",
+        "table.md"]
+    assert json.loads((out / fs.PROVENANCE).read_text())["not_copied"] == ["coverage.jsonl"]
+    shown = capsys.readouterr().out
+    assert f"python -m clinforma.eval.coverage {out}" in shown and "demo" in shown
 
 
 def with_alternatives(doc: dict) -> dict:
@@ -1623,6 +1750,91 @@ def test_apply_never_writes_over_a_batch_or_applies_twice(tmp_path, scored):
         fs.apply_scores(tmp_path / "once", scores, tmp_path / "twice", figures=False)
 
 
+def _all_runs_scored(tmp_path: Path, runs) -> tuple[Path, Path]:
+    """A batch with run indices 0 to 2 exported whole as a development batch (before the rule of the lock, or by an
+    older export), its scores file, and its attempt log; then renamed held-out (a scratch folder)."""
+    dev = three_runs(tmp_path, "dev-x")
+    m = fs.export(dev, tmp_path / "export")
+    scores = tmp_path / "s.json"
+    scores.write_text(json.dumps(scores_for(m, {fs.config_sha(REF): entry(True, reference=True)})))
+    attempts = [{"label": "single", "task_id": PLAIN.name, "run_index": i, "class": "complete"} for i in range(3)]
+    (dev / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    return dev.rename(dev.parent / "heldout-x"), scores
+
+
+def test_apply_to_a_heldout_batch_with_later_runs_keeps_run_index_0_until_the_lock(tmp_path, runs, capsys):
+    # plan §2: until the lock the score rows of run index 1 and 2 are not read; apply keeps run index 0 alone
+    held, scores = _all_runs_scored(tmp_path, runs)
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0
+    assert {r["run_index"] for r in read_rows(out)} == {0}
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["run_limit"], info["left_out"]) == (3, 1, 6)
+    assert info["run_limit_rule"].startswith("before the lock")
+    assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0]
+    assert yaml.safe_load((out / "config.resolved.yaml").read_text())["runs"] == 1
+    assert not (out / "lock.json").exists()
+    shown = capsys.readouterr().out
+    assert "6 rows at or above run index 1 left out (before the lock" in shown
+
+
+def test_apply_to_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
+    held, scores = _all_runs_scored(tmp_path, runs)
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0
+    assert {r["run_index"] for r in read_rows(out)} == {0, 1}
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["run_limit"], info["left_out"]) == (6, 2, 3)
+    assert info["run_limit_rule"] == "R of the lock (lock.json)"
+    assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0, 1]
+    assert (out / "lock.json").read_text() == (held / "lock.json").read_text()
+    assert json.loads((out / "summary.json").read_text())["systems"]["single"]["n_runs"] == 2
+    assert "3 rows at or above run index 2 left out (R of the lock" in capsys.readouterr().out
+
+
+# The demo build, as compare records it when the jobs are tested with MEDS_ROOT=$C/data/mimiciv_demo (README)
+DEMO_BUILD = {"dataset_name": "MIMIC-IV", "dataset_version": "2.2:0.5.0", "etl_name": "MEDS_transforms",
+              "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 3, "n_subjects": 100}
+
+
+def test_apply_with_scores_of_another_build_writes_a_preview_and_says_so(tmp_path, scored, capsys):
+    # ROADMAP W2c.1: a folder made from scores of the demo build (or any build but the accepted one) must not pass
+    # as a result. Apply does not refuse it, so the jobs can still be tested on the demo build.
+    batch, scores, doc = scored
+    scores.write_text(json.dumps({**doc, "dataset": DEMO_BUILD}))
+    out = tmp_path / "eval" / "dev-x-full"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    shown = capsys.readouterr().out
+    [line] = [x for x in shown.splitlines() if "accepted full build" in x]
+    assert f"{out} is a preview, not a result" in line and fulldata.described(fulldata.FULL_BUILD) in line
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert info["scores"]["full_data"] is False and info["scores"]["dataset"] == DEMO_BUILD
+    stamp = fulldata.check(out)
+    assert stamp.startswith(fulldata.PREVIEW_STAMP + "\n") and fulldata.described(DEMO_BUILD) in stamp
+    assert (out / "table.md").read_text().startswith(stamp + "\n\n## ")
+    assert json.loads((out / "summary.json").read_text())["preview"] == stamp
+
+
+def test_a_heldout_batch_applied_from_another_build_is_refused_by_the_next_tool(tmp_path, scored, capsys):
+    from tests.test_evaluate import load_evaluate
+
+    batch, scores, doc = scored
+    held = batch.parent / "heldout-x"
+    batch.rename(held)
+    scores.write_text(json.dumps({**doc, "dataset": DEMO_BUILD}))
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0      # apply goes on
+    assert "is a preview, not a result" in capsys.readouterr().out
+    ev = load_evaluate()
+    assert ev.main(["--table", str(out)]) == 3                  # the next tool: refused without --demo-preview
+    refused = capsys.readouterr().out
+    assert fulldata.described(DEMO_BUILD) in refused and fulldata.PREVIEW_OPTION in refused
+    assert f"fullscore apply {fs._shown(held)}" in refused       # how to score it on the accepted build
+    assert ev.main(["--table", str(out), fulldata.PREVIEW_OPTION]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP + "\n" + fulldata.other_build(out))
+
+
 def test_apply_on_a_heldout_batch_prints_counts_per_system_only(tmp_path, scored, capsys):
     batch, scores, _ = scored
     held = batch.parent / "heldout-x"
@@ -1774,6 +1986,9 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
 
     _, rows = fs.apply_scores(strict, scores, tmp_path / "eval" / "full", figures=False)
     _, rows_s1 = fs.apply_scores(s1, scores, tmp_path / "eval" / "full-s1", s1=True, figures=False)
+    for folder in ("full", "full-s1"):              # scores of the demo build: the folders are previews, not results
+        stamp = fulldata.check(tmp_path / "eval" / folder)
+        assert stamp.startswith(fulldata.PREVIEW_STAMP + "\n") and "MIMIC-IV 2.2:0.5.0" in stamp
     for r in rows + rows_s1:
         assert r["full_equal" if r["full_variant"] == "strict" else "full_equal_s1"] == r["demo_equal"], r["label"]
         assert (r["status"], r["correct"], r["runs"]) == (r["demo_status"], r["demo_correct"], r["demo_runs"])

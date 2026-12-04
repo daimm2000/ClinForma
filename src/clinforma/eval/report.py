@@ -15,6 +15,9 @@ every folder they make. The reported numbers come from ``python -m clinforma.eva
   ``failures.cell_state``). Such a cell has no row, so it adds nothing to the other columns. A cell whose last
   attempt is an infrastructure failure is not a run yet (it is rerun, or unresolved at the lock), and an
   ``unscored`` cell is scored from its saved state first: neither is counted.
+- The lock of the confirmatory data (plan §2, ``eval/lock.py``). A held-out folder that holds run index 1 or 2 gets
+  no report until its ``lock.json`` gives R (``lock.LockRefused``, before anything is read or written); after the
+  lock the rows and crashed cells of run index R or more are left out, and the table says so.
 - Time p50 and p90 use first-attempt rows only. A rerun replays from the response cache the calls that its earlier
   attempt got, so its seconds leave those calls out. A row without ``attempt`` predates the field: a first attempt.
 - Provenance (plan §3, ``fulldata.check``). A folder that is not scored on the full data is a demo preview: the
@@ -33,8 +36,10 @@ from collections.abc import Iterable
 from itertools import combinations
 from pathlib import Path
 
+from clinforma.eval import lock as data_lock
+from clinforma.eval.failures import is_attempt, record_cell
 from clinforma.eval.fulldata import PREVIEW_STAMP, check
-from clinforma.eval.rows import cell
+from clinforma.eval.rows import cell, is_heldout, rescore_info
 from clinforma.eval.stats import mean, median_iqr, quantile, sign_test, wilson
 
 STATUS_MARK = {"correct": "correct", "runs_but_wrong": "wrong", "failed": "failed"}
@@ -53,22 +58,25 @@ def crashed_runs(eval_dir: str | Path, rows: Iterable[dict]) -> list[dict]:
     """The folder's cells that ended in a system crash and have no score row, each as a failed run (plan §9).
 
     A cell counts when its last attempt in ``attempts.jsonl`` that the keyboard did not end has the class
-    ``crash_system``; the runner never reruns such a cell. A line that a killed runner cut short is skipped. The
+    ``crash_system``; the runner never reruns such a cell. A line that a killed runner cut short is skipped, and so
+    is a note that is no attempt (``failures.is_attempt``: the lock of the confirmatory data writes one). The
     record carries the cell, ``status`` failed, ``correct`` false and ``no_row`` true; nothing else of the run is
-    known. Sorted by label, task and run index.
+    known. Sorted by label, task and run index. Once the folder is locked, an attempt that ended after the time of
+    the lock is no attempt here (``lock.after_lock``: outside the confirmatory data).
     """
     path = Path(eval_dir) / ATTEMPTS
     if not path.is_file():
         return []
     have = {cell(r) for r in rows}
+    late = data_lock.after_lock(eval_dir)
     by: dict[tuple, list[dict]] = defaultdict(list)
     for line in path.read_text().splitlines():
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if isinstance(rec, dict) and not rec.get("interrupted"):
-            by[(rec.get("label") or rec.get("system"), rec.get("task_id"), rec.get("run_index", 0))].append(rec)
+        if is_attempt(rec) and not rec.get("interrupted") and data_lock.attempt_key(rec) not in late:
+            by[record_cell(rec)].append(rec)
     out = [{"label": c[0], "system": recs[-1].get("system") or c[0], "task_id": c[1], "run_index": c[2],
             "status": "failed", "correct": False, "failure_class": CRASH, "no_row": True}
            for c, recs in by.items() if c not in have and recs[-1].get("class") == CRASH]
@@ -258,6 +266,11 @@ def markdown(summary: dict, title: str = "", batch: str | Path | None = None, de
               "", f"Time p50 / p90 use first-attempt rows only ({_rerun_phrase(total['rows_from_reruns'])}): a rerun "
               "replays from the response cache the calls that its earlier attempt got, so its seconds leave those "
               "calls out."]
+    if summary.get("lock_r") is not None:
+        r = summary["lock_r"]
+        lines += ["", f"R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2); "
+                      f"{_rows_phrase(summary.get('rows_beyond_lock') or 0, 'score row')} at those run indices "
+                      "left out."]
     lines += ["", "Must-ask answers received (key-matched) = per run on an underspecified task, the share of "
               "must-ask decisions whose sentence a logged answer contains (plan §3); the questions under an unmatched "
               "key were answered \"No preference\" and are counted beside it.",
@@ -299,12 +312,25 @@ def write_report(eval_dir: str | Path, order: list[str] | None = None, per_task:
     The summary's first key, ``preview``, is ``fulldata.PREVIEW_STAMP`` for a folder that is not scored on the full
     data and None for one that is; a preview's table.md and figures start with the stamp. ``demo_preview=False``
     refuses a held-out folder that is not scored on the full data, before anything is written (module docstring).
+
+    The lock of the confirmatory data (plan §2, ``eval/lock.py``), for every caller (the batch runner, ``--table``,
+    ``rescore``, ``fullscore apply``): a held-out folder that holds run index 1 or 2 and has no ``lock.json`` that
+    gives R is refused with ``lock.LockRefused`` before anything is read or written (``lock.needs_lock``); once the
+    lock gives R, the rows and the crashed cells of run index R or more are left out (``lock.confirmatory_rows``),
+    and ``lock_r`` and ``rows_beyond_lock`` in the summary say so.
     """
     d = Path(eval_dir)
     rows = load_rows(d)
-    stamp = check(d, rows, demo_preview=demo_preview)
-    crashed = crashed_runs(d, rows)
-    summary = {"preview": stamp, **summarize(rows, order, crashed)}
+    heldout = is_heldout(rows, d) or bool((rescore_info(d) or {}).get("heldout"))      # as the rescoring saw it
+    if data_lock.needs_lock(d, heldout, rows):
+        raise data_lock.LockRefused(data_lock.lock_first(d))
+    used, r = data_lock.confirmatory_rows(d, rows)
+    stamp = check(d, used, heldout=heldout, demo_preview=demo_preview)
+    crashed = [c for c in crashed_runs(d, rows) if r is None or c["run_index"] < r]
+    summary = {"preview": stamp, **summarize(used, order, crashed)}
+    if r is not None:
+        summary.update(lock_r=r, rows_beyond_lock=len(rows) - len(used))
+    rows = used
     (d / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
     md = markdown(summary, title or d.name)
     if per_task and (rows or crashed):

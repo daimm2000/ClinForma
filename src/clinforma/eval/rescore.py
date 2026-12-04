@@ -19,11 +19,15 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
 - ``rescore.json``: where the rows came from, how they were scored (the task root and the variant, with the
   spans it left out), how many were rescored or copied, for every Score field the source rows already had, in
   how many rows its value changed, the rows whose status changed (``verdict_changes``: label, task, run index,
-  old and new status), and how many runs the batch runner attempted that have no score row
-  (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from`` (``--runs`` or ``lock.json``),
-  and ``left_out_runs``, how many rows of the kept labels it left out (None for a held-out batch, whose later rows
-  are not counted); ``source_rows`` then counts the rows below the limit. The error analysis reads it to analyse
-  the new batch the way it was scored;
+  old and new status; for a held-out batch only their number, ``verdict_changes_count``, since the rows name
+  held-out tasks: the list goes to ``logs/verdict_changes.json``, which git ignores (``results/eval/*/logs/``) and
+  whose first key says it is for Howie's eyes, ``rows.for_howie_json``), and how many runs the batch runner
+  attempted that have no score row (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from``
+  (``--runs`` or ``lock.json``), and ``left_out_runs``, how many rows of the kept labels it left out (None for a
+  held-out batch, whose later rows are not counted); ``source_rows`` then counts the rows below the limit. Once the
+  batch is locked, the rows of the attempts that ended after the time of the lock are left out too, with the
+  runner's records of those attempts (``lock.after_lock``: outside the confirmatory data), and
+  ``left_out_after_lock`` counts them. The error analysis reads it to analyse the new batch the way it was scored;
 - ``attempts.jsonl``, the batch runner's line per attempt, and ``errors.jsonl``, the crash log of batches run before
   attempts.jsonl existed (a line per crashed run), when the batch has them (with ``--only-labels``, the lines of
   those labels, and every note such as the lock's). A run that crashed has no score row, so without them the new
@@ -78,10 +82,10 @@ import yaml
 from clinforma.eval import failures, fulldata
 from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
-from clinforma.eval.errors import task_folder
+from clinforma.eval.errors import LOGS, task_folder
 from clinforma.eval.report import write_report
-from clinforma.eval.rows import (RESCORE_INFO, Cell, cell, is_heldout, library_messages_silenced, read_rows,
-                                 stamp_report)
+from clinforma.eval.rows import (RESCORE_INFO, Cell, cell, for_howie_json, is_heldout, library_messages_silenced,
+                                 read_rows, stamp_report)
 from clinforma.eval.scorer import Score, Span, same_minute_spans, score_run
 from clinforma.orchestrator import git_commit
 from clinforma.paths import REPO_ROOT, runs_dir
@@ -94,6 +98,12 @@ SCORE_FIELDS = tuple(f for f in Score.model_fields if f != "details")
 RETIRED_FIELDS = ("demo_subjects_excluded",)
 """Score fields that no longer exist: a source row that has one does not carry it into the rescored row, where it
 would describe a metric the row was not scored with (S1 left out whole subjects before it left out spans)."""
+
+
+VERDICT_CHANGES = Path(LOGS) / "verdict_changes.json"
+"""Where a held-out rescoring lists the rows whose status changed (label, task, run index, old and new status): in
+the new folder's ``logs/``, which git ignores, behind ``rows.FOR_HOWIE``, since the rows name held-out tasks.
+``rescore.json`` gives their number only (``verdict_changes_count``)."""
 
 
 RUNNER_LOGS = ("attempts.jsonl", "errors.jsonl")
@@ -315,14 +325,16 @@ def _rows_to_rescore(source: Path, only_labels: list[str] | None) -> tuple[list[
     return rows, [r for r in rows if cell(r)[0] in only_labels]
 
 
-def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None) -> tuple[int | None, str | None]:
+def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None, *,
+              step: str = "a rescoring") -> tuple[int | None, str | None]:
     """(the run indices the rescoring keeps: those below the limit, None for all; where the limit comes from).
 
     By the lock of the confirmatory data (plan §2, ``eval/lock.py``). Once ``lock.json`` gives R, cells with a run
     index of R or more are not used: the limit is R, or ``runs`` when it asks for fewer, and more is refused.
     Before the lock the score rows of run index 1 and 2 of a held-out batch are not read, so a held-out source that
     holds them (a score row or an attempt, ``lock.later_runs``) is refused unless ``runs`` is 1. A ``lock.json``
-    that cannot be read or gives no R counts as no lock (``lock.lock_r``). Raises RescoreError."""
+    that cannot be read or gives no R counts as no lock (``lock.lock_r``). ``step`` names the step in the refusal
+    (``fullscore export`` keeps the run indices by the same rule). Raises RescoreError."""
     if runs is not None and runs < 1:
         raise RescoreError(f"--runs {runs}: give 1 or more (the run indices below it are kept)")
     r = data_lock.lock_r(source)
@@ -332,7 +344,7 @@ def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None) -
                                f"index of {r} or more are not used (analysis plan §2)")
         return (r, "lock.json") if runs is None else (runs, "--runs")
     if heldout and runs != 1 and data_lock.later_runs(source, rows):
-        raise RescoreError(data_lock.lock_first(source) + " Until then a rescoring keeps run index 0 alone: --runs 1.")
+        raise RescoreError(data_lock.lock_first(source) + f" Until then {step} keeps run index 0 alone: --runs 1.")
     return runs, ("--runs" if runs is not None else None)
 
 
@@ -369,8 +381,9 @@ def _batch_config(source: Path) -> dict | None:
 
 def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
            logs: dict[str, list[dict]] | None = None, stamp: str | None = None) -> None:
-    """The new batch folder: rows, the batch runner's logs, the batch config, what the rescoring did, and the
-    report when ``info["report"]`` says so (stamped with ``stamp``)."""
+    """The new batch folder: rows, the batch runner's logs, the batch config, what the rescoring did (for a held-out
+    batch the rows whose status changed in ``VERDICT_CHANGES``), and the report when ``info["report"]`` says so
+    (stamped with ``stamp``)."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res.rows))
     for name, records in (logs or {}).items():
@@ -388,6 +401,10 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
     if (source / data_lock.LOCK).is_file():     # the lock of the confirmatory data goes with the data
         shutil.copyfile(source / data_lock.LOCK, out / data_lock.LOCK)
     (out / RESCORE_INFO).write_text(json.dumps(info, indent=1) + "\n")
+    if info["heldout"]:                         # the rows name held-out tasks: for Howie's eyes, where git ignores them
+        (out / VERDICT_CHANGES).parent.mkdir(exist_ok=True)
+        (out / VERDICT_CHANGES).write_text(
+            json.dumps(for_howie_json({"verdict_changes": res.verdict_changes()}), indent=1) + "\n")
     if info.get("report", True):
         write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
         stamp_report(out, stamp)
@@ -448,6 +465,8 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     limit, limit_from = run_limit(source, rows, heldout, runs)
     labelled = len(kept)
     rows, kept = _below(rows, limit), _below(kept, limit)
+    below = len(kept)
+    rows, kept = data_lock.without_after_lock(source, rows), data_lock.without_after_lock(source, kept)
     if not kept:
         raise RescoreError(f"no row to rescore has a run index below {limit}")
     missing = missing_task_folders(kept, root)
@@ -468,16 +487,19 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
         "duplicate_rows": len(kept) - len({cell(r) for r in kept}),
         "runs": limit,
         "runs_from": limit_from,
-        "left_out_runs": None if heldout else labelled - len(kept),
+        "left_out_runs": None if heldout else labelled - below,
+        "left_out_after_lock": below - len(kept),
     }
     created = _first_missing(out)
     try:
         with library_messages_silenced(heldout):
             res = rescore_rows(kept, task_root=root, exclude_demo_spans=spans if same_minute_free else None)
-            logs = {name: _below(runner_records(source, name, only_labels), limit) for name in RUNNER_LOGS}
+            logs = {name: data_lock.without_after_lock(source, _below(runner_records(source, name, only_labels), limit))
+                    for name in RUNNER_LOGS}
+            verdicts = res.verdict_changes()       # they name held-out tasks: a number here, the list in logs/
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
                         changed=res.changed(), changed_by_label=res.changed_by_label(),
-                        verdict_changes=res.verdict_changes(),
+                        **({"verdict_changes_count": len(verdicts)} if heldout else {"verdict_changes": verdicts}),
                         runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
             stamp, report = report_stamp(out, res.rows, heldout, demo_preview)
             waits = heldout and data_lock.lock_r(source) is None and any(
@@ -511,19 +533,25 @@ def next_steps(out: Path) -> str:
     shown = _shown(out)
     return (f"no report is written: held-out results are reported on full MIMIC-IV, not on the demo data (analysis "
             f"plan §3). Score the new folder on the full data: python -m clinforma.eval.fullscore export {shown} --out "
-            f"results/fullscore/{out.name}; labels and compare on the cluster (scripts/downstream/README.md, "
-            f"\"Full-data scoring\"); then python -m clinforma.eval.fullscore apply {shown} --scores <scores file> "
-            f"--out {shown}-full. A preview report on the demo data: python experiments/evaluate.py --table {shown} "
-            f"{fulldata.PREVIEW_OPTION}")
+            f"results/fullscore/{out.name} ({fulldata.HELDOUT_EXPORT}); labels and compare on the cluster "
+            f"(scripts/downstream/README.md, \"Full-data scoring\"); then python -m clinforma.eval.fullscore apply "
+            f"{shown} --scores <scores file> --out {shown}-full. A preview report on the demo data: python "
+            f"experiments/evaluate.py --table {shown} {fulldata.PREVIEW_OPTION}")
 
 
 def _counts(changed: dict[str, int]) -> str:
     return ", ".join(f"{f} {n}" for f, n in changed.items())
 
 
+def _verdict_change_count(info: dict) -> int:
+    """The number of rows whose status changed, from ``rescore.json``: ``verdict_changes_count`` of a held-out batch,
+    else the length of ``verdict_changes``."""
+    return info["verdict_changes_count"] if "verdict_changes_count" in info else len(info["verdict_changes"])
+
+
 def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = None) -> None:
-    """What changed: counts for every batch, and the changed rows themselves for a development batch. The new rows
-    are demo-based, so the output starts with the preview stamp."""
+    """What changed: counts for every batch, and the changed rows themselves for a development batch (for a held-out
+    batch, where they are listed). The new rows are demo-based, so the output starts with the preview stamp."""
     print(fulldata.PREVIEW_STAMP + "\n")
     print(f"rescored {info['rescored']} of {_n(info['rows'], 'row')} from {info['source']} into {_shown(out)}")
     if info["left_out"]:
@@ -534,11 +562,16 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
                                                         if info.get("left_out_runs") is None else
                                                         f"{_n(info['left_out_runs'], 'row')} at run index {n} or above "
                                                         "left out"))
+    late = info.get("left_out_after_lock")
+    if late:
+        print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
+              "left out: outside the confirmatory data (analysis plan §2; lock.json), with the runner's records of "
+              f"{'it' if late == 1 else 'them'}")
     if info["variant"]["same_minute_free"]:
         spans = info["variant"]["excluded_demo_spans"]
         subjects = len({sp["subject_id"] for sp in spans})
         print(f"same-minute-free: the rows in {_n(len(spans), 'span')} of {_n(subjects, 'demo subject')} left out of "
-              f"the demo comparison; {_n(len(info['verdict_changes']), 'row')} changed status")
+              f"the demo comparison; {_n(_verdict_change_count(info), 'row')} changed status")
     if info["runs_without_row"]:
         print(f"{_n(info['runs_without_row'], 'run')} that the batch runner attempted left no score row (crashed, or "
               "never scored): not in the rows or the table; the runner's own lines about them are copied")
@@ -549,6 +582,9 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
         print("by system label:")
         for label, changed in info["changed_by_label"].items():
             print(f"  {label}: {_counts(changed)}")
+    if info["heldout"] and _verdict_change_count(info):
+        print(f"{_n(_verdict_change_count(info), 'row')} changed status: listed in {_shown(out / VERDICT_CHANGES)}, "
+              "for Howie's eyes only (CLAUDE.md hard rule 2; git ignores results/eval/*/logs/)")
     if res.changes and not info["heldout"]:
         by_cell: dict[Cell, list[Change]] = {}
         for c in res.changes:

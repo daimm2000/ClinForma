@@ -37,8 +37,9 @@ The four members (plan §4, §5)
   larger p-value and k the smaller k. Extra condition: both differences above zero on ``patient_recall_h2``
   (``coverage.jsonl``) on the same tasks and runs; without that file the condition is "not computed" and a
   rejected H2 is "rejected, condition not computed", never "supported".
-- H3: mean log ``tokens_spent``, adaptive minus fixed; claimed below zero. Extra condition: the non-inferiority
-  check (``analysis.non_inferior``) on all tasks. ``--interim`` gives no non-inferiority verdict.
+- H3: mean log ``tokens_spent``, adaptive minus fixed; claimed below zero, so its split counts the tasks with fewer
+  tokens first (fewer-more). Extra condition: the non-inferiority check (``analysis.non_inferior``) on all tasks.
+  ``--interim`` gives no non-inferiority verdict.
 
 The clarification measures (plan §3, §5, §6, §11) are defined once, in ``clarification``, and ``describe`` reports
 them from it: key-matched recall under any carrying key and under the must-ask key alone, and patient-grounded
@@ -56,9 +57,9 @@ it on the full data) unless ``--demo-preview`` is given, and for any such folder
 as its first key, ``confirm.md`` and stdout start with ``fulldata.PREVIEW_STAMP``. The ``--s1`` and ``--s3`` batches
 are checked the same way: one preview among them makes the whole analysis a preview. In a folder scored on the full
 data the S2 flags of ``coverage.jsonl`` are used only when the coverage was computed on that folder (``s2a_data``
-"full" or "full_s1", ``eval/coverage.py``): ``fullscore apply`` copies the records of the folder it reads, whose S2a
-and S2b rest on demo-based statuses. S2a and S2b are then not run, and the reason names the command that computes
-them (``s2_not_from_these_rows``).
+"full" or "full_s1", ``eval/coverage.py``): records computed on another folder (``fullscore apply`` no longer copies
+the source's, an older one did) have S2a and S2b that rest on demo-based statuses. S2a and S2b are then not run, and
+the reason names the command that computes them (``s2_not_from_these_rows``).
 """
 
 from __future__ import annotations
@@ -188,11 +189,12 @@ def attempt_cells(attempts: Iterable[Mapping], rows: Iterable[Mapping]) -> tuple
 
     ``crash_system`` is a system failure: an incorrect run. Any other last class leaves the cell unresolved at the
     lock (an infrastructure failure, or a rerun not made). ``unscored`` cells are unresolved too, and are also
-    returned apart: their saved state should be scored before the analysis.
+    returned apart: their saved state should be scored before the analysis. A note in the log (a record with
+    ``kind``, such as the lock's) is no attempt of any cell and is skipped (``failures.is_attempt``).
     """
     scored = {cell(r) for r in rows}
     last: dict[Cell, str | None] = {}
-    for a in attempts:
+    for a in failures.attempt_records(attempts):
         last[(a.get("label") or a.get("system"), a.get("task_id"), a.get("run_index", 0))] = a.get("class")
     open_ = {c: k for c, k in last.items() if c not in scored}
     crashed = {c for c, k in open_.items() if k == "crash_system"}
@@ -201,9 +203,10 @@ def attempt_cells(attempts: Iterable[Mapping], rows: Iterable[Mapping]) -> tuple
 
 def attempt_sessions(attempts: Iterable[Mapping]) -> list[dict]:
     """The batch's invocations from its attempt log, in order: when each started and ended, and how many attempts
-    of each class it made (plan §2: when R is below 3 the report gives the stops and their classes). Counts only."""
+    of each class it made (plan §2: when R is below 3 the report gives the stops and their classes). Counts only; a
+    note in the log is no attempt (``failures.is_attempt``)."""
     out: dict[str, dict] = {}
-    for a in attempts:
+    for a in failures.attempt_records(attempts):
         key = str(a.get("session") or "unknown")
         s = out.setdefault(key, {"session": key, "first": None, "last": None, "attempts": 0, "classes": {}})
         started = a.get("started")
@@ -310,7 +313,15 @@ def _mean(xs: Sequence) -> Fraction | float | None:
 
 
 def _split(values: Sequence) -> tuple[int, int]:
+    """The tasks above zero, then below: the claimed way first for a member claimed above zero (plan §14)."""
     return sum(1 for v in values if v > 0), sum(1 for v in values if v < 0)
+
+
+def _split_fewer(values: Sequence) -> tuple[int, int]:
+    """H3's split, the claimed way first (plan §14): the tasks on which the adaptive graph used fewer tokens than the
+    fixed workflow (log ratio below zero), then more; confirm.md labels it (fewer-more)."""
+    more, fewer = _split(values)
+    return fewer, more
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +456,7 @@ def _h3(sel: Selection, interim: bool) -> dict:
     p, k = an.sign_flip_p(tok["values"])
     return {"computed": True, "n_tasks": len(tok["values"]), "left_out": tok["left_out"],
             "per_task": dict(zip(tok["used"], tok["values"])), "p": p, "k": k,
-            "estimate": _mean(tok["values"]) if tok["values"] else 0.0, "split": _split(tok["values"]),
+            "estimate": _mean(tok["values"]) if tok["values"] else 0.0, "split": _split_fewer(tok["values"]),
             "ratio": tok["ratio"], "low": tok["low"], "high": tok["high"],
             "list_price": {"ratio": usd["ratio"], "low": usd["low"], "high": usd["high"], "n_tasks": len(usd["values"])},
             "difference": correctness, "non_inferior": None if interim else an.non_inferior(xa, xf), **counts}
@@ -1186,11 +1197,11 @@ def s2_not_from_these_rows(batch: Path, coverage: Sequence[Mapping] | None, full
     """Why the S2 flags of ``coverage.jsonl`` may not be used for this folder's rows, or None when they may.
 
     ``s2a`` and ``s2b`` read the status of the run's row (``eval/coverage.py``), and in a folder scored on the full
-    data S2a also needs the full data's condition (plan §8). ``fullscore apply`` copies ``coverage.jsonl`` from the
-    folder it reads, whose statuses are the demo data's; such records say ``s2a_data`` "demo" (or nothing, from
-    before the field). They are not used here: S2a and S2b are then not run, and the reason names the command that
-    computes the records on this folder. The recall measures and H2's condition do not read the status, so they
-    are used either way.
+    data S2a also needs the full data's condition (plan §8). Records computed on the folder that ``fullscore apply``
+    read, whose statuses are the demo data's, say ``s2a_data`` "demo" (or nothing, from before the field); an older
+    apply copied them into its folder, and apply now leaves them behind. They are not used here: S2a and S2b are then
+    not run, and the reason names the command that computes the records on this folder. The recall measures and H2's
+    condition do not read the status, so they are used either way.
     """
     if not full_data or coverage is None:
         return None
@@ -1204,11 +1215,17 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
     they are read. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
-    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted."""
+    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted.
+    Once the folder is locked, the attempts that ended after the time of the lock are not read, nor are their rows
+    (``lock.after_lock``: outside the confirmatory data); a cell whose rerun ended later had it outstanding at the
+    lock, and is unresolved."""
     keep = (lambda c: c[2] < 1) if interim else (lambda c: True)
-    rows = [r for r in load_rows(batch) if cell(r)[0] in labels and keep(cell(r))]
     records, skipped = data_lock.read_log(batch)
-    attempts = [a for a in failures.attempt_records(records) if keep((None, None, a.get("run_index", 0)))]
+    late = data_lock.after_lock(batch, records)
+    rows = [r for r in load_rows(batch)
+            if cell(r)[0] in labels and keep(cell(r)) and data_lock.attempt_key(r) not in late]
+    attempts = [a for a in failures.attempt_records(records)
+                if keep((None, None, a.get("run_index", 0))) and data_lock.attempt_key(a) not in late]
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}

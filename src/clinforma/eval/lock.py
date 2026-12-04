@@ -2,9 +2,12 @@
 
     python -m clinforma.eval.lock results/eval/<name> [--reference-check DIR] [--now ISO-TIME] [--leave-unscored]
 
-When (plan §2). The confirmatory data are locked at the first moment when (i) every cell with a run index below 3
-is settled and the reference check of §13 is closed, and (ii) once Dec 12, 23:59 (America/New_York) has passed,
-at the latest. A cell is settled by the batch runner's own rule (``failures.grid_states``, the rule the runner
+When (plan §2). The confirmatory data are locked at the first moment when (i) every cell with a run index below 3 is
+settled and the reference check of §13 is closed, and (ii) once Dec 12, 23:59 (America/New_York) has passed, at the
+latest: on Dec 12, 23:59 at the latest. A lock made later is recorded at Dec 12, 23:59 (``LATEST``), and the cells
+are taken as they stood then: an attempt that ended after it is outside the confirmatory data, and so is its score
+row (``after_lock``). The batch runner starts no attempt of a held-out batch after it; a run that started before it
+may end after it. A cell is settled by the batch runner's own rule (``failures.grid_states``, the rule the runner
 plans by; settled are ``failures.SETTLED_STATES``: scored, a system crash, out of attempts). The cells are the
 batch's whole grid as its ``config.resolved.yaml`` gives it: every system label, every task folder of its task set
 (``task_dirs``, the runner's), and run indices 0, 1 and 2. The reference check is closed when ``DIR/answers.json``
@@ -28,31 +31,38 @@ saved state cannot be scored is left with ``--leave-unscored`` (it then counts a
 records ``unscored_left``).
 
 The time of the lock (§2: the attempt log records it). It is the clock's (``clock``), or ``--now`` for a lock
-recorded late, at the first moment when the batch could be locked. A given time may not lie in the future, nor
-before the last attempt of the batch ended (``started`` plus ``seconds``) or a row of it was scored later
-(``scored_later``), nor, for a lock because every cell is settled, before the reference check closed (the time
-``answers.json`` was written when the answers close it, ``key.json``'s when it lists no item): such a lock would
-put runs or answers after it. Times that the runner recorded without a zone are the machine's own.
+recorded late, at the first moment when the batch could be locked, and Dec 12, 23:59 at the latest: a later time,
+the clock's or a given one, is recorded as Dec 12, 23:59, and ``lock.json`` says ``after_latest``. A given time may
+not lie in the future, nor, before Dec 12, 23:59, before the last attempt of the batch ended (``started`` plus
+``seconds``) or a row of it was scored later (``scored_later``), nor, for a lock because every cell is settled,
+before the reference check closed (the time ``answers.json`` was written when the answers close it, ``key.json``'s
+when it lists no item): such a lock would put runs or answers after it. A lock at Dec 12, 23:59 leaves out the
+attempts that ended after it instead, and a row scored later of a run that ended before it is kept (the lock
+waits for that scoring, above). Times that the runner recorded without a zone are the machine's own.
 
 What it writes, only when the batch may be locked: ``lock.json`` in the batch folder (the time of the lock, the
-condition that locked it, R, the reference check, and counts of the cells by run index and state), and one note
-at the end of the attempt log, ``{"kind": "lock", ...}``, so that the attempt log records the time of the lock
-(§2). A record with ``kind`` is a note and no attempt: every reader of the log skips it (``failures.is_attempt``:
-the batch runner, ``confirm``, ``rescore``, and the rules in ``failures``), and ``rescore`` and ``fullscore apply``
-copy it with the log. Otherwise nothing is written, the output says what is missing, and the exit code is 1. The
-output gives counts only, for any batch: before the lock, how many cells are settled and which states the open
-ones are in, as the runner shows a held-out batch; never a task. A batch that is locked already is left as it is;
-when its ``lock.json`` cannot be read or gives no R, it is written again from the lock's note in the attempt log
-(``rebuilt_from_note``), and refused when there is no note. The lock is taken while no runner works on the folder
-(``BatchLock``, the runner's ``.runner.lock``).
+condition that locked it, R, the reference check, counts of the cells by run index and state as they stood at the
+lock, whether the lock was made after Dec 12, 23:59 (``after_latest``), and how many attempts ended after the time
+of the lock (``attempts_after_lock``)), and one note at the end of the attempt log, ``{"kind": "lock", ...}``, so
+that the attempt log records the time of the lock (§2). A record with ``kind`` is a note and no attempt: every
+reader of the log skips it (``failures.is_attempt``: the batch runner, ``confirm``, ``rescore``, and the rules in
+``failures``), and ``rescore`` and ``fullscore apply`` copy it with the log. Otherwise nothing is written, the
+output says what is missing, and the exit code is 1. The output gives counts only, for any batch: before the lock,
+how many cells are settled and which states the open ones are in, as the runner shows a held-out batch; never a
+task. A batch that is locked already is left as it is; when its ``lock.json`` cannot be read or gives no R, it is
+written again from the lock's note in the attempt log (``rebuilt_from_note``), and refused when there is no note.
+The lock is taken while no runner works on the folder (``BatchLock``, the runner's ``.runner.lock``).
 
 After the lock (§2: nothing is run or rerun after it; the tables are built once, after it):
 - ``experiments/evaluate.py`` runs, reruns and scores nothing more in the folder: any ``lock.json``, readable or
-  not, forbids it (``locked``);
+  not, forbids it (``locked``); and after Dec 12, 23:59 it starts no attempt of a held-out batch, ``lock.json`` or
+  not (``--score-unscored`` still scores a run that ended before it);
 - a held-out folder that holds run index 1 or 2 (a score row or an attempt) gets a table, a description, its
   coverage or a rescored report only with a ``lock.json`` that gives R (``needs_lock``). ``rescore`` copies
   ``lock.json`` into the folder it writes;
-- the tables use the run indices below R only (``confirmatory_rows``, ``beyond_lock``);
+- the tables use the run indices below R only, and leave out the attempts that ended after the time of the lock
+  with their score rows (``confirmatory_rows``, ``beyond_lock``, ``without_after_lock``); ``rescore`` and
+  ``fullscore`` leave both out of the folders they write, and ``confirm`` and ``report`` out of their counts;
 - ``confirm`` of a held-out batch, other than ``--interim``, needs ``lock.json`` and uses its R.
 
 Exit codes: 0 locked (now or before); 1 not yet, nothing written; 2 usage; 3 refused (no batch folder, its grid is
@@ -260,6 +270,46 @@ def _run_index(rec: Mapping) -> int:
     return value if isinstance(value, int) else 0
 
 
+def attempt_end(rec: Mapping) -> datetime | None:
+    """When an attempt ended, in New York: its ``started`` (the machine's clock, ``_local``) plus its ``seconds``;
+    None when it records no start."""
+    start, secs = _local(rec.get("started")), rec.get("seconds")
+    if start is None:
+        return None
+    ok = isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs >= 0
+    return start + timedelta(seconds=secs if ok else 0)
+
+
+def attempt_key(rec: Mapping) -> tuple:
+    """(label, task, run index, attempt) of an attempt record, or of the score row it wrote: the runner gives a row
+    the number of the attempt that wrote it (``--score-unscored`` too)."""
+    return (*failures.record_cell(rec), rec.get("attempt"))
+
+
+def ended_after(records: Iterable[object], moment: datetime) -> set[tuple]:
+    """``attempt_key`` of every attempt among ``records`` that ended after ``moment`` (a note is no attempt)."""
+    return {attempt_key(a) for a in failures.attempt_records(records)
+            if (end := attempt_end(a)) is not None and end > moment}
+
+
+def after_lock(folder: str | Path, records: Iterable[object] | None = None) -> set[tuple]:
+    """The attempts of the folder (``records``, or its attempt log) that ended after the time of its lock
+    (``locked_at``), as ``attempt_key``: they are outside the confirmatory data, and so are their score rows. Only a
+    lock made after Dec 12, 23:59 can leave such attempts: it is recorded at that moment, and a run that started
+    before it may have ended after it. Empty without a lock that gives a time."""
+    at = _local((read_lock(folder) or {}).get("locked_at"))
+    if at is None:
+        return set()
+    return ended_after(log_records(folder) if records is None else records, at)
+
+
+def without_after_lock(folder: str | Path, items: Iterable[Mapping], records: Iterable[object] | None = None) -> list:
+    """``items`` (score rows or records of the attempt log) without those of the attempts that ended after the time of
+    the folder's lock (``after_lock``); a note of the log stays."""
+    items, late = list(items), after_lock(folder, records)
+    return [x for x in items if not (late and failures.is_attempt(x) and attempt_key(x) in late)]
+
+
 def later_runs(folder: str | Path, rows: Iterable[Mapping] | None = None) -> bool:
     """True when the folder holds a run index above 0: a score row (``rows``, or the folder's) or an attempt."""
     rows = read_rows(folder) if rows is None else rows
@@ -278,20 +328,23 @@ def needs_lock(folder: str | Path, heldout: bool, rows: Iterable[Mapping] | None
 def confirmatory_rows(folder: str | Path, rows: Iterable[Mapping]) -> tuple[list, int | None]:
     """(the rows a table of the folder uses, R of the lock or None). Once ``lock.json`` gives R, the confirmatory
     data hold run indices 0 to R-1 and cells with a run index of R or more are not used (plan §2): their rows are
-    left out. Without such a lock every row is used."""
+    left out, and so are the rows of attempts that ended after the time of the lock (``after_lock``). Without such
+    a lock every row is used."""
     rows, r = list(rows), lock_r(folder)
-    return (rows, None) if r is None else ([x for x in rows if _run_index(x) < r], r)
+    return (rows, None) if r is None else ([x for x in without_after_lock(folder, rows) if _run_index(x) < r], r)
 
 
 def beyond_lock(folder: str | Path, rows: Iterable[Mapping] | None = None) -> tuple[int | None, int]:
-    """(R of the lock or None, how many score rows and attempt records of the folder have a run index of R or more).
-    ``rows`` defaults to the folder's rows; the attempt log's notes are no attempts."""
+    """(R of the lock or None, how many score rows and attempt records of the folder are not confirmatory data: at a
+    run index of R or more, or of an attempt that ended after the time of the lock, ``after_lock``). ``rows``
+    defaults to the folder's rows; the attempt log's notes are no attempts."""
     r = lock_r(folder)
     if r is None:
         return None, 0
     rows = read_rows(folder) if rows is None else rows
-    attempts = failures.attempt_records(log_records(folder))
-    return r, sum(_run_index(x) >= r for x in rows) + sum(_run_index(a) >= r for a in attempts)
+    records = log_records(folder)
+    late = after_lock(folder, records)
+    return r, sum(_run_index(x) >= r or attempt_key(x) in late for x in [*rows, *failures.attempt_records(records)])
 
 
 def runner_batch(folder: str | Path) -> bool:
@@ -478,9 +531,12 @@ def assess(batch: str | Path, reference_dir: str | Path | None = None, now: date
     """Where the batch stands at ``now`` (default: the clock): the states of its cells (by the runner's rule), the
     reference check of this batch, and whether it may be locked and with which R. After Dec 12, 23:59 a cell that
     ended unscored keeps the batch open until it is scored (``waits_for_scoring``), unless ``leave_unscored``.
+    ``at`` is the time of the lock: ``now``, and Dec 12, 23:59 at the latest; once that has passed the cells are taken
+    as they stood then, without the attempts that ended after it and their rows (``late``: how many attempts).
     Writes nothing. Raises LockRefused."""
     batch = Path(batch)
     now = (now or clock()).astimezone(ZONE)
+    at = min(now, LATEST)
     if not batch.is_dir():
         raise LockRefused(f"no batch folder {show(batch)}")
     if not runner_batch(batch):
@@ -488,8 +544,12 @@ def assess(batch: str | Path, reference_dir: str | Path | None = None, now: date
                           f"wrote instead; rescore and fullscore apply copy its {LOCK} into the folders they write")
     labels, tasks = batch_grid(batch)
     cells = [(lab, t, i) for i in range(MAX_RUNS) for t in tasks for lab in labels]
-    states = failures.grid_states(cells, {cell(r) for r in read_rows(batch)}, log_records(batch))
-    check = reference_check(reference_dir, now, batch)
+    records = log_records(batch)
+    late = ended_after(records, LATEST) if now > LATEST else set()
+    records = [x for x in records if not (failures.is_attempt(x) and attempt_key(x) in late)]
+    rows = [x for x in read_rows(batch) if attempt_key(x) not in late]
+    states = failures.grid_states(cells, {cell(r) for r in rows}, records)
+    check = reference_check(reference_dir, at, batch)
     every = all(s in failures.SETTLED_STATES for s in states.values())
     unscored = sum(s == "unscored" for s in states.values())
     if every and check["closed"]:
@@ -498,7 +558,8 @@ def assess(batch: str | Path, reference_dir: str | Path | None = None, now: date
         condition = "deadline"
     else:
         condition = None
-    return {"now": now, "states": states, "reference_check": check, "condition": condition,
+    return {"now": now, "at": at, "late": len(late), "states": states, "reference_check": check,
+            "condition": condition,
             "R": (MAX_RUNS if condition == "settled" else largest_settled_r(states)) if condition else None,
             "unscored": unscored, "waits_for_scoring": condition is None and now > LATEST}
 
@@ -519,10 +580,9 @@ def last_recorded(batch: str | Path) -> tuple[datetime, str] | None:
     ``seconds``) or the scoring of a run that ended unscored (a row's ``scored_later``). None when it records none."""
     found: list[tuple[datetime, str]] = []
     for a in failures.attempt_records(log_records(batch)):
-        start, secs = _local(a.get("started")), a.get("seconds")
-        if start is not None:
-            ok = isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs >= 0
-            found.append((start + timedelta(seconds=secs if ok else 0), "the last attempt of the batch ended"))
+        end = attempt_end(a)
+        if end is not None:
+            found.append((end, "the last attempt of the batch ended"))
     for r in read_rows(batch):
         at = _local(r.get("scored_later"))
         if at is not None:
@@ -658,8 +718,8 @@ def _lock(batch: Path, reference_dir: str | Path | None, now: datetime | None,
             lines += ["they are locked once every cell is settled and the reference check is closed, and once "
                       "Dec 12, 23:59 (New York) has passed at the latest"] + _guidance(states, batch)
         return EXIT_NOT_YET, lines
-    at = a["now"]
-    last = last_recorded(batch)
+    at, after_latest = a["at"], a["now"] > LATEST
+    last = None if after_latest else last_recorded(batch)       # at Dec 12, 23:59 the later attempts are left out
     if last is not None and at < last[0]:
         raise LockRefused(f"the time of the lock, {at.isoformat(timespec='seconds')}, is before {last[1]} "
                           f"({last[0].isoformat(timespec='seconds')}): a lock comes after every step of the batch")
@@ -669,7 +729,8 @@ def _lock(batch: Path, reference_dir: str | Path | None, now: datetime | None,
     info = {"locked_at": at.isoformat(timespec="seconds"), "written_at": clock().isoformat(timespec="seconds"),
             "time_given": now is not None, "condition": a["condition"], "R": a["R"], "max_runs": MAX_RUNS,
             "reference_check": check, "cells": _cell_counts(states, at_lock=True), "unscored_left": a["unscored"],
-            "rule": "analysis plan §2, §9; settled by failures.grid_states"}
+            "after_latest": after_latest, "attempts_after_lock": a["late"],
+            "rule": "analysis plan §2, §9; settled by failures.grid_states; on Dec 12, 23:59 at the latest"}
     _write_lock(batch, info)
     append_line(batch / ATTEMPTS, _note(info))
     why = ("every cell is settled and the reference check is closed" if a["condition"] == "settled"
@@ -679,6 +740,15 @@ def _lock(batch: Path, reference_dir: str | Path | None, now: datetime | None,
              f"cells with a run index below {MAX_RUNS} at the lock: settled {after['settled']} of {after['grid']} "
              f"(unresolved {after['unresolved']}), not settled {after['not_settled']}", _check_line(check),
              f"wrote {show(batch / LOCK)}; the attempt log records the lock"]
+    if after_latest:
+        lines.append(f"the lock was made after Dec 12, 23:59 (New York; {a['now'].isoformat(timespec='seconds')}), so "
+                     "its time is Dec 12, 23:59: the confirmatory data are locked then at the latest (analysis plan "
+                     "§2)")
+    if a["late"]:
+        n = a["late"]
+        lines.append(f"{n} attempt{'s' if n != 1 else ''} ended after the time of the lock: outside the confirmatory "
+                     "data, with their score rows; the tables leave them out, and so do rescore and fullscore in the "
+                     "folders they write")
     if a["unscored"]:
         n = a["unscored"]
         lines.append(f"{_cells(n)} that ended unscored " + ("was" if n == 1 else "were") + " left (--leave-unscored): "
@@ -701,7 +771,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="the --out folder of scripts/reference_check.py built for this batch (answers.json, key.json)")
     ap.add_argument("--now", metavar="ISO-TIME",
                     help="the time of the lock, for a lock recorded late (default: the clock; without a zone, New "
-                         "York time); not in the future, and not before the batch's last attempt ended")
+                         "York time); not in the future, and not before the batch's last attempt ended; a time after "
+                         "Dec 12, 23:59 is recorded as Dec 12, 23:59 (analysis plan §2: at the latest)")
     ap.add_argument("--leave-unscored", action="store_true",
                     help="after Dec 12, 23:59: lock although cells ended unscored (their saved state cannot be "
                          "scored); they count as not settled")

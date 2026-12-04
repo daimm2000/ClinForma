@@ -25,7 +25,14 @@ folder has none). The folder's other files are no alternatives (``check_task`` w
 them): their names are listed per task as ``alternatives_other``, and hidden files are skipped. A task folder whose
 ``must_ask.yaml`` cannot be read is refused. Each distinct text is written once, as ``configs/<sha256 of the
 text>.yaml``; ``manifest.json`` names the batch, the task folders, the code commit, per task the sha of its reference
-and of each alternative by key, and per run the sha of each config (null: none).
+and of each alternative by key, and per run the sha of each config (null: none). The run indices it takes follow
+the lock of the confirmatory data, as ``rescore`` takes them (``export_limit``; plan §2, ROADMAP W9): once the
+batch's ``lock.json`` gives R, the run indices below R (``--runs N`` may ask for fewer, not more); before the lock,
+a held-out batch that holds run index 1 or 2 is refused unless ``--runs 1`` is given, since none of its later runs is
+scored on the full data before the lock. A run whose attempt ended after the time of the lock is left out
+(``lock.after_lock``). The export of a held-out batch holds the held-out tasks' references and the systems' final
+configs: it is never committed and goes to the cluster with rsync (``fulldata.HELDOUT_EXPORT``, which the export
+prints; ``scripts/downstream/README.md``), while a development batch's export is committed and travels with the code.
 
 **export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
 no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
@@ -44,8 +51,8 @@ its errors only (the exception's class; never its message, which can quote data 
 failed for memory, time or the file system: a MemoryError, an OSError or a subclass of either, TimeoutError included,
 also inside ACES's error; ``infrastructure_error``) and ``error_type`` (the config's own error when a shard failed with
 one, else the first kind). ``WORK/errors.json`` gathers them. A config that fails is tried again by the next
-``labels`` call. ``--attempt N`` (2 for the repeat below) is recorded, the highest one, for every config the call
-labels, in ``WORK/attempts/<sha>.json``.
+``labels`` call. ``--attempt N`` (1, or 2 for the repeat below; any other is refused) is recorded, the highest one,
+for every config the call labels, in ``WORK/attempts/<sha>.json``.
 
 **compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
 of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
@@ -84,24 +91,33 @@ the job, not of the config. With ``--attempt 1`` (the default) compare then writ
 ``<scores file without .json>.repeat.sh`` (``guard.py`` keeps the job's stdout private): the labels job again for
 those configs only (``ONLY`` = their sha prefixes, one array task each, four times the job script's ``--mem`` and
 ``--time``, ``ATTEMPT=2``), then the compare job with ``--attempt 2`` once that array has ended, finished or not.
-With ``--attempt 2`` or more such a config does not run, with the one error kind ``JobStoppedTwice``; for a
-reference this means apply refuses the batch. compare refuses instead when such a config was not labelled again by a
-labels call with ``--attempt 2`` or more (the repeat has not run). The scores file records ``attempt``. The job is
-repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again, compare
-counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of a lower attempt
-leaves every config the repeat labelled as the repeat left it (only a higher ``--attempt`` labels such configs again:
-a further try, outside the plan). compare refuses, at any ``--attempt``, a config that no labels call has started on
-(no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
+With ``--attempt 2`` such a config does not run, with the one error kind ``JobStoppedTwice``; for a reference this
+means apply refuses the batch. compare refuses instead when such a config was not labelled again by a labels call with
+``--attempt 2`` (the repeat has not run). The scores file records ``attempt``. The job is repeated once whatever is
+submitted again: ``--attempt`` is 1 or 2 (``MAX_ATTEMPT``), and labels and compare refuse any other (exit code 2), so
+a further try is no command of this module; once the repeat has started on a config whose labels stopped again,
+compare counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1
+leaves every config the repeat labelled as the repeat left it. compare refuses, at any ``--attempt``, a config that no
+labels call has started on (no rows, no error mark, no recorded attempt): the labels job has not run for it, or still
+runs.
 
 A file at compare's ``--out`` is the last compare's: an older one is moved aside when compare starts
 (``<name>.before-<time>.json``), and a repeat file once compare has written scores. ``--error-file FILE`` (labels and
 compare) receives the message of a refusal (exit code 2) or of the repeat (exit code 3), which names counts, folders
 and config shas only: ``guard.py`` keeps the job's output private.
 
-**apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
-config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
-report, and ``fullscore.json`` (where the scores came from, and per system the demo-based status against the
-full-data status). Every row keeps its demo-based values under new
+**apply** writes a new batch folder, as ``eval/rescore.py`` writes one, from the rows below the limit of
+``apply_limit`` (the export's limit; R of the lock at most; for a held-out batch that holds run index 1 or 2 and has
+no lock, run index 0 alone, whatever the export holds; ``fullscore.json`` gives the limit and its rule): the rows, the
+batch runner's logs, the batch config, ``rescore.json`` (the task folders and the variant the rows were scored with)
+and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the report, and
+``fullscore.json`` (where the scores came from, and per system the demo-based status against the full-data status).
+Apply takes scores of any build, so that the jobs can be tested on the demo build; ``scores.full_data`` in
+``fullscore.json`` records whether they come from the accepted full build (``fulldata.FULL_BUILD``), and when they do
+not, apply says so and the new folder is a preview, not a result (``fulldata.check``).
+Nothing computed from the source's demo-based statuses is copied (``NOT_COPIED``, listed in ``fullscore.json`` as
+``not_copied``): ``coverage.jsonl``, whose S2 flags read the run's status, is computed on the new folder
+afterwards (``python -m clinforma.eval.coverage``). Every row keeps its demo-based values under new
 names (``demo_correct``, ``demo_status``, ``demo_runs``, ``demo_jaccard``, ``demo_pre_audit_status``,
 ``demo_pre_audit_correct``, ``demo_repaired``, ``demo_regressed``; ``demo_equal`` keeps its name) and gets the
 full-data comparison (``full_*``). Then ``correct`` is: the config runs on the full data and on the hidden patients,
@@ -159,16 +175,20 @@ import yaml
 from pydantic import TypeAdapter
 
 from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
+from clinforma.eval import fulldata
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
+from clinforma.eval import lock as data_lock
 from clinforma.eval.rescore import (
     RUNNER_LOGS,
+    RescoreError,
     _batch_config,
     _discard,
     _first_missing,
     _shown,
     counts_only,
     label_order,
+    run_limit as rescore_run_limit,
     runner_records,
     saved_state,
     task_dir,
@@ -186,6 +206,9 @@ MANIFEST, CONFIGS = "manifest.json", "configs"
 ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
 PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
+NOT_COPIED = (COVERAGE,)
+"""The files of the source that apply leaves behind: computed from its demo-based statuses. ``coverage.jsonl``'s S2a
+and S2b read the status of the run's row (``eval/coverage.py``); coverage runs on the new folder (ROADMAP W7.4)."""
 LOCK = "lock.json"
 """The record of the lock of the confirmatory data (analysis plan §2) in a batch folder: apply copies it."""
 SECOND_REFERENCE = "reference_g.yaml"
@@ -221,10 +244,13 @@ _INFRASTRUCTURE_NAMES = frozenset(n for n, c in vars(builtins).items()
                                   if isinstance(c, type) and issubclass(c, INFRASTRUCTURE))
 JOB_STOPPED_TWICE = "JobStoppedTwice"
 """The error kind compare writes for a config whose labels job stopped for memory, time or the file system on the
-first try and again on the repeat with four times the memory and time (a labels call of attempt 2 or more had started
-on it): the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
+first try and again on the repeat with four times the memory and time (a labels call of attempt 2 had started on it):
+the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
 ATTEMPTS = "attempts"
 """``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config."""
+MAX_ATTEMPT = 2
+"""The labels job is repeated once (plan §9): ``--attempt`` is 1 for the first job and 2 for its repeat, and labels and
+compare refuse any other value (``check_attempt``)."""
 REPEAT_EXIT = 3
 """The exit code of compare --attempt 1 when the labels job stopped for some configs: no scores file; repeat them."""
 REPEAT_FACTOR = 4
@@ -610,18 +636,36 @@ def _batch_heldout(rows: list[dict], batch: Path, out: Path | None = None, root:
     return counts_only(rows, batch, out or batch, root) or bool((rescore_info(batch) or {}).get("heldout"))
 
 
+def export_limit(batch: Path, rows: list[dict], heldout: bool, runs: int | None) -> int | None:
+    """The run indices the export keeps (those below the limit; None for all), by the rule ``rescore`` keeps them
+    by (``rescore.run_limit``; plan §2, ROADMAP W9): once ``lock.json`` gives R, the run indices below R (``runs``
+    may ask for fewer, not more); before the lock, a held-out batch that holds run index 1 or 2 (a score row or an
+    attempt) is refused unless ``runs`` is 1, since no full-data scoring of those run indices is made before the
+    lock. Raises FullScoreError."""
+    try:
+        limit, _ = rescore_run_limit(batch, rows, heldout, runs, step="an export")
+    except RescoreError as e:
+        raise FullScoreError(str(e)) from None
+    return limit
+
+
 def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> dict:
-    """Write the configs of a batch's runs (run indices below ``run_limit``) and the references of its tasks into
-    the new folder ``out``; return the manifest."""
+    """Write the configs of a batch's runs (run indices below the limit) and the references of its tasks into the
+    new folder ``out``; return the manifest. The limit is ``export_limit``'s: ``run_limit``, checked against the
+    lock of the confirmatory data, or R once the batch is locked. A run whose attempt ended after the time of the
+    lock is left out (``lock.after_lock``: outside the confirmatory data)."""
     batch, out = Path(batch), Path(out)
     rows = load_rows(batch)
     if not rows:
         raise FullScoreError(f"no score rows in {batch}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
+    root, _ = scored_against(batch)
+    heldout = _batch_heldout(rows, batch, out, root)
+    run_limit = export_limit(batch, rows, heldout, run_limit)
     if run_limit is not None:
         rows = [r for r in rows if r.get("run_index", 0) < run_limit]
-    root, _ = scored_against(batch)
+    rows = data_lock.without_after_lock(batch, rows)       # ended after the time of the lock: not confirmatory data
     runs, tasks, texts = _collect(rows, root)
     manifest = {
         "format": FORMAT,
@@ -629,7 +673,7 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
         "batch_path": _shown(batch),
         "git_commit": code_commit(),
         "exported_at": _now(),
-        "heldout": _batch_heldout(rows, batch, out, root),
+        "heldout": heldout,
         "run_limit": run_limit,
         "task_root": _shown(root) if root is not None else None,
         "tasks": tasks,
@@ -736,6 +780,7 @@ def print_export(manifest: dict, out: str | Path) -> None:
         print(f"{n_other} other {'file' if n_other == 1 else 'files'} in alternatives/ left out: not named "
               "<must-ask key>.yaml for a key of the task's must_ask.yaml (check_task warns about them)")
     if manifest["heldout"]:
+        print(f"note: {fulldata.HELDOUT_EXPORT} (scripts/downstream/README.md, \"Full-data scoring\")")
         return
     for task_id, names in other.items():
         if names:
@@ -828,6 +873,17 @@ def _rows_job(job: tuple) -> tuple[str, str, str, str | None, bool, float]:
     return sha, shard_path.parent.name, shard_path.stem, err, infra, time.perf_counter() - t0
 
 
+def check_attempt(attempt: int, step: str) -> None:
+    """Refuse an ``--attempt`` other than 1 or 2 (``MAX_ATTEMPT``): the labels job is repeated once, with four times
+    the memory and time, and a config that stops again does not run (plan §9). A further try would be a decision
+    outside the plan, and no command of this module makes it."""
+    if not 1 <= attempt <= MAX_ATTEMPT:
+        which = ("1 for the first labels job and 2 for its repeat" if step == "labels"
+                 else "1 for the first compare and 2 after the repeat of the labels job")
+        raise FullScoreError(f"--attempt is {which}, not {attempt}: the labels job is repeated once, with four times "
+                             "the memory and time, and a config that stops again does not run (analysis plan §9)")
+
+
 def labelled_attempt(work: str | Path, sha: str) -> int:
     """The highest ``--attempt`` of a labels call that labelled the config in ``work`` (0: none recorded)."""
     path = Path(work) / ATTEMPTS / f"{sha}.json"
@@ -836,7 +892,7 @@ def labelled_attempt(work: str | Path, sha: str) -> int:
 
 def _record_attempt(work: Path, sha: str, attempt: int) -> None:
     """Record, before a labels call labels a config, the call's attempt (the highest one stays): compare --attempt 2
-    counts a config that stopped again as not running only after a labels call of attempt 2 or more labelled it."""
+    counts a config that stopped again as not running only after a labels call of attempt 2 labelled it."""
     _write_json(Path(work) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(work, sha))})
 
 
@@ -873,18 +929,17 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
               part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1,
               run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
     """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
-    counts and seconds per config; the rows stay in ``work``. ``attempt`` (2 for the repeat that compare --attempt 1
-    asks for) is recorded per config that has shards to label (``WORK/attempts/<sha>.json``).
+    counts and seconds per config; the rows stay in ``work``. ``attempt`` (1, or 2 for the repeat that compare
+    --attempt 1 asks for; any other is refused, ``check_attempt``) is recorded per config that has shards to label
+    (``WORK/attempts/<sha>.json``).
 
-    The job is repeated once (plan §9). Once a labels call of attempt 2 or more (the repeat) has started on a config
-    whose labels are not complete, the config is left as the repeat left it (its error mark stays): a config whose
-    labels stopped again is not labelled again (compare counts it as not running), and a call of a lower attempt (the
-    first job's command submitted again, or another round that shares the work folder) does not label it at all. Only
-    a call of the repeat's own attempt labels again a config whose error is its own (a broken environment mended,
-    say), and a call of a higher attempt any such config: a further try, outside the plan. Configs that no repeat has
-    labelled are tried again whatever their error, as before."""
-    if attempt < 1:
-        raise FullScoreError("--attempt is 1 for the first labels job and 2 for its repeat")
+    The job is repeated once (plan §9). Once a labels call of attempt 2 (the repeat) has started on a config whose
+    labels are not complete, the config is left as the repeat left it (its error mark stays): a config whose labels
+    stopped again is not labelled again (compare counts it as not running), and a call of attempt 1 (the first job's
+    command submitted again, or another round that shares the work folder) does not label it at all. Only a call of
+    the repeat's own attempt labels again a config whose error is its own (a broken environment mended, say).
+    Configs that no repeat has labelled are tried again whatever their error, as before."""
+    check_attempt(attempt, "labels")
     work = _outside_repository(work)
     manifest, configs = read_export(export_dir)
     chosen = select_configs(configs, only, part)
@@ -1217,14 +1272,13 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     Only ``compare`` writes it, with small counts as a range. A config whose labels stopped for memory, time or the
     file system only (its error mark says so, or a shard has neither rows nor an error mark: its array task was
     killed) is a failure of the job, not of the config (plan §9, "Scoring on the full data"). The job is repeated
-    once: once a labels call of attempt 2 or more has labelled such a config, it does not run, with the error kind
-    ``JOB_STOPPED_TWICE``, whatever ``attempt`` is. Before that, ``attempt`` 1 raises RepeatNeeded (no result) and a
-    later attempt FullScoreError (run the repeat first). A config that no labels call has started on (no rows, no
-    error mark, no recorded attempt) raises FullScoreError at any attempt: the labels job has not run for it, or still
-    runs, and a repeat would be its first try. A config with an error of its own on any shard does not run, with
-    that error's kind."""
-    if attempt < 1:
-        raise FullScoreError("--attempt is 1 for the first compare and 2 after the repeat of the labels job")
+    once: once a labels call of attempt 2 has labelled such a config, it does not run, with the error kind
+    ``JOB_STOPPED_TWICE``, whatever ``attempt`` is. Before that, ``attempt`` 1 raises RepeatNeeded (no result) and
+    attempt 2 FullScoreError (run the repeat first). ``attempt`` is 1 or 2 (``check_attempt``). A config that no
+    labels call has started on (no rows, no error mark, no recorded attempt) raises FullScoreError at any attempt: the
+    labels job has not run for it, or still runs, and a repeat would be its first try. A config with an error of its
+    own on any shard does not run, with that error's kind."""
+    check_attempt(attempt, "compare")
     work = _outside_repository(work)
     manifest, _ = read_export(export_dir)
     per_task = task_configs(manifest)
@@ -1482,21 +1536,29 @@ def alternatives_not_run(scored: dict[str, dict], task_ids: Iterable[str]) -> di
             if "alternatives" in scored.get(t, {}) else None for t in sorted(task_ids)}
 
 
-def _read_jsonl(path: Path) -> list[dict]:
-    out = []
-    for line in path.read_text().splitlines():
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
-    return out
+LIMIT_EXPORT = "the export's limit"
+LIMIT_LOCK = "R of the lock (lock.json)"
+LIMIT_BEFORE_LOCK = ("before the lock, run index 0 alone: the score rows of run index 1 and 2 of a held-out batch are "
+                     "not read until the confirmatory data are locked (analysis plan §2)")
+
+
+def apply_limit(source: Path, rows: list[dict], heldout: bool, exported: int | None) -> tuple[int | None, str | None]:
+    """(the run indices apply keeps: those below the limit, None for all; why). The export's limit (``exported``),
+    and the lock of the confirmatory data over it (plan §2, as ``rescore.run_limit``): once ``lock.json`` gives R,
+    the run indices below R at most; before the lock, a held-out source that holds run index 1 or 2 (a score row or
+    an attempt, ``lock.later_runs``) gives run index 0 alone, whatever the export holds."""
+    r = data_lock.lock_r(source)
+    if r is not None:
+        return (exported, LIMIT_EXPORT) if exported is not None and exported <= r else (r, LIMIT_LOCK)
+    if heldout and (exported is None or exported > 1) and data_lock.later_runs(source, rows):
+        return 1, LIMIT_BEFORE_LOCK
+    return exported, (LIMIT_EXPORT if exported is not None else None)
 
 
 def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: bool = False,
                  figures: bool = True) -> tuple[dict, list[dict]]:
-    """Write the new batch folder ``out``: the batch's rows (run indices below the export's limit) with full-data
+    """Write the new batch folder ``out``: the batch's rows (run indices below the limit of ``apply_limit``: the
+    export's, R of the lock at most, run index 0 alone for a held-out batch before its lock) with full-data
     verdicts. Returns the content of ``fullscore.json`` and the new rows. Every check runs before anything is
     written; a folder only partly written is taken back."""
     source, out, scores = Path(batch), Path(out), Path(scores)
@@ -1508,12 +1570,14 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     if doc.get("format") != FORMAT:
         raise FullScoreError(f"{scores} is not a scores file of this tool ({FORMAT})")
     manifest = doc["manifest"]
-    limit = manifest.get("run_limit")
-    rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
-    if not rows:
-        raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
     root, _ = scored_against(source)
     heldout = _batch_heldout(all_rows, source, out, root) or bool(manifest.get("heldout"))
+    limit, limit_rule = apply_limit(source, all_rows, heldout, manifest.get("run_limit"))
+    rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
+    below = len(rows)
+    rows = data_lock.without_after_lock(source, rows)      # ended after the time of the lock: not confirmatory data
+    if not rows:
+        raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
 
     lacking = sum(any(f not in r for f in REQUIRED) for r in rows)
     if lacking:
@@ -1561,12 +1625,15 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "heldout": heldout,
         "variant": "s1" if s1 else "strict",
         "source_same_minute_free": source_variant,
-        "scores": {"file": _shown(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(), **meta},
+        "scores": {"file": _shown(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(), **meta,
+                   "full_data": fulldata.is_full_build(meta.get("dataset"))},
         "export_batch": manifest["batch"],
         "run_limit": limit,
+        "run_limit_rule": limit_rule,
         "source_rows": len(all_rows),
         "duplicate_rows_dropped": len(read_rows(source)) - len(all_rows),
-        "left_out": len(all_rows) - len(rows),
+        "left_out": len(all_rows) - below,
+        "left_out_after_lock": below - len(rows),
         "rows": len(new_rows),
         "crosstab": _crosstab((cell(o)[0], o.get("status"), n["status"]) for o, n in zip(rows, new_rows)),
         "crosstab_pre_audit": _crosstab((cell(o)[0], o.get("pre_audit_status"), n["pre_audit_status"])
@@ -1576,6 +1643,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "status_changes": [] if heldout else changes,         # held-out: no task named; counted only
         "status_changes_count": len(changes),
         "alternatives_not_run": not_run,
+        "not_copied": [name for name in NOT_COPIED if (source / name).is_file()],
     }
     created = _first_missing(out)
     try:
@@ -1592,12 +1660,9 @@ def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: i
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     for name in RUNNER_LOGS:
-        records = [r for r in runner_records(source, name) if keep(r)]
+        records = data_lock.without_after_lock(source, [r for r in runner_records(source, name) if keep(r)])
         if records:
             (out / name).write_text("".join(json.dumps(r) + "\n" for r in records))
-    if (source / COVERAGE).is_file():           # patient-grounded coverage: about the questions, not the data
-        records = [r for r in _read_jsonl(source / COVERAGE) if keep(r)]
-        (out / COVERAGE).write_text("".join(json.dumps(r) + "\n" for r in records))
     config = _batch_config(source)
     if config is not None and limit is not None:
         config = {**config, "runs": min(int(config.get("runs") or limit), limit)}
@@ -1620,12 +1685,20 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     ds = info["scores"].get("dataset") or {}
     print(f"full data: {ds.get('dataset_name')} {ds.get('dataset_version')}, {ds.get('n_shards')} shards; scores of "
           f"{info['scores'].get('created')}, code {info['scores'].get('code_commit')}")
+    if not info["scores"].get("full_data"):
+        print(f"these scores do not come from the accepted full build, {fulldata.described(fulldata.FULL_BUILD)}: "
+              f"{_shown(Path(out))} is a preview, not a result")
     if info["source_same_minute_free"] is not None and bool(info["source_same_minute_free"]) != (info["variant"] == "s1"):
         print(f"note: the demo-based values of the source rows were scored "
               f"{'with' if info['source_same_minute_free'] else 'without'} S1, the full-data ones "
               f"{'with' if info['variant'] == 's1' else 'without'} it")
     if info["left_out"]:
-        print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out (the export's limit)")
+        print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out "
+              f"({info.get('run_limit_rule') or LIMIT_EXPORT})")
+    late = info.get("left_out_after_lock")
+    if late:
+        print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
+              "left out: outside the confirmatory data (analysis plan §2; lock.json)")
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)
@@ -1652,6 +1725,9 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
                   + "".join(f"; {t} {n}" for t, n in known.items() if n))
     elif not_run is not None:
         print(f"alternatives that did not run on the full data: {not_run}")
+    if info.get("not_copied"):
+        print(f"not copied: {', '.join(info['not_copied'])}, computed from the source's demo-based statuses; compute "
+              f"it on this folder: python -m clinforma.eval.coverage {out}")
     print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
 
 
@@ -1958,12 +2034,14 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--only", nargs="+", metavar="SHA", help="only the configs whose sha starts with these")
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
-    lab.add_argument("--attempt", type=int, default=1, metavar="N", help="1, or 2 for the repeat that compare "
-                                                                          "--attempt 1 asks for (recorded per config)")
+    lab.add_argument("--attempt", type=int, default=1, metavar="N",
+                     help="1, or 2 for the repeat that compare --attempt 1 asks for (recorded per config); any other "
+                          "value is refused (exit code 2): the labels job is repeated once (analysis plan §9)")
     c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
     c.add_argument("--attempt", type=int, default=1, metavar="N",
                    help="1 (default): configs whose labels job stopped for memory, time or the file system give no "
-                        "scores file, exit code 3 and the repeat; 2 after the repeat: such a config does not run")
+                        "scores file, exit code 3 and the repeat; 2 after the repeat: such a config does not run; "
+                        "any other value is refused (exit code 2)")
     c.add_argument("--name", help="the NAME the jobs were submitted with, for the repeat (default: the folder of "
                                   "--out)")
     r = sub.add_parser("refs", help="the references' sizes, second references and alternatives on the full data, "

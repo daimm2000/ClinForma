@@ -66,11 +66,14 @@ def cells(runs=3, tasks=TASKS):
     return [(lab, t, i) for i in range(runs) for t in tasks for lab in SYSTEMS]
 
 
-def write(batch, rows=(), attempts=()):
+def write(batch, rows=(), attempts=(), attempt_of=None):
+    """Score rows of the cells ``rows`` (each from attempt 1, or the attempt ``attempt_of`` gives the cell, as the
+    runner records it in the row) and the attempt log."""
     root = yaml.safe_load((batch / "config.resolved.yaml").read_text())["task_set"]
     (batch / "scores.jsonl").write_text("".join(
         json.dumps({"label": c[0], "system": c[0], "task_id": c[1], "run_index": c[2], "status": "correct",
-                    "correct": True, "task_set": root}) + "\n" for c in rows))
+                    "correct": True, "task_set": root, "attempt": (attempt_of or {}).get(c, 1)}) + "\n"
+        for c in rows))
     (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
 
 
@@ -261,7 +264,7 @@ def test_a_lock_time_later_than_the_clock_is_refused(tmp_path, capsys, clock):
     clock.set("2026-12-13T00:00")                                     # the clock itself may lock
     code, out = run(capsys, batch)
     info = json.loads((batch / lock.LOCK).read_text())
-    assert code == 0 and info["locked_at"] == "2026-12-13T00:00:00-05:00" and info["time_given"] is False
+    assert code == 0 and info["locked_at"] == LATEST and info["time_given"] is False      # Dec 12, 23:59 at the latest
     assert info["written_at"] == "2026-12-13T00:00:00-05:00"
 
 
@@ -311,6 +314,61 @@ def test_a_lock_at_the_deadline_needs_no_closed_check_at_the_time_given(tmp_path
     ref = reference_check(tmp_path, {"item-001": "A", "item-002": None}, modified="2026-12-13T08:00")   # still open
     code, out = run(capsys, batch, "--reference-check", ref, "--now", "2026-12-13T00:30")
     assert code == 0 and json.loads((batch / lock.LOCK).read_text())["condition"] == "deadline"
+
+
+# --- a lock made after Dec 12, 23:59 (plan §2: locked "on Dec 12, 23:59 at the latest") ----------------------
+
+LATEST = "2026-12-12T23:59:00-05:00"
+LATE = {"started": "2026-12-12T23:50:00", "seconds": 1200.0}        # started before Dec 12, 23:59, ended after it
+
+
+def test_a_lock_made_after_dec_12_2359_is_recorded_at_dec_12_2359(tmp_path, capsys, clock):
+    """The confirmatory data are locked on Dec 12, 23:59 at the latest (plan §2): a lock made later, by the clock or
+    with --now, is recorded at that moment, in lock.json and in the attempt log's note."""
+    batch = settled_batch(tmp_path)
+    code, out = run(capsys, batch)                                   # the clock: Dec 14, 09:00
+    info = json.loads((batch / lock.LOCK).read_text())
+    assert code == 0 and info["locked_at"] == LATEST and info["after_latest"] is True
+    assert (info["condition"], info["R"], info["attempts_after_lock"]) == ("settled", 3, 0)
+    assert info["written_at"] == "2026-12-14T09:00:00-05:00" and log(batch)[-1]["at"] == LATEST
+    assert f"at {LATEST}" in out and "made after Dec 12, 23:59" in out
+    given = settled_batch(tmp_path / "given")
+    assert run(capsys, given, "--now", "2026-12-13T08:00")[0] == 0
+    assert json.loads((given / lock.LOCK).read_text())["locked_at"] == LATEST
+    clock.set("2026-12-12T23:00")                                    # before it: the time of the clock, as before
+    early = settled_batch(tmp_path / "early")
+    code, out = run(capsys, early)
+    info = json.loads((early / lock.LOCK).read_text())
+    assert code == 0 and info["locked_at"] == "2026-12-12T23:00:00-05:00" and info["after_latest"] is False
+    assert "made after Dec 12, 23:59" not in out
+
+
+def test_an_attempt_that_ended_after_dec_12_2359_is_outside_the_confirmatory_data(tmp_path, capsys):
+    """A lock made after Dec 12, 23:59 takes the cells as they stood then. A rerun that ended later leaves its cell
+    with a rerun outstanding at the lock (unresolved, plan §9) and its row unused; a first attempt that ended later
+    leaves its cell never attempted, so R stays below its run index."""
+    batch = make_batch(tmp_path)
+    rerun, first = ("fixed", "secret_b", 1), ("single", "secret_a", 2)
+    rows = [c for c in cells() if c != first]
+    attempts = ([attempt(c) for c in rows if c != rerun] + [attempt(rerun, "infra"), attempt(rerun, n=2, **LATE)]
+                + [attempt(first, "crash_system", **LATE)])
+    write(batch, rows, attempts, attempt_of={rerun: 2})
+    code, out = run(capsys, batch, "--now", "2026-12-12T23:00")      # before it: no attempt may end after the lock
+    assert code == 3 and "before the last attempt of the batch ended (2026-12-13T00:10:00-05:00)" in out
+    code, out = run(capsys, batch)                                   # the clock: Dec 14
+    info = json.loads((batch / lock.LOCK).read_text())
+    assert code == 0 and info["locked_at"] == LATEST and info["condition"] == "deadline" and info["R"] == 2
+    assert info["attempts_after_lock"] == 2 and info["cells"]["unresolved"] == 1
+    assert info["cells"]["by_run_index"]["2"]["new"] == 1 and info["cells"]["by_run_index"]["1"]["rerun"] == 1
+    assert "2 attempts ended after the time of the lock: outside the confirmatory data" in out
+    assert lock.after_lock(batch) == {(*rerun, 2), (*first, 1)}
+    every = [json.loads(x) for x in (batch / "scores.jsonl").read_text().splitlines()]
+    kept, r = lock.confirmatory_rows(batch, every)
+    assert r == 2 and len(kept) == 11                                # run indices 0 and 1, without the row of
+    assert rerun not in {failures.record_cell(x) for x in kept}      # the rerun that ended late
+    at_r = sum(x["run_index"] >= 2 for x in every) + sum(a["run_index"] >= 2 for a in attempts)
+    assert lock.beyond_lock(batch) == (2, at_r + 2)                  # and the table counts it as a row to leave out
+    assert lock.without_after_lock(batch, attempts) == [a for a in attempts if a.get("started") != LATE["started"]]
 
 
 # --- the reference check of this batch (key.json names it) ---------------------------------------------------

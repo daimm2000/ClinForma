@@ -481,7 +481,8 @@ def test_a_folder_scored_on_the_full_data_takes_s2a_from_its_variant(tmp_path, r
                full_equal_alternatives=[], full_equal_alternatives_s1=["outcome.boundary"])
     for variant, expected in (("strict", False), ("s1", True)):
         batch = _batch(tmp_path / f"dev-x-{variant}", [row])
-        (batch / fulldata.PROVENANCE).write_text(json.dumps({"variant": variant}))
+        (batch / fulldata.PROVENANCE).write_text(json.dumps({"variant": variant,
+                                                             "scores": {"dataset": fulldata.FULL_BUILD}}))
         assert coverage.main([str(batch)]) == 0
         printed = capsys.readouterr().out
         rec = json.loads((batch / coverage.OUTPUT).read_text())
@@ -497,7 +498,7 @@ def test_a_folder_scored_on_the_full_data_takes_s2a_from_its_variant(tmp_path, r
 def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path, runs, capsys):
     _save(runs, "r1", _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))]))
     batch = _batch(tmp_path / "dev-x-full", [_row(run_id="r1", full_equal=True)])
-    (batch / fulldata.PROVENANCE).write_text("{}")
+    (batch / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     assert coverage.main([str(batch)]) == 0
     assert fulldata.PREVIEW_STAMP not in capsys.readouterr().out
     assert "preview" not in json.loads((batch / coverage.OUTPUT).read_text())

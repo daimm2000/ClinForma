@@ -99,7 +99,14 @@ python -m clinforma.eval.rescore results/eval/<batch> --out results/eval/<batch>
 #    its alternatives/<K>.yaml for each must-ask key K; other files there are listed, not taken), with a manifest.
 #    A held-out batch prints counts only.
 python -m clinforma.eval.fullscore export results/eval/<batch>-r --out results/fullscore/<batch>-r
-#    Commit results/fullscore/<batch>-r/ (configs and manifest only) and copy the code to the cluster.
+#    A development batch: commit results/fullscore/<batch>-r/ (configs and manifest only); sync_code.sh copies it
+#    to the cluster with the code, and EXPORT_DIR below is $C/code/current/results/fullscore/<batch>-r.
+#    A held-out batch: never commit the export. It holds the held-out tasks' references and the systems' final
+#    configs, so it stays out of git (results/fullscore/heldout*/ is to be gitignored; until then, never `git add`
+#    it, and give it a name that starts with heldout). Copy it to the cluster with rsync, and use
+#    EXPORT_DIR=$C/work/fullscore/<batch>-r in steps 2 and 3 instead:
+#    rsync -a results/fullscore/<batch>-r/ c2b2:/groups/mm6677_gp/hg2817/clinforma/work/fullscore/<batch>-r/
+#    Then copy the code to the cluster.
 bash scripts/downstream/c2b2/sync_code.sh
 
 # 2. C2B2: the rows of every config on every shard, one slice of the configs per array task (8 by default).
@@ -108,8 +115,10 @@ JOB=$(sbatch --parsable \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch)
 
-# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok). Submitted without
-#    --dependency, wait first until `squeue -j <array job id>` lists no task of the array.
+# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok). If a task of the array
+#    fails, Slurm cancels this job instead of leaving it pending (the job script sets --kill-on-invalid-dep=yes):
+#    see "When the labels job stops". Submitted without --dependency, wait first until `squeue -j <array job id>`
+#    lists no task of the array.
 sbatch --dependency=afterok:${JOB%%;*} \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
@@ -118,11 +127,15 @@ sbatch --dependency=afterok:${JOB%%;*} \
 #    Exit code 2: compare refused, e.g. configs that no labels call has started on (step 2 has not run for them).
 #    The reason of exit code 2 or 3 is in $STATUS/<status file name>.error.txt (counts, folders and config shas).
 #    An older scores file is moved aside when compare starts: a file at full_scores.json is the last compare's.
+#    The scores file of a held-out batch holds the export's manifest, which names the held-out tasks: it stays in
+#    the same folder, out of git, like the export.
 scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
 
-# 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual.
+# 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual, coverage first
+#    (apply leaves the batch's coverage.jsonl behind: its S2 flags read the demo-based statuses).
 python -m clinforma.eval.fullscore apply results/eval/<batch>-r \
     --scores results/fullscore/<batch>-r/full_scores.json --out results/eval/<batch>-full
+python -m clinforma.eval.coverage results/eval/<batch>-full
 python -m clinforma.eval.confirm results/eval/<batch>-full
 ```
 
@@ -135,10 +148,16 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   are not run again, and a config that the first round's repeat labelled stays as the repeat left it (a config
   that stopped twice stays not running).
 - To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
-  (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
+  (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset. `apply` takes the
+  scores of such a test, but the folder it writes is then a preview, not a result, and apply says so: only scores of
+  the accepted full build (`fulldata.FULL_BUILD`: MIMIC-IV 3.1:0.5.0, 366 shards, 364,627 subjects) count as full
+  data, and `fullscore.json` records which build they came from (`scores.dataset`, `scores.full_data`). Every tool
+  stamps such a folder, and refuses a held-out one without `--demo-preview`.
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
   since the export, a config without a score, and a reference that did not run on the full data. It copies
-  `lock.json` when the batch has one. `fullscore.json` in the new batch records the scores file's metadata, per
+  `lock.json` when the batch has one, and nothing computed from the demo-based statuses: `coverage.jsonl` stays
+  behind (`not_copied` in `fullscore.json`), and `python -m clinforma.eval.coverage` computes it on the new
+  folder. `fullscore.json` in the new batch records the scores file's metadata, per
   system the demo-based status against the full-data status, the alternatives that did not run (per task
   for a development batch, in total for a held-out one) and the runs whose status changed (listed for a
   development batch, counted only for a held-out one: the file names no held-out task).
@@ -153,10 +172,12 @@ gives. A config that stops again does not run. Code decides each case:
   failed for memory, time or the file system (`MemoryError`, `OSError` or a subclass of either, `TimeoutError`
   included, also inside ACES's error). A config with any other error on any shard does not run, without a repeat.
 - A shard with neither rows nor an error record means that its array task was killed for memory or time: also a
-  failure of the job. Such a task ends as OUT_OF_MEMORY or TIMEOUT, so the compare job of step 3 never starts
-  (`afterok`: Slurm shows the reason DependencyNeverSatisfied, or cancels it): cancel it if it is still pending
-  (`scancel <job id>`), wait until `squeue -j <array job id>` lists no task of the array, and submit step 3 again
-  without `--dependency`.
+  failure of the job. Such a task ends as OUT_OF_MEMORY or TIMEOUT, so the compare job of step 3 never starts:
+  its `afterok` dependency can no longer be met, and Slurm cancels it (`fullscore_compare.sbatch` sets
+  `--kill-on-invalid-dep=yes`; without it the job would stay pending for ever, with the reason
+  DependencyNeverSatisfied). Wait until `squeue -j <array job id>` lists no task of the array, and submit step 3
+  again without `--dependency`. A compare job submitted with an older copy of the script, without the option, may
+  still be pending: cancel it first (`scancel <job id>`).
 - `compare` refuses (exit code 2), at any attempt, a config that no labels call has started on (no rows, no
   error record, no recorded attempt): step 2 has not run for it, or still runs. A repeat would be its first try.
 - `compare --attempt 1` (the default) with any such config writes no scores file and exits with code 3. It writes
@@ -168,13 +189,13 @@ gives. A config that stops again does not run. Code decides each case:
 - `compare --attempt 2` counts a config that stopped again as not running, with the error kind
   `JobStoppedTwice`. It refuses when the repeat has not labelled such a config. A reference that stopped twice
   leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
-- The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
-  again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
-  job's command or the repeat's, does not label it again: its log says how many configs it left
-  (`not labelled again: ...`). The first job's command (another round that shares the work folder, say) leaves
-  every config the repeat labelled as the repeat left it; the repeat's command submitted again labels again only
-  a config whose error on the repeat was its own (a broken environment mended). Only a higher `ATTEMPT` would
-  label them again: a further try outside the plan, which the report would have to state.
+- The job is repeated once, whatever is submitted again. `ATTEMPT` (`--attempt`) is 1 or 2: `labels` and
+  `compare` refuse any other value (exit code 2; the reason is in the error file), so there is no third try. Once
+  the repeat has started on a config that stops again, `compare` counts it as not running at any `--attempt` (no
+  second repeat), and `labels`, from the first job's command or the repeat's, does not label it again: its log says
+  how many configs it left (`not labelled again: ...`). The first job's command (another round that shares the
+  work folder, say) leaves every config the repeat labelled as the repeat left it; the repeat's command submitted
+  again labels again only a config whose error on the repeat was its own (a broken environment mended).
 - Nothing else is repeated, and no config is labelled again because of its outcome.
 
 ## References only (ROADMAP W5; plan §11 "Task checks", §13 "Downstream experiment")

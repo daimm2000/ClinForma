@@ -83,7 +83,7 @@ def batch(folder: Path, rows: list[dict], attempts=(), full: bool = False) -> Pa
         (folder / "attempts.jsonl").write_text(
             "".join((a if isinstance(a, str) else json.dumps(a)) + "\n" for a in attempts))
     if full:
-        (folder / fulldata.PROVENANCE).write_text("{}")
+        (folder / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     return folder
 
 
@@ -135,6 +135,16 @@ def test_a_crashed_cell_without_a_row_counts_as_failed_in_its_systems_denominato
     assert crashed_runs(tmp_path / "no-attempts", ROWS) == []
 
 
+def test_a_crash_that_ended_after_the_time_of_the_lock_is_not_counted(tmp_path):
+    # a lock made after Dec 12, 23:59 is recorded then; an attempt that ended later is outside the confirmatory data
+    late = attempt("single", "d", "crash_system", started="2026-12-12T23:50:00-05:00", seconds=1200.0)
+    d = batch(tmp_path / "dev-x", ROWS, [late])
+    assert [(r["label"], r["task_id"]) for r in crashed_runs(d, ROWS)] == [("single", "d")]
+    (d / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
+                                             "R": 3}))
+    assert crashed_runs(d, ROWS) == []
+
+
 def test_a_cell_counts_as_crashed_by_its_last_attempt_and_only_without_a_row(tmp_path):
     # plan §9 and C4: the last attempt the keyboard did not end decides; a cell with a score row is that row
     no_index = {"label": "single", "system": "single", "task_id": "e", "attempt": 1, "class": "crash_system"}
@@ -148,6 +158,55 @@ def test_a_cell_counts_as_crashed_by_its_last_attempt_and_only_without_a_row(tmp
         ("single", "e", 0), ("single", "h", 0)]
     single = write_report(d, order=["single", "adaptive"], figures=False)["systems"]["single"]
     assert (single["n_runs"], single["crash_system_cells"], single["correct"]) == (5, 2, 1)
+
+
+def heldout_three_runs(tmp_path: Path) -> Path:
+    """A held-out batch (a scratch folder whose name and task set say so) with run indices 0 to 2 of two systems on
+    two tasks, and a crashed cell without a row at run indices 1 and 2."""
+    task_set = str(tmp_path / "heldout")                  # never the name "heldout" alone (CLAUDE.md hard rule 2)
+    rows = [row(s, t, "correct" if i < 2 else "runs_but_wrong", run_index=i, task_set=task_set)
+            for i in range(3) for t in ("a", "b") for s in ("single", "adaptive")]
+    attempts = [attempt("single", "c", "crash_system", run_index=1), attempt("adaptive", "c", "crash_system", run_index=2)]
+    return batch(tmp_path / "heldout-x", rows, attempts)
+
+
+def test_the_report_of_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path):
+    # plan §2: until the lock no table that includes run index 1 or 2 is built and their score rows are not read;
+    # every caller of write_report (the runner, --table, rescore, fullscore apply) gets the refusal
+    from clinforma.eval.lock import LockRefused
+    d = heldout_three_runs(tmp_path)
+    with pytest.raises(LockRefused, match="not locked yet"):
+        write_report(d, figures=False)
+    assert not (d / "summary.json").exists() and not (d / "table.md").exists()
+
+
+def test_the_report_of_a_locked_heldout_batch_uses_the_run_indices_below_r(tmp_path):
+    d = heldout_three_runs(tmp_path)
+    (d / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
+    s = write_report(d, order=["single", "adaptive"], figures=False)
+    single, adaptive = s["systems"]["single"], s["systems"]["adaptive"]
+    assert (single["n_runs"], single["correct"], single["crash_system_cells"]) == (5, 4, 1)     # run index 2 left out
+    assert (adaptive["n_runs"], adaptive["correct"], adaptive["crash_system_cells"]) == (4, 4, 0)
+    assert (s["lock_r"], s["rows_beyond_lock"]) == (2, 4)
+    assert "R = 2 (lock.json): run indices 2 and above are not used (analysis plan §2)" in (d / "table.md").read_text()
+
+
+def test_a_note_in_the_attempt_log_is_no_attempt_of_any_cell(tmp_path):
+    # the lock of the confirmatory data writes a note into attempts.jsonl (eval/lock.py); a record with "kind" is
+    # no attempt (failures.is_attempt), whatever else it carries, so it neither adds a crashed cell nor hides one
+    from clinforma.eval import failures, lock
+    note = lock._note({"locked_at": "2026-12-10T12:00:00-05:00", "condition": "settled", "R": 1,
+                       "written_at": "2026-12-10T12:00:05-05:00"})
+    assert not failures.is_attempt(note)
+    attempts = [attempt("single", "d", "crash_system"),
+                dict(note, label="single", system="single", task_id="d", run_index=0),     # after d's crash
+                note,
+                dict(note, label="adaptive", system="adaptive", task_id="g", run_index=0, **{"class": "crash_system"})]
+    d = batch(tmp_path / "dev-x", ROWS, attempts)
+    assert [(r["label"], r["task_id"]) for r in crashed_runs(d, ROWS)] == [("single", "d")]
+    summary = write_report(d, order=["single", "adaptive"], figures=False)
+    assert summary["systems"]["single"]["crash_system_cells"] == 1
+    assert summary["systems"]["adaptive"]["crash_system_cells"] == 0 and summary["systems"]["adaptive"]["n_runs"] == 3
 
 
 def test_time_quantiles_use_first_attempt_rows_only():

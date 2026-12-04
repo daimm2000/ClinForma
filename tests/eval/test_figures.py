@@ -27,7 +27,7 @@ def batch(folder: Path, full: bool = False) -> Path:
     rows = [dict(r, full_equal=r["correct"]) for r in ROWS] if full else ROWS
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     if full:
-        (folder / fulldata.PROVENANCE).write_text("{}")
+        (folder / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     return folder
 
 
