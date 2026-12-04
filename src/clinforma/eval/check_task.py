@@ -3,15 +3,21 @@
     python -m clinforma.eval.check_task eval/tasks/dev/<task_id> [--no-mutation] [--json]
 
 Checks, in order:
-1. the six files exist and parse; decision-point keys are valid; must_ask keys are in hidden_spec;
+1. the six files exist and parse; decision-point keys are valid; must_ask keys are in hidden_spec; no two
+   keys of one family share a name or an alias;
 2. every timeline code exists in the demo vocabulary;
 3. reference.yaml loads in ACES;
 4. reference.yaml on the hidden patients reproduces every expected row;
 5. reference.yaml on the demo data: rows and positives (warn on 0 rows or a single label);
 6. mutation check: every mutant must change the output on some hidden patient, compared with
    the reference's own output (or be waived in mutation_waivers.yaml with a reason). A waived
-   mutant must also leave every demo row unchanged.
-Exit code 1 when any check fails.
+   mutant must also leave every demo row unchanged;
+7. the other answer: for each must_ask key, alternatives/<key>.yaml is the reference rewritten for the
+   answer a system would use without asking. It must change the rows of at least one hidden patient
+   (warn when the file is missing);
+8. codes recorded at discharge (diagnoses, ICD procedures, DRG, HCPCS): warn when a window tests them
+   and ends after the prediction time (``eval/timing.py``).
+Exit code 1 when any check fails. Warnings do not change the exit code.
 """
 
 from __future__ import annotations
@@ -29,7 +35,8 @@ from pydantic import TypeAdapter, ValidationError
 from clinforma.eval.compare import compare_rows, per_patient_diffs, row_counter
 from clinforma.eval.decisions import carriers
 from clinforma.eval.mutation import mutants
-from clinforma.spec import HiddenSpec, MustAskItem, Timelines
+from clinforma.eval.timing import late_code_windows
+from clinforma.spec import HiddenSpec, MustAskItem, Timelines, _norm_name, parse_key
 from clinforma.tools.aces_runner import AcesError, load_config, run_aces_df
 from clinforma.tools.timelines import build_timeline
 
@@ -60,6 +67,10 @@ class CheckReport:
     demo_subjects: int | None = None
     timeline_mismatches: dict[int, str] = field(default_factory=dict)
     also_answered_under: dict[str, list[str]] = field(default_factory=dict)   # must-ask key -> other keys with its note
+    # must-ask key -> {"hidden_changed": [subject ids], "demo_changed": n patients} for alternatives/<key>.yaml
+    other_answers: dict[str, dict] = field(default_factory=dict)
+    # has-constraints on codes recorded at discharge whose window ends after the prediction time
+    late_code_windows: list[dict] = field(default_factory=list)
     n_mutants: int = 0
     surviving_mutants: list[str] = field(default_factory=list)
     waived_mutants: list[str] = field(default_factory=list)
@@ -74,7 +85,12 @@ class CheckReport:
         if self.demo_rows is not None:
             lines.append(f"  demo data: {self.demo_rows} rows, {self.demo_positives} positive, {self.demo_subjects} patients")
         for key, others in self.also_answered_under.items():
-            lines.append(f"  must-ask {key}: also answered under {', '.join(others) if others else '(no other key)'}")
+            line = f"  must-ask {key}: also answered under {', '.join(others) if others else '(no other key)'}"
+            o = self.other_answers.get(key)
+            if o:
+                line += (f"; the other answer changes {len(o['hidden_changed'])} hidden and "
+                         f"{o['demo_changed']} demo patient(s)")
+            lines.append(line)
         if self.n_mutants:
             lines.append(f"  mutants: {self.n_mutants} total, {len(self.surviving_mutants)} surviving, "
                          f"{len(self.waived_mutants)} waived, {len(self.invalid_mutants)} invalid (config no longer runs)")
@@ -151,6 +167,8 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
     for item in task.must_ask:
         if item.key in hidden_keys:
             rep.also_answered_under[item.key] = carriers(task.hidden_spec, item.key)[1:]
+    for msg in alias_collisions(task.hidden_spec):
+        rep.fail(msg)
     probed = {k for p in task.timelines.patients for k in p.probes}
     for item in task.must_ask:
         if item.key not in probed:
@@ -235,7 +253,109 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
             unknown_waivers = set(task.waivers) - {m.id for m in ms}
             for w in sorted(unknown_waivers):
                 rep.warnings.append(f"waiver for unknown mutant {w}")
+
+        # 7. the other answer to each must-ask decision
+        if ref_tl is not None:
+            _check_other_answers(task, rep, ref_tl, tl_path, demo)
+
+        # 8. codes recorded at discharge, tested past the prediction time
+        if ref_tl is not None:
+            _check_late_codes(task.reference_yaml, rep, tl_path)
     return rep
+
+
+def alias_collisions(hidden: HiddenSpec) -> list[str]:
+    """Aliases that can never lead to their own key, as error messages.
+
+    ``match_key`` returns the asked key itself when the hidden spec has it; otherwise the first key of the
+    family whose name or alias equals the asked name. So an alias is dead when it equals another key's
+    name, or an alias of a key written earlier in the file: a question filed under it gets that key's answer.
+    """
+    out = []
+    names: dict[tuple[str, str], str] = {}
+    for key in hidden.fields:
+        fam, name = parse_key(key)
+        if name is None:
+            continue
+        first = names.setdefault((fam, _norm_name(name)), key)
+        if first != key:
+            out.append(f"{key}: its name differs from {first} only in underscores; rename one of the two keys")
+    alias_owner: dict[tuple[str, str], str] = {}
+    for key, f in hidden.fields.items():
+        fam, name = parse_key(key)
+        if name is None:
+            continue
+        for alias in f.aliases:
+            n = _norm_name(str(alias))
+            if not n:
+                out.append(f"{key}: alias {alias!r} has no letters or digits")
+                continue
+            winner = names.get((fam, n))
+            if winner is None or winner == key:
+                winner = alias_owner.setdefault((fam, n), key)
+            if winner != key:
+                out.append(f"{key}: alias {alias!r} is also the name or an alias of {winner}; a question filed "
+                           f"under it gets the answer of {winner}. Remove it or make it specific to {key}")
+    return out
+
+
+def _patients_changed(a, b) -> set[int]:
+    d = compare_rows(a, b)
+    return {r[0] for r in d.missing + d.extra} | {r[0] for r in d.wrong_label} | {r[0] for r in d.duplicates}
+
+
+def _check_other_answers(task: TaskFolder, rep: CheckReport, ref_tl, tl_path: Path, ref_demo) -> None:
+    """Step 7: alternatives/<key>.yaml must change the rows of at least one hidden patient."""
+    alt_dir = task.path / "alternatives"
+    must = [m.key for m in task.must_ask if m.key in task.hidden_spec.fields]
+    for f in sorted(alt_dir.glob("*.yaml")) if alt_dir.is_dir() else []:
+        if f.stem not in must:
+            rep.warnings.append(f"alternatives/{f.name}: {f.stem} is not a must_ask key of this task")
+    probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
+    for key in must:
+        f = alt_dir / f"{key}.yaml"
+        if not f.exists():
+            rep.warnings.append(f"no alternatives/{key}.yaml: nothing shows that the other answer to must-ask "
+                                f"{key} changes a label")
+            continue
+        alt = f.read_text()
+        try:
+            changed = _patients_changed(run_aces_df(alt, tl_path), ref_tl)
+            demo_changed = len(_patients_changed(run_aces_df(alt, _demo_path()), ref_demo)) if ref_demo is not None else 0
+        except AcesError as e:
+            rep.fail(f"alternatives/{key}.yaml does not run: {e}")
+            continue
+        rep.other_answers[key] = {"hidden_changed": sorted(changed), "demo_changed": demo_changed}
+        if not changed:
+            rep.fail(f"alternatives/{key}.yaml gives the reference's rows on every hidden patient: add a hidden "
+                     f"patient whose rows depend on {key}, or correct the file if it is not the other answer")
+        elif not any(key in probes.get(sid, ()) for sid in changed):
+            rep.warnings.append(f"alternatives/{key}.yaml changes patient(s) {', '.join(map(str, sorted(changed)))}, "
+                                f"none of which lists {key} under probes")
+
+
+def _check_late_codes(reference_yaml: str, rep: CheckReport, tl_path: Path) -> None:
+    """Step 8: warn about windows that test codes recorded at discharge and end after the prediction time."""
+    found: dict[tuple[str, str], dict] = {}
+    for where, path in (("demo", _demo_path()), ("hidden", tl_path)):
+        try:
+            late = late_code_windows(reference_yaml, path)
+        except AcesError:
+            continue                                   # a reference that does not run is reported above
+        for lw in late:
+            item = found.setdefault((lw.window, lw.predicate), {"window": lw.window, "predicate": lw.predicate})
+            item[f"{where}_rows"], item[f"{where}_after"] = lw.rows, lw.rows_after
+    for item in found.values():
+        if not (item.get("demo_after") or item.get("hidden_after")):
+            continue
+        rep.late_code_windows.append(item)
+        rep.warnings.append(
+            f"window {item['window']} tests {item['predicate']} and ends after the prediction time in "
+            f"{item.get('demo_after', 0)} of {item.get('demo_rows', 0)} demo rows and {item.get('hidden_after', 0)} of "
+            f"{item.get('hidden_rows', 0)} hidden-patient rows. Diagnosis, ICD-procedure, DRG and HCPCS codes carry "
+            "their admission's discharge time, so they are not in the record yet when the prediction is made "
+            "(guide §4, trap 1). Predict at discharge or test the codes only up to the prediction time; if the "
+            "window is meant to look past the prediction time, say why in notes.md")
 
 
 def _demo_path() -> Path:
@@ -252,10 +372,9 @@ def _demo_patients_changed(mutant_yaml: str, ref_demo) -> int:
     if ref_demo is None:
         return 0
     try:
-        d = compare_rows(run_aces_df(mutant_yaml, _demo_path()), ref_demo)
+        return len(_patients_changed(run_aces_df(mutant_yaml, _demo_path()), ref_demo))
     except AcesError:
         return 0
-    return len({r[0] for r in d.missing + d.extra} | {r[0] for r in d.wrong_label} | {r[0] for r in d.duplicates})
 
 
 def main(argv: list[str] | None = None) -> int:

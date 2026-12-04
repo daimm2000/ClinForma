@@ -30,6 +30,10 @@ def test_dev_tasks_pass(task):
     assert rep.ok, rep.to_text()
     assert rep.n_mutants > 0 and not rep.surviving_mutants
     assert rep.demo_rows and 0 < rep.demo_positives < rep.demo_rows
+    # every must-ask decision has its other answer on file, and that answer changes a hidden patient's rows
+    assert set(rep.other_answers) == {m.key for m in load_task(DEV / task).must_ask}
+    assert all(o["hidden_changed"] for o in rep.other_answers.values())
+    assert not rep.late_code_windows and not any("alternatives/" in w for w in rep.warnings), rep.warnings
 
 
 def test_load_task_reports_missing_files(tmp_path):
@@ -133,3 +137,105 @@ def test_a_waiver_must_leave_the_demo_rows_unchanged(tmp_path):
     rep = check_task(t)
     assert not rep.ok
     assert any(f"waived mutant {mutant.id} changes the rows of" in e and "demo patient(s)" in e for e in rep.errors)
+
+
+def _hidden(fields: dict):
+    from clinforma.spec import HiddenSpec
+
+    return HiddenSpec.model_validate({"task_id": "t", "fields": {
+        k: {"value": "v", "note": "A note.", "aliases": a} for k, a in fields.items()}})
+
+
+def test_alias_collisions():
+    from clinforma.eval.check_task import alias_collisions
+    from clinforma.spec import match_key
+
+    ok = _hidden({"cohort.exclusion.prior_hf": ["earlier_hf", "hf_before"], "cohort.inclusion.adult": ["age", "adults"],
+                  "cohort.exclusion.minor": ["age", "under_18"], "codes.sodium": ["na"], "codes.sodium.threshold": ["na"],
+                  "outcome.boundary": []})
+    assert alias_collisions(ok) == []                      # the same alias in two families is fine
+
+    # an alias that is another key's name: the exact key always wins, whatever the order in the file
+    h = _hidden({"cohort.exclusion.died": ["early_death", "left_early"], "cohort.exclusion.left_early": ["short_stay"]})
+    (msg,) = alias_collisions(h)
+    assert msg.startswith("cohort.exclusion.died: alias 'left_early' is also the name or an alias of cohort.exclusion.left_early")
+    assert match_key("cohort.exclusion.left_early", h.aliases()) == "cohort.exclusion.left_early"
+
+    # two keys with the same alias: the key written first gets the question
+    h = _hidden({"codes.ckd": ["kidney", "renal"], "codes.aki": ["Kidney", "acute_kidney_injury"]})
+    (msg,) = alias_collisions(h)
+    assert msg.startswith("codes.aki: alias 'Kidney' is also the name or an alias of codes.ckd")
+    assert match_key("codes.kidney", h.aliases()) == "codes.ckd"
+
+    assert "has no letters or digits" in alias_collisions(_hidden({"codes.ckd": ["--"]}))[0]
+    assert alias_collisions(_hidden({"codes.ckd": ["ckd", "CKD"]})) == []      # its own name, twice: harmless
+
+
+def test_alias_collision_fails_the_task(tmp_path):
+    t = _copy(tmp_path, "meds_dev_hyponatremia")
+
+    def clash(d):
+        d["fields"]["cohort.inclusion.sodium_measured"]["aliases"] = ["Adult"]
+        d["fields"].setdefault("cohort.inclusion.adult", {"value": "18 or older", "note": "Adults only."})
+    _edit_yaml(t / "hidden_spec.yaml", clash)
+    rep = check_task(t, run_mutation=False)
+    assert not rep.ok and any("alias 'Adult' is also the name or an alias of cohort.inclusion.adult" in e for e in rep.errors)
+
+
+@pytest.mark.demo_data
+def test_the_other_answer_must_change_a_hidden_patient(tmp_path):
+    t = _copy(tmp_path, "hf_readmission_30d")
+    alt = t / "alternatives"
+    rep = check_task(t, run_mutation=False)
+    assert rep.ok and rep.other_answers["outcome.boundary"] == {"hidden_changed": [9000101, 9000112], "demo_changed": 0}
+    assert "must-ask outcome.boundary: also answered under (no other key); the other answer changes 2 hidden and 0 demo patient(s)" in rep.to_text()
+
+    # an "other answer" that is the reference itself changes nothing: the decision is not shown to matter
+    (alt / "outcome.boundary.yaml").write_text((t / "reference.yaml").read_text())
+    rep = check_task(t, run_mutation=False)
+    assert not rep.ok
+    assert any(e.startswith("alternatives/outcome.boundary.yaml gives the reference's rows on every hidden patient") for e in rep.errors)
+
+    # a missing file is a warning, a file for another key too; a config ACES rejects is an error
+    (alt / "outcome.boundary.yaml").unlink()
+    (alt / "cohort.sampling.yaml").write_text((t / "reference.yaml").read_text())
+    (alt / "outcome.censoring.yaml").write_text("predicates: {}\ntrigger: nothing\nwindows: {}\n")
+    rep = check_task(t, run_mutation=False)
+    assert any(w.startswith("no alternatives/outcome.boundary.yaml") for w in rep.warnings)
+    assert "alternatives/cohort.sampling.yaml: cohort.sampling is not a must_ask key of this task" in rep.warnings
+    assert [e for e in rep.errors if e.startswith("alternatives/outcome.censoring.yaml does not run")] and not rep.ok
+    assert set(rep.other_answers) == {"codes.heart_failure"}
+
+    # no alternatives folder at all: warnings only
+    shutil.rmtree(alt)
+    rep = check_task(t, run_mutation=False)
+    assert rep.ok and len([w for w in rep.warnings if w.startswith("no alternatives/")]) == 3
+
+
+@pytest.mark.demo_data
+def test_the_other_answer_should_change_a_patient_that_probes_the_key(tmp_path):
+    t = _copy(tmp_path, "hf_readmission_30d")
+    # file the censoring alternative under the boundary key: it changes patients, but none that probes the boundary
+    shutil.copy(t / "alternatives" / "outcome.censoring.yaml", t / "alternatives" / "outcome.boundary.yaml")
+    _edit_yaml(t / "timelines.yaml", lambda d: [p.update(probes=[k for k in p["probes"] if k != "outcome.boundary"] or ["cohort.trigger"])
+                                                   for p in d["patients"] if "outcome.censoring" in p["probes"]])
+    rep = check_task(t, run_mutation=False)
+    assert any(w.startswith("alternatives/outcome.boundary.yaml changes patient(s)") and
+               w.endswith("none of which lists outcome.boundary under probes") for w in rep.warnings), rep.warnings
+
+
+@pytest.mark.demo_data
+def test_warns_when_discharge_time_codes_are_tested_past_the_prediction_time(tmp_path):
+    t = _copy(tmp_path, "hf_readmission_30d")
+
+    def predict_after_24h(d):                    # the heart-failure history still runs to discharge
+        d["windows"]["index_stay"].pop("index_timestamp")
+        d["windows"]["first_day"] = {"start": "trigger", "end": "start + 24h", "start_inclusive": True,
+                                     "end_inclusive": True, "index_timestamp": "end"}
+    _edit_yaml(t / "reference.yaml", predict_after_24h)
+    rep = check_task(t, run_mutation=False)
+    (found,) = rep.late_code_windows
+    assert found["window"] == "hf_history" and found["predicate"] == "heart_failure"
+    assert found["demo_rows"] == 81 and found["demo_after"] == 71 and found["hidden_after"] > 0
+    (warning,) = [w for w in rep.warnings if w.startswith("window hf_history tests heart_failure")]
+    assert "ends after the prediction time in 71 of 81 demo rows" in warning and "trap 1" in warning
