@@ -725,8 +725,12 @@ def decision_table(runs: list[Run], labels: list[str], tasks: dict[str, TaskInfo
 
 def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) -> dict:
     """Per label: audit quality (agreement of the reference with the auditor's expected rows; repaired; regressed),
-    row overlap with the reference on the demo data (Jaccard, over runs whose config runs), latency at the median
-    and the 90th percentile, and list-price dollars."""
+    row overlap with the reference (Jaccard, over runs whose config runs), latency at the median and the 90th
+    percentile, and list-price dollars.
+
+    The row overlap and the statuses behind repaired and regressed are the folder's (plan §3): on full MIMIC-IV in
+    a folder that ``fullscore apply`` wrote (its ``jaccard`` is the full data's rows, per variant), on the demo
+    data and the hidden patients otherwise, a preview."""
     gate = gate or gate_table(runs, labels)
     out = {}
     for lab, rs in _by_label(runs, labels).items():
@@ -1225,6 +1229,8 @@ def markdown(desc: dict) -> str:
     out += _table(["System", "Audit agreement (reference on the auditor's patients)", "Repaired / wrong before",
                    "Regressed / right before", "Row overlap with the reference (Jaccard)",
                    "Latency p50 / p90 (s)", "$ list per run / total"], rows)
+    out += [("Row overlap: the rows on full MIMIC-IV (the folder is scored on the full data)." if desc.get("full_data")
+             else "Row overlap: the rows on the demo data (a preview, analysis plan §3)."), ""]
     out += _full_data_markdown(desc, labels)
     return "\n".join(out).rstrip() + "\n"
 

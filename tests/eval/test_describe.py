@@ -709,6 +709,8 @@ def test_the_full_data_tables_are_built_and_shown_only_for_a_folder_scored_on_th
         assert desc["full_data"] is full and (desc["demo_preview"] is None) is not full
         md = describe.markdown(desc)
         assert ("## Demo preview against the full data" in md) is full and ("## Overlap on the full data" in md) is full
+        assert ("Row overlap: the rows on full MIMIC-IV" in md) is full         # which data the Jaccard is on
+        assert ("Row overlap: the rows on the demo data (a preview" in md) is not full
         if full:
             assert desc["demo_preview"]["single"]["demo_by_full"]["correct"]["runs_but_wrong"] == 1
             assert desc["full_overlap"]["fixed"]["only_reference"]["1-9"] == 1
