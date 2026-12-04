@@ -3,7 +3,9 @@
     "deny": [
       "Read(./.env)",
       "Read(/eval/tasks/heldout/**)",
-      "Edit(/eval/tasks/heldout/**)"
+      "Edit(/eval/tasks/heldout/**)",
+      "Read(/results/eval/heldout-refs/**)",
+      "Edit(/results/eval/heldout-refs/**)"
     ]
   }
 }

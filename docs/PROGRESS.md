@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end of every milestone
 **The plan for Dec 4 to Dec 15 is `docs/ROADMAP.md`** (decisions in force, critical path, work packages W1 to W14, review gates, risks); read it after this file.
 Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-04, 08:15)
+## Status (2026-12-04, 12:50)
 
 | Milestone | State |
 |---|---|
@@ -27,10 +27,10 @@ The order of work, the commands and the done-when checks are in `docs/ROADMAP.md
 ## Blockers / waiting on Howie
 
 - **Held-out set:** Howie pastes `../heldout_message_2026-12-04_full_data.md` into the authoring session (one more round: new checks, `alternatives/`, `tasks.yaml`, second reference, step 3d on code predicates beyond the demo, step 3e on spellings that differ in the full data); the session stops for his review of `review.md` and `AUTHORING_LOG.md`; then this session gives him the freeze message (`heldout-freeze`). Needed by Sat Dec 5, 12:00 (ROADMAP §3).
-- **Asked Dec 4, 06:40:** (1) close the two leftover channels through which a count from 1 to 9 could be worked out from the full-data scores (package A's review, A-1), which needs a plan §16 entry; (2) deny rules in `.claude/settings.json` for `results/eval/heldout-refs/` (W5's per-task table for Howie). Asked 08:15: (3) run gate G1 (the strongest model, one bounded agent) now on the `eval-int` diff, so that `eval-freeze` waits only for the held-out set.
+- **Answered Dec 4 (Howie):** (1) yes: close the two leftover channels through which a count from 1 to 9 could be worked out from the full-data scores (package A's review, A-1); in progress on `w2c-int` (item 14), with a plan §16 entry written in this session; (2) yes: deny rules for `results/eval/heldout-refs/` (W5's per-task table for Howie) are in `.claude/settings.json`, to be removed after run 0 is scored; (3) gate G1: Howie asked what it is for; explained, and the strongest model is spent only after his yes (ROADMAP §5).
 - **Decisions asked Dec 4:** the demo floor is decided (none; Decisions). For the other choices of the analysis plan (primary comparison and test family, the clarification measure, the sensitivity analyses, the non-inferiority rule, the interim look and the 3-run extension, who judges reference corrections, key-matched simulated user only, no exploratory single-agent variant) Howie did not object; the recommended defaults stand as the plan states them.
-- **Open with Howie:** (1) yes or no to a copy of the built full data (`$C/data/mimiciv_full`, 4.5 GB) on T7, as the fallback if the cluster is down on Dec 6 (ROADMAP §7); (2) does the course require a contributions statement in the report? (3) the outputs stored in `ClinSQL_benchmarking/data_test.ipynb` (M1 question 7) before the repo is graded; (4) Florent's answer on citing, by Dec 8.
-- Answered Dec 4: the credentialed-data protocol on C2B2 (option A, and Claude Code submits the heavy jobs itself); the full build (on C2B2, raw 3.1 uploaded from T7 by Claude Code, to be deleted after the rehearsal: done Dec 4, 05:38); the project folder `/groups/mm6677_gp/hg2817/clinforma` (in use).
+- **Open with Howie:** (1) does the course require a contributions statement in the report? (2) the outputs stored in `ClinSQL_benchmarking/data_test.ipynb` (M1 question 7) before the repo is graded; (3) Florent's answer on citing, by Dec 8.
+- Answered Dec 4: no copy of the built full data on T7 (ROADMAP §7); the credentialed-data protocol on C2B2 (option A, and Claude Code submits the heavy jobs itself); the full build (on C2B2, raw 3.1 uploaded from T7 by Claude Code, to be deleted after the rehearsal: done Dec 4, 05:38); the project folder `/groups/mm6677_gp/hg2817/clinforma` (in use).
 - Answered Dec 3: report format and authors (Decisions); the Dec 7 slot and timing (Decisions); the deck goes down to 8–10 slides.
 
 Answers to the M1 questions (sent Dec 3):

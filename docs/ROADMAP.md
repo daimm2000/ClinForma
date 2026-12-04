@@ -146,8 +146,9 @@ c. What the plan needs and the code does not have yet. All of it lands before `e
    `coverage.py`, `describe.py`: items 1, 4, 6, 8; (C) `errors.py`, `slides.py`, `report.py`, deck and
    report text: items 5, 9. Read each diff before merging it.
    Done Dec 4, 08:00: merged into `eval-int` `0981408` with the 13 cross-package items the packages' reviews
-   left, and item 10 (PROGRESS, Decisions). Two items wait for Howie: the leftover small-count channels of the
-   scores (needs a plan §16 entry) and a deny rule for `results/eval/heldout-refs/`.
+   left, and item 10 (PROGRESS, Decisions). Howie said yes to the two items that waited for him (Dec 4): the deny
+   rules for `results/eval/heldout-refs/` are in `.claude/settings.json`; the leftover small-count channels of the
+   scores are being closed on `w2c-int` (item 14), with a plan §16 entry.
 d. After `eval-freeze`, needed by Dec 8: the reference check on the full data (plan §13 and §16): the
    trigger from the digests in `fullscore.json`, the item that shows two configs side by side, and S3
    scoring by digest.
@@ -212,7 +213,8 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
    mode (W2c.3); run `labels` and `compare` on the cluster.
 2. The terminal shows counts only: how many references ran, how many have no rows, how many have one
    label only, on how many tasks the two references differ. The per-task table goes to a file for Howie
-   (`results/eval/heldout-refs/`); this session reads it only after run 0 is scored.
+   (`results/eval/heldout-refs/`); this session reads it only after run 0 is scored. Deny rules in
+   `.claude/settings.json` enforce this; they are removed after run 0 is scored.
 3. Run the other task checks of plan §11 (they print counts only).
 - **Stop and tell Howie** if a reference does not run, has no rows or one label only, or if two
   references differ on the full data. Before the batch such a defect is corrected by the authoring session
@@ -365,7 +367,7 @@ report's results, discussion and limits.
 | Risk | Response |
 |---|---|
 | The full build fails or stalls | W1. Fallback if C2B2 is unusable: Howie runs the same build and the scoring on his Mac from T7 with the scripts as they are (rule 1 as originally written) |
-| C2B2 is down on Dec 6 | Same fallback. It needs a copy of the built data on T7: ask Howie once, after W1, whether to copy `$C/data/mimiciv_full` (a few GB) to `/Volumes/T7/MIMIC-IV/` |
+| C2B2 is down on Dec 6 | No copy of the built data on T7 (Howie, Dec 4). The scoring waits for the cluster; the last resort is a rebuild on Howie's Mac from the raw files on T7. If run 0 is not scored in time, the talk reports no correctness result (plan §3) |
 | The held-out freeze is late | `eval-freeze` is prepared in advance, so run 0 can start within the hour. After Sun Dec 6, 12:00 the talk follows plan §2 (it gives the number of tasks that count) or shows no correctness result. Cutting tasks (brief §6) is Howie's decision and needs the authoring session |
 | A usage limit stops the batch | W7 step 3. Start run 0 on Saturday evening so that Sunday is the reserve |
 | A reference fails or is degenerate on the full data; two references differ | W5 |
@@ -382,7 +384,7 @@ report's results, discussion and limits.
    3e with what the full data's code table shows.
 2. By Sat Dec 5, 12:00: read `review.md` and `AUTHORING_LOG.md`, say "审完了", paste the freeze message,
    relay the four facts.
-3. After W1: yes or no to the T7 copy of the built data (§7).
+3. Answered Dec 4: no T7 copy of the built data (§7).
 4. After W5: read the reference sizes, say go.
 5. From run 0 to the lock: do not update the `claude` CLI.
 6. Sun Dec 6: backup video, two rehearsals. Mon Dec 7: preflight at 14:30, the talk.
