@@ -32,7 +32,8 @@ What the runner does with a class
   replayed its cache) does not use up the cell. ``MAX_TOTAL_ATTEMPTS`` bounds all attempts, so that a failure
   that never reaches the provider still ends.
 - ``NEVER_RERUN``: no score row and no rerun. A system crash counts as an incorrect run. An unscored run is
-  re-scored from its saved state, because running it again could draw a different sample.
+  scored from its saved state (``evaluate.py --score-unscored``), because running it again could draw a
+  different sample.
 
 The patterns come from llm.py's own strings (``_LIMIT_WORDS``, the exception names, ``_backend_call``); the tests
 build every fixture by making llm.py raise.

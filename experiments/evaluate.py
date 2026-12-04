@@ -3,6 +3,7 @@
     python experiments/evaluate.py --config experiments/config.yaml
     python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout
     python experiments/evaluate.py --table results/eval/dev          # rebuild the table only
+    python experiments/evaluate.py --score-unscored results/eval/dev # score the runs that ended unscored
 
 A cell is one (system label, task, run index). Every attempt of a cell is its own process (``python -m
 clinforma.run``), so a crash in one run cannot take down the batch. Running the same command again resumes.
@@ -19,7 +20,10 @@ What an attempt was is decided by code from its run folder and its log (``clinfo
   When the provider's limit message came back as if it were the model's reply, llm.py has cached it; the runner
   renames those entries of the response cache to ``<key>.json.limit-reply``, so that the rerun asks again.
 - crash_system: the run died on an error of the system. No score row and no rerun: an incorrect run.
-- unscored: the run ended but its process died before the score was written. No rerun: score the saved state.
+- unscored: the run ended but its process died before the score was written. No rerun: ``--score-unscored
+  <folder>`` scores the saved state of each such run (analysis plan §9) and appends the row the run would have
+  written, with the attempt's number and return code and with ``scored_later``. It starts no system and no
+  attempt; a held-out batch must pass the checks of a session first.
 
 Two infrastructure endings in a row (in completion order) stop the batch: no new run starts and the running ones
 finish. Before the same command resumes it, ``python scripts/preflight.py`` must get a live reply. An attempt
@@ -27,7 +31,8 @@ made while the provider is still down gets no reply, so it does not use up one o
 the six. A run that reaches MAX_USD stops the batch in the same way.
 
 Files in results/eval/<name>/
-- scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``
+- scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``, and a row
+                          that ``--score-unscored`` added carries ``scored_later`` (the time)
 - attempts.jsonl          one line per attempt: cell, attempt number, class, exit status, seconds, run id, log,
                           start time, how the run ended, how many of its model calls were replayed from the
                           response cache of an earlier process (``calls_cached_cross_run``), how many the
@@ -35,14 +40,16 @@ Files in results/eval/<name>/
                           one of the cell's three (``counted``), whether the replies it rejected were limit
                           messages (``limit_replies``) and how many cache entries were then set aside
                           (``cache_entries_set_aside``)
-- logs/<label>__<task>__r<i>.a<attempt>.log      what the attempt printed; never overwritten (gitignored)
+- logs/<label>__<task>__r<i>.a<attempt>.log      what the attempt printed; never overwritten (gitignored);
+                          ``.a<attempt>.score.log`` is what a later scoring of its saved state printed
 - scores/<label>__<task>__r<i>.a<attempt>.json   the score file the attempt wrote
 - config.resolved.yaml    the config of the first session, and ``sessions``: one entry per invocation that ran
                           jobs (model, claude CLI version at start and end, git commit, response cache, and for
                           held-out batches the manifest digest and the freeze checks). The top-level keys never
                           change: after ``--runs 3`` the top-level ``runs`` still names the first session's.
                           The batch's run indices are the largest ``runs`` of ``sessions`` (``runs_before``),
-                          which summary.json repeats as ``cells.runs``
+                          which summary.json repeats as ``cells.runs``. ``scored_later``: one entry per
+                          ``--score-unscored`` call that scored a cell (time, cells, git commit, held-out checks)
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
 - summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report.
                           The table counts score rows only, so the runner adds what it leaves out: summary.json
@@ -61,6 +68,7 @@ Exit codes
 - 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
      from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
      another runner at work on the batch folder, a bad config or command line
+``--score-unscored`` exits with 0 when no unscored cell is left, 1 when one is, 3 when it was refused.
 
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
 match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`` and the task-authoring kit must
@@ -104,7 +112,7 @@ from clinforma.eval import failures, provenance  # noqa: E402
 from clinforma.eval.report import load_rows, markdown, write_report  # noqa: E402
 from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
 from clinforma.llm import LLMConfig, SpendCapReached  # noqa: E402
-from clinforma.state import SYSTEMS  # noqa: E402
+from clinforma.state import SYSTEMS, RunState  # noqa: E402
 
 TASK_SETS = {"dev": ROOT / "eval" / "tasks" / "dev", "heldout": ROOT / "eval" / "tasks" / "heldout"}
 RESULTS = ROOT / "results" / "eval"
@@ -750,6 +758,16 @@ def heldout_checks(base: Path) -> tuple[dict, list[str]]:
     return facts, problems
 
 
+TASKS_CHANGED = "the task set changed since the first session of this batch (another MANIFEST.sha256)"
+
+
+def manifest_changed(sessions: Iterable[Mapping], checks: Mapping) -> bool:
+    """True when the task folder's manifest is not the one that the batch's first held-out session recorded.
+    A manifest that could not be read is not a change: ``heldout_checks`` gives that its own reason."""
+    digests = [s["manifest_sha256"] for s in sessions if s.get("manifest_sha256")]
+    return bool(digests and checks.get("manifest_sha256") and digests[0] != checks["manifest_sha256"])
+
+
 def _changed_files(tag: str, where: tuple[str, ...], limit: int = 5) -> str:
     """The files of the system or of the kit that differ from ``tag``, for a refusal. These are repository files,
     never task files."""
@@ -883,7 +901,8 @@ def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool
         lines.append(f"exhausted: every attempt ended on an infrastructure failure ({failures.MAX_ATTEMPTS} in which the "
                      f"provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all); the cell has no score row.")
     if count.get("unscored"):
-        lines.append("unscored: the run ended but was not scored; score its saved state. It is never run again.")
+        lines.append("unscored: the run ended but was not scored, and it is never run again. Score its saved state: "
+                     f"python experiments/evaluate.py --score-unscored {where}")
     if stop == "provider_unavailable":
         lines.append(f"Stopped early; the error of each attempt is in {where}/attempts.jsonl. Before the same command "
                      "resumes the batch, `python scripts/preflight.py` must get a live reply. An attempt in which "
@@ -1006,10 +1025,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     checks: dict = {}
     if heldout:
         checks, problems = heldout_checks(base)
-        digests = [s["manifest_sha256"] for s in earlier if s.get("manifest_sha256")]
-        if digests and checks["manifest_sha256"] and digests[0] != checks["manifest_sha256"]:
-            problems.append("the task set changed since the first session of this batch (another MANIFEST.sha256); "
-                            "one batch must not mix task versions: use a new --name")
+        if manifest_changed(earlier, checks):
+            problems.append(f"{TASKS_CHANGED}; one batch must not mix task versions: use a new --name")
         problems += [f"{c} differs from the first session of this batch" for c in conflicts]
         if problems:
             return refuse("held-out batch refused", problems)
@@ -1106,6 +1123,136 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     return exit_code(stop, states, waiting)
 
 
+# ---------------------------------------------------------------------------
+# Runs that ended but were not scored
+# ---------------------------------------------------------------------------
+
+def score_saved(run_dir: Path, task_dir: Path, score_out: Path) -> None:
+    """Score one saved run the way ``clinforma.run`` does when a run ends: from ``<run_dir>/state.json`` and the
+    task folder. Writes ``<run_dir>/score.json`` (with the per-patient details) and ``score_out`` (without)."""
+    from clinforma.eval.check_task import load_task
+    from clinforma.eval.scorer import score_run
+
+    score = score_run(load_task(task_dir), RunState.load(run_dir))
+    (Path(run_dir) / "score.json").write_text(score.model_dump_json(indent=1))
+    Path(score_out).parent.mkdir(parents=True, exist_ok=True)
+    Path(score_out).write_text(score.model_dump_json(indent=1, exclude={"details"}))
+
+
+def score_command(run_dir: Path, task_dir: Path, score_out: Path) -> list[str]:
+    """The process that scores one saved state (``score_saved``). A process of its own, so that everything the
+    scorer prints goes to a log (for a held-out task it must not reach the terminal) and an error in it ends
+    that one scoring only."""
+    return [sys.executable, str(ROOT / "experiments" / "evaluate.py"), "--score-saved", str(run_dir), str(task_dir),
+            str(score_out)]
+
+
+def unscored_attempts(states: Mapping[tuple, str], attempts: Iterable[dict]) -> list[dict]:
+    """The attempt record that left each unscored cell without a score, in the order of ``states``."""
+    by_cell = attempts_by_cell(attempts)
+    return [uninterrupted(by_cell[cell])[-1] for cell, state in states.items() if state == "unscored"]
+
+
+NO_SAVED_STATE = "no saved state (its run folder is gone)"
+
+
+def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, task_set: str) -> tuple[dict | None, str]:
+    """Score the saved state of one unscored attempt and append its row to scores.jsonl.
+
+    Returns the row and its class, or None and the reason when the state could not be scored (``NO_SAVED_STATE``,
+    or that the scoring failed, with its log). The row is the one the run's own process would have written: it
+    carries that attempt's number and return code, the class of how the run ended (complete, budget or
+    system_error), and ``scored_later``, the time of this scoring. Only the score that this scoring wrote for
+    this run is taken.
+    """
+    label, task_id, run_index = cell_of(rec)
+    run_dir = paths.runs_dir() / str(rec.get("run_id")) if rec.get("run_id") else None
+    if run_dir is None or not (run_dir / "state.json").is_file():
+        return None, NO_SAVED_STATE
+    name = f"{label}__{task_id}__r{run_index}.a{rec.get('attempt')}"
+    score_out, log = out / "scores" / f"{name}.json", out / "logs" / f"{name}.score.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    _keep_aside(log)
+    score_out.unlink(missing_ok=True)       # whatever an earlier scoring left there is not this one's result
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    with open(log, "x") as lf:
+        try:
+            subprocess.run(score_command(run_dir, task_dir, score_out), cwd=ROOT, env=env, stdout=lf,
+                           stderr=subprocess.STDOUT)
+        except OSError as e:
+            lf.write(f"the scoring could not be started: {type(e).__name__}: {e}\n")
+    row = _read_json(score_out)
+    cls = failures.classify(row, failures.read_run_end(run_dir)) if row and row.get("run_id") == run_dir.name else None
+    if cls not in failures.KEPT:
+        return None, f"the scoring failed (log {show(log)})"
+    row.update(label=entry.label, task_set=task_set, returncode=rec.get("returncode"), attempt=rec.get("attempt"),
+               failure_class=cls, scored_later=datetime.now().isoformat())
+    if entry.user:
+        row["user"] = entry.user
+    _append(out / "scores.jsonl", row)
+    return row, cls
+
+
+def score_unscored(d: Path) -> int:
+    """``--score-unscored``: score the saved state of every unscored cell of a batch folder. No system runs.
+
+    The run of an unscored cell ended, but its process died before the score was written (it was killed, or the
+    scoring raised). The analysis plan (§9) scores such a run from its saved state and never runs it again. No
+    attempt is made, so attempts.jsonl stays as it is; config.resolved.yaml gets one ``scored_later`` entry per
+    call that scored a cell (time, git commit, and for a held-out batch the checks). A held-out batch must pass
+    the checks of a session first, and only counts are printed for it. The report is left to the batch's own
+    command, which knows whether one may be built.
+    """
+    with ExitStack() as cleanup:        # releases the batch folder's lock however the command ends
+        return _score_unscored(d, cleanup)
+
+
+def _score_unscored(d: Path, cleanup: ExitStack) -> int:
+    if not d.is_dir():
+        return refuse(f"no results folder {show(d)}")
+    lock = BatchLock(d)
+    if not lock.acquire():
+        return refuse(BUSY.format(out=show(d)))
+    cleanup.callback(lock.release)
+    resolved, rows, attempts = read_resolved(d), load_rows(d), load_attempts(d)
+    grid = resolved_grid(resolved)
+    if grid is None:
+        return refuse(f"{show(d / 'config.resolved.yaml')} does not give the batch's systems, task folder and runs, "
+                      "so its unscored cells are not known")
+    entries, tasks, runs = grid
+    heldout, checks = batch_is_heldout(resolved, rows), {}
+    if heldout:
+        checks, problems = heldout_checks(task_base(resolved["task_set"]))
+        if manifest_changed(resolved.get("sessions") or [], checks):
+            problems.append(f"{TASKS_CHANGED}; the saved runs must be scored against the tasks they ran on")
+        if problems:
+            return refuse("held-out batch refused", problems)
+    _, states = plan_jobs(entries, tasks, runs, rows, attempts)
+    todo, scored, stateless = unscored_attempts(states, attempts), 0, 0
+    by_label, by_task = {e.label: e for e in entries}, {t.name: t for t in tasks}
+    for rec in todo:
+        label, task_id, run_index = cell_of(rec)
+        row, note = score_later(d, rec, by_label[label], by_task[task_id], resolved["task_set"])
+        scored += row is not None
+        stateless += note == NO_SAVED_STATE
+        if not heldout:                 # counts only for a held-out batch: no task, no outcome
+            print(f"  {label} {task_id} r{run_index} (attempt {rec.get('attempt')}): "
+                  + (note if row else f"not scored: {note}"), flush=True)
+    if scored:
+        git = provenance.git_state()
+        resolved.setdefault("scored_later", []).append(
+            {"at": datetime.now().isoformat(), "cells": len(todo), "scored": scored, "git_commit": git["commit"],
+             "git_dirty": git["dirty"], **checks})
+        write_resolved(d, resolved)
+    left = len(todo) - scored
+    why = (f" ({stateless} without a saved state, {left - stateless} whose scoring failed: see "
+           f"{show(d / 'logs')}/*.score.log)") if left else ""
+    print(f"unscored cells: {len(todo)}; scored from the saved state: {scored}; left: {left}{why}", flush=True)
+    if scored:
+        print("The report is not rebuilt here: the batch's own command does that when it is run again.", flush=True)
+    return EXIT_INCOMPLETE if left else EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = _Parser(description=__doc__.splitlines()[0],
                  epilog="Exit codes: 0 every cell is settled; 1 cells are left or the batch stopped at MAX_USD or on "
@@ -1128,8 +1275,19 @@ def main(argv: list[str] | None = None) -> int:
                          "held-out batch then shows settled counts only (automatic once a held-out batch runs "
                          "more run indices than in its first session)")
     ap.add_argument("--table", help="rebuild table.md / summary.json for this results folder and exit")
+    ap.add_argument("--score-unscored", metavar="FOLDER",
+                    help="score the saved state of every unscored cell of this results folder (a run that ended, "
+                         "but whose process died before its score was written) and exit; no system runs")
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["--score-saved"]:   # the process that --score-unscored starts for one saved state. It is not an
+        if len(argv) != 4:              # option of the parser: whatever goes wrong here, no batch starts in its place
+            ap.error("--score-saved takes RUN_DIR TASK_DIR SCORE_OUT and nothing else")
+        score_saved(*map(Path, argv[1:]))
+        return EXIT_OK
     a = ap.parse_args(argv)
     try:
+        if a.score_unscored:
+            return score_unscored(Path(a.score_unscored))
         return rebuild_table(Path(a.table), a.per_task) if a.table else run_batch(a)
     except SystemExit as e:             # a config that cannot be run (parse_systems, task_dirs, read_resolved)
         if not isinstance(e.code, str):

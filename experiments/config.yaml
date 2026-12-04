@@ -6,7 +6,9 @@
 # - a cell whose attempt ended on an infrastructure failure (a provider limit or outage, a timeout, a killed process)
 #   gets no score row and is run again with the same run index and the response cache on: at most 3 attempts in
 #   which the provider answered a model call, and at most 6 attempts in all;
-# - a run that died on an error of the system is not run again and counts as an incorrect run.
+# - a run that died on an error of the system is not run again and counts as an incorrect run;
+# - a run that ended but was not scored (its process died while scoring) is not run again either:
+#   `python experiments/evaluate.py --score-unscored results/eval/<name>` scores its saved state and adds the row.
 # Two infrastructure endings in a row stop the batch (exit code 2). Resume with the same command once
 # `python scripts/preflight.py` gets a live reply: an attempt made while the provider is still down gets no reply
 # and does not use up one of the cell's three, but it is one of the six.

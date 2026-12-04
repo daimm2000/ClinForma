@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -95,7 +96,7 @@ if end == "killed":
 if end == "crash":
     print('Traceback (most recent call last):\n  File "/x/agents/workflow.py", line 10, in run\n    w["window"]\n' + error)
     sys.exit(1)
-if end == "unscored":
+if end == "unscored" or step.get("no_score"):      # the run ended, then its process died while scoring
     print('Traceback (most recent call last):\n  File "/x/eval/scorer.py", line 5, in score_run\nValueError: boom')
     sys.exit(1)
 outcome = step.get("status", "correct" if end == "complete" else "failed")
@@ -132,12 +133,48 @@ sys.exit(returncode)
 '''
 SAVED_RUNS = REPO_ROOT / "results" / "runs"
 
+# Plays the scoring of one saved state (``evaluate.py --score-saved``): FAKE_SCORE in the environment says how it ends.
+FAKE_SCORE = r'''
+import json, os, sys
+from pathlib import Path
+
+run_dir, task_dir, score_out = map(Path, sys.argv[1:4])
+mode = os.environ.get("FAKE_SCORE", "ok")
+print(f"fake scoring of {run_dir.name} for {task_dir.name}: {mode}", flush=True)
+if mode == "fail":
+    print("Traceback (most recent call last):\nValueError: boom again")
+    sys.exit(1)
+state, parts = json.loads((run_dir / "state.json").read_text()), run_dir.name.split("-")
+row = {"task_id": task_dir.name, "system": parts[2], "run_id": "another-run" if mode == "wrong_run" else run_dir.name,
+       "run_index": int(parts[-2][1:]), "status": "correct", "correct": True, "runs": True, "demo_equal": True,
+       "hidden_equal": True, "jaccard": 1.0, "demo_rows": 81, "demo_positive": 21, "ref_rows": 81, "ref_positive": 21,
+       "hidden_failed": 0, "error": state["error"], "must_ask": ["outcome.boundary"], "asked": ["outcome.boundary"],
+       "asked_matched": {"outcome.boundary": "outcome.boundary"}, "n_questions": 1, "n_rejected": 0, "recall": 1.0,
+       "precision": 1.0, "audit_n": 7, "audit_agree": 1.0, "pre_audit_correct": True, "repaired": False,
+       "regressed": False, "repair_rounds": 0, "tokens_in": 9000, "tokens_out": 1000, "tokens": 10000, "calls": 4,
+       "usd_list": 0.03, "usd_billed": 0.0, "seconds": 1.5, "llm_seconds": 3.0, "stopped": state["stopped"]}
+(run_dir / "score.json").write_text(json.dumps({**row, "details": {"hidden_diffs": {}}}))
+score_out.parent.mkdir(parents=True, exist_ok=True)
+score_out.write_text(json.dumps(row))
+'''
+
+
+NO_RESULTS = Path(__file__) / "a-test-writes-no-real-results"      # below a file: nothing can be created there
+
+
+def no_real_run(*args, **kwargs):
+    raise AssertionError("a test must not start a real run (python -m clinforma.run)")
+
 
 def load_evaluate():
+    """The runner as a module that can start no real run and write nothing into the repository's results folder,
+    whatever a test or a bug in the runner's command line does. The lab puts a fake run and a tmp folder in their
+    place."""
     spec = importlib.util.spec_from_file_location("evaluate", REPO_ROOT / "experiments" / "evaluate.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["evaluate"] = mod          # dataclasses resolve annotations through sys.modules
     spec.loader.exec_module(mod)
+    mod.command, mod.RESULTS = no_real_run, NO_RESULTS
     return mod
 
 
@@ -176,6 +213,10 @@ class Lab:
         monkeypatch.setattr(ev, "command", lambda job, cfg, score_out: [
             sys.executable, str(fake), str(self.plan_file), job.entry.label, job.entry.system, job.task_id,
             str(job.run_index), str(job.attempt), str(score_out)])
+        scorer = tmp_path / "fake_score.py"
+        scorer.write_text(FAKE_SCORE)
+        monkeypatch.setattr(ev, "score_command", lambda run_dir, task_dir, score_out: [
+            sys.executable, str(scorer), str(run_dir), str(task_dir), str(score_out)])
         real_report = ev.write_report               # the figures are tested in tests/eval/test_report.py
         monkeypatch.setattr(ev, "write_report", lambda *a, **k: real_report(*a, **{**k, "figures": False}))
         for key, value in {"CLINFORMA_RUNS_DIR": tmp_path / "runs", "CLINFORMA_CACHE_DIR": tmp_path / "cache",
@@ -211,6 +252,11 @@ class Lab:
         path = self.tmp / "config.yaml"
         path.write_text(yaml.safe_dump({**self.cfg, **cfg}, sort_keys=False))
         code = self.ev.main(["--config", str(path), *argv])
+        return code, self.capsys.readouterr().out
+
+    def score(self) -> tuple[int, str]:
+        """``--score-unscored`` on the batch folder."""
+        code = self.ev.main(["--score-unscored", str(self.out)])
         return code, self.capsys.readouterr().out
 
     def rows(self, name="b") -> list[dict]:
@@ -1232,6 +1278,235 @@ def test_extended_compares_the_runs_with_those_of_the_first_session():
     assert ev.first_runs({"runs": 2}) == 2 and not ev.extended({"runs": 2}, 2) and not ev.extended({"runs": 3}, 1)
 
 
+# ---------------------------------------------------------------------------------------------- --score-unscored
+
+def test_score_unscored_scores_the_saved_state_and_adds_the_row(lab):
+    lab.plan({"single/t1/r0": ["unscored"], "fixed/t1/r0": [{"end": "budget", "no_score": True}],
+              "fixed/t2/r0": ["limit", {"end": "validation", "no_score": True}]})
+    assert lab.run()[0] == 1
+    code, out = lab.run()                                       # the rerun of fixed/t2 ends unscored as well
+    assert code == 1 and "unscored 3" in out and f"--score-unscored {lab.ev.show(lab.out)}" in out
+    attempts, started = (lab.out / "attempts.jsonl").read_bytes(), lab.started()
+
+    code, out = lab.score()
+    assert code == 0 and "unscored cells: 3; scored from the saved state: 3; left: 0" in out
+    assert "single t1 r0 (attempt 1): complete" in out and "fixed t2 r0 (attempt 2): system_error" in out
+    rows = {cell(r): r for r in lab.rows()}
+    assert len(lab.rows()) == len(rows) == 4
+    one = rows[("single", "t1", 0)]
+    assert {k: one[k] for k in ("label", "task_set", "returncode", "attempt", "failure_class", "status")} == {
+        "label": "single", "task_set": lab.cfg["task_set"], "returncode": 1, "attempt": 1,
+        "failure_class": "complete", "status": "correct"}
+    assert one["run_id"] == lab.of("single", "t1")[0]["run_id"]             # the run that was not scored
+    assert datetime.fromisoformat(one["scored_later"]) <= datetime.now()
+    assert rows[("fixed", "t1", 0)]["failure_class"] == "budget"
+    assert (rows[("fixed", "t2", 0)]["failure_class"], rows[("fixed", "t2", 0)]["attempt"]) == ("system_error", 2)
+    assert "scored_later" not in rows[("single", "t2", 0)]                  # the run that scored itself
+    assert (lab.out / "attempts.jsonl").read_bytes() == attempts and lab.started() == started   # no run, no attempt
+    assert lab.logs("*.score.log") == ["fixed__t1__r0.a1.score.log", "fixed__t2__r0.a2.score.log",
+                                       "single__t1__r0.a1.score.log"]
+    assert "fake scoring" in (lab.out / "logs" / "single__t1__r0.a1.score.log").read_text()
+    [entry] = lab.resolved()["scored_later"]
+    assert (entry["cells"], entry["scored"]) == (3, 3) and entry["git_commit"] == provenance.git_state()["commit"]
+    assert datetime.fromisoformat(entry["at"]) <= datetime.now() and len(lab.resolved()["sessions"]) == 2
+    assert not (lab.out / ".runner.lock").exists()
+
+    code, out = lab.run()                                       # the batch's own command: the report, nothing to run
+    assert code == 0 and "0 runs to do" in out and "cells: scored 4" in out and "| fixed | 2 |" in out
+    assert lab.score()[0] == 0 and len(lab.rows()) == 4 and len(lab.resolved()["scored_later"]) == 1
+
+
+def test_a_row_scored_later_carries_the_label_and_the_user_mode_of_its_entry(make_lab):
+    lab = make_lab(tasks=("t1",), systems=[{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}])
+    lab.plan({"adaptive-no-answers/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1 and lab.score()[0] == 0
+    [row] = lab.rows()
+    assert (row["label"], row["system"], row["user"]) == ("adaptive-no-answers", "adaptive", "no-answers")
+    assert lab.logs("*.score.log") == ["adaptive-no-answers__t1__r0.a1.score.log"]
+
+
+def test_a_saved_state_that_cannot_be_scored_stays_unscored(lab):
+    lab.plan({"single/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1
+    lab.monkeypatch.setenv("FAKE_SCORE", "fail")
+    code, out = lab.score()
+    assert code == 1 and "unscored cells: 1; scored from the saved state: 0; left: 1" in out
+    assert "left: 1 (0 without a saved state, 1 whose scoring failed: see " in out and "logs/*.score.log)" in out
+    assert "single t1 r0 (attempt 1): not scored" in out and "single__t1__r0.a1.score.log" in out
+    assert len(lab.rows()) == 3 and "scored_later" not in lab.resolved()
+    assert "boom again" in (lab.out / "logs" / "single__t1__r0.a1.score.log").read_text()
+    stale = {"run_id": lab.of("single", "t1")[0]["run_id"], "status": "correct", "stopped": "audit_pass"}
+    (lab.out / "scores" / "single__t1__r0.a1.json").write_text(json.dumps(stale))
+    code, out = lab.score()                                     # a score file that this scoring did not write
+    assert code == 1 and len(lab.rows()) == 3 and not (lab.out / "scores" / "single__t1__r0.a1.json").exists()
+    lab.monkeypatch.setenv("FAKE_SCORE", "wrong_run")           # a score of another run is not this cell's
+    code, out = lab.score()
+    assert code == 1 and len(lab.rows()) == 3 and "left: 1" in out
+    assert lab.logs("single__t1__r0.a1.score*") == [                        # the earlier logs are kept
+        "single__t1__r0.a1.score.log", "single__t1__r0.a1.score.orphan1.log", "single__t1__r0.a1.score.orphan2.log"]
+    assert lab.run()[0] == 1 and len(lab.started()) == 4        # and the cell is still never run again
+
+
+def test_an_unscored_cell_without_its_run_folder_is_left(lab):
+    lab.plan({"single/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1
+    shutil.rmtree(lab.tmp / "runs" / lab.of("single", "t1")[0]["run_id"])
+    code, out = lab.score()
+    assert code == 1 and "left: 1 (1 without a saved state, 0 whose scoring failed" in out
+    assert "single t1 r0 (attempt 1): not scored: no saved state" in out
+    assert lab.logs("*.score.log") == [] and len(lab.rows()) == 3
+
+
+def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts_only(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    lab.plan({"single/aki_stage2/r0": ["unscored"]})
+    assert lab.run()[0] == 1
+    request = lab.tasks / "aki_stage2" / "request.md"
+    text = request.read_text()
+    request.write_text("Predict something else.\n")             # the task is no longer the one that was run
+    code, out = lab.score()
+    assert code == 3 and "held-out batch refused" in out and "task set" in out and len(lab.rows()) == 3
+    lab.manifest()                                              # and a new manifest is another task set
+    code, out = lab.score()
+    assert code == 3 and "changed since the first session" in out and len(lab.rows()) == 3
+    request.write_text(text)
+    lab.manifest()
+    lab.checks(frozen=False, kit=True)
+    code, out = lab.score()
+    assert code == 3 and "system-freeze" in out and len(lab.rows()) == 3
+    lab.checks(frozen=True, kit=True)
+    lab.monkeypatch.setenv("FAKE_SCORE", "fail")
+    code, out = lab.score()                                     # why a cell is left: as counts, without its name
+    assert code == 1 and "left: 1 (0 without a saved state, 1 whose scoring failed" in out
+    assert not [word for word in HIDDEN if word in out]
+    lab.monkeypatch.delenv("FAKE_SCORE")
+    code, out = lab.score()
+    assert code == 0 and "unscored cells: 1; scored from the saved state: 1; left: 0\n" in out
+    assert not [word for word in HIDDEN + ("complete", "correct") if word in out]       # counts, and nothing else
+    assert len(lab.rows()) == 4 and lab.rows()[-1]["failure_class"] == "complete"
+    [entry] = lab.resolved()["scored_later"]
+    assert entry["manifest_sha256"] == lab.resolved()["sessions"][0]["manifest_sha256"]
+    assert entry["frozen_paths_unchanged"] is True and entry["kit_unchanged_since_heldout_freeze"] is True
+
+
+def test_score_unscored_is_refused_while_a_runner_holds_the_folder(lab):
+    lab.plan({"single/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1
+    holder = lab.ev.BatchLock(lab.out)
+    assert holder.acquire()
+    code, out = lab.score()
+    assert code == 3 and "another runner" in out and len(lab.rows()) == 3
+    holder.release()
+    assert lab.score()[0] == 0 and len(lab.rows()) == 4 and not (lab.out / ".runner.lock").exists()
+
+
+def test_score_unscored_with_nothing_to_score_changes_nothing(lab):
+    code, out = lab.score()
+    assert code == 3 and "no results folder" in out             # the batch has not run yet
+    assert lab.run()[0] == 0
+    before = {p.name: p.read_bytes() for p in lab.out.iterdir() if p.is_file()}
+    code, out = lab.score()
+    assert code == 0 and "unscored cells: 0" in out
+    assert {p.name: p.read_bytes() for p in lab.out.iterdir() if p.is_file()} == before
+    (lab.out / "config.resolved.yaml").unlink()                 # nothing says which cells the batch planned
+    code, out = lab.score()
+    assert code == 3 and "config.resolved.yaml" in out
+
+
+def test_unscored_attempts_are_the_last_records_of_the_unscored_cells():
+    ev = load_evaluate()
+    attempts = [record("single", "a", 0, 1, "infra", calls=1), record("single", "a", 0, 2, "unscored", run_id="r2"),
+                record("fixed", "a", 0, 1, "unscored", run_id="r3"), record("fixed", "b", 0, 1, "crash_system"),
+                record("fixed", "b", 1, 1, "unscored", run_id="r5")]
+    states = {("fixed", "b", 1): "unscored", ("single", "a", 0): "unscored", ("fixed", "a", 0): "scored",
+              ("fixed", "b", 0): "crash_system"}
+    assert [(r["label"], r["attempt"], r["run_id"]) for r in ev.unscored_attempts(states, attempts)] == [
+        ("fixed", 1, "r5"), ("single", 2, "r2")]                # in the order of the plan
+
+
+def test_manifest_changed_compares_with_the_first_session_that_has_one():
+    ev = load_evaluate()
+    assert not ev.manifest_changed([], {"manifest_sha256": "a"})                # no session yet
+    assert not ev.manifest_changed([{"manifest_sha256": "a"}, {"manifest_sha256": "b"}], {"manifest_sha256": "a"})
+    assert ev.manifest_changed([{}, {"manifest_sha256": "a"}], {"manifest_sha256": "b"})
+    assert not ev.manifest_changed([{"manifest_sha256": "a"}], {"manifest_sha256": None})   # unreadable: refused apart
+    assert not ev.manifest_changed([{}], {"manifest_sha256": "b"})
+
+
+def test_score_command_starts_this_script_on_one_saved_state(monkeypatch):
+    ev = load_evaluate()
+    cmd = ev.score_command(Path("/runs/r1"), Path("/tasks/t1"), Path("/out/s.json"))
+    assert cmd[0] == sys.executable and Path(cmd[1]) == REPO_ROOT / "experiments" / "evaluate.py"
+    assert cmd[2:] == ["--score-saved", "/runs/r1", "/tasks/t1", "/out/s.json"]
+    seen = []
+    monkeypatch.setattr(ev, "score_saved", lambda *paths: seen.append(paths))
+    assert ev.main(cmd[2:]) == 0 and seen == [(Path("/runs/r1"), Path("/tasks/t1"), Path("/out/s.json"))]
+    # It is no option of the batch command, so that nothing else can ever run in its place.
+    for argv in (["--name", "x", *cmd[2:]], ["--score-saved", "/runs/r1"], [*cmd[2:], "--dry-run"],
+                 ["--dry-run", "--score-saved", "/runs/r1", "/tasks/t1"]):
+        with pytest.raises(SystemExit) as e:
+            ev.main(argv)
+        assert e.value.code == 3 and len(seen) == 1
+
+
+def test_the_runner_as_these_tests_load_it_can_start_no_real_run_and_write_no_real_results(capsys):
+    ev = load_evaluate()
+    job = ev.Job(ev.parse_systems(["single"])[0], Path("t1"), "t1", 0)
+    with pytest.raises(AssertionError, match="real run"):
+        ev.command(job, {}, Path("s.json"))
+    assert ev.RESULTS.parent.is_file()          # below a file: nothing can be created there
+    with pytest.raises(OSError):                # a batch that a broken command line started by mistake ends here
+        ev.main([])
+    assert "runs to do" in capsys.readouterr().out and not ev.RESULTS.exists()
+
+
+def saved_reference_run(run_dir: Path, task_dir: Path, **fields) -> None:
+    """Save the state of a run that ended with the task's reference config."""
+    from clinforma.eval.check_task import load_task
+    from clinforma.spec import TaskSpec
+    from clinforma.state import RunState
+    task = load_task(task_dir)
+    RunState(run_id=run_dir.name, system="single", request=task.request, task_id=task.task_id,
+             spec=TaskSpec(request=task.request), final_config=task.reference_yaml, status="done",
+             stopped="audit_pass", usage={"total": {"tokens": 10, "calls": 2}}, **fields).save(run_dir)
+
+
+DEV_TASK = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
+
+
+@pytest.mark.demo_data
+def test_score_saved_writes_what_the_run_itself_would_have_written(tmp_path):
+    ev = load_evaluate()
+    run_dir, score_out = tmp_path / "runs" / "r1", tmp_path / "scores" / "x.json"
+    saved_reference_run(run_dir, DEV_TASK, run_index=2)
+    ev.score_saved(run_dir, DEV_TASK, score_out)
+    row = json.loads(score_out.read_text())
+    assert (row["status"], row["run_id"], row["run_index"], row["system"]) == ("correct", "r1", 2, "single")
+    assert (row["task_id"], row["tokens"], row["calls"], row["stopped"]) == ("hf_readmission_30d", 10, 2, "audit_pass")
+    assert "details" not in row and "details" in json.loads((run_dir / "score.json").read_text())
+
+
+@pytest.mark.demo_data
+def test_score_unscored_with_the_real_scorer_from_the_command_line(tmp_path, monkeypatch, capsys):
+    ev = load_evaluate()
+    tasks, out = tmp_path / "tasks", tmp_path / "results" / "b"
+    shutil.copytree(DEV_TASK, tasks / DEV_TASK.name)
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    saved_reference_run(tmp_path / "runs" / "r1", DEV_TASK)
+    out.mkdir(parents=True)
+    (out / "config.resolved.yaml").write_text(yaml.safe_dump(
+        {"name": "b", "task_set": str(tasks), "runs": 1, "systems": ["single"], "sessions": [{"runs": 1}]}))
+    (out / "attempts.jsonl").write_text(json.dumps(
+        record("single", DEV_TASK.name, 0, 1, "unscored", run_id="r1", returncode=-9, calls=2, session=1)) + "\n")
+    assert ev.main(["--score-unscored", str(out)]) == 0
+    assert "scored from the saved state: 1; left: 0" in capsys.readouterr().out
+    [row] = jsonl(out / "scores.jsonl")
+    assert (row["status"], row["failure_class"], row["attempt"], row["returncode"], row["label"]) == (
+        "correct", "complete", 1, -9, "single")
+    assert row["run_id"] == "r1" and row["task_set"] == str(tasks) and "details" not in row
+
+
 # ---------------------------------------------------------------------------------------------- config.resolved.yaml
 
 def test_config_resolved_keeps_the_first_content_and_gains_a_session_per_invocation(lab, monkeypatch):
@@ -1661,6 +1936,7 @@ def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
     assert "interrupted" in ev.guidance({"new": 2}, "interrupted", "x")[0]
     lines = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1}, None, "x")
     assert [line.split(":")[0] for line in lines] == ["crash_system", "exhausted", "unscored"]
+    assert "python experiments/evaluate.py --score-unscored x" in lines[2] == blind[0]
 
 
 def test_exit_code_tells_settled_from_open_and_unavailable():
