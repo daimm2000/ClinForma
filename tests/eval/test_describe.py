@@ -580,6 +580,76 @@ def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
     assert "Rescore the batch first" in md and "not recorded" in md and "Not computed (`--no-aces`)" in md
 
 
+# --- the full data (plan §11) ----------------------------------------------------------------------------
+
+def test_counts_are_banded_as_the_full_data_scores_give_them():
+    assert [describe.band(v) for v in (0, "1-9", 3, 10, 99, 100, 999, 1000, 250_000)] == [
+        "0", "1-9", "1-9", "10-99", "10-99", "100-999", "100-999", "1000 or more", "1000 or more"]
+    assert [describe.band(v) for v in (None, -1, True, "12", 2.5)] == ["not recorded"] * 5
+
+
+def test_demo_preview_against_the_full_data_crosses_the_two_statuses_per_system():
+    runs = [run("single", "a", 0, "correct", demo_status="correct"),
+            run("single", "b", 0, "runs_but_wrong", demo_status="correct"),       # right on the demo data only
+            run("single", "c", 0, "failed", demo_status="failed"),
+            run("adaptive", "a", 0, "correct", demo_status="correct"),
+            run("adaptive", "b", 0, "correct", demo_status="runs_but_wrong"),     # right on the full data only
+            run("adaptive", "c", 0, "runs_but_wrong")]                            # no demo status recorded
+    t = describe.demo_preview_table(runs, ["single", "adaptive"])
+    assert t["single"]["demo_by_full"] == {"correct": {"correct": 1, "runs_but_wrong": 1, "failed": 0},
+                                           "runs_but_wrong": {"correct": 0, "runs_but_wrong": 0, "failed": 0},
+                                           "failed": {"correct": 0, "runs_but_wrong": 0, "failed": 1}}
+    assert (t["single"]["demo_correct"], t["single"]["demo_correct_full_correct"]) == (2, 1)
+    assert t["adaptive"]["demo_by_full"]["runs_but_wrong"]["correct"] == 1
+    assert t["adaptive"]["demo_by_full"]["not recorded"] == {"correct": 0, "runs_but_wrong": 1, "failed": 0}
+    assert (t["adaptive"]["demo_correct"], t["adaptive"]["demo_correct_full_correct"]) == (1, 1)
+
+
+def test_overlap_on_the_full_data_covers_the_wrong_runs_with_medians_and_bands():
+    def wrong(task, jac, keys, agree, only_ref, only_cfg, **kw):
+        return run("fixed", task, 0, "runs_but_wrong", jaccard=jac, full_jaccard_keys=keys, full_label_agreement=agree,
+                   full_n_only_reference=only_ref, full_n_only_config=only_cfg, full_variant="strict", **kw)
+
+    runs = [wrong("a", 0.995, 1.0, 0.98, 0, "1-9"), wrong("b", 0.5, 0.6, 0.999, 12, 0),
+            wrong("c", 0.2, None, None, 5000, None),
+            run("fixed", "d", 0, "correct", jaccard=1.0, full_n_only_reference=0, full_n_only_config=0),  # not wrong
+            run("fixed", "e", 0, "runs_but_wrong", jaccard=0.1, full_variant="s1", full_jaccard_keys=0.0,
+                full_jaccard_keys_s1=0.995, full_label_agreement_s1=1.0, full_n_only_reference_s1="1-9",
+                full_n_only_config_s1=150, full_n_only_reference=70, full_n_only_config=70)]
+    o = describe.full_overlap_table(runs, ["fixed"])["fixed"]
+    assert o["runs"] == 4
+    assert o["jaccard_rows"] == {"median": pytest.approx(0.35), "n": 4, "missing": 0, "at_least_0_99": 1}
+    assert o["jaccard_keys"] == {"median": pytest.approx(0.995), "n": 3, "missing": 1, "at_least_0_99": 2}
+    assert o["label_agreement"]["at_least_0_99"] == 2 and o["label_agreement"]["missing"] == 1
+    assert o["only_reference"] == {"0": 1, "1-9": 1, "10-99": 1, "100-999": 0, "1000 or more": 1}
+    assert o["only_config"] == {"0": 1, "1-9": 1, "10-99": 0, "100-999": 1, "1000 or more": 0, "not recorded": 1}
+
+
+def test_the_full_data_tables_are_built_and_shown_only_for_a_folder_scored_on_the_full_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = [dict(run(lab, "secret_t", 0, "runs_but_wrong", demo_status="correct", task_set=str(tmp_path / "no-tasks"),
+                     jaccard=0.995, full_jaccard_keys=1.0, full_label_agreement=1.0, full_n_only_reference="1-9",
+                     full_n_only_config=0, full_equal=False, full_variant="strict").row) for lab in ("single", "fixed")]
+    for name, full in (("heldout-x-full", True), ("dev-x-r", False)):
+        batch = tmp_path / name
+        batch.mkdir()
+        (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        if full:
+            (batch / fulldata.PROVENANCE).write_text("{}")
+        desc = describe.describe_batch(batch, aces=False)
+        assert desc["full_data"] is full and (desc["demo_preview"] is None) is not full
+        md = describe.markdown(desc)
+        assert ("## Demo preview against the full data" in md) is full and ("## Overlap on the full data" in md) is full
+        if full:
+            assert desc["demo_preview"]["single"]["demo_by_full"]["correct"]["runs_but_wrong"] == 1
+            assert desc["full_overlap"]["fixed"]["only_reference"]["1-9"] == 1
+            assert "Among the runs the demo data call correct, correct on the full data: single 0/1; fixed 0/1." in md
+            assert ("| single | 1 | 0.995 (1 of 1 at 0.99 or above) | 1.000 (1 of 1 at 0.99 or above) | 1.000 (1 of 1 "
+                    "at 0.99 or above) | 0 / 1 / 0 / 0 / 0 | 1 / 0 / 0 / 0 / 0 |") in md
+            section = md[md.index("## Demo preview against the full data"):]
+            assert "secret_t" not in section                     # aggregates only, whatever the batch
+
+
 def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, capsys, monkeypatch):
     batch = tmp_path / "heldout-x"
     batch.mkdir()

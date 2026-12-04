@@ -26,7 +26,13 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
 - ``groups_table``: correctness per system and the split of differing tasks per pair of systems within each group
   of tasks (``GROUPINGS``); ``decision_table``: per must-ask decision, a default or a non-default answer against
   received and against correct on the hidden patients that show it;
-- ``other_table``: the other metrics of the brief (audit quality, row overlap, latency, list-price dollars).
+- ``other_table``: the other metrics of the brief (audit quality, row overlap, latency, list-price dollars);
+- only in a folder scored on the full data (``fulldata.scored_on_full_data``): ``demo_preview_table``, per system the
+  runs by their status on the demo data (``demo_status``) against their status on the full data, and among the runs
+  the demo data call correct the share correct on the full data, the only table with a demo-based status; and
+  ``full_overlap_table``, for the runs that run but are wrong on the full data, per system the median Jaccard index
+  of the rows and of the keys and the median share of shared keys with the same label, the runs at 0.99 or above,
+  and the runs per band of the numbers of rows only the reference or only the config has (plan §11).
 
 Everything is read from the score rows, except what the rows cannot hold: what the last check of a run said, which
 config it tested last, and what triage selected come from the run's saved state (``results/runs/<run_id>``); group
@@ -708,6 +714,80 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
 
 
 # ---------------------------------------------------------------------------
+# The full data (only in a folder that fullscore apply wrote)
+# ---------------------------------------------------------------------------
+
+BANDS = ("0", "1-9", "10-99", "100-999", "1000 or more")
+"""The bands of a number of rows that only one side has (plan §11). Every count from 1 to 9 leaves the cluster as
+the string "1-9" (plan §3), so the band of a count is all the data say about it."""
+NEAR = 0.99                         # plan §11: the runs at 0.99 or above
+NOT_RECORDED = "not recorded"
+
+
+def band(value: object) -> str:
+    """The band of a number of rows as the scores file gives it: an exact count, or "1-9"."""
+    if value == "1-9":
+        return "1-9"
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return NOT_RECORDED
+    for low, name in ((1000, "1000 or more"), (100, "100-999"), (10, "10-99"), (1, "1-9")):
+        if value >= low:
+            return name
+    return "0"
+
+
+def demo_preview_table(runs: list[Run], labels: list[str]) -> dict:
+    """Per label: the runs by their status on the demo data and the hidden patients (``demo_status``, which
+    ``fullscore apply`` keeps) against their status on the full data and the hidden patients (``status``); and,
+    among the runs whose demo status is correct, how many are correct on the full data (plan §11). This is the only
+    table in which a demo-based status appears."""
+    out = {}
+    for lab, rs in _by_label(runs, labels).items():
+        cross = {d: {f: 0 for f in STATUSES} for d in (*STATUSES, NOT_RECORDED)}
+        for r in rs:
+            demo = r.row.get("demo_status")
+            cross[demo if demo in STATUSES else NOT_RECORDED][r.status] += 1
+        if not sum(cross[NOT_RECORDED].values()):
+            del cross[NOT_RECORDED]
+        demo_correct = [r for r in rs if r.row.get("demo_status") == "correct"]
+        out[lab] = {"runs": len(rs), "demo_by_full": cross, "demo_correct": len(demo_correct),
+                    "demo_correct_full_correct": sum(r.status == "correct" for r in demo_correct)}
+    return out
+
+
+def _median_near(values: list) -> dict:
+    """The median of the recorded values, how many are recorded (``n``) and not (``missing``), and how many are at
+    0.99 or above."""
+    got = [float(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    med = quantile(got, 0.5) if got else None
+    return {"median": None if med is None or math.isnan(med) else med, "n": len(got),
+            "missing": len(values) - len(got), "at_least_0_99": sum(v >= NEAR for v in got)}
+
+
+def full_overlap_table(runs: list[Run], labels: list[str]) -> dict:
+    """Per label, over the runs that run but are wrong on the full data: the median Jaccard index of the rows
+    (``jaccard``, which ``fullscore apply`` sets from the full data) and of the patient and prediction-time keys
+    (``full_jaccard_keys``), the median share of shared keys with the same label (``full_label_agreement``), each
+    with the number of runs at 0.99 or above; and the runs per band of the numbers of rows that only the reference
+    (``full_n_only_reference``) or only the config (``full_n_only_config``) has (plan §11). A row of the S1 variant
+    (``full_variant`` "s1") is read from its ``_s1`` fields."""
+    out = {}
+    for lab, rs in _by_label(runs, labels).items():
+        wrong = [r for r in rs if r.status == "runs_but_wrong"]
+        sfx = ["_s1" if r.row.get("full_variant") == "s1" else "" for r in wrong]
+        entry = {"runs": len(wrong),
+                 "jaccard_rows": _median_near([r.row.get("jaccard") for r in wrong]),
+                 "jaccard_keys": _median_near([r.row.get(f"full_jaccard_keys{x}") for r, x in zip(wrong, sfx)]),
+                 "label_agreement": _median_near([r.row.get(f"full_label_agreement{x}") for r, x in zip(wrong, sfx)])}
+        for side in ("reference", "config"):
+            count = Counter(band(r.row.get(f"full_n_only_{side}{x}")) for r, x in zip(wrong, sfx))
+            entry[f"only_{side}"] = {b: count.get(b, 0) for b in (*BANDS, NOT_RECORDED)
+                                     if b != NOT_RECORDED or count.get(b)}
+        out[lab] = entry
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Reading a batch
 # ---------------------------------------------------------------------------
 
@@ -809,7 +889,13 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "groups": groups_table(runs, labels, tasks),
         "decisions": None,
         "other": other_table(runs, labels, gate),
+        "full_data": fulldata.scored_on_full_data(batch, rows),
+        "demo_preview": None,
+        "full_overlap": None,
     }
+    if desc["full_data"]:           # plan §11: two tables that exist only once the runs are scored on the full data
+        desc["demo_preview"] = demo_preview_table(runs, labels)
+        desc["full_overlap"] = full_overlap_table(runs, labels)
     if aces:
         from clinforma.eval.scorer import showing_patients
 
@@ -1102,7 +1188,49 @@ def markdown(desc: dict) -> str:
     out += _table(["System", "Audit agreement (reference on the auditor's patients)", "Repaired / wrong before",
                    "Regressed / right before", "Row overlap with the reference (Jaccard)",
                    "Latency p50 / p90 (s)", "$ list per run / total"], rows)
+    out += _full_data_markdown(desc, labels)
     return "\n".join(out).rstrip() + "\n"
+
+
+def _near_cell(s: dict) -> str:
+    """A median near 1 with three decimals (0.995 is not 0.99), and how many of its runs are at 0.99 or above."""
+    return "–" if not s["n"] else f"{_num(s['median'], '{:.3f}')} ({s['at_least_0_99']} of {s['n']} at 0.99 or above)"
+
+
+def _full_data_markdown(desc: dict, labels: list[str]) -> list[str]:
+    """The two tables of a folder scored on the full data (plan §11); nothing for any other folder."""
+    if not desc.get("demo_preview") or not desc.get("full_overlap"):
+        return []
+    out = ["## Demo preview against the full data", ""]
+    rows = []
+    for lab in labels:
+        d = desc["demo_preview"][lab]
+        rows += [[lab, demo, *(d["demo_by_full"][demo][f] for f in STATUSES)] for demo in d["demo_by_full"]]
+    out += _table(["System", "Status on the demo data", "Full data: correct", "Full data: runs but wrong",
+                   "Full data: failed"], rows)
+    share = "; ".join(f"{lab} {_frac(d['demo_correct_full_correct'], d['demo_correct'])}"
+                      for lab, d in ((lab, desc["demo_preview"][lab]) for lab in labels))
+    out += ["Status on the demo data: on the 100 demo patients and the hidden patients; on the full data: on full "
+            "MIMIC-IV and the hidden patients. This is the only table with a demo-based status (analysis plan §11). "
+            f"Among the runs the demo data call correct, correct on the full data: {share}.", ""]
+    out += ["## Overlap on the full data", ""]
+    rows = []
+    for lab in labels:
+        o = desc["full_overlap"][lab]
+        rows.append([lab, o["runs"], _near_cell(o["jaccard_rows"]), _near_cell(o["jaccard_keys"]),
+                     _near_cell(o["label_agreement"]),
+                     " / ".join(str(o["only_reference"].get(b, 0)) for b in BANDS),
+                     " / ".join(str(o["only_config"].get(b, 0)) for b in BANDS)])
+    out += _table(["System", "Runs but wrong", "Jaccard of the rows (median)", "Jaccard of the keys (median)",
+                   "Same label on shared keys (median)", f"Rows only the reference has: {' / '.join(BANDS)}",
+                   f"Rows only the config has: {' / '.join(BANDS)}"], rows)
+    missing = [f"{lab} {desc['full_overlap'][lab][side][NOT_RECORDED]} ({side.replace('_', ' ')})"
+               for lab in labels for side in ("only_reference", "only_config")
+               if desc["full_overlap"][lab][side].get(NOT_RECORDED)]
+    out += ["For the runs that run but are wrong on the full data. Keys are patient and prediction time; a count "
+            "from 1 to 9 leaves the cluster as \"1-9\" (analysis plan §3)."
+            + (f" Not recorded: {'; '.join(missing)}." if missing else ""), ""]
+    return out
 
 
 def _heldout_safe(desc: dict) -> dict:
