@@ -6,7 +6,9 @@
     python experiments/evaluate.py --score-unscored results/eval/dev # score the runs that ended unscored
 
 A cell is one (system label, task, run index). Every attempt of a cell is its own process (``python -m
-clinforma.run``), so a crash in one run cannot take down the batch. Running the same command again resumes.
+clinforma.run``), so a crash in one run cannot take down the batch. Running the same command again resumes. A
+command that names fewer ``runs`` than an earlier session of the batch still plans all of the batch's run indices
+(``runs_before``; a note says so), so that no cell of a later run index is left out of the plan or the exit code.
 
 What an attempt was is decided by code from its run folder and its log (``clinforma.eval.failures``):
 
@@ -1109,6 +1111,11 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     if heldout and a.force:
         return refuse("--force is refused for a held-out batch: a formal run is not redone. Cells that ended on an "
                       "infrastructure failure are run again by the same command without --force")
+    begun = runs_before(resolved)
+    if begun > runs:        # the batch's run indices: a command that names fewer leaves none of them out
+        print(f"note: this batch has run indices 0 to {begun - 1} (runs {begun} in an earlier session), and all of "
+              f"them are planned, not only the {runs} that this command names", flush=True)
+        runs = cfg["runs"] = begun
 
     attempts = load_attempts(out)
     jobs, states = plan_jobs(entries, tasks, runs, rows, attempts, force=a.force)

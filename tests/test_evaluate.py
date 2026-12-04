@@ -1229,14 +1229,15 @@ def test_rows_of_reruns_are_counted_next_to_the_time_columns(lab):
 
 def test_the_cells_cover_the_whole_grid_of_the_batch(make_lab):
     lab = make_lab(systems=("adaptive",))
+    lab.plan({"adaptive/t1/r1": ["limit", "complete"]})
     code, out = lab.run("--only-tasks", "t2", "--runs", "2")    # one task of two: the other cells are planned too
     assert code == 0 and "cells: scored 2" in out
     assert "WARNING: cells without a score row: 2 of 4 planned (adaptive: new 2)." in out
     assert summary_of(lab)["cells"] == {"runs": 2, "tasks": 2, "rows_not_planned": 0,
                                         "labels": {"adaptive": {**ZERO, "planned": 4, "scored": 2, "new": 2}}}
     code, out = lab.run()                                       # the config's one run: the batch still has two
-    assert code == 0 and summary_of(lab)["cells"]["runs"] == 2
-    assert "WARNING: cells without a score row: 1 of 4 planned (adaptive: new 1)." in out
+    assert code == 1 and summary_of(lab)["cells"]["runs"] == 2
+    assert "WARNING: cells without a score row: 1 of 4 planned (adaptive: rerun 1)." in out
 
     ablation = {"name": "b-ablation", "after": "b", "runs": 2,
                 "systems": [{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}]}
@@ -1925,6 +1926,26 @@ def test_raising_runs_snapshots_the_report_of_the_earlier_runs(lab):
     assert sorted(p.name for p in (lab.out / "snapshots").iterdir()) == ["runs1", "runs3"]
     assert (snap / "table.md").read_text() == "kept as it was"
     assert json.loads((lab.out / "snapshots" / "runs3" / "summary.json").read_text())["systems"]["single"]["n_runs"] == 6
+
+
+def test_a_resume_with_fewer_runs_plans_every_run_index_the_batch_has(make_lab):
+    # after the extension (--runs 3), the command of run index 0 typed again planned run index 0 alone, said that
+    # every cell was settled and exited 0 while a cell of run index 1 was due (review finding 1/6)
+    lab = make_lab(tasks=("t1",))
+    assert lab.run()[0] == 0                                    # run index 0
+    lab.plan({"fixed/t1/r1": ["limit", "limit", "complete"]})
+    code, out = lab.run("--runs", "3")
+    assert code == 1 and [a["class"] for a in lab.of("fixed", "t1", 1)] == ["infra"]
+    code, out = lab.run("--dry-run")
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns" in out and "  fixed t1 r1 (attempt 2)" in out
+    note = "note: this batch has run indices 0 to 2 (runs 3 in an earlier session), and all of them are planned"
+    code, out = lab.run()                                       # the cell fails again: not finished
+    assert code == 1 and note in out and "1 runs to do: 0 first attempts, 1 reruns (5 cells already scored)" in out
+    assert [a["class"] for a in lab.of("fixed", "t1", 1)] == ["infra", "infra"]
+    assert lab.resolved()["sessions"][-1]["runs"] == 3 and lab.resolved()["runs"] == 1
+    code, out = lab.run()
+    assert code == 0 and [a["class"] for a in lab.of("fixed", "t1", 1)] == ["infra", "infra", "complete"]
+    assert len(lab.rows()) == 6 and "0 runs to do" in lab.run()[1]
 
 
 def test_lowering_runs_snapshots_nothing(lab):
