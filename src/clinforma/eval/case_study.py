@@ -10,10 +10,13 @@ only with ``--details`` (dev tasks, or held-out tasks after the system freeze).
 Which status it shows (plan §3). With ``--batch FOLDER`` the run's status is that of its score row in the folder
 (``rows.load_rows``: the last row of its cell); a row that ended in a system failure is failed (plan §9). The
 folder goes through ``fulldata.check``: on a folder scored on the full data the status is the full data's, and the
-case study says so and gives the banded counts of the config's rows on the full data. Otherwise, and when no batch
-is given (the status is then the run's own ``score.json``), it is a demo preview: it starts with
-``fulldata.PREVIEW_STAMP`` and its status line says "demo preview". A held-out folder that is not scored on the full
-data is refused unless ``--demo-preview`` is given.
+case study says so and gives the counts of the config's rows on the full data ("withheld" where the scores file
+withholds them). Otherwise, and when no batch is given (the status is then the run's own ``score.json``), it is a
+demo preview: it starts with ``fulldata.PREVIEW_STAMP`` and its status line says "demo preview". A folder that
+``fullscore apply`` wrote from partial scores of the full build holds the full data's statuses (a pending run is
+pending) and starts with ``fulldata.PARTIAL_STAMP``; whatever else ``fulldata.check`` stamps (steps beyond the plan)
+comes first too. A held-out folder that is not scored on the full data is refused unless ``--demo-preview`` is
+given.
 
 The audit line follows the status. With a row it gives the row's status before and after the audit, with the data
 it was found on (``fullscore apply`` puts the full data's there and keeps the demo's as ``demo_pre_audit_status``
@@ -36,7 +39,8 @@ import json
 from pathlib import Path
 
 from clinforma.eval import lock as data_lock
-from clinforma.eval.fulldata import FULL_FIELD, PREVIEW_OPTION, PREVIEW_STAMP, DemoPreviewRefused, check
+from clinforma.eval.fulldata import (FULL_FIELD, PREVIEW_OPTION, PREVIEW_STAMP, DemoPreviewRefused, check,
+                                     full_build_rows)
 from clinforma.eval.rows import is_heldout, load_rows, rescore_info
 from clinforma.live import VERDICT_LABEL, _rows_text
 from clinforma.state import RunState
@@ -83,7 +87,10 @@ STATUS_WORDS = {"correct": "correct", "runs_but_wrong": "runs but wrong", "faile
 
 
 def _row_status(row: dict) -> str | None:
-    """The run's status as its row gives it: a run that ended in a system failure is failed (plan §9)."""
+    """The run's status as its row gives it: a run that ended in a system failure is failed (plan §9); a run whose
+    final config is pending in partial full-data scores is pending (``fullscore apply``)."""
+    if row.get("full_pending"):
+        return "pending on the full data (its labels job waits for the repeat; counted as failed)"
     return "failed (system failure)" if row.get("failure_class") == "system_error" else row.get("status")
 
 
@@ -137,11 +144,14 @@ def _table(header: list[str], rows: list[list]) -> list[str]:
 
 def case_study_md(state: RunState, events: list[dict], score: dict | None = None, title: str = "",
                   details: bool = False, row: dict | None = None, preview: bool = True,
-                  heldout: bool = False) -> str:
+                  heldout: bool = False, stamp: str | None = None) -> str:
     """The case study. ``row``: the run's score row in a batch, whose status it shows; ``preview``: the status is
-    not the full data's (no batch, or a folder not scored on the full data), so the text starts with the stamp;
-    ``heldout``: the first line says the text is for Howie's eyes (module docstring)."""
-    out = ([HELDOUT_LINE, ""] if heldout else []) + ([PREVIEW_STAMP, ""] if preview else [])
+    not the full data's (no batch, or a folder not scored on the full build), so the text starts with
+    ``PREVIEW_STAMP``; ``stamp``: what ``fulldata.check`` returned for the batch, shown first instead (a partial
+    folder's, or the steps beyond the plan of a full-data one); ``heldout``: the first line says the text is for
+    Howie's eyes (module docstring)."""
+    head = stamp if stamp is not None else (PREVIEW_STAMP if preview else None)
+    out = ([HELDOUT_LINE, ""] if heldout else []) + ([head, ""] if head else [])
     out += [f"## {title or f'{state.task_id or (row or {}).get('task_id') or state.run_id} / {state.system}'}", "",
             _status_line(state, score, row, preview), ""]
     if row is not None and FULL_FIELD in row and not preview:
@@ -225,7 +235,7 @@ def main(argv: list[str] | None = None) -> None:
                     help="let a held-out batch that is not scored on the full data through, as a demo preview")
     a = ap.parse_args(argv)
     state, events, score = load_run(a.run_dir)
-    row, preview, heldout = None, True, False
+    row, preview, heldout, stamp = None, True, False, None
     if a.batch:
         rows = load_rows(a.batch)
         heldout = is_heldout(rows, a.batch) or bool((rescore_info(a.batch) or {}).get("heldout"))
@@ -233,16 +243,18 @@ def main(argv: list[str] | None = None) -> None:
             ap.error(data_lock.lock_first(a.batch))
         used, r = data_lock.confirmatory_rows(a.batch, rows)
         try:
-            preview = check(a.batch, used, heldout=heldout, demo_preview=a.demo_preview) is not None
+            stamp = check(a.batch, used, heldout=heldout, demo_preview=a.demo_preview)
         except DemoPreviewRefused as e:
             ap.error(str(e))
+        preview = not full_build_rows(a.batch, used)             # a partial folder's statuses are the full data's
         row = next((x for x in used if x.get("run_id") == state.run_id), None)
         if row is None and any(x.get("run_id") == state.run_id for x in rows):
             ap.error(f"the score row of run {state.run_id} in {a.batch} has a run index of {r} or more: lock.json "
                      f"gives R = {r}, and run indices of {r} or more are not used (analysis plan §2)")
         if row is None:
             ap.error(f"{a.batch} has no score row of run {state.run_id}")
-    md = case_study_md(state, events, score, a.title, a.details, row=row, preview=preview, heldout=heldout)
+    md = case_study_md(state, events, score, a.title, a.details, row=row, preview=preview, heldout=heldout,
+                       stamp=stamp)
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(md)

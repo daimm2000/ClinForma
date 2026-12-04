@@ -18,6 +18,15 @@ For a copy that apply wrote from scores of another build, or of a build that ``f
 refusal says which, and so does a line next to the stamp (``other_build``): ``check`` then returns ``PREVIEW_STAMP``,
 a line break and that line.
 
+A copy that apply wrote from partial scores (``fullscore.json``: ``partial``; some configs' labels wait for the repeat
+of the labels job, analysis plan §9) is not scored on the full data either: its pending runs count as failed and
+never as correct. ``check`` returns ``PARTIAL_STAMP`` and a line with the pending counts (``pending_note``), and
+refuses a held-out one without ``demo_preview`` as above. Steps taken beyond the analysis plan at an explicit request
+(``fullscore.json``: ``beyond_plan``; a further attempt of the labels job, a relabel, a later run index before the
+lock, ...) stamp every output too: a folder scored on the full data then gets ``BEYOND_PLAN_STAMP`` and one line
+per step, and any other folder gets those lines after its stamp (decided Dec 4: a process rule warns and stamps
+instead of refusing; results are labelled by what produced them).
+
 So a demo-based status cannot reach a results table by accident (docs/ROADMAP.md, W2c.1). The one table that sets the
 demo-based status beside the full-data one reads it from the ``demo_*`` fields of a full-data folder.
 """
@@ -42,6 +51,16 @@ PREVIEW_OPTION = "--demo-preview"
 PREVIEW_STAMP = ("DEMO PREVIEW, not a result: correctness here is on the 100 demo patients and the hidden patients, "
                  "not on full MIMIC-IV (analysis plan §3).")
 """The line every output of a preview starts with."""
+
+PARTIAL_STAMP = ("PARTIAL, not a result: the full-data scores of some runs are pending, because their configs' labels "
+                 "wait for the repeat of the labels job (analysis plan §9); a pending run counts as failed here and "
+                 "never as correct.")
+"""The line every output of a folder that ``fullscore apply`` wrote from partial scores starts with."""
+
+BEYOND_PLAN_STAMP = ("BEYOND THE ANALYSIS PLAN: these results come from steps taken at an explicit request beyond the "
+                     "analysis plan (fullscore.json, beyond_plan):")
+"""The line every output of a folder scored on the full data starts with when ``fullscore.json`` lists steps beyond
+the plan; one line per step follows it."""
 
 FULL_BUILD = {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "n_shards": 366, "n_subjects": 364627}
 """The accepted full build (docs/ROADMAP.md §2 and W1: MIMIC-IV 3.1 with ETL 0.5.0, ``$C/data/mimiciv_full``), as the
@@ -99,12 +118,42 @@ def _applied(folder: Path, rows: list[Mapping] | None) -> bool:
     return all(FULL_FIELD in r for r in rows)
 
 
-def scored_on_full_data(batch: str | Path, rows: Iterable[Mapping] | None = None) -> bool:
-    """True when ``batch`` was written by ``fullscore apply`` from scores of the accepted full build: it holds
-    ``fullscore.json``, whose ``scores.dataset`` matches ``FULL_BUILD`` in all four fields, and every row has
-    ``full_equal`` (a folder without rows counts on the file alone). ``rows`` defaults to the folder's rows."""
+def partial(batch: str | Path) -> bool:
+    """True when ``fullscore apply`` wrote ``batch`` from partial scores (``fullscore.json``: ``partial``)."""
+    return bool((_provenance(Path(batch)) or {}).get("partial"))
+
+
+def pending_note(batch: str | Path) -> str | None:
+    """For a folder that apply wrote from partial scores: the line that gives the pending counts and what makes it a
+    result; None for any other folder."""
+    info = _provenance(Path(batch)) or {}
+    if not info.get("partial"):
+        return None
+    p = info.get("pending") if isinstance(info.get("pending"), dict) else {}
+    return (f"Pending rows: {p.get('rows', 0)}; pending alternatives: {p.get('alternatives', 0)}. Run the repeat of "
+            "the labels job (full_scores.repeat.sh), then compare --attempt 2 and apply again.")
+
+
+def beyond_plan(batch: str | Path) -> list[str]:
+    """The steps beyond the analysis plan that ``fullscore.json`` lists (``beyond_plan``), one sentence each; [] for
+    none, or a folder that apply did not write."""
+    notes = (_provenance(Path(batch)) or {}).get("beyond_plan")
+    return [str(n) for n in notes] if isinstance(notes, list) else []
+
+
+def full_build_rows(batch: str | Path, rows: Iterable[Mapping] | None = None) -> bool:
+    """True when ``fullscore apply`` wrote ``batch`` from scores of the accepted full build, complete or partial: its
+    rows' statuses are the full data's (a pending run's is failed). ``rows`` defaults to the folder's rows."""
     folder = Path(batch)
     return _applied(folder, None if rows is None else list(rows)) and is_full_build(scores_dataset(folder))
+
+
+def scored_on_full_data(batch: str | Path, rows: Iterable[Mapping] | None = None) -> bool:
+    """True when ``batch`` was written by ``fullscore apply`` from complete scores of the accepted full build: it
+    holds ``fullscore.json``, whose ``scores.dataset`` matches ``FULL_BUILD`` in all four fields and which is not
+    ``partial``, and every row has ``full_equal`` (a folder without rows counts on the file alone). ``rows`` defaults
+    to the folder's rows."""
+    return full_build_rows(batch, rows) and not partial(batch)
 
 
 def other_build(batch: str | Path, rows: Iterable[Mapping] | None = None) -> str | None:
@@ -139,6 +188,13 @@ def refusal(batch: str | Path, rows: Iterable[Mapping] | None = None) -> str:
     accepted one."""
     b = Path(batch)
     note = other_build(b, rows)
+    if note is None and partial(b) and _applied(b, None if rows is None else list(rows)):
+        source = (_provenance(b) or {}).get("source") or "<the batch it was applied to>"
+        return (f"{b} was written by fullscore apply from partial scores, so it is not a result. {pending_note(b)} "
+                f"Held-out results are reported on full MIMIC-IV (analysis plan §3): python -m "
+                f"clinforma.eval.fullscore apply {source} --scores <the complete scores file> --out <a new folder>, "
+                f"and give this command that folder. For a preview on these scores add {PREVIEW_OPTION}: everything "
+                "written then says so.")
     if note is not None:
         source = (_provenance(b) or {}).get("source") or "<the batch it was applied to>"
         return (f"{b} was written by fullscore apply, but it is not a result. {note} Held-out results are reported "
@@ -158,14 +214,20 @@ def refusal(batch: str | Path, rows: Iterable[Mapping] | None = None) -> str:
 
 def check(batch: str | Path, rows: Iterable[Mapping] | None = None, *, heldout: bool | None = None,
           demo_preview: bool = False) -> str | None:
-    """None when ``batch`` is scored on the full data; otherwise ``PREVIEW_STAMP`` (for a copy that apply wrote from
-    another build, with the line of ``other_build`` after a line break), or ``DemoPreviewRefused`` for a held-out
-    folder without ``demo_preview``. ``heldout`` overrides the folder's own answer (``heldout_batch``) when the caller
-    knows better; a held-out answer from either side counts."""
+    """None when ``batch`` is scored on the full data and lists no step beyond the plan (``beyond_plan``; then
+    ``BEYOND_PLAN_STAMP`` and a line per step); otherwise ``PREVIEW_STAMP`` (for a copy that apply wrote from another
+    build, with the line of ``other_build`` after a line break), ``PARTIAL_STAMP`` with the pending counts for a copy
+    of the full build that apply wrote from partial scores (each followed by the steps beyond the plan), or
+    ``DemoPreviewRefused`` for a held-out folder without ``demo_preview``. ``heldout`` overrides the folder's own
+    answer (``heldout_batch``) when the caller knows better; a held-out answer from either side counts."""
     rows = None if rows is None else list(rows)
+    steps = [f"- {n}" for n in beyond_plan(batch)]
     if scored_on_full_data(batch, rows):
-        return None
+        return "\n".join([BEYOND_PLAN_STAMP, *steps]) if steps else None
     if (bool(heldout) or heldout_batch(batch, rows)) and not demo_preview:
         raise DemoPreviewRefused(refusal(batch, rows))
     note = other_build(batch, rows)
-    return PREVIEW_STAMP if note is None else f"{PREVIEW_STAMP}\n{note}"
+    waiting = pending_note(batch) if _applied(Path(batch), rows) else None
+    if note is None and waiting is not None:
+        return "\n".join([PARTIAL_STAMP, waiting, *steps])
+    return "\n".join([PREVIEW_STAMP, *([note] if note else []), *([waiting] if waiting else []), *steps])

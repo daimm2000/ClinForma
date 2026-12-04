@@ -123,7 +123,8 @@ sbatch --dependency=afterok:${JOB%%;*} \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
 #    Exit code 0 (the status file's exit_code): copy the scores file (aggregates only) to the Mac.
-#    Exit code 3: the labels job stopped for some configs; see "When the labels job stops".
+#    Exit code 3: the labels job stopped for some configs: the scores file is partial (they are pending), and the
+#    repeat is written next to it; see "When the labels job stops".
 #    Exit code 2: compare refused, e.g. configs that no labels call has started on (step 2 has not run for them).
 #    The reason of exit code 2 or 3 is in $STATUS/<status file name>.error.txt (counts, folders and config shas).
 #    An older scores file is moved aside when compare starts: a file at full_scores.json is the last compare's.
@@ -172,6 +173,15 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   system the demo-based status against the full-data status, the alternatives that did not run (per task
   for a development batch, in total for a held-out one) and the runs whose status changed (listed for a
   development batch, counted only for a held-out one: the file names no held-out task).
+- From a partial scores file, `apply` carries every pending config through: a run whose final config or first
+  audited config is pending, or whose task's reference is, is pending (`full_pending`, `full_pre_audit_pending`),
+  counted as failed and never as correct, and neither repaired nor regressed. `fullscore.json` says `partial` and
+  counts the pending rows and alternatives (`pending`; the runs are listed for a development batch only). Every
+  tool stamps such a folder "PARTIAL, not a result" and refuses a held-out one without `--demo-preview`: run the
+  repeat, then `compare --attempt 2`, and apply again.
+- Steps taken beyond the analysis plan at an explicit request (the scores file's `beyond_plan`, below) are copied
+  into `fullscore.json`, and every tool stamps the folder with them ("BEYOND THE ANALYSIS PLAN"); its results stay
+  results, labelled so.
 
 ## When the labels job stops (analysis plan §9, "Scoring on the full data")
 
@@ -191,17 +201,25 @@ gives. A config that stops again does not run. Code decides each case:
   still be pending: cancel it first (`scancel <job id>`).
 - `compare` refuses (exit code 2), at any attempt, a config that no labels call has started on (no rows, no
   error record, no recorded attempt): step 2 has not run for it, or still runs. A repeat would be its first try.
-- `compare --attempt 1` (the default) with any such config writes no scores file and exits with code 3. It writes
-  the repeat next to the scores file, as `full_scores.repeat.sh` (the status file lists it under `outputs`): the
+- `compare`, at any `--attempt`, with any such config that the repeat has not labelled writes a partial scores
+  file and exits with code 3 (decided Dec 4: an order of steps warns and stamps instead of refusing). The file
+  holds the scores of every other config and says `partial` and `n_pending`; such a config is pending (`runs`
+  null, `pending`, `pending_reason` "repeat") and never equal, and a task whose reference is pending has
+  `reference_runs` null and `reference_pending` (its other configs have no comparison yet). compare writes the
+  repeat next to the scores file, as `full_scores.repeat.sh` (the status file lists it under `outputs`): the
   labels job again for those configs only (`ONLY`: their sha prefixes; one array task each; `--mem` and `--time`
   four times those of `fullscore_labels.sbatch`; `ATTEMPT=2`), then the compare job with `ATTEMPT=2` once that
   array has ended, finished or stopped again (`afterany`). Run it once:
-  `bash $C/results/fullscore/<batch>-r/full_scores.repeat.sh`.
-- `compare --attempt 2` counts a config that stopped again as not running, with the error kind
-  `JobStoppedTwice`. It refuses when the repeat has not labelled such a config. A reference that stopped twice
-  leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
+  `bash $C/results/fullscore/<batch>-r/full_scores.repeat.sh`. `apply` takes a partial scores file, but the folder
+  it writes is not a result (below).
+- Once the repeat has labelled it, a config that stopped again does not run, with the error kind
+  `JobStoppedTwice`, and `compare` names these configs in its log (sha prefixes) with the reason. Beyond the plan,
+  `STOPPED_TWICE_PENDING=1` (`compare --stopped-twice-pending`) leaves them pending instead (`pending_reason`
+  "stopped_twice"), with a warning, and the scores file lists it under `beyond_plan`. A reference that stopped
+  twice leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
 - The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
-  again, `compare` counts it as not running at any `--attempt` (no second repeat), and `labels`, from the first
+  again, `compare` counts it as not running at any `--attempt` (no second repeat; pending with
+  `--stopped-twice-pending`), and `labels`, from the first
   job's command or the repeat's, does not label it again: its log says how many configs it left (`not labelled
   again: ...`). The first job's command (another round that shares the work folder, say) leaves every config the
   repeat labelled as the repeat left it; the repeat's command submitted again labels again only a config whose
@@ -245,8 +263,10 @@ whether it gives one label only; whether `reference_g.yaml` exists, runs and giv
 the rows only one side has and the label changes, unless they are withheld: below); and per alternative whether it
 runs and whether it gives the reference's rows (then its other answer changes no row on the full data). For a
 held-out root the terminal shows counts only: references that ran and did not, with no rows, with one label only;
-second references that differ; alternatives that did not run or give the reference's rows. For development tasks
-(`--tasks eval/tasks/dev`, whose export may stay in the repository) it shows the tables too.
+second references that differ; alternatives that did not run or give the reference's rows; and what is pending.
+For development tasks (`--tasks eval/tasks/dev`, whose export may stay in the repository) it shows the tables too.
+From a partial scores file it says so first, and a pending entry shows "pending"; steps beyond the plan come first
+too.
 
 ## What leaves the cluster
 
@@ -260,11 +280,13 @@ second references that differ; alternatives that did not run or give the referen
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
 | `$STATUS/fullscore-*.error.txt` | why `labels` or `compare` refused (exit code 2) or asks for the repeat (3): counts, folders and config shas; written for no other error | yes |
 | `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task: the reference's sizes, and per config whether its rows equal the reference's and how they differ, withheld where a count is from 1 to 9 (below); no subject id, no timestamp of the data | yes |
-| `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat (attempt 1 only): the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
+| `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat, written with partial scores: the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
 | `$C/results/fullscore/<NAME>/full_scores.before-<time>.json`, `full_scores.repeat.before-<time>.sh` | an older scores file, moved aside when compare starts; a repeat file, moved aside once compare has written scores | as the file it was |
 
-`full_scores.json` holds the attempt of compare and, per task and config: whether it ran on every shard (else the
-kind of its error, `JobStoppedTwice` for a config that stopped twice); for the task's reference, its rows, subjects
+`full_scores.json` holds the attempt of compare, whether it is partial (`partial`, `n_pending`), the steps taken
+beyond the analysis plan at an explicit request (`beyond_plan`: sentences with counts only) and, per task and
+config: whether it ran on every shard (else the kind of its error, `JobStoppedTwice` for a config that stopped
+twice), or that it is pending; for the task's reference, its rows, subjects
 and positives (overall and per split) and whether its rows have one label only; for every config, a salted digest
 of its rows keyed with the task (equal digests mean equal rows within one task and tell nothing across tasks),
 whether its rows equal the reference's, the rows only the reference has, only the config has and the label

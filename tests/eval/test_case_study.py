@@ -111,6 +111,36 @@ def test_the_full_data_line_says_withheld_where_the_scores_file_withholds_the_co
             "written.") in capsys.readouterr().out
 
 
+def _provenance(folder, **info):
+    """Add ``info`` to the fullscore.json of a folder that ``batch`` wrote with ``full=True``."""
+    path = folder / fulldata.PROVENANCE
+    path.write_text(json.dumps({**json.loads(path.read_text()), **info}))
+    return folder
+
+
+def test_a_folder_from_partial_scores_shows_its_stamp_and_a_pending_run_as_pending(tmp_path, capsys):
+    """fullscore apply over a partial scores file (review G1, rigid rule d): the statuses are the full data's, a
+    pending run is pending, and the case study starts with the partial stamp, not the demo preview's."""
+    pending = dict(ROW, **dict(FULL, status="failed", runs=False, full_runs=None, full_equal=None, full_pending=True))
+    d = _provenance(batch(tmp_path / "dev-partial", [pending], full=True), partial=True,
+                    pending={"rows": 1, "alternatives": 0, "runs": []})
+    main([str(REPLAY), "--batch", str(d)])
+    md = capsys.readouterr().out
+    assert md.startswith(fulldata.PARTIAL_STAMP + "\nPending rows: 1;") and "demo preview" not in md
+    assert (f"Run `{RUN_ID}`: **pending on the full data (its labels job waits for the repeat; counted as failed)** "
+            "on full MIMIC-IV and the hidden patients") in md
+
+
+def test_a_full_data_folder_with_steps_beyond_the_plan_says_so_first_and_stays_a_result(tmp_path, capsys):
+    d = _provenance(batch(tmp_path / "dev-beyond", [dict(ROW, **FULL)], full=True),
+                    beyond_plan=["compare ran with --attempt 3"])
+    main([str(REPLAY), "--batch", str(d)])
+    md = capsys.readouterr().out
+    assert md.startswith(fulldata.BEYOND_PLAN_STAMP + "\n- compare ran with --attempt 3\n\n## ")
+    assert "demo preview" not in md and "**runs_but_wrong** on full MIMIC-IV and the hidden patients" in md
+    assert "- Full MIMIC-IV (strict): the final config runs: True" in md
+
+
 AUDITED = {"audited": True, "pre_audit_status": "runs_but_wrong", "pre_audit_correct": False, "repaired": True,
            "regressed": False, "repair_rounds": 1}
 

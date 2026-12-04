@@ -141,6 +141,9 @@ def test_the_compare_job_passes_attempt_and_name_and_expects_the_repeat(stubs):
     assert (o["--out"], o["--attempt"], o["--work"]) == ([f"{tmp}/s/x.json"], ["2"], ["/w"])
     assert opts(guard)["--expect"] == [f"{tmp}/s/x.json", f"{tmp}/s/x.repeat.sh",
                                        f"{tmp}/c/status/fullscore-compare-dev-x-77.error.txt"]
+    assert "--stopped-twice-pending" not in cmd                       # beyond plan §9 only when asked for
+    _, cmd = split(job(stubs, "fullscore_compare.sbatch", **BASE, STOPPED_TWICE_PENDING="1", ATTEMPT="2"))
+    assert cmd[-1] == "--stopped-twice-pending" and opts(cmd)["--attempt"] == ["2"]
 
 
 def test_the_repeat_labels_each_config_in_its_own_array_task_then_runs_compare_attempt_2(stubs):

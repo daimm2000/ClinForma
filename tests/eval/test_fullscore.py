@@ -1064,7 +1064,10 @@ def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_i
         fs.make_rows(meds, export, work, run=fake_run, log=quiet, attempt=0)
 
 
-def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_repeat(tmp_path, capsys):
+def test_compare_attempt_1_writes_partial_scores_when_the_job_stopped_and_gives_the_repeat(tmp_path, capsys):
+    """Decided Dec 4 (review G1, rigid rule d): the configs whose labels job stopped are pending, never equal, and
+    the scores of every other config are written, in a file stamped partial; the repeat is written next to it, and
+    compare exits with code 3."""
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", STOPPED)
     work = tmp_path / "work"
@@ -1073,7 +1076,15 @@ def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_r
     with pytest.raises(fs.RepeatNeeded, match="5 of the 8 configs") as e:
         fs.compare(meds, export, work, out, log=quiet)
     assert e.value.configs == sorted(sha(n) for n in JOB_STOPS)        # "half" and "broken" do not run: no repeat
-    assert not out.exists()
+    doc = json.loads(out.read_text())
+    assert (doc["partial"], doc["n_pending"], doc["attempt"], e.value.scores) == (True, 5, 1, out)
+    c = doc["tasks"]["t1"]["configs"]
+    for n in JOB_STOPS:
+        assert c[sha(n)] == {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}, n
+    assert c[sha("reference")]["runs"] is True and c[sha("half")] == {"reference": False, "runs": False,
+                                                                     "error_type": "ValueError"}
+    assert doc["tasks"]["t1"]["reference_runs"] is True and "reference_pending" not in doc["tasks"]["t1"]
+    assert_no_small_counts(doc)
     repeat = tmp_path / "fullscore" / "dev-x" / "full_scores.repeat.sh"
     assert e.value.path == repeat and e.value.commands == [ln for ln in repeat.read_text().splitlines()
                                                            if ln.startswith(("JOB=", "sbatch "))]
@@ -1087,13 +1098,15 @@ def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_r
     for cmd in (labels, then):
         assert (f",EXPORT_DIR={export.resolve()}," in cmd and f",MEDS_ROOT={meds.resolve()}," in cmd
                 and f",FS_WORK={work.resolve()}," in cmd)
-    # the command line: exit code 3, and on stdout the number of configs and the commands; still no scores file
+    # the command line: exit code 3, and on stdout the number of configs and the commands; the partial scores file
     argv = ["compare", "--meds-root", str(meds), "--export", str(export), "--work", str(work), "--out", str(out),
             "--name", "dev-x"]
     assert fs.main(argv) == 3
     shown = capsys.readouterr().out
     assert "5 configs" in shown and labels in shown and then in shown and str(repeat) in shown
-    assert not out.exists()
+    assert f"compare --attempt 1 wrote partial scores to {out}: the labels of 5 of the 8 configs" in shown
+    assert "warning: the scores are partial: 5 configs pending, never equal" in shown
+    assert json.loads(out.read_text())["partial"] is True and repeat.is_file()
     assert fs.main([*argv, "--attempt", "0"]) == 2
 
 
@@ -1102,15 +1115,25 @@ def test_compare_attempt_2_counts_a_config_that_stopped_again_as_not_running(tmp
     export = write_export(tmp_path / "export", STOPPED)
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    with pytest.raises(fs.FullScoreError, match="5 of the 5 configs whose labels stopped"):
-        fs.score_configs(meds, export, work, attempt=2)               # the repeat has not run: nothing is marked
+    with pytest.raises(fs.RepeatNeeded, match="5 of the 8 configs stopped for memory, time or the file system and "
+                                              "no labels call of --attempt 2 or more has labelled them") as e:
+        fs.score_configs(meds, export, work, attempt=2)               # the repeat has not run: they are pending
+    assert e.value.attempt == 2 and e.value.raw["pending"]["repeat"] == sorted(sha(n) for n in JOB_STOPS)
 
     def repeat(cfg, shard):              # four times the memory and time: "slow" finishes, the others stop again
         return fake_run(cfg.replace("slow", "reference"), shard)
 
     fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
-    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet, attempt=2)
+    lines = []
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=lines.append, attempt=2)
     assert doc["attempt"] == 2 and json.loads((tmp_path / "s.json").read_text()) == doc
+    assert (doc["partial"], doc["n_pending"], doc[fs.BEYOND_PLAN]) == (False, 0, [])
+    twice = sorted(sha(n) for n in ("oom", "aces_oom", "numpy_oom", "disk"))
+    named = fs.sha_prefixes(twice, fs.task_configs(doc["manifest"])["t1"])
+    assert (f"4 configs whose labels job stopped twice for memory, time or the file system count as not running "
+            f"(JobStoppedTwice; analysis plan §9: the job is repeated once): {', '.join(named)}. Beyond the plan, at "
+            "your request and recorded in the scores: compare --stopped-twice-pending leaves them pending; labels "
+            "--attempt 3 or --relabel labels them again") in lines
     c = doc["tasks"]["t1"]["configs"]
     for n in ("oom", "aces_oom", "numpy_oom", "disk"):
         assert c[sha(n)] == {"reference": False, "runs": False, "error_type": "JobStoppedTwice"}, n
@@ -1118,6 +1141,23 @@ def test_compare_attempt_2_counts_a_config_that_stopped_again_as_not_running(tmp
     assert c[sha("slow")]["runs"] is True and c[sha("slow")]["equal"] is True       # what the finished job gives
     assert c[sha("half")] == c[sha("broken")] == {"reference": False, "runs": False, "error_type": "ValueError"}
     assert_no_small_counts(doc)
+    # beyond plan §9 at the user's request: pending instead of not running, partial, recorded; no repeat to run
+    lines.clear()
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=lines.append, attempt=2, stopped_twice_pending=True)
+    c = doc["tasks"]["t1"]["configs"]
+    assert (doc["partial"], doc["n_pending"]) == (True, 4) and not fs.repeat_path(tmp_path / "s.json").exists()
+    for s in twice:
+        assert c[s] == {"reference": False, "runs": None, "pending": True, "pending_reason": "stopped_twice"}
+    assert doc[fs.BEYOND_PLAN] == ["4 configs whose labels job stopped twice for memory, time or the file system "
+                                   "left pending instead of not running (compare --stopped-twice-pending): analysis "
+                                   "plan §9 counts them as not running"]
+    assert any(line.startswith("warning: 4 configs whose labels job stopped twice") and named[0] in line
+               for line in lines), lines
+    argv = ["compare", "--meds-root", str(meds), "--export", str(export), "--work", str(work), "--out",
+            str(tmp_path / "s2.json"), "--attempt", "2"]
+    assert fs.main([*argv, "--stopped-twice-pending"]) == 0                  # partial, and no repeat: exit code 0
+    assert json.loads((tmp_path / "s2.json").read_text())["n_pending"] == 4
+    assert fs.main(argv) == 0 and json.loads((tmp_path / "s2.json").read_text())["partial"] is False
 
 
 def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
@@ -1247,8 +1287,9 @@ def test_a_config_is_labelled_beyond_its_repeat_only_when_asked_with_a_warning_a
 
 def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_aside(tmp_path):
     """A file at --out is what the last compare to it wrote, and only a repeat still to run is at <scores>.repeat.sh
-    (review A-4): an older scores file is moved aside when compare starts, so a compare that ends with exit code 3 or
-    a refusal leaves none there; a repeat is moved aside once compare writes the scores it led to."""
+    (review A-4): an older scores file is moved aside when compare starts, so a compare that ends with exit code 3
+    leaves its partial scores there and a refusal leaves none; a repeat is moved aside once compare writes scores
+    that need none."""
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", ALL)
     work, out = tmp_path / "work", tmp_path / "fullscore" / "x" / "full_scores.json"
@@ -1257,22 +1298,27 @@ def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_
     (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # an array task killed in a later round
     with pytest.raises(fs.RepeatNeeded):
         fs.compare(meds, export, work, out, log=quiet)
-    assert not out.exists() and fs.repeat_path(out).is_file()
+    partial = json.loads(out.read_text())
+    assert partial["partial"] is True and partial["tasks"]["t1"]["configs"][sha("missing_row")]["pending"] is True
+    assert fs.repeat_path(out).is_file()
     aside = list(out.parent.glob("full_scores.before-*.json"))
     assert len(aside) == 1 and json.loads(aside[0].read_text()) == first
     assert re.fullmatch(r"full_scores\.before-\d{8}T\d{6}\.json", aside[0].name)
-    with pytest.raises(fs.FullScoreError, match="not labelled again"):
-        fs.compare(meds, export, work, out, log=quiet, attempt=2)               # the repeat has not run: refused
-    assert not out.exists() and fs.repeat_path(out).is_file()                   # the repeat still to run stays
+    with pytest.raises(fs.RepeatNeeded, match="no labels call of --attempt 2 or more has labelled them"):
+        fs.compare(meds, export, work, out, log=quiet, attempt=2)        # the repeat has not run: partial again
+    assert json.loads(out.read_text())["partial"] is True and fs.repeat_path(out).is_file()     # still to run
+    with pytest.raises(fs.FullScoreError, match="no labels call has started on them"):
+        fs.compare(meds, write_export(tmp_path / "other", {"single": "flip_again"}), work, out, log=quiet)
+    assert not out.exists() and fs.repeat_path(out).is_file()                   # a refusal: no scores, the repeat stays
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("missing_row")], attempt=2)
     doc = fs.compare(meds, export, work, out, log=quiet, attempt=2)
-    assert json.loads(out.read_text()) == doc and not fs.repeat_path(out).exists()
+    assert json.loads(out.read_text()) == doc and doc["partial"] is False and not fs.repeat_path(out).exists()
     assert len(list(out.parent.glob("full_scores.repeat.before-*.sh"))) == 1
-    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 1
+    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 3
     # moved aside twice in one second: neither file is written over
     for _ in range(2):
         fs.compare(meds, export, work, out, log=quiet, attempt=2)
-    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 3
+    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 5
 
 
 def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, monkeypatch, capsys):
@@ -1480,10 +1526,10 @@ def test_refs_gives_each_reference_its_size_and_checks_its_second_reference_and_
                                 "changes_no_row": None}
     assert t["t3"]["alternatives"]["b.span"]["equal"] is None              # its reference did not run
     assert report["counts"] == {
-        "tasks": 5, "references_ran": 4, "references_not_run": 1, "references_no_rows": 1,
+        "tasks": 5, "references_ran": 4, "references_not_run": 1, "references_pending": 0, "references_no_rows": 1,
         "references_one_label": 1, "second_references": 3, "second_references_not_run": 0,
-        "references_differ": 2, "references_differ_s1": 1, "alternatives": 4, "alternatives_not_run": 1,
-        "alternatives_equal_reference": 1}
+        "second_references_pending": 0, "references_differ": 2, "references_differ_s1": 1, "alternatives": 4,
+        "alternatives_not_run": 1, "alternatives_pending": 0, "alternatives_equal_reference": 1}
 
 
 def test_refs_for_development_tasks_prints_the_tables(tmp_path, ref_scores, capsys):
@@ -1518,6 +1564,36 @@ def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie
         first = (out / f).read_text().splitlines()[0]
         assert "For Howie" in first and "held-out per-task values" in first, f
     assert json.loads((out / "references.json").read_text())["tasks"]["t1"]["reference"]["runs"] is True
+
+
+def test_refs_shows_what_is_pending_and_the_steps_beyond_the_plan(tmp_path):
+    """A partial scores file (compare, review G1 rigid rule d) and steps beyond the plan reach the refs report: its
+    first lines say so, a pending reference, second reference or alternative is neither run nor not run, and the
+    tables say pending."""
+    ref = {"reference": True, "runs": True, "n_rows": 2250, "n_subjects": 2000, "n_positive": 150,
+           "splits": {"train": {"n_rows": 2000, "n_subjects": 1800, "n_positive": 120}}, "one_label": False,
+           "equal": True, "equal_s1": True}
+    pend = {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}
+    doc = {"partial": True, "n_pending": 3, fs.BEYOND_PLAN: ["compare ran with --attempt 3", "another step"],
+           "tasks": {"a": {"reference": "r", "reference_runs": True, "configs": {"r": ref, "g": pend},
+                           "alternatives": {"k": {"sha": "p", "runs": None, "pending": True}}},
+                     "b": {"reference": "x", "reference_runs": None, "reference_pending": True,
+                           "configs": {"x": {**pend, "reference": True}}}},
+           "manifest": {"tasks": {"a": {"folder": "f/a", "second_reference": "g"},
+                                  "b": {"folder": "f/b", "second_reference": None}},
+                        "heldout": False, "task_root": "eval/tasks/dev"},
+           "export": {"heldout": False}}
+    report = fs.references_report(doc)
+    c = report["counts"]
+    assert (c["references_ran"], c["references_not_run"], c["references_pending"]) == (1, 0, 1)
+    assert (c["second_references_pending"], c["alternatives_pending"], c["alternatives_not_run"]) == (1, 1, 0)
+    lines = fs.references_lines(report)
+    assert lines[:3] == ["beyond the analysis plan, as asked for: compare ran with --attempt 3",
+                         "beyond the analysis plan, as asked for: another step",
+                         "PARTIAL: 3 configs of the scores file are pending (their labels job waits for the repeat, "
+                         "analysis plan §9): references 1, second references 1, alternatives 1"]
+    tables = "\n".join(fs.references_tables(report))
+    assert "| b | pending | - |" in tables and "| a | yes | pending |" in tables and "| a | k | pending |" in tables
 
 
 def test_refs_read_each_count_where_it_is_written_and_any_heldout_mark(tmp_path):
@@ -1574,8 +1650,9 @@ def assert_no_split_given_back(doc: dict) -> None:
 
 
 def assert_no_small_counts(doc: dict) -> None:
-    """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones."""
-    structural = {"format", "n_shards", "run_limit", "attempt"}
+    """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones (the number
+    of pending configs counts configs, not patients or rows)."""
+    structural = {"format", "n_shards", "run_limit", "attempt", "n_pending"}
 
     def walk(x, key=None):
         if isinstance(x, dict):
@@ -1906,6 +1983,74 @@ def test_apply_refuses_a_reference_that_did_not_run_on_the_full_data(tmp_path, s
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
 
 
+PENDING_ENTRY = {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}
+
+
+def test_apply_carries_pending_configs_through_and_counts_none_of_their_runs_as_correct(tmp_path, scored):
+    """Decided Dec 4 (review G1, rigid rule d): compare writes partial scores, and apply carries a pending config
+    through: its run is failed and not correct, neither repaired nor regressed, and the folder is partial, which
+    every tool stamps (fulldata.PARTIAL_STAMP) and which is not a result."""
+    batch, scores, doc = scored
+    configs = doc["tasks"][PLAIN.name]["configs"]
+    configs[fs.config_sha(OTHER)] = PENDING_ENTRY                          # fixed 0's final config
+    configs[fs.config_sha(WRONG)] = PENDING_ENTRY                          # fixed 0's first audited config
+    scores.write_text(json.dumps({**doc, "partial": True, "n_pending": 2}))
+    out = tmp_path / "eval" / "dev-x-full"
+    info, rows = fs.apply_scores(batch, scores, out, figures=False)
+    by = {(r["label"], r["run_index"]): r for r in rows}
+    fixed = by[("fixed", 0)]
+    assert (fixed["full_pending"], fixed["full_pre_audit_pending"], fixed["status"], fixed["correct"]) == (
+        True, True, "failed", False)
+    assert (fixed["runs"], fixed["full_runs"], fixed["full_equal"], fixed["jaccard"]) == (False, None, None, None)
+    assert (fixed["pre_audit_status"], fixed["repaired"], fixed["regressed"]) == ("failed", False, False)
+    single = by[("single", 1)]                                             # final WRONG pending, first audited REF
+    assert (single["full_pending"], single["full_pre_audit_pending"], single["pre_audit_correct"]) == (
+        True, False, True)
+    assert single["regressed"] is False                                    # unknown while its final is pending
+    assert by[("single", 0)]["full_pending"] is False and by[("single", 0)]["status"] == "correct"
+    assert info["partial"] is True and info["scores"]["partial"] is True and info["scores"]["n_pending"] == 2
+    assert info["pending"] == {"rows": 2, "alternatives": 0,
+                               "runs": [{"label": "fixed", "task_id": PLAIN.name, "run_index": 0},
+                                        {"label": "single", "task_id": PLAIN.name, "run_index": 1}]}
+    assert json.loads((out / fs.PROVENANCE).read_text())["partial"] is True
+    assert fulldata.full_build_rows(out) and not fulldata.scored_on_full_data(out)
+    assert (out / "table.md").read_text().startswith(fulldata.PARTIAL_STAMP)
+    assert fulldata.check(out).split("\n")[1].startswith("Pending rows: 2; pending alternatives: 0.")
+
+
+def test_apply_over_partial_scores_leaves_every_run_of_a_task_with_a_pending_reference_pending(tmp_path, batch,
+                                                                                              capsys):
+    """A task whose reference waits for the repeat has nothing to compare with yet: compare writes its other configs
+    without a comparison and the reference pending, and apply leaves every run of the task pending, never wrong."""
+    export = tmp_path / "export"
+    fs.export(batch, export)
+    meds, work, scores = fake_meds(tmp_path / "meds"), tmp_path / "work", tmp_path / "s.json"
+
+    def run(cfg, shard):                       # the reference runs out of memory; every other config gives rows
+        if cfg == REF:
+            raise MemoryError()
+        return frame(REFERENCE_ROWS)
+
+    fs.make_rows(meds, export, work, run=run, log=quiet)
+    with pytest.raises(fs.RepeatNeeded, match="1 of the"):
+        fs.compare(meds, export, work, scores, log=quiet)
+    task = json.loads(scores.read_text())["tasks"][PLAIN.name]
+    assert (task["reference_runs"], task["reference_pending"]) == (None, True)
+    assert task["configs"][fs.config_sha(REF)] == {"reference": True, "runs": None, "pending": True,
+                                                   "pending_reason": "repeat"}
+    assert task["configs"][fs.config_sha(OTHER)]["runs"] is True and task["configs"][fs.config_sha(OTHER)]["equal"] is None
+    assert all(a == {"sha": a["sha"], "runs": True, "equal": None, "equal_s1": None}
+               for a in task["alternatives"].values())
+    out = tmp_path / "eval" / "dev-x-full"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    rows = read_rows(out)
+    with_config = [r for r in rows if r["full_runs"] is not None or r["full_pending"]]
+    assert len(with_config) == 5 and all(r["full_pending"] and r["status"] == "failed" for r in with_config)
+    assert not any(r["correct"] for r in rows)
+    shown = capsys.readouterr().out
+    assert "warning: partial scores: 5 rows and 0 alternatives pending" in shown
+
+
 def test_apply_needs_rows_that_record_the_hidden_result_apart(tmp_path, scored):
     batch, scores, _ = scored
     rows = read_rows(batch)
@@ -2104,9 +2249,10 @@ def test_references_only_on_the_demo_from_export_to_refs(tmp_path):
     fs.compare(meds_dataset_dir(), export, work, scores, log=quiet)
     report = fs.write_references(scores, tmp_path / "refs")
     assert report["counts"] == {
-        "tasks": 4, "references_ran": 4, "references_not_run": 0, "references_no_rows": 0, "references_one_label": 0,
-        "second_references": 2, "second_references_not_run": 0, "references_differ": 1,
-        "references_differ_s1": 1, "alternatives": 10, "alternatives_not_run": 0,
+        "tasks": 4, "references_ran": 4, "references_not_run": 0, "references_pending": 0, "references_no_rows": 0,
+        "references_one_label": 0, "second_references": 2, "second_references_not_run": 0,
+        "second_references_pending": 0, "references_differ": 1, "references_differ_s1": 1, "alternatives": 10,
+        "alternatives_not_run": 0, "alternatives_pending": 0,
         "alternatives_equal_reference": 3}      # on the demo: two of the heart-failure task's, one of the plain task's
     plain, hf_r = report["tasks"][PLAIN.name], report["tasks"]["hf_readmission_30d"]
     # 15 positives, 12 of them in train (3 in held_out): the total is the range above the exact train count
