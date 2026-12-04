@@ -283,8 +283,9 @@ WRONG, OTHER, BIG = "kind: wrong\n", "kind: other\n", "kind: big\n"
 AUDIT = [AuditReport(ok=True, n_patients=1, n_passed=1)]
 
 
-def save(run_id: str, final: str | None, pre: str | None = None, audited: bool = False, system: str = "single"):
-    RunState(run_id=run_id, system=system, request="q", task_id=PLAIN.name, spec=TaskSpec(request="q"),
+def save(run_id: str, final: str | None, pre: str | None = None, audited: bool = False, system: str = "single",
+         task_id: str = PLAIN.name):
+    RunState(run_id=run_id, system=system, request="q", task_id=task_id, spec=TaskSpec(request="q"),
              final_config=final, pre_audit_config=pre, audit_reports=AUDIT if audited or pre else [],
              status="done").save(runs_dir() / run_id)
 
@@ -1430,7 +1431,8 @@ def test_a_reference_that_stops_twice_leaves_the_batch_unscored(tmp_path, batch)
     assert task["reference_runs"] is False
     assert task["configs"][fs.config_sha(REF)] == {"reference": True, "runs": False,
                                                    "error_type": fs.JOB_STOPPED_TWICE}
-    with pytest.raises(fs.FullScoreError, match="reference"):
+    # its task's runs are left out (rule e, below); the batch's one task: nothing is left to apply
+    with pytest.raises(fs.FullScoreError, match="the reference of every task of the batch .1 task. did not run"):
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
     assert not (tmp_path / "out").exists()
 
@@ -1975,12 +1977,89 @@ def test_apply_refuses_a_config_without_a_score(tmp_path, scored):
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
 
 
-def test_apply_refuses_a_reference_that_did_not_run_on_the_full_data(tmp_path, scored):
+def test_apply_refuses_a_batch_whose_every_reference_did_not_run_on_the_full_data(tmp_path, scored):
     batch, scores, doc = scored
     doc["tasks"][PLAIN.name]["reference_runs"] = False
     scores.write_text(json.dumps(doc))
-    with pytest.raises(fs.FullScoreError, match="reference"):
+    with pytest.raises(fs.FullScoreError, match="the reference of every task of the batch .1 task. did not run"):
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
+    assert not (tmp_path / "out").exists()
+
+
+def second_task_without_reference(tmp_path: Path, batch: Path, doc: dict) -> tuple[str, Path]:
+    """The batch with a second development task, run once by each system with its reference as the final config,
+    whose reference did not run on the full data (compare: JobStoppedTwice); its runner's log holds an attempt of
+    every run of both tasks and a note of the whole batch. Returns the task and the scores file."""
+    second = next(t for t in DEV_TASKS if t != PLAIN.name)
+    ref2 = (DEV / second / "reference.yaml").read_text()
+    extra = []
+    for system in ("single", "fixed", "adaptive"):
+        save(f"r2-{system}-0", ref2, system=system, task_id=second)
+        extra.append(row(system, task_id=second, run_id=f"r2-{system}-0"))
+    rows = read_rows(batch) + extra
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    attempts = [{"label": r["label"], "task_id": r["task_id"], "run_index": r["run_index"], "class": "complete"}
+                for r in rows]
+    attempts.append({"kind": "note", "at": "2026-12-06T10:00:00-05:00"})
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    m = fs.export(batch, tmp_path / "export2")
+    plain = doc["tasks"][PLAIN.name]
+    doc = {**doc, "manifest": m, "tasks": {
+        PLAIN.name: {**plain, "reference": m["tasks"][PLAIN.name]["reference"]},
+        second: {"reference": m["tasks"][second]["reference"], "reference_runs": False,
+                 "configs": {fs.config_sha(ref2): {"reference": True, "runs": False,
+                                                   "error_type": fs.JOB_STOPPED_TWICE}}}}}
+    path = tmp_path / "s2.json"
+    path.write_text(json.dumps(doc))
+    return second, path
+
+
+def test_apply_leaves_out_the_runs_of_a_task_whose_reference_did_not_run_and_applies_the_others(tmp_path, scored,
+                                                                                                capsys):
+    """Decided Dec 4 (review G1, rigid rule e): a task whose reference did not run on the full data no longer stops
+    the batch. apply writes the other tasks' runs with their full-data verdicts and leaves that task's runs out of
+    the folder (its score rows and its runner's records, so that every analysis leaves the task out: plan §13 counts
+    such a reference as a defect of the task, never as a failure of a system); fullscore.json records them
+    (reference_did_not_run) and the step (beyond_plan), apply prints the count, and every tool stamps the folder."""
+    batch, _, doc = scored
+    second, scores = second_task_without_reference(tmp_path, batch, doc)
+    out = tmp_path / "eval" / "dev-x-full"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    rows = read_rows(out)
+    assert len(rows) == 6 and {r["task_id"] for r in rows} == {PLAIN.name}
+    assert {(r["label"], r["run_index"]): r["status"] for r in rows}[("single", 0)] == "correct"
+    attempts = [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()]
+    assert {a.get("task_id") for a in attempts} == {PLAIN.name, None} and len(attempts) == 7    # the note stays
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert info["reference_did_not_run"] == {"tasks": 1, "rows": 3, "task_ids": [second]}
+    assert (info["rows"], info["source_rows"], info["left_out"], info["left_out_after_lock"]) == (6, 9, 0, 0)
+    note = ("the runs of 1 task whose reference did not run on the full data (3 rows) are left out of this folder, "
+            "and every analysis leaves the task out: analysis plan §13 counts such a reference as a defect of the "
+            "task, corrected before the batch")
+    assert info[fs.BEYOND_PLAN] == [note] and info["partial"] is False
+    shown = capsys.readouterr().out
+    assert (f"warning: the reference of 1 task did not run on the full data: its 3 rows are left out of {out}, and "
+            "every analysis leaves the task out (analysis plan §13: a defect of the task; correct it, then export, "
+            f"label, compare and apply again): {second}") in shown
+    assert fulldata.check(out) == "\n".join([fulldata.BEYOND_PLAN_STAMP, f"- {note}"])
+    assert fulldata.scored_on_full_data(out)                      # a result, labelled by what produced it
+
+
+def test_apply_to_a_heldout_batch_counts_the_tasks_whose_reference_did_not_run_and_names_none(tmp_path, scored,
+                                                                                               capsys):
+    batch, _, doc = scored
+    second, scores = second_task_without_reference(tmp_path, batch, doc)
+    held = batch.rename(batch.parent / "heldout-x")
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert info["heldout"] is True
+    assert info["reference_did_not_run"] == {"tasks": 1, "rows": 3, "task_ids": []}
+    assert info["run_limit"] == 1 and info["left_out"] == 3                 # before the lock: run index 0 alone
+    assert {(r["task_id"], r["run_index"]) for r in read_rows(out)} == {(PLAIN.name, 0)}
+    shown = capsys.readouterr().out
+    assert "warning: the reference of 1 task did not run on the full data: its 3 rows are left out" in shown
+    assert second not in shown and second not in json.dumps(info)
 
 
 PENDING_ENTRY = {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}

@@ -166,7 +166,12 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   data, and `fullscore.json` records which build they came from (`scores.dataset`, `scores.full_data`). Every tool
   stamps such a folder, and refuses a held-out one without `--demo-preview`.
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
-  since the export, a config without a score, and a reference that did not run on the full data. It copies
+  since the export, and a config without a score. A task whose reference did not run on the full data (plan §13: a
+  defect of the task) no longer stops the batch (decided Dec 4): `apply` leaves that task's runs out of the new
+  folder (its score rows and its records in the runner's logs), so every analysis leaves the task out, and applies
+  the other tasks. It prints the count (and, for a development batch, the tasks), `fullscore.json` records them
+  (`reference_did_not_run`: tasks, rows, and the task ids of a development batch only) and lists the step under
+  `beyond_plan`. It refuses only when no task is left. It copies
   `lock.json` when the batch has one, and nothing computed from the demo-based statuses: `coverage.jsonl` stays
   behind (`not_copied` in `fullscore.json`), and `python -m clinforma.eval.coverage` computes it on the new
   folder. `fullscore.json` in the new batch records the scores file's metadata, per
@@ -179,9 +184,9 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   counts the pending rows and alternatives (`pending`; the runs are listed for a development batch only). Every
   tool stamps such a folder "PARTIAL, not a result" and refuses a held-out one without `--demo-preview`: run the
   repeat, then `compare --attempt 2`, and apply again.
-- Steps taken beyond the analysis plan at an explicit request (the scores file's `beyond_plan`, below) are copied
-  into `fullscore.json`, and every tool stamps the folder with them ("BEYOND THE ANALYSIS PLAN"); its results stay
-  results, labelled so.
+- Steps taken beyond the analysis plan (at an explicit request: the scores file's `beyond_plan`, below; by
+  `apply`: tasks left out) are listed in `fullscore.json` (`beyond_plan`), and every tool stamps the folder with
+  them ("BEYOND THE ANALYSIS PLAN"); its results stay results, labelled so.
 
 ## When the labels job stops (analysis plan §9, "Scoring on the full data")
 
@@ -216,7 +221,7 @@ gives. A config that stops again does not run. Code decides each case:
   `JobStoppedTwice`, and `compare` names these configs in its log (sha prefixes) with the reason. Beyond the plan,
   `STOPPED_TWICE_PENDING=1` (`compare --stopped-twice-pending`) leaves them pending instead (`pending_reason`
   "stopped_twice"), with a warning, and the scores file lists it under `beyond_plan`. A reference that stopped
-  twice leaves the batch unscored: `apply` refuses it (plan §9 and §13: a defect of the task).
+  twice leaves its task unscored: `apply` leaves the task's runs out (plan §9 and §13: a defect of the task).
 - The job is repeated once, whatever is submitted again. Once the repeat has started on a config that stops
   again, `compare` counts it as not running at any `--attempt` (no second repeat; pending with
   `--stopped-twice-pending`), and `labels`, from the first

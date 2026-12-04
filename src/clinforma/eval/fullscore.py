@@ -118,10 +118,10 @@ those configs only (``ONLY`` = their sha prefixes, one array task each, four tim
 ``--time``, ``ATTEMPT=2``), then the compare job with ``--attempt 2`` once that array has ended, finished or not.
 Once the repeat has labelled it, such a config that stopped again does not run, with the one error kind
 ``JobStoppedTwice``, and compare names these configs in its log (sha prefixes); ``--stopped-twice-pending`` leaves
-them pending instead (beyond the plan: recorded under ``beyond_plan``). The scores file records ``attempt``. The job is repeated once whatever is
-submitted again: once the repeat has started on a config whose labels stopped again, compare counts it as not
-running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1 leaves every config the
-repeat labelled as the repeat left it. Beyond the plan, at an explicit request (decided Dec 4: a process rule warns
+them pending instead (beyond the plan: recorded under ``beyond_plan``). The scores file records ``attempt``. The job
+is repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again,
+compare counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1
+leaves every config the repeat labelled as the repeat left it. Beyond the plan, at an explicit request (decided Dec 4: a process rule warns
 and stamps instead of refusing): ``--attempt`` 3 or more (above ``MAX_ATTEMPT``) is a further try, and ``labels
 --relabel`` labels again the configs that the rule leaves; each warns, is recorded per config, and the scores file
 lists it under ``beyond_plan`` (``attempt_notes``), after the notes of the export. An ``--attempt`` below 1 is
@@ -176,8 +176,12 @@ label only; second references that differ; alternatives that do not run or give 
 tables too for development tasks.
 
 apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
-configs, references or alternatives that changed since the export, a config without a score, and a reference that
-did not run on the full data.
+configs, references or alternatives that changed since the export, and a config without a score. A task whose
+reference did not run on the full data (plan §13: a defect of the task) no longer stops the batch (decided Dec 4,
+review G1): apply leaves that task's runs out of the folder it writes (score rows and runner's records), so that
+every analysis leaves the task out, records them (``reference_did_not_run``: the number of tasks and rows, and the
+tasks of a development batch), prints the count, and lists the step under ``beyond_plan``; it refuses only when no
+task is left.
 For a held-out batch only counts are printed.
 """
 
@@ -292,7 +296,7 @@ _INFRASTRUCTURE_NAMES = frozenset(n for n, c in vars(builtins).items()
 JOB_STOPPED_TWICE = "JobStoppedTwice"
 """The error kind compare writes for a config whose labels job stopped for memory, time or the file system on the
 first try and again on the repeat with four times the memory and time (a labels call of attempt 2 had started on it):
-the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
+the config does not run (plan §9). A reference with this kind leaves its task unscored: apply leaves its runs out."""
 ATTEMPTS = "attempts"
 """``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config, and
 ``relabelled`` once ``labels --relabel`` labelled it again after its repeat."""
@@ -302,8 +306,9 @@ is a further try beyond the plan: labels and compare allow it with a warning, an
 ``beyond_plan`` (``check_attempt``; decided Dec 4: a process rule warns and stamps instead of refusing)."""
 BEYOND_PLAN = "beyond_plan"
 """The key under which the export's manifest, the scores file and ``fullscore.json`` list, one sentence each, what
-was done beyond the analysis plan at a user's explicit request (a further attempt, a relabel, a later run index before
-the lock, ...): counts only, never a task. ``fulldata.check`` stamps every output of such a folder with them."""
+was done beyond the analysis plan: at a user's explicit request (a further attempt, a relabel, configs that stopped
+twice left pending, a later run index before the lock) or by apply (the runs of tasks whose reference did not run,
+left out): counts only, never a task. ``fulldata.check`` stamps every output of such a folder with them."""
 REPEAT_EXIT = 3
 """The exit code of compare when the labels job stopped for some configs that the repeat has not labelled: the scores
 file is partial (they are pending), and the repeat is written next to it."""
@@ -2004,6 +2009,7 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
     below = len(rows)
     rows = data_lock.without_after_lock(source, rows)      # ended after the time of the lock: not confirmatory data
+    confirmatory = len(rows)
     if not rows:
         raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
 
@@ -2031,10 +2037,18 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     if unscored:
         raise FullScoreError(f"{_n(unscored, 'config')} of the batch {'has' if unscored == 1 else 'have'} no score in "
                              f"{scores}")
-    no_ref = sum(scored[t].get("reference_runs") is False for t in tasks)
-    if no_ref:
-        raise FullScoreError(f"the reference of {_n(no_ref, 'task')} did not run on the full data, so nothing could "
-                             "be compared with it: fix the task, then export, label and compare again")
+    no_ref = sorted(t for t in tasks if scored[t].get("reference_runs") is False)
+    notes = list(doc.get(BEYOND_PLAN) or [])
+    if no_ref:                  # decided Dec 4 (review G1, rule e): the other tasks are applied, these left out
+        kept = [(r, run) for r, run in zip(rows, runs) if r["task_id"] not in no_ref]
+        if not kept:
+            raise FullScoreError(f"the reference of every task of the batch ({_n(len(no_ref), 'task')}) did not run "
+                                 "on the full data, so nothing could be compared with it: fix the tasks, then export, "
+                                 "label and compare again")
+        notes.append(reference_note(len(no_ref), len(rows) - len(kept)))
+        rows, runs = [r for r, _ in kept], [run for _, run in kept]
+        tasks = {t: v for t, v in tasks.items() if t not in no_ref}
+    no_ref_rows = confirmatory - len(rows)
 
     new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1,
                          alternatives="alternatives" in scored[r["task_id"]],
@@ -2067,7 +2081,9 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "source_rows": len(all_rows),
         "duplicate_rows_dropped": len(read_rows(source)) - len(all_rows),
         "left_out": len(all_rows) - below,
-        "left_out_after_lock": below - len(rows),
+        "left_out_after_lock": below - confirmatory,
+        "reference_did_not_run": {"tasks": len(no_ref), "rows": no_ref_rows,
+                                  "task_ids": [] if heldout else no_ref},   # held-out: no task named; counted only
         "rows": len(new_rows),
         "crosstab": _crosstab((cell(o)[0], o.get("status"), n["status"]) for o, n in zip(rows, new_rows)),
         "crosstab_pre_audit": _crosstab((cell(o)[0], o.get("pre_audit_status"), n["pre_audit_status"])
@@ -2078,23 +2094,35 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "status_changes_count": len(changes),
         "alternatives_not_run": not_run,
         "not_copied": [name for name in NOT_COPIED if (source / name).is_file()],
-        BEYOND_PLAN: list(doc.get(BEYOND_PLAN) or []),
+        BEYOND_PLAN: notes,
         "partial": bool(pending_runs or pending_alts),
         "pending": {"rows": len(pending_runs), "alternatives": pending_alts,
                     "runs": [] if heldout else pending_runs},           # held-out: no task named; counted only
     }
     created = _first_missing(out)
     try:
-        _write_batch(source, out, new_rows, info, limit, heldout, figures)
+        _write_batch(source, out, new_rows, info, limit, heldout, figures, leave_out=frozenset(no_ref))
     except BaseException:                       # an interrupt too: a half-built folder blocks the retry
         _discard(out, created)
         raise
     return info, new_rows
 
 
+def reference_note(tasks: int, rows: int) -> str:
+    """The step ``fullscore.json`` lists under ``beyond_plan`` when apply leaves out the runs of tasks whose reference
+    did not run on the full data (counts only: no task)."""
+    one = tasks == 1
+    return (f"the runs of {_n(tasks, 'task')} whose reference did not run on the full data ({_n(rows, 'row')}) are "
+            f"left out of this folder, and every analysis leaves {'the task' if one else 'these tasks'} out: analysis "
+            f"plan §13 counts such a reference as a defect of the task, corrected before the batch")
+
+
 def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: int | None, heldout: bool,
-                 figures: bool) -> None:
-    keep = (lambda r: r.get("run_index", 0) < limit) if limit is not None else (lambda r: True)
+                 figures: bool, leave_out: frozenset[str] = frozenset()) -> None:
+    """The new folder: ``rows``, and of the runner's logs the records below ``limit`` and of no task in ``leave_out``
+    (a note of the whole batch, which names no task, stays)."""
+    def keep(r: dict) -> bool:
+        return (limit is None or r.get("run_index", 0) < limit) and r.get("task_id") not in leave_out
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     for name in RUNNER_LOGS:
@@ -2143,6 +2171,14 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     if late:
         print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
               "left out: outside the confirmatory data (analysis plan §2; lock.json)")
+    no_ref = info.get("reference_did_not_run") or {}
+    if no_ref.get("tasks"):
+        one = no_ref["tasks"] == 1
+        print(f"warning: the reference of {_n(no_ref['tasks'], 'task')} did not run on the full data: "
+              f"{'its' if one else 'their'} {_n(no_ref['rows'], 'row')} are left out of {_shown(Path(out))}, and every "
+              f"analysis leaves {'the task' if one else 'these tasks'} out (analysis plan §13: a defect of the task; "
+              f"correct {'it' if one else 'them'}, then export, label, compare and apply again)"
+              + (": " + ", ".join(no_ref["task_ids"]) if no_ref.get("task_ids") and not info["heldout"] else ""))
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)

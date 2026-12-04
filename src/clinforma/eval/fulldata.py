@@ -21,9 +21,9 @@ a line break and that line.
 A copy that apply wrote from partial scores (``fullscore.json``: ``partial``; some configs' labels wait for the repeat
 of the labels job, analysis plan §9) is not scored on the full data either: its pending runs count as failed and
 never as correct. ``check`` returns ``PARTIAL_STAMP`` and a line with the pending counts (``pending_note``), and
-refuses a held-out one without ``demo_preview`` as above. Steps taken beyond the analysis plan at an explicit request
-(``fullscore.json``: ``beyond_plan``; a further attempt of the labels job, a relabel, a later run index before the
-lock, ...) stamp every output too: a folder scored on the full data then gets ``BEYOND_PLAN_STAMP`` and one line
+refuses a held-out one without ``demo_preview`` as above. Steps taken beyond the analysis plan (``fullscore.json``:
+``beyond_plan``; at an explicit request a further attempt of the labels job, a relabel, a later run index before the
+lock; by apply the runs of a task whose reference did not run, left out) stamp every output too: a folder scored on the full data then gets ``BEYOND_PLAN_STAMP`` and one line
 per step, and any other folder gets those lines after its stamp (decided Dec 4: a process rule warns and stamps
 instead of refusing; results are labelled by what produced them).
 
@@ -57,8 +57,8 @@ PARTIAL_STAMP = ("PARTIAL, not a result: the full-data scores of some runs are p
                  "never as correct.")
 """The line every output of a folder that ``fullscore apply`` wrote from partial scores starts with."""
 
-BEYOND_PLAN_STAMP = ("BEYOND THE ANALYSIS PLAN: these results come from steps taken at an explicit request beyond the "
-                     "analysis plan (fullscore.json, beyond_plan):")
+BEYOND_PLAN_STAMP = ("BEYOND THE ANALYSIS PLAN: these results come from steps beyond the analysis plan "
+                     "(fullscore.json, beyond_plan):")
 """The line every output of a folder scored on the full data starts with when ``fullscore.json`` lists steps beyond
 the plan; one line per step follows it."""
 
