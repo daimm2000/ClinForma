@@ -361,8 +361,15 @@ def run_questions(state: RunState | None, task: TaskFolder | None, trace: list[d
 
 def token_measure(rows: list[dict]) -> str:
     """The token measure of a set of rows, as describe's cost table takes it: ``spent`` (plan §3) when every row
-    holds it per role, else ``metered``."""
+    holds it per role, else ``metered``. ``adaptivity_batch`` takes one for all the rows of the batch, so that every
+    table, pair and figure compares the systems on the same measure."""
     return ds._token_measure([ds.Run(r) for r in rows])
+
+
+def lacks_spent(row: dict) -> bool:
+    """Whether a score row lacks the spent measure (``tokens_spent`` and its split per role): a batch scored before
+    the measure existed, or a run whose trace could not be read when it was scored."""
+    return row.get("tokens_spent") is None or row.get("tokens_spent_by_role") is None
 
 
 def run_tokens(row: dict, state: RunState | None, measure: str) -> tuple[int | None, dict[str, int] | None]:
@@ -872,9 +879,9 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
     loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
     relevance = {t: task_relevance(task) for t, task in sorted(loaded.items())}
     cov = ds.read_coverage(batch / ds.COVERAGE)
-    measures = {lab: token_measure([r.row for r in runs_ if r.label == lab]) for lab in labels}
+    measure = token_measure(rows)                     # one for every label: the pairs compare like with like
     traces = [read_trace(r.state) for r in runs_]
-    facts = [run_facts(r, loaded.get(r.task_id), t, measures[r.label], cov) for r, t in zip(runs_, traces)]
+    facts = [run_facts(r, loaded.get(r.task_id), t, measure, cov) for r, t in zip(runs_, traces)]
     return {
         "produced_by": produced_by(),
         "batch": batch.name,
@@ -893,7 +900,8 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
                                for r, t in zip(runs_, traces)),
         "tasks_not_found": sorted(set(folders) - set(loaded)),
         "coverage": ds.COVERAGE if cov is not None else None,
-        "token_measure": measures,
+        "token_measure": measure,
+        "rows_without_spent": sum(lacks_spent(r) for r in rows),
         "relevance": relevance,
         "selection": selection_table(facts, labels, relevance),
         "exchange": exchange_table(facts, labels),
@@ -996,11 +1004,14 @@ def _intro(desc: dict) -> list[str]:
     if desc.get("coverage") is None:
         notes.append(f"No {ds.COVERAGE} in the folder: decisions asked about (by example patient) are not given "
                      "(python -m clinforma.eval.coverage writes it).")
-    for lab, m in desc["token_measure"].items():
-        if m != "spent":
-            notes.append(f"{lab}: tokens as metered, with the replays within a run (the rows lack the spent "
-                         "measure of analysis plan §3; rescore the batch to get it).")
-    return out + [""] + [f"- {n}" for n in notes] + ([""] if notes else [])
+    if desc["token_measure"] == "spent":
+        notes.append("Tokens: spent for every system (analysis plan §3: without the replays within a run).")
+    else:
+        notes.append(f"Tokens: metered for every system, with the replays within a run: {desc['rows_without_spent']} "
+                     f"of {desc['n_rows']} score rows lack the spent measure of analysis plan §3 (a batch scored "
+                     "before the measure existed gets it by a rescore). One measure serves every system, so that the "
+                     "pairs compare like with like.")
+    return out + [""] + [f"- {n}" for n in notes] + [""]
 
 
 def _selection_md(desc: dict, counts: bool) -> list[str]:
@@ -1050,11 +1061,11 @@ def _exchange_md(desc: dict) -> list[str]:
            "(key-matched: the answer carries the decision's sentence, as the scorer reads received) and how many "
            "were filed under a key that matched no hidden-spec key, and its tokens per run (over the runs whose "
            "tokens count: not those that ended in a system failure or got no reply, analysis plan §3).", ""]
+    measure = desc["token_measure"]
     for lab, e in desc["exchange"].items():
         left = ", ".join(f"{k.replace('_', ' ')} {n}" for k, n in e["left_out_of_tokens"].items() if n)
-        out += [f"**{lab}**: {e['runs']} runs, {e['runs_with_state']} with a saved state; tokens "
-                f"({desc['token_measure'].get(lab)}) over {e['token_runs']} runs"
-                + (f"; left out of the tokens: {left}" if left else "") + ".", ""]
+        out += [f"**{lab}**: {e['runs']} runs, {e['runs_with_state']} with a saved state; tokens ({measure}) over "
+                f"{e['token_runs']} runs" + (f"; left out of the tokens: {left}" if left else "") + ".", ""]
         rows = []
         for role, r in e["roles"].items():
             model = role != "user"
@@ -1062,8 +1073,8 @@ def _exchange_md(desc: dict) -> list[str]:
                          ds._num(r["tokens_per_run"], "{:,.0f}") if model else "–",
                          f"{r['runs_with_calls']} of {e['token_runs']}" if model else "–"])
         out += ds._table(["Role", "Fields in the final spec", "Questions asked",
-                          "With a must-ask answer (key-matched)", "Under an unmatched key", "Tokens per run (mean)",
-                          "Runs with calls"], rows)
+                          "With a must-ask answer (key-matched)", "Under an unmatched key",
+                          f"Tokens per run (mean, {measure})", "Runs with calls"], rows)
         unscored = sum(r["unscored"] for r in e["roles"].values())
         if unscored:
             out += [f"{unscored} questions of runs whose task folder was not found are not matched or scored.", ""]
@@ -1139,10 +1150,11 @@ def _skipping_md(desc: dict, counts: bool) -> list[str]:
            "adaptive run did not receive).", ""]
     if not sk["totals"]:
         return out + ["No fixed and adaptive runs to pair.", ""]
+    measure = desc["token_measure"]
     rows = [[lab, _with_missing(t["pairs"], t["pairs_not_recorded"]), f"{t['fixed_tokens_on_skipped']:,} "
              f"({ds._num(t['fixed_tokens_on_skipped_per_pair'], '{:,.0f}')} per pair)", t["pairs_field_lacking"],
              t["pairs_question_lacking"], t["pairs_decision_lacking"]] for lab, t in sk["totals"].items()]
-    out += ds._table(["Adaptive label", "Pairs", "Fixed tokens on the skipped specialists",
+    out += ds._table(["Adaptive label", "Pairs", f"Fixed tokens on the skipped specialists ({measure})",
                       "Pairs: a field from them the adaptive run lacks", "... a question", "... a must-ask answer"],
                      rows)
     if counts:
@@ -1158,9 +1170,9 @@ def _skipping_md(desc: dict, counts: bool) -> list[str]:
                      f"{e['pairs_question_lacking']}" + (f" ({', '.join(f'`{k}`' for k in questions)})"
                                                          if questions else ""),
                      _names(e["decisions_lacking"])])
-    out += ds._table(["Adaptive label", "Task", "Pairs", "Skipped (in any pair)", "Fixed tokens on them per pair",
-                      "Pairs: a field the adaptive run lacks", "Pairs: a question", "Must-ask answers only through "
-                      "them"], rows)
+    out += ds._table(["Adaptive label", "Task", "Pairs", "Skipped (in any pair)",
+                      f"Fixed tokens on them per pair ({measure})", "Pairs: a field the adaptive run lacks",
+                      "Pairs: a question", "Must-ask answers only through them"], rows)
     return out
 
 
@@ -1185,8 +1197,9 @@ def _paired_md(desc: dict, counts: bool) -> list[str]:
         rows.append([p["task_id"], f"r{p['run_index']}", a["status"], _names(a["called"]), _count(a["questions"]),
                      _names(a["received"]), ds._num(a["tokens"], "{:,}"), f["status"], _count(f["questions"]),
                      _names(f["received"]), ds._num(f["tokens"], "{:,}"), ", ".join(p["differs"]) or "–"])
+    tokens = f"Tokens ({desc['token_measure']})"
     out += ds._table(["Task", "Run", "Adaptive", "Specialists called", "Questions", "Must-ask answers received",
-                      "Tokens", "Fixed", "Questions", "Must-ask answers received", "Tokens", "Differs"], rows)
+                      tokens, "Fixed", "Questions", "Must-ask answers received", tokens, "Differs"], rows)
     if desc.get("figure"):
         out += [f"Figure: `{desc['figure']}` (and a PDF copy): per task, the share of paired runs correct and the "
                 "tokens per run, the fixed workflow (circle) beside the adaptive graph (diamond); the table above is "
@@ -1256,10 +1269,10 @@ def figure_data(desc: dict) -> list[dict]:
 
 
 def write_figure(desc: dict, path: Path, stamp: str | None) -> Path | None:
-    """``fig_adaptivity.png`` (and a PDF copy): per task, the share of paired runs correct and the tokens per run, the
-    fixed workflow (circle) beside the adaptive graph (diamond), in the colours every result figure gives the two
-    systems (``figures.colors``), with ``stamp`` above everything (``figures._stamp``). None when there is no pair.
-    The tables of section e are its table view."""
+    """``fig_adaptivity.png`` (and a PDF copy): per task, the share of paired runs correct and the tokens per run
+    (on the batch's one measure, which the panel names), the fixed workflow (circle) beside the adaptive graph
+    (diamond), in the colours every result figure gives the two systems (``figures.colors``), with ``stamp`` above
+    everything (``figures._stamp``). None when there is no pair. The tables of section e are its table view."""
     rows = figure_data(desc)
     if not rows:
         return None
@@ -1273,7 +1286,7 @@ def write_figure(desc: dict, path: Path, stamp: str | None) -> Path | None:
     off = 0.15
     ys = list(range(n - 1, -1, -1))
     for ax, key, name in ((axes[0], "correct", "Paired runs correct"),
-                          (axes[1], "tokens", "Tokens per run (mean over the pairs)")):
+                          (axes[1], "tokens", f"Tokens per run ({desc['token_measure']}; mean over the pairs)")):
         scale = 100 if key == "correct" else 1 / 1000
         for r, y in zip(rows, ys):
             a, f = r[f"adaptive_{key}"], r[f"fixed_{key}"]

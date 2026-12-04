@@ -509,6 +509,62 @@ def write_batch(tmp_path, monkeypatch, name, runs, *, full=False, traces=None):
     return batch
 
 
+def spy_figure(monkeypatch):
+    """(the text of every figure the command saves, the stamps it puts on them), filled as figures are drawn."""
+    import matplotlib.text
+
+    from clinforma.eval import figures
+
+    texts, stamps = [], []
+    save, stamp = figures._save, figures._stamp
+
+    def saving(fig, path):
+        texts.append(" | ".join(t.get_text() for t in fig.findobj(matplotlib.text.Text) if t.get_text()))
+        save(fig, path)
+
+    def stamping(fig, s):
+        stamps.append(s)
+        stamp(fig, s)
+
+    monkeypatch.setattr(figures, "_save", saving)
+    monkeypatch.setattr(figures, "_stamp", stamping)
+    return texts, stamps
+
+
+def test_one_token_measure_serves_every_system_and_is_stated_in_the_tables_and_on_the_figure(
+        tmp_path, monkeypatch, capsys):
+    runs = batch_runs(0) + batch_runs(1)
+    for r in runs:                                   # the meter counts the replays within a run as well
+        r.row["tokens"] *= 2
+        r.row["tokens_by_role"] = {k: 2 * v for k, v in r.row["tokens_by_role"].items()}
+    batch = write_batch(tmp_path, monkeypatch, "dev-t", runs)
+    desc = ad.adaptivity_batch(batch)
+    pair = desc["paired"]["pairs"][0]
+    assert desc["token_measure"] == "spent" and desc["rows_without_spent"] == 0
+    assert (pair["task_id"], pair["run_index"], pair["adaptive"]["tokens"], pair["fixed"]["tokens"]) == (
+        "hf_readmission_30d", 0, 150, 190)
+    # the fixed run of hf r1 lacks the spent measure (its trace was missing at scoring): metered for every system,
+    # so a pair never sets one measure against the other
+    del runs[6].row["tokens_spent"], runs[6].row["tokens_spent_by_role"]
+    batch = tmp_path / "dev-u"                       # the same runs, saved above: only the score rows differ
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps({**r.row, "task_set": "dev"}) + "\n" for r in runs))
+    desc = ad.adaptivity_batch(batch)
+    pair = desc["paired"]["pairs"][0]
+    assert desc["token_measure"] == "metered" and desc["rows_without_spent"] == 1
+    assert (pair["adaptive"]["tokens"], pair["fixed"]["tokens"]) == (300, 380)
+    assert desc["exchange"]["adaptive"]["roles"]["planner"]["tokens_per_run"] == 100        # metered, as fixed's
+    texts, _ = spy_figure(monkeypatch)
+    assert ad.main([str(batch)]) == 0
+    md = (batch / ad.ADAPTIVITY_MD).read_text()
+    assert "Tokens: metered for every system" in md and "1 of 10 score rows lack the spent measure" in md
+    assert "Tokens per run (mean, metered)" in md                                          # section b
+    assert "Fixed tokens on the skipped specialists (metered)" in md                       # section d
+    assert "| Tokens (metered) | Fixed |" in md                                            # section e
+    (text,) = texts
+    assert "Tokens per run (metered; mean over the pairs)" in text
+
+
 def test_a_development_batch_gives_every_section_marked_as_a_demo_preview(tmp_path, monkeypatch, capsys):
     batch = write_batch(tmp_path, monkeypatch, "dev-x", batch_runs())
     assert ad.main([str(batch)]) == 0
