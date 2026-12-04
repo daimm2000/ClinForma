@@ -77,10 +77,13 @@ def _tool(tool_main, args: list[str], preview: list[str]) -> int:
     return tool_main(args)
 
 
-def analysed(folder, rs, full=True, demo_preview=False):
-    """A batch folder with its analysis outputs, made by the tools themselves (no model call, no run state)."""
+def analysed(folder, rs, full=True, demo_preview=False, attempts=()):
+    """A batch folder with its analysis outputs, made by the tools themselves (no model call, no run state);
+    ``attempts`` gives it the batch runner's attempt log."""
     folder.mkdir(parents=True)
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rs))
+    if attempts:
+        (folder / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
     if full:
         (folder / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": True,
                                                               "scores": {"dataset": fulldata.FULL_BUILD}}))
@@ -572,6 +575,67 @@ def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main([str(d)])
     assert "rows of a run index above 0; the talk uses run 0 only" in capsys.readouterr().err
+
+
+def _crash_and_gap(task_set: str) -> tuple[list[dict], list[dict]]:
+    """The rows without adaptive's run 0 of h03, whose last attempt was an infrastructure failure (the task is left
+    out, plan §9), and without fixed's run 0 of h06, which crashed (a failed run; no saved state); their attempts.
+    Counted so, 11 runs are wrong; the rows as they are hold 10 wrong runs."""
+    rs = [r for r in rows(task_set=task_set) if (r["label"], r["task_id"]) not in (("adaptive", "h03"),
+                                                                                   ("fixed", "h06"))]
+    attempts = [{"label": "adaptive", "system": "adaptive", "task_id": "h03", "run_index": 0, "attempt": 1,
+                 "class": "infra"},
+                {"label": "fixed", "system": "fixed", "task_id": "h06", "run_index": 0, "attempt": 1,
+                 "class": "crash_system", "run_id": "gone"}]
+    return rs, attempts
+
+
+def test_every_number_of_the_talk_counts_the_runs_confirm_counts(tmp_path, capsys):
+    # plan §9 for the whole deck (finding: the deck contradicted itself): a task whose run 0 lacks a cell of a system
+    # is out of describe and errors as it is out of confirm, and a crashed cell is a failed run in all three
+    rs, attempts = _crash_and_gap(heldout_set(tmp_path))
+    d = analysed(tmp_path / "heldout-full", rs, attempts=attempts)
+    capsys.readouterr()
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    assert "warning" not in printed.err and "warning" not in printed.out
+    inp = read_inputs(d, load_rows(d), None, heldout=True)
+    acc = inp.conf["secondary"]["accuracy"]
+    assert (inp.conf["n_tasks"], inp.conf["n_left_out"]) == (7, 1)
+    for lab in ("single", "fixed", "adaptive"):
+        o = inp.desc["outcome"][lab]
+        assert (o["runs"], o["failed"], o["runs_but_wrong"]) == (acc[lab]["runs"], acc[lab]["failed"],
+                                                                 acc[lab]["runs_but_wrong"]) == (
+            7, {"single": 1, "fixed": 1, "adaptive": 0}[lab], {"single": 5, "fixed": 2, "adaptive": 2}[lab])
+    assert inp.errors["selection"]["crash_without_state"] == 1 and inp.errors["selection"]["dropped_pairs"] == 1
+    assert inp.errors["n_wrong"] == 11 and sum(_wrong(r) for r in load_rows(d)) == 10
+    assert values(inp)["errors.line"].startswith("11 wrong runs: run failed 1 · ")   # the crash; 10 not analysed
+    assert inp.warnings == []
+
+
+def test_the_slides_warn_when_describe_or_the_error_counts_count_other_runs_than_confirm(full, tmp_path, capsys):
+    # the deck must not contradict itself (plan §9); Howie, Dec 4: a disagreement warns, and the sheet is still made
+    d = tmp_path / "heldout-full"
+    shutil.copytree(full, d)
+    desc = json.loads((d / "describe.json").read_text())
+    desc["outcome"]["fixed"].update(runs=desc["outcome"]["fixed"]["runs"] + 1, failed=1)
+    (d / "describe.json").write_text(json.dumps(desc))
+    counted = json.loads((d / "error_counts.json").read_text())
+    run0 = counted["counts"]["0"]
+    moved = next(iter(run0["single"]))
+    run0["single"][moved] -= 1
+    run0["fixed"][moved] = run0["fixed"].get(moved, 0) + 1                # the same total, another system
+    (d / "error_counts.json").write_text(json.dumps(counted))
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    assert ("warning: describe.json and confirm_interim.json count other runs of run 0: fixed runs 9 in describe.json, "
+            "8 in confirm_interim.json; fixed failed 1 in describe.json, 0 in confirm_interim.json; fixed wrong 3 in "
+            "describe.json, 2 in confirm_interim.json") in printed.err
+    assert ("warning: error_counts.json and confirm_interim.json count other wrong runs of run 0: single 5 in "
+            "error_counts.json, 6 in confirm_interim.json; fixed 3 in error_counts.json, 2 in "
+            "confirm_interim.json") in printed.err
+    assert "warning: describe.json and confirm_interim.json count other runs" in printed.out     # in the sheet too
+    assert not re.search(r"\bh0\d\b", printed.out + printed.err)
 
 
 # ------------------------------------------------------------------------------------------------------ the deck
