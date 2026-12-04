@@ -1,4 +1,4 @@
-<section id="question" data-transition="fade" style="gap:32px">
+<section id="question" data-transition="fade" style="gap:24px">
 <div class="head">
 <p class="eyebrow">01 · PROBLEM</p>
 <h2>The gap, our question and hypotheses</h2>
@@ -15,19 +15,20 @@
 <div class="rq-col">
 <p class="label">RESEARCH QUESTION</p>
 <p class="rq-text">Does selectively involving the relevant specialty agents make turning clinical requests into executable EHR tasks more correct and more efficient?</p>
-<p class="label">HYPOTHESES, WRITTEN BEFORE ANY HELD-OUT RUN</p>
-<div class="hyp-row"><p class="hyp-id">H1</p><p class="hyp-text">An independent auditor lowers the rate of configs that run but are wrong.</p></div>
-<div class="hyp-row"><p class="hyp-id">H2</p><p class="hyp-text">Both multi-agent systems ask about more of the decisions that matter than the single agent.</p></div>
-<div class="hyp-row"><p class="hyp-id">H3</p><p class="hyp-text">The adaptive graph is about as correct as the fixed workflow and uses fewer tokens.</p></div>
+<p class="label">FOUR CLAIMS, FIXED BEFORE ANY HELD-OUT RUN</p>
+<div class="hyp-row"><p class="hyp-id">P</p><p class="hyp-text" style="font-size:24px">Primary: the adaptive graph is correct more often than the single agent.</p></div>
+<div class="hyp-row"><p class="hyp-id">H1</p><p class="hyp-text" style="font-size:24px">The independent auditor lowers the runs-but-wrong rate.</p></div>
+<div class="hyp-row"><p class="hyp-id">H2</p><p class="hyp-text" style="font-size:24px">Both multi-agent systems receive more must-ask answers (key-matched) than the single agent.</p></div>
+<div class="hyp-row"><p class="hyp-id">H3</p><p class="hyp-text" style="font-size:24px">The adaptive graph uses fewer tokens than the fixed workflow and is not worse in correctness by 20 points or more.</p></div>
 </div>
 </div>
-<p class="scope"><b>Users:</b> researchers who build labelled cohorts for prediction studies · <b>Scope:</b> MIMIC-IV demo in MEDS, ACES configs, one pretrained model, no fine-tuning · <b>Fair test:</b> same model, tools, token cap and question cap; <span class="ph">[N]</span> held-out tasks frozen in advance</p>
+<p class="scope"><b>Users:</b> researchers who build labelled cohorts · <b>Scope:</b> the systems see the 100-patient MIMIC-IV demo; runs are scored on full MIMIC-IV 3.1; ACES configs, one model, no fine-tuning · <b>Fair test:</b> same model, tools and caps; <span class="ph" data-fill="tasks.total">[N]</span> held-out tasks frozen in advance</p>
 <div class="foot"><p class="foot-text">ClinForma · Problem</p><p class="foot-text pn"></p></div>
 <aside>Execution is not the missing piece. ACES already runs a task config, but someone has to write it. ClinQueryAgent turns population-health questions into database queries. SCARE shows that spotting ambiguous EHR questions is still hard for current models. Language models fit this job, because they read clinical language and know the coding systems, but they guess silently. So ClinForma pairs them with code that checks, and with questions to the user.
 
 Our research question, from the proposal: does selectively involving the relevant specialty agents make this translation more correct and more efficient?
 
-We wrote three hypotheses before any held-out run. H1: an independent auditor lowers the rate of configs that run but are wrong. H2: both multi-agent systems ask about more of the decisions that matter than the single agent; we measure this as clarification recall. H3: the adaptive graph is about as correct as the fixed workflow and uses fewer tokens.
+We fixed four claims before any held-out run. The primary claim, P: the adaptive graph is correct more often than the single agent; that is the comparison with the baseline. H1: the independent auditor lowers the rate of configs that run but are wrong. H2: both multi-agent systems receive more must-ask answers, key-matched, than the single agent: answers to the decisions a task leaves open. H3: the adaptive graph uses fewer tokens than the fixed workflow and is not worse in correctness by 20 points or more.
 
-Our users are researchers who build labelled cohorts. Every system gets the same model, tools, token cap and question cap, and the [N] held-out tasks were frozen before any system ran on them.</aside>
+Our users are researchers who build labelled cohorts. The systems see only the 100 public demo patients; every run is scored on full MIMIC-IV. Every system gets the same model, tools, token cap and question cap, and the held-out tasks were frozen before any system ran on them.</aside>
 </section>

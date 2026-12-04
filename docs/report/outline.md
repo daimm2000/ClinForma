@@ -40,7 +40,7 @@ working files). Each source has a role:
 | Clarifying questions | Aliannejadi et al., CLAM |
 | Multi-agent work in medicine | MedAgents, MDAgents, knowledge-aware co-reasoning [5], debate or vote [8] |
 | Task wording | Chia [7] |
-| Statistics | Wilson (1927) |
+| Statistics | Wilson (1927); Holm (1979) and Newcombe (1998) are named in the text and still need verified entries in `refs.bib` |
 | Model and tools used | Claude Sonnet 5.5 and Claude Code (Anthropic documentation) |
 
 Bracketed numbers are the proposal's reference numbers. Entries the agent cannot verify are dropped, not
@@ -58,7 +58,7 @@ reasoning, which does not produce executable artifacts. A short formal section d
 correctness and a label-changing question, so the later sections can refer to them exactly. The system section
 describes the spec, the agents, the question rule, the audit and the two baselines. The evaluation section
 explains the task kit, how the held-out set was kept apart, the simulated user, the metrics and the statistics.
-The results answer H1–H3 in order, then cost, ablations, the downstream models and the errors. The discussion
+The results answer P and H1–H3 in order, then cost, ablations, the downstream models and the errors. The discussion
 says when the adaptive graph helps and what the evaluation cannot show.
 
 ### Word budget
@@ -89,12 +89,12 @@ iterations) need room. No section exceeds 35% of the body.
 |---|---|---|---|
 | Fig. 1 | Architecture: agents dark, code grey, the three repair routes | `docs/figures/architecture.png` (`scripts/make_architecture_figure.py`) | full width |
 | Fig. 2 | Two patients, two reasonable answers (day-30 readmission; death at home on day 10) | `docs/figures/day30_patients.png` | one column |
-| Fig. 3 | Whole-task correctness per system with Wilson 95% intervals | `results/eval/heldout*/fig_correctness.*` | one column |
-| Fig. 4 | Clarification recall, clarification precision and median tokens (IQR) per system | `results/eval/heldout*/fig_questions_cost.*` | one column |
+| Fig. 3 | Whole-task correctness per system: the mean over tasks with a Wilson 95% interval whose n is the number of tasks (plan §6) | `results/eval/heldout-full*/confirm.json` (`secondary.accuracy`: `mean`, `low`, `high`, `n_tasks`), drawn from it | one column |
+| Fig. 4 | Must-ask answers received (key-matched) with the questions under an unmatched key, clarification precision and median tokens (IQR) per system | `confirm.json` (`secondary.recall`: Wilson over the underspecified tasks, `unmatched_questions`; `secondary.tokens`: median and quartiles) and `describe.json` (`clarification`: precision), drawn from them | one column |
 
-Figures 3 and 4 enter the report when their PDFs are copied to `docs/figures/` (`\resultfig` in `main.tex` checks `docs/figures/` and `docs/report/figures/`; until then a violet placeholder box prints).
+Figures 3 and 4 enter the report when their PDFs are saved in `docs/figures/` as `fig_correctness.pdf` and `fig_questions_cost.pdf` (`\resultfig` in `main.tex` checks `docs/figures/` and `docs/report/figures/`; until then a violet placeholder box prints). The batch folder's `fig_correctness.*` and `fig_questions_cost.*` (`eval/figures.py`, from `summary.json`) are the operational view, with intervals over runs, which plan §6 does not use: they are not copied into the report.
 | Table 1 | The three systems: who proposes, who asks, how the config is tested, what happens after a failed audit, stop rules | `docs/architecture.md` | one column |
-| Table 2 | Main results: correct (95% CI), runs but wrong, failed, recall, precision, questions, repaired, regressed, tokens, $ | `results/eval/heldout*/table.md` | full width |
+| Table 2 | Main results: correct (95% CI), runs but wrong, failed, must-ask answers received (key-matched), precision, questions, repaired, regressed, tokens, $ | `results/eval/heldout-full*/confirm.json` (`secondary.accuracy`, `secondary.recall`, `secondary.tokens`) and `describe.json` (`clarification`, `gate`, `cost`); `table.md` is the operational view and is not the source | full width |
 | Table 3 | Downstream: rows, positives, prevalence, overlap with the reference, tuning and test AUC per definition | `results/downstream/<id>/downstream.md` | one column |
 | Table 4 | Failure categories with counts | the error analysis (M11) | one column |
 | Table A1 | Development iterations: batch, change, effect on dev correctness | `results/eval/dev*/table.md`, Decisions in `docs/PROGRESS.md` | appendix |
@@ -111,8 +111,9 @@ One sentence each: the problem (a request leaves label-changing decisions open, 
 the wrong task); the approach (owned spec fields, questions that must carry a patient whose label differs, an
 auditor that writes expected labels before it sees the config, code that decides routing and pass/fail); the
 evaluation ([N] held-out tasks built from Chia criteria on the MIMIC-IV demo in MEDS, hidden boundary patients, a
-simulated user, three systems under one budget); the results ([k/N] correct for each system with intervals;
-recall; tokens); what follows (the auditor's effect, the limits of a small task set).
+simulated user, three systems under one budget; the systems see only the demo, and every run is scored on full
+MIMIC-IV and the hidden patients); the results ([k/N] correct for each system with intervals; must-ask answers
+received (key-matched); tokens); what follows (the auditor's effect, the limits of a small task set).
 
 ### 1. Introduction (about 700 words)
 
@@ -137,13 +138,15 @@ recall; tokens); what follows (the auditor's effect, the limits of a small task 
   - Three ideas: a shared spec whose fields have owners; questions only about decisions that change a label,
     each carrying a concrete patient; an auditor that commits to expected labels before it sees the config.
     Language models propose; code decides.
-  - RQ (from the proposal) and H1–H3, written down before any held-out run.
+  - RQ (from the proposal) and the four claims of the analysis plan (P, the primary claim, and H1–H3), fixed
+    before any held-out run.
 - 1.4 Contributions (bullets; say which parts were measured)
   - The system, with the question rule and the audit enforced in code.
   - An evaluation kit: task folders with reference configs, hidden boundary patients, a mutation check, a
     deterministic simulated user, and a held-out set written in isolation and frozen before any system ran.
   - A comparison of three systems with the same model, tools, token cap and question cap on [N] held-out tasks.
-  - Open code: MCP tools, a live demo, and scripts for a downstream experiment on full MIMIC-IV.
+  - Open code: MCP tools, a live demo, and scripts that score every run on full MIMIC-IV and run a downstream
+    experiment there.
 
 **Sources:** Ostropolets; Xu (ACES); Arnrich (MEDS); proposal text.
 **Transition:** the gap claim needs support: what do existing tools do, and where do they stop?
@@ -194,8 +197,10 @@ AgentCoder, Olausson, Self-Refine, Aliannejadi, CLAM, MedAgents, MDAgents.
   boundary, censoring) and 4 families (`cohort.inclusion.<name>`, `cohort.exclusion.<name>`, `codes.<concept>`,
   `codes.<concept>.threshold`). Table A2 lists them.
 - `must_ask(r)`: the decision points the request leaves open whose answer changes some label.
-- Whole-task correctness: `R(c, D_demo)` equals `R(c_ref, D_demo)` as multisets, and on every hidden patient `p`
-  the rows equal the expected rows. Both, not either.
+- Whole-task correctness: `R(c, D_full)` equals `R(c_ref, D_full)` as multisets on full MIMIC-IV, strictly (one
+  differing row makes a run wrong), and on every hidden patient `p` the rows equal the expected rows. Both, not
+  either. The systems see only `D_demo`; a config that does not run on `D_full` or on the hidden patients is not
+  correct.
 - A label-changing question is (key, two alternatives, a concrete patient, the patient's outcome under each). It
   is valid only if the two outcomes differ and every code in the patient exists in the data's vocabulary. Code
   checks the stated outcomes; it does not execute the patient under both alternatives (a limitation, §7).
@@ -255,8 +260,8 @@ AgentCoder, Olausson, Self-Refine, Aliannejadi, CLAM, MedAgents, MDAgents.
     again if they found issues.
 
 **Sources:** [1] (ACES semantics), MCP; code paths in the evidence map.
-**Transition:** the design makes three claims (H1–H3); the evaluation must test them without leaking the test
-tasks into development.
+**Transition:** the design makes four claims (P and H1–H3); the evaluation must test them without leaking the
+test tasks into development.
 
 ### 5. Evaluation setup (about 1,050 words)
 
@@ -265,10 +270,16 @@ iterations, the downstream design.
 
 - 5.1 Data
   - MIMIC-IV demo 2.2 converted to MEDS with MIMIC_IV_MEDS 0.5.0 (MEDS-transforms 0.7.4, meds 0.4.1): 100
-    patients, 275 admissions, 140 ICU stays, 1,025,796 events, 10,286 codes.
+    patients, 275 admissions, 140 ICU stays, 1,025,796 events with 10,286 distinct codes (11,292 in the code
+    metadata).
   - Two properties of the data that shaped the tasks: diagnosis codes carry the discharge time, so a
     current-stay diagnosis is not known at admission; and no readmission falls on exactly day 30.
-  - Full MIMIC-IV is used only in the downstream experiment, by a person, and never reaches a language model.
+  - The systems see only the demo's 100 patients and codes. Every run is scored on full MIMIC-IV 3.1 in MEDS,
+    built with the same ETL version (MIMIC_IV_MEDS 0.5.0), which the downstream experiment also uses; both run
+    as jobs on a cluster that Claude Code submits, reading only their status files and aggregate outputs, so no
+    patient-level data or row-level output reaches a language model; only aggregates leave the cluster.
+  - Of the demo's 11,292 codes, 96 do not occur in the full data: the unit of fluid-output events and of infusion
+    amounts is `ml` in the demo and `mL` in the full data; two language values and one transfer code differ.
 - 5.2 Tasks and the task kit
   - A task folder: request, hidden spec, must-ask list, reference config, hidden patients with expected rows,
     notes.
@@ -299,20 +310,28 @@ iterations, the downstream design.
     else gets "No preference; use the usual definition." It never volunteers details. Every question, key and
     answer is logged; 20 answers were checked by hand ([result]).
 - 5.5 Metrics
-  - Primary: whole-task correctness. Also runs-but-wrong rate, failure rate, clarification recall and
-    precision, audit agreement (share of the auditor's expected rows that the reference reproduces on the
-    auditor's own patients), repaired and regressed configs, tokens (input including cache reads, plus
-    output), calls, wall time and list-price dollars; row-level Jaccard against the reference (secondary).
+  - Primary: whole-task correctness on full MIMIC-IV and the hidden patients (§3). The cluster script runs the
+    reference and every distinct final config on every shard and writes aggregates only (equal rows or not; rows,
+    rows only one side has, label changes; two overlap indices; a count from 1 to 9 as "1-9"). The demo result
+    is a development preview, set beside the full-data result in one table and never reported as a result.
+  - Also runs-but-wrong rate, failure rate (no config, or one that does not run on the full data or the hidden
+    patients, or a system failure), must-ask answers received (key-matched) with the questions under an
+    unmatched key, precision (descriptive), audit agreement (share of the auditor's expected rows that the
+    reference reproduces on the auditor's own patients), repaired and regressed configs, tokens (input including
+    cache reads, plus output), calls, wall time and list-price dollars; for runs that run but are wrong, the
+    overlap with the reference on the full data (Jaccard of rows and of keys, label agreement, banded counts).
 - 5.6 Protocol and statistics
   - Model: `claude-sonnet-5-5` through the Claude Code CLI for all three systems, effort `low`; the CLI cannot
     set a temperature, so one fixed effort level stands in for one fixed temperature. Each run records the
     model, prompt hashes, caps and commit.
   - Runs: 1 per system and task (Dec 6, for the presentation) and 3 per system and task (by Dec 13, for this
     report), without reusing cached replies.
-  - Statistics: Wilson 95% intervals; exact sign test on tasks where exactly one of two systems is correct;
-    medians and IQR for cost; no strong claims. With 3 runs, a task's runs are not independent: report the
-    per-task mean and a bootstrap interval over tasks next to the run-level Wilson interval (an analysis
-    addition; logged in `docs/PROGRESS.md`).
+  - Statistics (analysis plan §5, §6): each claim by an exact two-sided sign-flip test over tasks, testable
+    only with k of at least 6 non-zero tasks, Holm over the testable claims at .05; accuracy as the mean over
+    tasks with a Wilson 95% interval whose n is the number of tasks; a difference in correctness with an
+    interval centred on it from Newcombe's paired interval on the majority outcomes, and its split; recall
+    differences with a t interval; the token ratio (geometric means) with a t interval; medians and IQR for
+    cost. Not used: intervals or tests over runs, a bootstrap over tasks.
   - Ablations of the adaptive system: no answers (the simulated user answers every question "no preference";
     one run per task, paired with the formal adaptive run through the response cache; replaces the planned
     question cap of 0, which does not run, see PROGRESS Decisions); no auditor (the config as it stood before the
@@ -328,7 +347,8 @@ iterations, the downstream design.
     batch; later changes touched only reporting, documentation, the demo UI and tests.
   - One dev task (hyponatremia) stayed unsolved in every batch that included it (`dev-m8d` to `dev-m8f`, 0/18):
     its runs spent questions on decisions whose usual default matched the task (window boundary, sampling), and
-    no run asked about all three must-ask decisions (recall at most 67%). It was not edited to fit the system.
+    no run asked about all three must-ask decisions (at most two of the three). It was not edited to fit the
+    system.
 - 5.8 Downstream experiment
   - For [1–2] held-out tasks, a person ran ACES on full MIMIC-IV (MEDS, same ETL version) with the reference and
     each system's final config; train and tuning labels from each definition, held-out labels always from the
@@ -340,18 +360,19 @@ iterations, the downstream design.
 
 ### 6. Results (about 1,000 words)
 
-**Purpose:** answer H1–H3 with numbers, intervals and n; then cost, ablations, the downstream models and the
-errors. Only held-out numbers count as results; dev numbers appear only in §5.7 and Table A1.
+**Purpose:** answer P and H1–H3 with numbers, intervals and n; then cost, ablations, the downstream models and
+the errors. Only held-out numbers count as results; dev numbers appear only in §5.7 and Table A1.
 
 - 6.1 Whole-task correctness (Table 2, Fig. 3)
-  - [k/N] per system with 95% intervals; runs-but-wrong and failure rates; paired sign tests (single vs fixed,
-    single vs adaptive, fixed vs adaptive) with p; agreement across the 3 runs (tasks solved in 3/3, 2/3, 1/3,
+  - Accuracy per system with its interval and the number of tasks; runs-but-wrong and failure rates; P with
+    its interval, split, sign-flip test and verdict after Holm; the other two differences in mean correctness
+    with their intervals and splits (descriptive); agreement across the 3 runs (tasks solved in 3/3, 2/3, 1/3,
     0/3 runs).
-  - H3, correctness part: adaptive vs fixed. A tie is reported as a tie.
+  - H3, correctness part: adaptive minus fixed with its interval, and the non-inferiority check.
 - 6.2 Clarification (H2; Fig. 4)
-  - Recall and precision per system; questions per run; rejected questions per system (how often the desk
-    refused a question, and why). H2 holds if both multi-agent systems have higher recall than the single
-    agent; give the per-task paired comparison.
+  - Must-ask answers received (key-matched) per system, with the questions under an unmatched key beside it;
+    precision (descriptive); questions per run; rejected questions per system (how often the desk refused a
+    question, and why). H2: fixed and adaptive each against the single agent, per task.
 - 6.3 The auditor (H1)
   - Fixed and adaptive runs: correct before the audit [k/2N], after it [k/2N]; repaired [x/y]; regressed
     [x/y]; audit agreement [%]. Runs-but-wrong for the single agent (self-tests) next to fixed and adaptive.
@@ -367,7 +388,8 @@ errors. Only held-out numbers count as results; dev numbers appear only in §5.7
     AUC. If the full-data run did not happen, say so here in one sentence and keep the protocol in §5.8.
 - 6.7 Error analysis and cases (Table 4)
   - Every wrong held-out run gets one category from `clinforma.eval.errors`: failed; an open decision not asked
-    about; asked but not applied; a settled decision implemented wrong; demo rows differ only. The failing
+    about; asked but not applied; a settled decision implemented wrong; wrong only beyond the hidden patients
+    (the rows differ on the full data while every hidden patient passes). The failing
     hidden patients' `probes` tags name the decision points; counts per system and per decision point.
   - Two or three short cases from `clinforma.eval.case_study`: a success, a failure, and a runs-but-wrong config
     the auditor caught.
@@ -395,8 +417,11 @@ limits plainly.
   - One model and one effort level; no temperature control through the CLI.
   - Prompts were tuned on 4 dev tasks; tuning effort was not measured per system.
   - One person built the system and reviewed the tasks; the same model family drafted the tasks.
-  - The demo data has 100 patients, so the demo-row comparison misses rare cases; the hidden patients test
-    only the boundaries the author thought of.
+  - The systems saw only the demo's 100 patients and codes; the demo is MIMIC-IV 2.2 and the full data 3.1, one
+    ETL version; 96 of the demo's codes do not occur in the full data (mostly `ml` in the demo, `mL` in the full
+    data), so a config that uses one as the demo writes it selects nothing there.
+  - Equality on the full data is strict: one differing row makes a run wrong; the overlap table shows how far
+    the wrong runs are. The hidden patients test only the boundaries the author thought of.
   - The question rule checks stated outcomes, not executed ones.
   - ACES merges same-minute events, which limited the patients we could write.
 
@@ -405,7 +430,7 @@ limits plainly.
 
 ### 8. Conclusion (about 150 words)
 
-What was built, the answers to H1–H3 in one sentence each with their numbers, and two next steps (real users;
+What was built, the answers to P and H1–H3 in one sentence each with their numbers, and two next steps (real users;
 more tasks and a second model).
 
 ### Back matter
@@ -415,8 +440,10 @@ more tasks and a second model).
   held-out tasks (§5.3). The agents inside ClinForma call a pretrained model (Claude Sonnet 5.5); no model was
   fine-tuned. Claude Code also helped draft this report, which a person reviewed.
 - **Data, code and ethics.** The MIMIC-IV demo is public; full MIMIC-IV was used under PhysioNet's credentialed
-  access, on one machine, by a person, with no language model involved, and only aggregate numbers are
-  reported. Code, configs, prompts, task folders and aggregate results: the GitHub repository.
+  access, on a cluster, to score every run and for the downstream experiment; Claude Code submitted those jobs
+  and read only their status files and aggregate outputs, so no patient-level data or row-level output reached a
+  language model; only aggregate numbers are reported (a count from 1 to 9 only as "1-9"). Howie confirms this
+  statement before submission. Code, configs, prompts, task folders and aggregate results: the GitHub repository.
 - **Author contributions.** [Howie decides the author line and this statement; see the questions below.]
 - **Acknowledgments.** Course staff. No TA feedback on the proposal was received (`docs/ta_feedback.md`).
 
@@ -441,7 +468,7 @@ measured (M), built but not evaluated (B), or cited (C).
 | E3 | Teams implementing the same study get different cohorts | 1.1 | Ostropolets et al. | C | verify |
 | E4 | The demo has no readmission on exactly day 30 (53 discharges alive are readmitted within 30 days, all before day 30) | 1.2, 5.1 | Gotchas in `docs/PROGRESS.md`; rerun the count with a short script on the demo before citing | M | ready (recheck) |
 | E5 | Diagnosis codes carry the discharge time (4,506/4,506) | 5.1 | Gotchas in `docs/PROGRESS.md`; `docs/demo_vocab.md` | M | ready |
-| E6 | Demo size: 100 patients, 275 admissions, 140 ICU stays, 1,025,796 events, 10,286 codes | 5.1 | `docs/demo_vocab.md` | M | ready |
+| E6 | Demo size: 100 patients, 275 admissions, 140 ICU stays, 1,025,796 events with 10,286 distinct codes, of the 11,292 in the code metadata; 96 of the 11,292 do not occur in the full data | 5.1 | `docs/demo_vocab.md` (10,286); analysis plan §17 (11,292 and 96) | M | ready |
 | E7 | Prior tools produce queries but do not test them against intended labels | 2.2 | Criteria2Query, C2Q 3.0, Yan, ClinQueryAgent, EHRSQL, SCARE | C | verify |
 | E8 | A separate test-writing agent and distinguishing test data improve program evaluation | 2.3 | Zhong [4], CodeT, AgentCoder | C | verify |
 | E9 | Self-repair has limits | 2.3 | Olausson, Self-Refine | C | verify |
@@ -458,17 +485,17 @@ measured (M), built but not evaluated (B), or cited (C).
 | E20 | The simulated user answers by key; 20 answers checked by hand | 5.4 | `src/clinforma/eval/simulated_user.py`, its tests; `results/eval/dev-m8f/simulated_user_spotcheck.md` (20/20 settle the question; `scripts/sample_questions.py`) | M | dev done (Dec 3); held-out after Dec 6 |
 | E21 | Model, effort and versions | 5.6, A3 | `results/eval/<batch>/config.resolved.yaml`; run records; `requirements*.txt` | M | ready |
 | E22 | Dev iterations and their effects | 5.7, Table A1 | `results/eval/dev*/table.md`; Decisions in `docs/PROGRESS.md` | M | ready |
-| E23 | Hyponatremia dev task unsolved (0/18 in `dev-m8d` to `dev-m8f`); questions spent on decisions whose default was right (boundary, sampling); recall at most 67% | 5.7, 7.2 | `results/eval/dev-m8d`, `dev-m8e`, `dev-m8f` (`scores.jsonl`: `asked`, `recall`); `eval/tasks/dev/meds_dev_hyponatremia/must_ask.yaml` | M | ready (checked Dec 3) |
-| E24 | Held-out correctness, sign tests | 6.1 | `results/eval/heldout/summary.json`, `table.md`; 3-run batch | M | Dec 6 (1 run), Dec 13 (3 runs) |
-| E25 | Clarification recall and precision; rejected questions | 6.2 | same; `RunState.rejected_questions` in the run states | M | Dec 6 / Dec 13 |
-| E26 | Auditor effect: before/after, repaired, regressed, audit agreement | 6.3 | `summary.json` (`pre_audit_*`, `repaired`, `regressed`) | M | Dec 6 / Dec 13 |
-| E27 | Cost per task | 6.4 | `summary.json` (`tokens_*`, `seconds_p50`, `usd_list_mean`) | M | Dec 6 / Dec 13 |
+| E23 | Hyponatremia dev task unsolved (0/18 in `dev-m8d` to `dev-m8f`); questions spent on decisions whose default was right (boundary, sampling); at most two of the three must-ask decisions asked about | 5.7, 7.2 | `results/eval/dev-m8d`, `dev-m8e`, `dev-m8f` (`scores.jsonl`: `asked`, `recall`); `eval/tasks/dev/meds_dev_hyponatremia/must_ask.yaml` | M | ready (checked Dec 3) |
+| E24 | Held-out correctness and the four claims: sign-flip tests, Holm | 6.1 | `results/eval/heldout-full/confirm.json` (`hypotheses`, `secondary.accuracy`, `secondary.differences`); 3-run batch | M | Dec 6 (1 run, `confirm_interim.json`), Dec 13 (3 runs) |
+| E25 | Must-ask answers received (key-matched), questions under an unmatched key, precision; rejected questions | 6.2 | `confirm.json` (`hypotheses.H2`, `secondary.recall`); `describe.json` (`clarification`: precision, questions, rejected) | M | Dec 6 / Dec 13 |
+| E26 | Auditor effect: before/after, repaired, regressed, audit agreement | 6.3 | `confirm.json` (`hypotheses.H1`: before and after); `describe.json` (`gate`: repaired, regressed, wrong final configs that passed); audit agreement, an other metric of the brief (plan §11): `summary.json` | M | Dec 6 / Dec 13 |
+| E27 | Cost per task | 6.4 | `confirm.json` (`secondary.tokens`, `hypotheses.H3`); `describe.json` (`cost`: tokens, calls, `usd_list`); `summary.json` only for `seconds_p50` and `seconds_p90` over first attempts | M | Dec 6 / Dec 13 |
 | E28 | No-answers ablation | 6.5 | `experiments/ablation.yaml` (`{label: adaptive-no-answers, system: adaptive, user: no-answers}`, after the formal batch) | M | Dec 13 |
 | E29 | Downstream AUC and overlap | 6.6 | `results/downstream/<id>/downstream.md` | M | Howie (full MIMIC-IV MEDS; M1 question 3) |
 | E30 | Error categories with counts; case studies | 6.7 | `python -m clinforma.eval.errors <batch>` (`errors.md`: one category per wrong run, from the decision points its failing hidden patients probe; checked on `dev-m8f`: all 8 wrong runs were open decisions not asked about); `python -m clinforma.eval.case_study <run_dir>` | M | tool ready; numbers Dec 6 / Dec 13 |
 | E31 | Adding a specialist means adding a profile file | 7.3 | `src/clinforma/prompts/profiles/` | B | ready (say "not evaluated") |
 | E32 | Commits made with Claude Code keep co-author lines | back matter | `git log` (count the co-authored commits before citing) | M | ready |
-| E33 | Full data never reached a model; only aggregates left the machine | back matter, 5.8 | `scripts/downstream/README.md`; `downstream.py` guards (work folder outside the repo) | B | ready |
+| E33 | No patient-level data or row-level output reached a model: Claude Code submitted the full-data jobs and read only their status files and aggregate outputs (hard rule 1 as amended on Dec 4); only aggregates left the cluster | back matter, 5.1, 5.8 | `docs/ROADMAP.md` §1 item 3; `guard.py` status files; `scripts/downstream/README.md`; `downstream.py` guards (work folder outside the repo) | B | ready; Howie confirms the statement |
 
 ## 6. Placeholders
 
@@ -478,10 +505,10 @@ measured (M), built but not evaluated (B), or cited (C).
 | `[m]` mutants, `[w]` waived | 5.2 | the held-out `check_task` output, as reported by the authoring session |
 | `[date]` of `heldout-freeze` | 5.3 | `git show heldout-freeze` |
 | `[result]` of the 20-answer spot-check | 5.4 | the spot-check table |
-| correct `[k/N]`, intervals, rates, `p` | abstract, 6.1, 8 | `results/eval/heldout*/summary.json` |
-| recall, precision, questions, rejections | 6.2 | same |
-| before/after, repaired, regressed, agreement | 6.3 | same (`pre_audit_*`) |
-| tokens, seconds, dollars | 6.4 | same |
+| accuracy with its interval and number of tasks, differences, splits, `p`, verdicts | abstract, 6.1, 8 | `results/eval/heldout-full*/confirm.json` (`hypotheses`, `secondary`) |
+| must-ask answers received (key-matched), questions under an unmatched key, precision, questions, rejections | 6.2 | `confirm.json` (`secondary.recall`), `describe.json` (`clarification`) |
+| before/after, repaired, regressed, agreement | 6.3 | `confirm.json` (`hypotheses.H1`), `describe.json` (`gate`); agreement: `summary.json` |
+| tokens, seconds, dollars | 6.4 | `confirm.json` (`secondary.tokens`), `describe.json` (`cost`); seconds: `summary.json` (first attempts) |
 | no-answers ablation | 6.5 | the ablation batch (`results/eval/heldout-ablation`) |
 | downstream table | 6.6 | `results/downstream/<id>/` |
 | error categories | 6.7 | the error analysis |

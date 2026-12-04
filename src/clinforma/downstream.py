@@ -13,17 +13,36 @@ definition's label errors cost.
     bash scripts/downstream/run_meds_tab.sh <FULL_MEDS_ROOT> <WORK> [n_trials]
     python -m clinforma.downstream summarize --work <WORK> --out results/downstream/<id>
 
-``labels`` and ``summarize`` print and write aggregate numbers only (rows, subjects, positives, overlap, AUC);
-the label files stay in ``<WORK>``, which must not be inside the repository or shared with an LLM.
+The label files stay in ``<WORK>``, which must not be inside the repository or shared with an LLM, and so does
+``<WORK>/labels_summary.csv``, the exact counts per definition (``EXACT``). ``labels`` and ``summarize`` print and
+write only the published table (``published``), the one that leaves the machine: per definition its labels' size,
+their comparison with the reference's, and the AUCs.
+
+What the published table withholds (analysis plan §3: no count from 1 to 9 from the full data leaves the cluster,
+nor anything that gives one back or narrows it; the rule of the scores file, ``eval/fullscore.py``, review G1). Its
+counts are of unique (subject, prediction time) keys, a key positive when any of its rows is (ACES can emit duplicate
+rows, and a count of rows beside one of keys would tell how many). Per definition it writes the keys, subjects and
+positive keys and their share, the same for the train split, and against the reference the keys both have, their
+Jaccard index and the share of them with the same label (both rounded down to three decimals). Together with the
+reference's row these give back the definition's cells (``own_cells``, ``comparison_cells``): its positive and
+negative keys in the train split and outside it, its subjects and its keys beyond one per subject, and the keys only
+it has, only the reference has, and both have with the same label or another. A definition with any cell from 1 to 9
+shows "withheld" in every count and index; when the reference has one, every definition does, since each comparison
+involves the reference (``withheld``). The AUCs are rounded down to three decimals; a tuning AUC is withheld when
+the definition's tuning labels have 1 to 9 positive or negative rows, and every test AUC when the reference's held_out
+labels do (an AUC over few rows of one class takes few values). Open: that a definition is withheld says that one of
+its cells, or one of the reference's, is from 1 to 9, but not which.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import math
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -174,30 +193,147 @@ def _by_key(df: pl.DataFrame) -> pl.DataFrame:
     return df.group_by(KEY).agg(pl.col("boolean_value").any())
 
 
+EXACT = ("rows", "keys", "subjects", "positives", "train_keys", "train_positives", "shared", "agree", "tuning_rows",
+         "tuning_positive_rows", "held_out_rows", "held_out_positive_rows")
+"""The exact counts per definition in ``<WORK>/labels_summary.csv``, which never leaves the machine: its label rows;
+of its unique (subject, prediction time) keys the number, their subjects and the positive ones, the same in the train
+split, and those the reference has too (``shared``) and of them those with the reference's label (``agree``); and the
+rows and positive rows of its tuning and held_out labels (the AUCs are computed on rows)."""
+
+
+def _positives(df: pl.DataFrame) -> int:
+    return int(df["boolean_value"].sum() or 0)
+
+
 def label_summary(work: str | Path, names: list[str], errors: dict[str, str] | None = None) -> pl.DataFrame:
-    """Per definition: rows, subjects, positives and prevalence (all splits and train), and overlap with the
-    reference on unique (subject, prediction time) keys: shared keys, Jaccard, and label agreement on them."""
+    """Per definition, the exact counts ``EXACT`` (the rows of a definition that failed: its error alone)."""
     work = Path(work)
     ref = _by_key(_read_raw(work, REFERENCE))
     out = []
     for name in names:
-        df, train = _read_raw(work, name), _read_raw(work, name, ("train",))
-        keys = _by_key(df)
+        df = _read_raw(work, name)
+        keys, train = _by_key(df), _by_key(_read_raw(work, name, ("train",)))
+        tuning, held_out = _read_raw(work, name, ("tuning",)), _read_raw(work, name, ("held_out",))
         both = keys.join(ref, on=KEY, how="inner", suffix="_ref")
-        union = keys.height + ref.height - both.height
         out.append({
-            "definition": name, "rows": df.height, "subjects": df["subject_id"].n_unique(),
-            "positives": int(df["boolean_value"].sum() or 0),
-            "prevalence": (df["boolean_value"].sum() or 0) / df.height if df.height else None,
-            "train_rows": train.height,
-            "train_prevalence": (train["boolean_value"].sum() or 0) / train.height if train.height else None,
-            "shared_rows": both.height, "jaccard": both.height / union if union else None,
-            "label_agreement": (both["boolean_value"] == both["boolean_value_ref"]).mean() if both.height else None,
+            "definition": name, "rows": df.height, "keys": keys.height, "subjects": keys["subject_id"].n_unique(),
+            "positives": _positives(keys), "train_keys": train.height, "train_positives": _positives(train),
+            "shared": both.height, "agree": int((both["boolean_value"] == both["boolean_value_ref"]).sum()),
+            "tuning_rows": tuning.height, "tuning_positive_rows": _positives(tuning),
+            "held_out_rows": held_out.height, "held_out_positive_rows": _positives(held_out),
             "error": None,
         })
     for name, err in (errors or {}).items():
         out.append({"definition": name, "error": err})
     return pl.DataFrame(out, infer_schema_length=None)
+
+
+# -- the published table -------------------------------------------------------------------------------------
+
+WITHHELD = "withheld"
+COUNTS = ("rows", "subjects", "positives", "prevalence", "train_rows", "train_prevalence", "shared_rows", "jaccard",
+          "label_agreement")
+"""The published columns computed from a definition's counts (of keys: ``rows`` is its keys, ``train_rows`` those of
+the train split, ``shared_rows`` those the reference has too); "withheld" for a definition in ``withheld``."""
+AUCS = ("tuning_auc", "test_auc")
+COLUMNS = ("definition", *COUNTS, *AUCS, "error")
+"""The columns of the published table (``downstream.csv``)."""
+
+
+def _small(n: int) -> bool:
+    return 1 <= n <= 9
+
+
+def floor3(num: int, den: int) -> float:
+    """``num / den`` rounded down to three decimals in whole numbers, as the scores file writes its indices
+    (``eval/fullscore.py``, ``floor3``): 1.0 only for equal sets."""
+    return (num * 1000 // den) / 1000
+
+
+def own_cells(row: Mapping) -> dict[str, int]:
+    """The cells of a definition's own keys that its published counts give back: its positive and negative keys in
+    the train split and outside it, its subjects, and its keys beyond one per subject."""
+    k, p, tk, tp, s = (int(row[f]) for f in ("keys", "positives", "train_keys", "train_positives", "subjects"))
+    return {"train_positive": tp, "train_negative": tk - tp, "other_positive": p - tp,
+            "other_negative": (k - p) - (tk - tp), "subjects": s, "keys_beyond_one_per_subject": k - s}
+
+
+def comparison_cells(row: Mapping, ref: Mapping) -> dict[str, int]:
+    """The cells of a definition's comparison with the reference that the published counts give back, with the
+    reference's: the keys only it has, only the reference has, and both have with the same label or another."""
+    k, shared, agree = (int(row[f]) for f in ("keys", "shared", "agree"))
+    return {"only_definition": k - shared, "only_reference": int(ref["keys"]) - shared, "same_label": agree,
+            "other_label": shared - agree}
+
+
+def _reference(rows: list[Mapping]) -> Mapping:
+    ref = [r for r in rows if r["definition"] == REFERENCE and not r.get("error")]
+    if not ref:
+        raise SystemExit("the summary has no reference row without an error: nothing to compare against")
+    return ref[0]
+
+
+def withheld(rows: list[Mapping]) -> set[str]:
+    """The definitions (without an error) whose counts the published table withholds: those with a cell from 1 to 9
+    (``own_cells``, ``comparison_cells``), and every one when the reference has one."""
+    ok = [r for r in rows if not r.get("error")]
+    ref = _reference(ok)
+    if any(map(_small, own_cells(ref).values())):
+        return {r["definition"] for r in ok}
+    return {r["definition"] for r in ok
+            if any(map(_small, (*own_cells(r).values(), *comparison_cells(r, ref).values())))}
+
+
+def _classes_small(row: Mapping, split: str) -> bool:
+    """Whether the definition's labels of ``split`` have 1 to 9 positive or negative rows."""
+    n, pos = int(row.get(f"{split}_rows") or 0), int(row.get(f"{split}_positive_rows") or 0)
+    return _small(pos) or _small(n - pos)
+
+
+def floor_auc(x) -> float | None:
+    """An AUC rounded down to three decimals (None for none, or NaN)."""
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return None
+    return math.floor(round(float(x) * 1000, 6)) / 1000
+
+
+def published(rows: list[Mapping]) -> list[dict]:
+    """The table that leaves the machine, one row per definition (``COLUMNS``) from the exact rows (``EXACT``, and
+    ``tuning_auc`` and ``test_auc`` when the models exist): the counts of a definition in ``withheld`` are
+    "withheld"; the indices and AUCs are rounded down to three decimals; a tuning AUC is "withheld" when the
+    definition's tuning labels have 1 to 9 positive or negative rows, and every test AUC when the reference's
+    held_out labels do. A definition that failed gives its error and nothing else."""
+    ref = _reference(rows)
+    hidden, test_hidden = withheld(rows), _classes_small(ref, "held_out")
+    out = []
+    for r in rows:
+        if r.get("error"):
+            out.append({"definition": r["definition"], **{c: None for c in (*COUNTS, *AUCS)}, "error": r["error"]})
+            continue
+        if r["definition"] in hidden:
+            counts = {c: WITHHELD for c in COUNTS}
+        else:
+            k, shared, tk = int(r["keys"]), int(r["shared"]), int(r["train_keys"])
+            union = k + int(ref["keys"]) - shared
+            counts = {"rows": k, "subjects": int(r["subjects"]), "positives": int(r["positives"]),
+                      "prevalence": int(r["positives"]) / k if k else None, "train_rows": tk,
+                      "train_prevalence": int(r["train_positives"]) / tk if tk else None, "shared_rows": shared,
+                      "jaccard": floor3(shared, union) if union else None,
+                      "label_agreement": floor3(int(r["agree"]), shared) if shared else None}
+        tuning, test = floor_auc(r.get("tuning_auc")), floor_auc(r.get("test_auc"))
+        out.append({"definition": r["definition"], **counts,
+                    "tuning_auc": WITHHELD if tuning is not None and _classes_small(r, "tuning") else tuning,
+                    "test_auc": WITHHELD if test is not None and test_hidden else test, "error": None})
+    return out
+
+
+def write_csv(rows: list[Mapping], path: str | Path) -> None:
+    """The published table as CSV (``COLUMNS``; an empty cell for none)."""
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            w.writerow({c: "" if r.get(c) is None else r[c] for c in COLUMNS})
 
 
 # -- summarize -----------------------------------------------------------------------------------------------
@@ -211,34 +347,48 @@ def best_trial(work: str | Path, name: str) -> dict | None:
     return {"tuning_auc": top["tuning_auc"], "test_auc": top["test_auc"]}
 
 
-def summarize(work: str | Path) -> pl.DataFrame:
-    counts = pl.read_csv(Path(work) / "labels_summary.csv")
+def exact_rows(work: str | Path) -> list[dict]:
+    """The exact counts of ``<WORK>/labels_summary.csv`` with each definition's best trial (``tuning_auc``,
+    ``test_auc``; None before the models exist), the reference first. Never leaves the machine."""
+    counts = pl.read_csv(Path(work) / "labels_summary.csv", infer_schema_length=None)
+    if "keys" not in counts.columns:
+        raise SystemExit(f"{Path(work) / 'labels_summary.csv'} was written before the published table's rule (it has "
+                         "no keys): run labels again")
     rows = []
     for r in counts.iter_rows(named=True):
         bt = best_trial(work, r["definition"]) if not r.get("error") else None
         rows.append({**r, "tuning_auc": bt and bt["tuning_auc"], "test_auc": bt and bt["test_auc"]})
-    order = {REFERENCE: 0}
-    return pl.DataFrame(rows, infer_schema_length=None).sort(
-        pl.col("definition").replace_strict(order, default=1, return_dtype=pl.Int8), "definition")
+    return sorted(rows, key=lambda r: (r["definition"] != REFERENCE, r["definition"]))
+
+
+def summarize(work: str | Path) -> list[dict]:
+    """The published table (``published``) of a work folder: what leaves the machine."""
+    return published(exact_rows(work))
 
 
 def _f(x, fmt: str) -> str:
-    return "n/a" if x is None else fmt.format(x)
+    if x is None:
+        return "n/a"
+    return x if isinstance(x, str) else fmt.format(x)
 
 
-def markdown(df: pl.DataFrame, title: str = "") -> str:
+def markdown(rows: list[Mapping], title: str = "") -> str:
+    """The published table (``published``) as markdown."""
     lines = [f"## Downstream{': ' + title if title else ''}", "",
              "Train and tuning labels from each definition; every model is tested on the reference labels of the "
-             "held_out split.", "",
+             "held_out split. Counts are of unique (subject, prediction time) keys; \"withheld\": a count of the "
+             "definition, of the reference or of their comparison is from 1 to 9, or, for an AUC, the rows of one "
+             "class of its split (analysis plan §3).", "",
              "| Definition | Rows | Positives | Prevalence | Shared with reference | Jaccard | Label agreement "
              "| Tuning AUC | Test AUC |", "|---|---|---|---|---|---|---|---|---|"]
-    for r in df.iter_rows(named=True):
+    for r in rows:
         if r.get("error"):
             lines.append(f"| {r['definition']} | ACES failed ({r['error']}) | | | | | | | |")
             continue
-        lines.append(f"| {r['definition']} | {r['rows']} | {r['positives']} | {_f(r['prevalence'], '{:.1%}')} "
-                     f"| {r['shared_rows']} | {_f(r['jaccard'], '{:.2f}')} | {_f(r['label_agreement'], '{:.1%}')} "
-                     f"| {_f(r.get('tuning_auc'), '{:.3f}')} | {_f(r.get('test_auc'), '{:.3f}')} |")
+        lines.append(f"| {r['definition']} | {_f(r['rows'], '{}')} | {_f(r['positives'], '{}')} "
+                     f"| {_f(r['prevalence'], '{:.1%}')} | {_f(r['shared_rows'], '{}')} | {_f(r['jaccard'], '{:.3f}')} "
+                     f"| {_f(r['label_agreement'], '{:.1%}')} | {_f(r.get('tuning_auc'), '{:.3f}')} "
+                     f"| {_f(r.get('test_auc'), '{:.3f}')} |")
     return "\n".join(lines) + "\n"
 
 
@@ -255,9 +405,10 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--task-dir", required=True, help="the export folder (holds configs/)")
     lab.add_argument("--work", required=True, help="output folder for labels and models, outside the repo")
     lab.add_argument("--workers", type=int, default=1, help="shards labelled in parallel (each loads one shard)")
-    s = sub.add_parser("summarize", help="aggregate counts and test AUC per definition")
+    s = sub.add_parser("summarize", help="the published table: counts, overlap and AUCs per definition, withheld "
+                                         "where a count is from 1 to 9")
     s.add_argument("--work", required=True)
-    s.add_argument("--out", help="write downstream.md and downstream.csv here (aggregates only)")
+    s.add_argument("--out", help="write downstream.md and downstream.csv here (the published table only)")
     args = ap.parse_args(argv)
 
     if args.cmd == "export":
@@ -268,16 +419,15 @@ def main(argv: list[str] | None = None) -> int:
         if REPO_ROOT.resolve() in (work, *work.parents):
             ap.error("--work must be outside the repository: label files are patient-level")
         summary = make_labels(args.meds_root, args.task_dir, work, workers=args.workers)
-        with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
-            print(summary)
+        sys.stdout.write(markdown(published(summary.to_dicts())))      # the exact counts stay in labels_summary.csv
     else:
-        df = summarize(args.work)
-        md = markdown(df, Path(args.out).name if args.out else "")
+        rows = summarize(args.work)
+        md = markdown(rows, Path(args.out).name if args.out else "")
         sys.stdout.write(md)
         if args.out:
             Path(args.out).mkdir(parents=True, exist_ok=True)
             (Path(args.out) / "downstream.md").write_text(md)
-            df.write_csv(Path(args.out) / "downstream.csv")
+            write_csv(rows, Path(args.out) / "downstream.csv")
     return 0
 
 

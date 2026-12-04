@@ -68,18 +68,38 @@ def peak_rss_gb() -> float:
     return round(rss / (1024**3 if sys.platform == "darwin" else 1024**2), 2)
 
 
+def _measure(q: Path) -> dict:
+    """Bytes and file count of one path. A file that disappears between listing and stat is skipped: the array
+    tasks of one job share their output folder, and another task may rename its temporary file meanwhile."""
+    if q.is_file():
+        return {"bytes": q.stat().st_size, "files": 1}
+    if not q.is_dir():
+        return {"bytes": -1, "files": 0}
+    total = count = 0
+    for f in q.rglob("*"):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+                count += 1
+        except FileNotFoundError:
+            continue
+    return {"bytes": total, "files": count}
+
+
 def output_sizes(paths: list[str]) -> dict:
-    """Bytes and file count per expected output path (a file or a directory); -1 if missing."""
+    """Bytes and file count per expected output path (a file or a directory); -1 if missing. Measuring never stops
+    the status file from being written: a folder that keeps changing under the walk (another job writing into it)
+    is tried three times, then recorded as unmeasured."""
     out = {}
     for p in paths:
-        q = Path(p)
-        if q.is_file():
-            out[p] = {"bytes": q.stat().st_size, "files": 1}
-        elif q.is_dir():
-            files = [f for f in q.rglob("*") if f.is_file()]
-            out[p] = {"bytes": sum(f.stat().st_size for f in files), "files": len(files)}
+        for _ in range(3):
+            try:
+                out[p] = _measure(Path(p))
+                break
+            except FileNotFoundError:          # a directory vanished during the walk
+                continue
         else:
-            out[p] = {"bytes": -1, "files": 0}
+            out[p] = {"bytes": None, "files": None, "note": "changed while it was measured"}
     return out
 
 

@@ -100,3 +100,34 @@ def test_short_path(path, short):
 def test_rejects_unsafe_name(tmp_path):
     with pytest.raises(SystemExit):
         guard.main(["--name", "../x", "--status-dir", str(tmp_path), "--log-dir", str(tmp_path), "--", "true"])
+
+
+def test_output_sizes_survive_files_vanishing_during_the_walk(tmp_path, monkeypatch):
+    """Array tasks share an output folder: a file listed by the walk can be renamed before its stat (Dec 4: the
+    guard of one labels task crashed this way and wrote no status file)."""
+    d = tmp_path / "rows"
+    d.mkdir()
+    (d / "a.parquet").write_bytes(b"x" * 10)
+    (d / ".b.parquet.tmp").write_bytes(b"y" * 5)
+    real_stat = Path.stat
+
+    def flaky_stat(self, *args, **kwargs):
+        if self.name.endswith(".tmp"):
+            raise FileNotFoundError(self)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+    assert guard.output_sizes([str(d)]) == {str(d): {"bytes": 10, "files": 1}}
+
+
+def test_output_sizes_record_a_folder_that_keeps_vanishing(tmp_path, monkeypatch):
+    d = tmp_path / "rows"
+    d.mkdir()
+
+    def gone(self, *args, **kwargs):
+        raise FileNotFoundError(self)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(Path, "rglob", gone)
+    out = guard.output_sizes([str(d)])
+    assert out[str(d)]["files"] is None and "changed" in out[str(d)]["note"]
