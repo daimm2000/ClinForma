@@ -15,15 +15,16 @@ DEMO_BUILD = {**FULL, "dataset_version": "2.2:0.5.0", "n_shards": 3, "n_subjects
 NO_DATASET = object()
 
 
-def _batch(tmp_path, name, rows, provenance=False, dataset=FULL):
+def _batch(tmp_path, name, rows, provenance=False, dataset=FULL, **info):
     """A batch folder; with ``provenance``, the fullscore.json that apply writes, whose scores came from ``dataset``
-    (``NO_DATASET``: the file records none)."""
+    (``NO_DATASET``: the file records none), with ``info`` (partial, pending, beyond_plan) in it."""
     d = tmp_path / name
     d.mkdir()
     (d / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     if provenance:
         scores = {} if dataset is NO_DATASET else {"dataset": dataset}
-        (d / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "scores": scores}))
+        (d / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "scores": scores,
+                                                         **info}))
     return d
 
 
@@ -126,3 +127,42 @@ def test_a_preview_that_apply_did_not_write_gets_the_stamp_alone(tmp_path):
     # a preview whatever fullscore.json says
     d = _batch(tmp_path, "dev-odd", [{**DEV, "full_equal": True}, DEV], provenance=True, dataset=DEMO_BUILD)
     assert fulldata.check(d) == fulldata.PREVIEW_STAMP
+
+
+PENDING = {"partial": True, "pending": {"rows": 2, "alternatives": 1, "runs": []}}
+
+
+def test_a_folder_applied_from_partial_scores_is_stamped_partial_and_not_a_result(tmp_path):
+    """A pending run counts as failed and never as correct (fullscore apply): the folder is not scored on the full
+    data, its statuses are the full data's, every output starts with PARTIAL_STAMP and the pending counts, and a
+    held-out one is refused without --demo-preview, with what makes it a result."""
+    d = _batch(tmp_path, "dev-x-full", [{**DEV, "full_equal": True}], provenance=True, **PENDING)
+    assert fulldata.partial(d) and fulldata.full_build_rows(d) and not fulldata.scored_on_full_data(d)
+    assert fulldata.check(d) == (f"{fulldata.PARTIAL_STAMP}\nPending rows: 2; pending alternatives: 1. Run the repeat "
+                                 "of the labels job (full_scores.repeat.sh), then compare --attempt 2 and apply again.")
+    held = _batch(tmp_path, "heldout-x-full", [{**HELD, "full_equal": True}], provenance=True, **PENDING)
+    with pytest.raises(fulldata.DemoPreviewRefused) as e:
+        fulldata.check(held)
+    assert "from partial scores, so it is not a result. Pending rows: 2" in str(e.value)
+    assert fulldata.PREVIEW_OPTION in str(e.value)
+    assert fulldata.check(held, demo_preview=True).startswith(fulldata.PARTIAL_STAMP)
+    demo = _batch(tmp_path, "dev-demo-full", [{**DEV, "full_equal": True}], provenance=True, dataset=DEMO_BUILD,
+                  **PENDING)
+    stamp = fulldata.check(demo).split("\n")                 # another build: a demo preview first, then both notes
+    assert stamp[0] == fulldata.PREVIEW_STAMP and "not from the accepted full build" in stamp[1]
+    assert stamp[2].startswith("Pending rows: 2")
+
+
+def test_steps_beyond_the_plan_stamp_every_output_of_the_folder(tmp_path):
+    """Decided Dec 4: a process rule warns and stamps instead of refusing, and results are labelled by what produced
+    them. A folder scored on the full data that lists steps beyond the plan gets BEYOND_PLAN_STAMP and a line each;
+    any other folder gets the lines after its own stamp. A folder that lists none is unchanged."""
+    notes = ["compare ran with --attempt 3", "the runs of 1 task are left out"]
+    d = _batch(tmp_path, "heldout-full", [{**HELD, "full_equal": True}], provenance=True, beyond_plan=notes)
+    assert fulldata.scored_on_full_data(d) and fulldata.beyond_plan(d) == notes
+    assert fulldata.check(d) == "\n".join([fulldata.BEYOND_PLAN_STAMP, "- compare ran with --attempt 3",
+                                           "- the runs of 1 task are left out"])
+    part = _batch(tmp_path, "dev-p", [{**DEV, "full_equal": True}], provenance=True, beyond_plan=notes[:1], **PENDING)
+    assert fulldata.check(part).split("\n")[0::2] == [fulldata.PARTIAL_STAMP, "- compare ran with --attempt 3"]
+    plain = _batch(tmp_path, "heldout-plain", [{**HELD, "full_equal": True}], provenance=True, beyond_plan=[])
+    assert fulldata.check(plain) is None and fulldata.beyond_plan(tmp_path / "nowhere") == []

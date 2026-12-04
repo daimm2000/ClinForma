@@ -28,12 +28,16 @@ text>.yaml``; ``manifest.json`` names the batch, the task folders, the code comm
 and of each alternative by key, and per run the sha of each config (null: none). The run indices it takes follow
 the lock of the confirmatory data, as ``rescore`` takes them (``export_limit``; plan §2, ROADMAP W9): once the
 batch's ``lock.json`` gives R, the run indices below R (``--runs N`` may ask for fewer, not more); before the lock,
-a held-out batch that holds run index 1 or 2 is refused unless ``--runs 1`` is given, since none of its later runs is
-scored on the full data before the lock. A run whose attempt ended after the time of the lock or was made after
-it, and a row scored after it (stamped ``after_lock``), are left out (``lock.without_after_lock``). The export of a
-held-out batch holds the held-out tasks' references and the systems' final configs: it is never committed and goes
-to the cluster with rsync (``fulldata.HELDOUT_EXPORT``, which the export prints; ``scripts/downstream/README.md``),
-while a development batch's export is committed and travels with the code.
+a held-out batch that holds run index 1 or 2 gives run index 0 alone (the default, or ``--runs 1``), since none of
+its later runs is scored on the full data before the lock, and ``--runs`` of 2 or more is refused with a hint.
+``--later-runs`` exports them too (decided Dec 4: a process rule warns and stamps instead of refusing): beyond the
+plan, with a warning, and the manifest lists it under ``beyond_plan``, which the scores file copies. The manifest
+records the limit and its rule (``run_limit``, ``run_limit_rule``). A run whose attempt ended after the time of the
+lock or was made after it, and a row scored after it (stamped ``after_lock``), are left out
+(``lock.without_after_lock``). The export of a held-out batch holds the held-out tasks' references and the systems'
+final configs: it is never committed and goes to the cluster with rsync (``fulldata.HELDOUT_EXPORT``, which the
+export prints; ``scripts/downstream/README.md``), while a development batch's export is committed and travels with
+the code.
 
 **export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
 no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
@@ -43,73 +47,91 @@ part of DIR's path is named heldout. A held-out root's export holds its configs 
 inside the repository.
 
 **labels** runs every distinct config on every shard of the dataset and keeps the rows of each under
-``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
-already written is skipped and a shard is written to a temporary file first, so the step resumes where it stopped.
+``WORK/labels/<label version>/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``,
+``boolean_value``). A shard already written is skipped and a shard is written to a temporary file first, so the step
+resumes where it stopped. The label version (``label_store``; review G1, finding 1) is a fingerprint of what labels
+the rows: the labelling code (``_rows_job``, ``downstream._run_aces``, ``downstream._as_labels`` and its schema,
+``tools/aces_runner.py``), the versions of ACES, of the packages it computes with and of Python, and the dataset build
+(``metadata/dataset.json`` and every shard's name and size). A change of any of them names a new folder, in which
+every config is labelled again; the rows of older versions (and those of the layout before versions, ``WORK/rows``)
+are not read, and the labels step names them in its log. The error marks, ``errors.json`` and the attempts below are
+kept per label version too; the salt and the dataset's binding stay at the top of WORK.
 ``--slice I/N`` takes every N-th config of the sorted shas from the I-th on, and ``--only`` the configs whose sha
 starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kinds of
 its errors only (the exception's class; never its message, which can quote data values) in
-``WORK/errors/<sha>.json``: ``error_types`` (every kind), ``n_shards_failed``, ``infrastructure`` (every failed shard
+``errors/<sha>.json``: ``error_types`` (every kind), ``n_shards_failed``, ``infrastructure`` (every failed shard
 failed for memory, time or the file system: a MemoryError, an OSError or a subclass of either, TimeoutError included,
 also inside ACES's error; ``infrastructure_error``) and ``error_type`` (the config's own error when a shard failed with
-one, else the first kind). ``WORK/errors.json`` gathers them. A config that fails is tried again by the next
-``labels`` call. ``--attempt N`` (1, or 2 for the repeat below; any other is refused) is recorded, the highest one,
-for every config the call labels, in ``WORK/attempts/<sha>.json``.
+one, else the first kind), in the folder of the label version, where ``errors.json`` gathers them. A config that
+fails is tried again by the next ``labels`` call. ``--attempt N`` (1, or 2 for the repeat below; any other is
+refused) is recorded, the highest one, for every config the call labels, in ``attempts/<sha>.json`` there.
 
-**compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
-of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
-and positives, overall and per split (``splits``: train, tuning and held_out, the split folder of the shard);
-whether its rows have one label only (``one_label``: rows, and no positive or no negative among them); a digest of
-its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
-only the reference has, only the config has, and the label changes between them; the Jaccard index of the two row
-multisets (``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys
-(``jaccard_keys``); and the share of shared keys with the same label (``label_agreement``, a key positive when any of
-its rows is). The same again under S1, with ``_s1`` appended: the rows whose prediction time lies in a same-minute
-span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides. The task's
-alternatives are configs of the task like the others. Per task ``alternatives`` gives one entry per key (its sha;
-whether it ran, else its error kind; rows, subjects, positives; whether its rows equal the reference's, also under
-S1), and every config that ran gets ``equal_alternatives`` and ``equal_alternatives_s1``: the sorted keys of the
-alternatives that ran and whose rows equal the config's (by digest). S2a reads them on the full data (plan §8).
+**compare** writes the scores file: aggregates only, nothing that identifies a patient. It reads the rows of the
+current label version only, and records it (``labels``: the version, and the packages and Python of its
+fingerprint; apply copies it into ``fullscore.json``). Per task, for every config of the task (the reference
+included): whether it ran on every shard (else the kind of its error); a digest of its rows; whether its rows equal
+the reference's (``equal``, from the digests), and under S1 (``equal_s1``: the rows whose prediction time lies in a
+same-minute span of their subject, ``scorer.same_minute_spans``, computed per shard, left out of both sides). The
+reference gives its rows, subjects and positives, overall and per split (``splits``: train, tuning and held_out, the
+split folder of the shard), and whether its rows have one label only (``one_label``: rows, and no positive or no
+negative among them). Every other config gives its comparison with the reference: the rows only the reference has,
+only the config has, and the label changes between them; the Jaccard index of the two row multisets
+(``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys (``jaccard_keys``);
+and the share of shared keys with the same label (``label_agreement``, a key positive when any of its rows is). The
+task's alternatives are configs of the task like the others. Per task ``alternatives`` gives one entry per key (its
+sha; whether it ran, else its error kind; whether its rows equal the reference's, also under S1), and every config
+that ran gets ``equal_alternatives`` and ``equal_alternatives_s1``: the sorted keys of the alternatives that ran and
+whose rows equal the config's (by digest). S2a reads them on the full data (plan §8).
 
 - Rows are multisets of (subject, prediction time, label). At one (subject, prediction time) equal rows cancel; what
   is left on the two sides is paired one to one, each pair a label change, and a row without a partner is a row
   only its side has (the convention of ``scripts/reference_check.py``).
 - The digest is an HMAC-SHA256 of the rows sorted canonically, shard by shard in sorted shard order, keyed with a
-  secret salt made once at ``WORK/.salt`` (owner-only) and written nowhere else: a digest shows equality and nothing
-  else.
+  secret salt made once at ``WORK/.salt`` (owner-only) and written nowhere else, and keyed again with the task
+  (``task_digest``): a digest shows equality within its task and nothing else.
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
-- What would give a count from 1 to 9 back, or narrow it, is withheld (``withhold``, plan §3; the scores file says
-  so under ``withheld``). A config that is not its task's reference (a system's config, an alternative, a second
-  reference) and whose strict or S1 comparison has a count of rows only one side has, or of label changes, from 1
-  to 9 writes none of that comparison's overlap indices, and none of its sizes (rows, subjects, positives, per
-  split too, the rows S1 leaves out, one label only) when either comparison has one (``withhold_comparison``).
-  Otherwise, when a config has a per-split count from 1 to 9, its tuning and held_out counts are null (train
-  stays), and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is the range of
-  its values ("2001-2009"); when a kind of S1 span has 1 to 9 spans, neither kind is written. Not closed, because
-  plan §11 reports the references' sizes and the digests stay: a reference's rows are the rows a config keeps
-  unchanged plus those only the reference has plus the label changes, and the rows S1 leaves out of it are the same
-  at the spans' keys, so they narrow a config's count from 1 to 9 when the config keeps fewer than 9 of the
-  reference's rows unchanged (in all, or at the spans' keys: a config that drops or relabels the reference's rows
-  at the spans); and an equal digest ties a config to another entry that writes its sizes (another task's
-  reference, say). tests/eval/test_fullscore_withheld.py pins both.
+- Nothing that would give a count from 1 to 9 back, or narrow it, is written (``withhold``; plan §3; review G1,
+  finding 0; the scores file says so under ``withheld``). A config that is not its task's reference (a system's
+  config, an alternative, a second reference) writes no size: the reference's rows minus the rows only it has and
+  the label changes are the rows both have, and these plus the rows only the config has and the label changes are
+  the config's rows. Its comparison is written only when no cell of it (``CELLS``: rows and keys) and none of the
+  config's own counts (rows, subjects, positives, negatives, in all and per split) is from 1 to 9, nor those of an
+  entry linked to it: the same config in another task, or a config with the same rows in the task
+  (``comparison_small``, ``linked_withheld``); else it is null, with ``comparison_withheld`` true. A config whose
+  rows equal the reference's writes its comparison (0, 0, 0 and 1.0) whatever its counts. Nothing under S1 is
+  counted for any entry (no rows S1 leaves out, no count, no index, no digest: their identities with the strict
+  counts gave a count back), only ``equal_s1`` and ``equal_alternatives_s1``; of the spans, their number and kinds
+  (``withhold_span_kinds``). A reference's per-split counts follow ``withhold_splits``. What stays open: the
+  references' own sizes, which plan §11 reports, and what they tell together (their negatives, rows minus
+  subjects, per split); the equal flags and the digests, which tell which entries have the same rows (an entry
+  equal to its reference has the reference's sizes); that a comparison is withheld, which says that one of its
+  counts, or of a linked entry's, is from 1 to 9; and counts finer than the cells, which no file reports and the
+  reference's published sizes bound once a comparison is written (the positives among the rows only the reference
+  has, say). tests/eval/test_fullscore_withheld.py checks the rule as an attacker who knows it.
 
 Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
 does not run (``error_type``: that kind). A config whose labels stopped for memory, time or the file system only, or
 that has a shard with neither rows nor an error mark (its array task was killed for memory or time), is a failure of
-the job, not of the config. With ``--attempt 1`` (the default) compare then writes no scores file and exits with code
-3; it prints the number of such configs and the exact lines of the repeat, and writes them to
+the job, not of the config. Until the repeat has labelled it, such a config is pending: compare writes the scores of
+every other config in a partial scores file (``partial`` true, ``n_pending``; a pending entry has ``runs`` null,
+``pending`` and ``pending_reason``, and is never equal; a task whose reference is pending has ``reference_runs`` null
+and ``reference_pending``) and exits with code 3 (decided Dec 4: an order of steps warns and stamps instead of
+refusing). It prints the number of such configs and the exact lines of the repeat, and writes them to
 ``<scores file without .json>.repeat.sh`` (``guard.py`` keeps the job's stdout private): the labels job again for
 those configs only (``ONLY`` = their sha prefixes, one array task each, four times the job script's ``--mem`` and
 ``--time``, ``ATTEMPT=2``), then the compare job with ``--attempt 2`` once that array has ended, finished or not.
-With ``--attempt 2`` such a config does not run, with the one error kind ``JobStoppedTwice``; for a reference this
-means apply refuses the batch. compare refuses instead when such a config was not labelled again by a labels call with
-``--attempt 2`` (the repeat has not run). The scores file records ``attempt``. The job is repeated once whatever is
-submitted again: ``--attempt`` is 1 or 2 (``MAX_ATTEMPT``), and labels and compare refuse any other (exit code 2), so
-a further try is no command of this module; once the repeat has started on a config whose labels stopped again,
+Once the repeat has labelled it, such a config that stopped again does not run, with the one error kind
+``JobStoppedTwice``, and compare names these configs in its log (sha prefixes); ``--stopped-twice-pending`` leaves
+them pending instead (beyond the plan: recorded under ``beyond_plan``). The scores file records ``attempt``. The job
+is repeated once whatever is submitted again: once the repeat has started on a config whose labels stopped again,
 compare counts it as not running at any ``--attempt``, and labels does not label it again; a labels call of attempt 1
-leaves every config the repeat labelled as the repeat left it. compare refuses, at any ``--attempt``, a config that no
-labels call has started on (no rows, no error mark, no recorded attempt): the labels job has not run for it, or still
-runs.
+leaves every config the repeat labelled as the repeat left it. Beyond the plan, at an explicit request (decided
+Dec 4: a process rule warns and stamps instead of refusing): ``--attempt`` 3 or more (above ``MAX_ATTEMPT``) is a
+further try, and ``labels --relabel`` labels again the configs that the rule leaves; each warns, is recorded per
+config, and the scores file lists it under ``beyond_plan`` (``attempt_notes``), after the notes of the export. An
+``--attempt`` below 1 is refused. compare refuses, at any ``--attempt``, a config that no labels call has started on
+(no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
 
 A file at compare's ``--out`` is the last compare's: an older one is moved aside when compare starts
 (``<name>.before-<time>.json``), and a repeat file once compare has written scores. ``--error-file FILE`` (labels and
@@ -118,7 +140,9 @@ and config shas only: ``guard.py`` keeps the job's output private.
 
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one, from the rows below the limit of
 ``apply_limit`` (the export's limit; R of the lock at most; for a held-out batch that holds run index 1 or 2 and has
-no lock, run index 0 alone, whatever the export holds; ``fullscore.json`` gives the limit and its rule): the rows, the
+no lock, run index 0 alone, whatever the export holds, unless ``--later-runs``, beyond the plan: then the export's
+limit, a warning, the step under ``beyond_plan``, and no report, since a held-out folder with run index 1 or 2 gets
+no table before the lock, ``report``; ``fullscore.json`` gives the limit and its rule): the rows, the
 batch runner's logs, the batch config, ``rescore.json`` (the task folders and the variant the rows were scored with)
 and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the report, and
 ``fullscore.json`` (where the scores came from, and per system the demo-based status against the full-data status).
@@ -141,20 +165,30 @@ None when there is none, it did not run, or the scores file has no alternatives 
 ``fullscore.json`` gives the number of alternatives that did not run on the full data, per task for a development
 batch and in total for a held-out one, and the runs whose status changed (``status_changes``: label, task and run
 index; for a held-out batch an empty list, so that the file names no task) and their number
-(``status_changes_count``).
+(``status_changes_count``). From a partial scores file, a run whose final or first audited config is pending (or
+whose task's reference is) is carried through as pending (``full_pending``, ``full_pre_audit_pending``): failed and
+never correct, neither repaired nor regressed; ``fullscore.json`` gives ``partial`` and the pending rows and
+alternatives (``pending``; the runs listed for a development batch only), and every tool stamps the folder as
+partial, not a result (``fulldata.PARTIAL_STAMP``). The scores file's ``beyond_plan`` is copied into
+``fullscore.json``, and every tool stamps the folder with it (``fulldata.check``).
 
 **refs** (development Mac) reads a scores file only and writes ``references.json`` and ``references.md``, whose first
 lines say who may read them (a held-out set's per-task values are for Howie): per task the reference's size (rows,
-subjects, positives, positives in the train split, share positive from the published counts, rows S1 leaves out,
-one label only); whether ``reference_g.yaml`` exists, runs and gives the reference's rows, and if not the banded rows
-only one side has and the label changes (also under S1); per alternative whether it runs and gives the reference's
-rows. Such an alternative is flagged: its other answer changes no row on the full data. The terminal shows totals
-only for a held-out set (references that ran and did not, with no rows, with one label only; second references that
-differ; alternatives that do not run or give the reference's rows), and the tables too for development tasks.
+subjects, positives, positives in the train split, share positive from the published counts, one label only);
+whether ``reference_g.yaml`` exists, runs and gives the reference's rows, and if not the rows only one side has and
+the label changes (where the scores file writes them), and whether it gives them under S1; per alternative whether
+it runs and gives the reference's rows. Such an alternative is flagged: its other answer changes no row on the full
+data. The terminal shows totals only for a held-out set (references that ran and did not, with no rows, with one
+label only; second references that differ; alternatives that do not run or give the reference's rows), and the
+tables too for development tasks.
 
 apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
-configs, references or alternatives that changed since the export, a config without a score, and a reference that
-did not run on the full data.
+configs, references or alternatives that changed since the export, and a config without a score. A task whose
+reference did not run on the full data (plan §13: a defect of the task) no longer stops the batch (decided Dec 4,
+review G1): apply leaves that task's runs out of the folder it writes (score rows and runner's records), so that
+every analysis leaves the task out, records them (``reference_did_not_run``: the number of tasks and rows, and the
+tasks of a development batch), prints the count, and lists the step under ``beyond_plan``; it refuses only when no
+task is left.
 For a held-out batch only counts are printed.
 """
 
@@ -164,6 +198,8 @@ import argparse
 import builtins
 import hashlib
 import hmac
+import importlib.metadata
+import inspect
 import json
 import os
 import re
@@ -184,7 +220,7 @@ import polars as pl
 import yaml
 from pydantic import TypeAdapter
 
-from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
+from clinforma.downstream import LABEL_SCHEMA, SPLITS, _as_labels, _Inline, _run_aces, data_shards
 from clinforma.eval import fulldata
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
@@ -208,12 +244,19 @@ from clinforma.eval.scorer import SAME_MINUTE_PAIRS, Span, first_audited_config,
 from clinforma.paths import REPO_ROOT, runs_dir
 from clinforma.spec import MustAskItem
 from clinforma.state import RunState
+from clinforma.tools import aces_runner
 from clinforma.tools.aces_runner import AcesError
 
 FORMAT = "clinforma-fullscore/1"
 SMALL = "1-9"
 MANIFEST, CONFIGS = "manifest.json", "configs"
 ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
+LABELS, VERSION = "labels", "version.json"
+"""``WORK/labels/<label version>/``: the rows, error marks and attempts of one label version (``label_store``), and
+its fingerprint in ``version.json``. The salt and the dataset's binding stay at the top of WORK."""
+LABEL_PACKAGES = ("es-aces", "polars", "pyarrow", "numpy", "meds", "hydra-core", "omegaconf")
+"""The distributions whose versions are part of the label version, with es-aces's own requirements
+(``label_packages``): ACES and what it computes with."""
 PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
 NOT_COPIED = (COVERAGE,)
@@ -241,25 +284,16 @@ KEPT_SPLIT = "train"
 """The split whose counts stay when ``withhold_splits`` withholds the others: plan §13 picks the downstream task by
 its reference's positive labels in the train split."""
 SPAN_KINDS = ("n_spans_hospital", "n_spans_icu")
-COMPARISONS = ("", "_s1")
-"""The suffixes of a config's two comparisons with its reference: strict, and under S1."""
 DIFF_COUNTS = ("n_only_reference", "n_only_config", "n_label_differs")
 """The counts of a comparison: the rows only the reference has, only the config has, and the label changes."""
 INDICES = ("jaccard_rows", "jaccard_keys", "label_agreement")
 """The overlap indices of a comparison (``floor3``)."""
-ENTRY_SIZES = (*SIZES, "n_rows_removed_s1", "one_label")
-"""A config's sizes besides its per-split counts: ``withhold_comparison`` withholds them all together."""
-WITHHELD = ("A count from 1 to 9 that other numbers would give back or narrow is not written. For a config that is "
-            "not its task's reference (a system's config, an alternative, a second reference): when its strict or "
-            "its S1 comparison with the reference has a count of rows only one side has, or of label changes, from 1 "
-            "to 9, that comparison's overlap indices (jaccard_rows, jaccard_keys, label_agreement; with _s1 under "
-            "S1) are null; and when either comparison has one, all of the config's sizes are null too (n_rows, "
-            "n_subjects, n_positive, every per-split count, n_rows_removed_s1 and one_label), also where the task's "
-            "alternatives repeat them. References keep their sizes. Otherwise, when a config has a per-split count "
-            "from 1 to 9, its tuning and held_out counts are null, and a total whose train count is 10 or more and "
-            "whose part outside train is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); when a kind "
-            "of S1 span has 1 to 9 spans, neither kind is written (null).")
-"""What the scores file says, under ``withheld``, about the numbers it withholds (``withhold``)."""
+CELLS = ("common", "only_reference", "only_config", "label_differs", "keys_agree", "keys_disagree",
+         "keys_only_reference", "keys_only_config")
+"""The cells of a config's comparison with its reference (``comparison_cells``; raw, never written): the rows both
+have with the same label, the rows only the reference has, only the config has, and the label changes; the (subject,
+prediction time) keys both have with the same label and with another label, and the keys only one side has. Every
+count of the comparison is a cell or a sum of cells, and every index a ratio of such sums."""
 
 INFRASTRUCTURE = (MemoryError, OSError)
 """Errors of the scoring job, not of the config (plan §9, "Scoring on the full data"): memory, and the operating and
@@ -269,14 +303,26 @@ _INFRASTRUCTURE_NAMES = frozenset(n for n, c in vars(builtins).items()
 JOB_STOPPED_TWICE = "JobStoppedTwice"
 """The error kind compare writes for a config whose labels job stopped for memory, time or the file system on the
 first try and again on the repeat with four times the memory and time (a labels call of attempt 2 had started on it):
-the config does not run (plan §9). A reference with this kind leaves its task unscored (apply refuses)."""
+the config does not run (plan §9). A reference with this kind leaves its task unscored: apply leaves its runs out."""
 ATTEMPTS = "attempts"
-"""``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config."""
+"""``WORK/attempts/<sha>.json``: the highest ``--attempt`` of a labels call that labelled the config, and
+``relabelled`` once ``labels --relabel`` labelled it again after its repeat."""
 MAX_ATTEMPT = 2
-"""The labels job is repeated once (plan §9): ``--attempt`` is 1 for the first job and 2 for its repeat, and labels and
-compare refuse any other value (``check_attempt``)."""
+"""The labels job is repeated once (plan §9): ``--attempt`` is 1 for the first job and 2 for its repeat. A higher one
+is a further try beyond the plan: labels and compare allow it with a warning, and the scores file records it under
+``beyond_plan`` (``check_attempt``; decided Dec 4: a process rule warns and stamps instead of refusing)."""
+BEYOND_PLAN = "beyond_plan"
+"""The key under which the export's manifest, the scores file and ``fullscore.json`` list, one sentence each, what
+was done beyond the analysis plan: at a user's explicit request (a further attempt, a relabel, configs that stopped
+twice left pending, a later run index before the lock) or by apply (the runs of tasks whose reference did not run,
+left out): counts only, never a task. ``fulldata.check`` stamps every output of such a folder with them."""
 REPEAT_EXIT = 3
-"""The exit code of compare --attempt 1 when the labels job stopped for some configs: no scores file; repeat them."""
+"""The exit code of compare when the labels job stopped for some configs that the repeat has not labelled: the scores
+file is partial (they are pending), and the repeat is written next to it."""
+PENDING_REPEAT, PENDING_STOPPED_TWICE = "repeat", "stopped_twice"
+"""Why a config is pending in a partial scores file (``pending_reason``): its labels job stopped for memory, time or
+the file system and the repeat has not labelled it yet; or it stopped twice and compare was asked to leave it pending
+instead of counting it as not running (``--stopped-twice-pending``, beyond plan §9)."""
 REPEAT_FACTOR = 4
 """The repeat gets four times the labels job's memory and time (plan §9)."""
 JOBS = REPO_ROOT / "scripts" / "downstream" / "c2b2" / "jobs"
@@ -291,6 +337,35 @@ DEMO_FIELDS = ("correct", "status", "runs", "jaccard", "pre_audit_status", "pre_
 COMPARED = ("equal", "n_only_reference", "n_only_config", "n_label_differs", "jaccard_rows", "jaccard_keys",
             "label_agreement")
 STATUSES = ("correct", "runs_but_wrong", "failed")
+REFERENCE_FIELDS = ("reference", "runs", *SIZES, "splits", "one_label", "digest", *COMPARED, "equal_s1",
+                    "comparison_withheld", "equal_alternatives", "equal_alternatives_s1")
+CONFIG_FIELDS = ("reference", "runs", "digest", *COMPARED, "equal_s1", "comparison_withheld", "equal_alternatives",
+                 "equal_alternatives_s1")
+"""What the scores file writes of an entry that ran (``written_entry``): a task's reference its sizes and its
+comparison with itself; any other config no size, and its comparison unless it is withheld. Neither writes a count,
+an index or a digest under S1: equal_s1 and equal_alternatives_s1 only."""
+NOT_RUN_FIELDS = ("reference", "runs", "error_type")
+PENDING_FIELDS = ("reference", "runs", "pending", "pending_reason")
+"""What the scores file writes of a pending config (``runs`` null): never equal, never a count."""
+ALTERNATIVE_FIELDS = ("sha", "runs", "error_type", "pending", "equal", "equal_s1")
+"""What the scores file writes of a task's alternative (``withhold``): no size, as for any config that is not the
+task's reference."""
+WITHHELD = ("A count from 1 to 9 is written as \"1-9\", and nothing that would give one back or narrow it is written. "
+            "A config that is not its task's reference (a system's config, an alternative, a second reference) "
+            "writes no size: whether it ran, a digest of its rows keyed with the task, whether its rows equal the "
+            "reference's (equal, equal_s1) and the alternatives' (equal_alternatives, equal_alternatives_s1), and its "
+            "comparison with the reference (n_only_reference, n_only_config, n_label_differs, jaccard_rows, "
+            "jaccard_keys, label_agreement). The comparison is null, with comparison_withheld true, when a cell of it "
+            "(the rows both have with the same label, with another label, or only one has; the keys the same way) or "
+            "a count of the config (rows, subjects, positives, negatives, in all or in a split) is from 1 to 9, and "
+            "then also wherever the same config, or in the same task a config with the same rows, is not the "
+            "reference; a config whose rows equal the reference's writes its comparison (0, 0, 0 and 1.0). "
+            "References write their sizes: when a per-split count is from 1 to 9, the tuning and held_out counts are "
+            "null, and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is the "
+            "range of its values (e.g. \"2001-2009\"). Under S1 nothing is counted for any entry: no rows S1 leaves "
+            "out, no count, no index; of the spans, their number, with the hospital and ICU kinds null when one has "
+            "1 to 9.")
+"""What the scores file says, under ``withheld``, about the numbers it withholds (``withhold``)."""
 
 
 class FullScoreError(Exception):
@@ -299,19 +374,24 @@ class FullScoreError(Exception):
 
 
 class RepeatNeeded(FullScoreError):
-    """compare --attempt 1 found configs whose labels job stopped for memory, time or the file system: a failure of
-    the job, not of the config (plan §9). No scores file is written; the labels job is repeated once for them with
-    four times the memory and time, then compare runs with --attempt 2. ``configs``: their shas, sorted; ``needed``:
-    every config the export names; ``commands`` and ``path``: the repeat, once ``compare`` has written it."""
+    """compare found configs whose labels job stopped for memory, time or the file system and that the repeat has
+    not labelled: a failure of the job, not of the config (plan §9). They are pending: ``compare`` writes the scores
+    of every other config as a partial scores file, and the labels job is repeated once for them with four times the
+    memory and time, then compare runs with --attempt 2. ``configs``: their shas, sorted; ``needed``: every config
+    the export names; ``raw``: the raw result with them pending (``score_configs``); ``attempt``: compare's;
+    ``commands``, ``path`` and ``scores``: the repeat and the partial scores file, once ``compare`` has written
+    them."""
 
-    def __init__(self, configs: Iterable[str], needed: Iterable[str]):
-        self.configs, self.needed = sorted(configs), sorted(needed)
+    def __init__(self, configs: Iterable[str], needed: Iterable[str], raw: dict | None = None, attempt: int = 1):
+        self.configs, self.needed, self.raw, self.attempt = sorted(configs), sorted(needed), raw, attempt
         self.commands: list[str] = []
         self.path: Path | None = None
+        self.scores: Path | None = None
+        since = "" if attempt == 1 else " and no labels call of --attempt 2 or more has labelled them (the repeat)"
         super().__init__(f"the labels of {len(self.configs)} of the {len(self.needed)} configs stopped for memory, "
-                         "time or the file system: a failure of the job, not of the configs (analysis plan §9). "
-                         "Repeat the labels job once for them with four times the memory and time, then run compare "
-                         "--attempt 2")
+                         f"time or the file system{since}: a failure of the job, not of the configs (analysis plan "
+                         "§9); they are pending. Repeat the labels job once for them with four times the memory and "
+                         "time, then run compare --attempt 2")
 
 
 # ---------------------------------------------------------------------------
@@ -359,8 +439,8 @@ def withhold_splits(entry: dict) -> dict:
     An exact total minus an exact train count is then 0 or at least 10, and every split pair that sums to it is
     possible, so neither the small cell nor any sum of cells can be told (tests/eval/test_fullscore_withheld.py
     checks every case of up to 45 rows, as an attacker who knows this rule). Inequalities between sizes (positives
-    and subjects never exceed rows) can still narrow a band in contrived cases. The identities between a config's
-    sizes and its comparison counts are closed by ``withhold_comparison``, which ``withhold`` applies first."""
+    and subjects never exceed rows) can still narrow a band in contrived cases. Only a task's reference writes its
+    sizes (``written_entry``)."""
     splits = entry.get("splits")
     if not splits or not any(_is_small(v) for counts in splits.values() for v in counts.values()):
         return entry
@@ -381,55 +461,104 @@ def withhold_span_kinds(s1: dict) -> dict:
     return {**s1, **{k: None for k in SPAN_KINDS}}
 
 
-def small_comparison(entry: dict, suffix: str = "") -> bool:
-    """Whether a config's comparison with its reference (strict, or S1 with ``suffix`` "_s1") has a count of rows
-    only one side has, or of label changes, from 1 to 9: exact in a raw entry, "1-9" in a written one."""
-    return any(_is_small(entry.get(c + suffix)) or entry.get(c + suffix) == SMALL for c in DIFF_COUNTS)
+def comparison_cells(c) -> dict[str, int]:
+    """The cells of a comparison (``CELLS``) from ``row_diff``'s counts. Raw: the scores file never writes them."""
+    return {"common": c["common"], "only_reference": c["only_reference"], "only_config": c["only_config"],
+            "label_differs": c["label_differs"], "keys_agree": c["keys_agree"],
+            "keys_disagree": c["keys_shared"] - c["keys_agree"],
+            "keys_only_reference": c["keys_reference"] - c["keys_shared"],
+            "keys_only_config": c["keys_config"] - c["keys_shared"]}
 
 
-def withhold_comparison(entry: dict) -> dict:
-    """A config entry (exact counts) whose other numbers tell nothing more about a comparison count from 1 to 9
-    than the reference's sizes do (plan §3; the residual channels of finding A-1). A copy: the raw entry is not
-    changed. Only an entry that is not its task's reference and that ran: a system's config, an alternative, a
-    second reference.
+def config_counts(entry: dict) -> list[int]:
+    """A config's own counts in a raw entry: its rows, subjects, positives and negatives, in all and in each split.
+    The scores file writes none of them for a config that is not its task's reference; ``comparison_small`` reads
+    them."""
+    parts = [entry, *(entry.get("splits") or {}).values()]
+    return [n for p in parts for n in (p["n_rows"], p["n_subjects"], p["n_positive"], p["n_rows"] - p["n_positive"])]
 
-    - A comparison (strict, or S1) with a count from 1 to 9 among the rows only the reference has, only the config
-      has, and the label changes writes none of its overlap indices (null). With one exact count beside the small
-      one, a floor3 index places their sum in a window of union/1000 rows, and the window's edge can fall inside
-      the band, whatever the union; the label agreement does the same with the label changes.
-    - When either comparison has one, none of the entry's sizes is written either (``ENTRY_SIZES`` and every
-      per-split count): its rows minus the reference's equal the rows only it has minus those only the reference
-      has (also under S1, with the rows S1 leaves out), and one label only bounds the counts by the reference's
-      positives (a config whose rows are all negative changes the label of every positive of the reference that
-      it keeps).
-    - Everything else stays: equal and equal_s1, the digests, equal_alternatives, and the counts themselves.
 
-    tests/eval/test_fullscore_withheld.py checks this as an attacker who knows the rule: for one exact count beside
-    one from 1 to 9 at every union of up to 3,000 rows, and with sizes, splits and S1 spans. What stays open is
-    told there and in the module docstring: the reference's sizes, which plan §11 reports, still bound such a count
-    when the config keeps fewer than 9 of the reference's rows unchanged, in all or at the S1 spans' keys; and an
-    equal digest ties an entry to another that writes its sizes."""
-    if entry.get("reference") or not entry.get("runs"):
-        return entry
-    small = [x for x in COMPARISONS if small_comparison(entry, x)]
-    if not small:
-        return entry
-    out = {**entry, **{f + x: None for x in small for f in INDICES}, **{f: None for f in ENTRY_SIZES if f in entry}}
-    if "splits" in entry:
-        out["splits"] = {sp: {f: None for f in c} for sp, c in entry["splits"].items()}
-    return out
+def comparison_small(entry: dict) -> bool:
+    """Whether the raw entry of a config that is not its task's reference has a count from 1 to 9 that its written
+    comparison would give back or narrow (review G1, finding 0): a cell of its comparison with the reference
+    (``CELLS``), or one of its own counts (``config_counts``). False for a reference, a config that did not run, and
+    one with no comparison (its reference did not run).
+
+    Why each. The reference's rows (written) are the rows both have plus those only the reference has plus the label
+    changes, and the config's rows are the rows both have plus those only it has plus the label changes; so with the
+    comparison's counts written, the reference's rows give the rows both have and the config's rows exactly, and a
+    floor3 index beside them narrows any cell of its ratio, the keys included. Once those are 0 or at least 10, the
+    config's rows are known exactly, so its positives would tell its negatives, and the reference's positives minus
+    the rows only it has and the label changes are positives the config keeps: its own counts are cells of the rule
+    too. With every cell and every such count 0 or at least 10, each sum of them is, and nothing written is from 1
+    to 9; when one is from 1 to 9, the comparison is withheld whole, so the only thing written is that one is."""
+    if entry.get("reference") or not entry.get("runs") or not entry.get("cells"):
+        return False
+    return any(_is_small(n) for n in (*(entry["cells"][c] for c in CELLS), *config_counts(entry)))
+
+
+def _links(task: str, sha: str, entry: dict) -> list[tuple]:
+    """What ties the entry of a config that is not its task's reference to others: its text (a config gives the
+    same rows in every task) and, within its task, its rows (equal digests; ``equal_alternatives`` says the same)."""
+    return [("config", sha), ("rows", task, entry.get("digest"))]
+
+
+def linked_withheld(tasks: dict) -> set[tuple[str, str]]:
+    """The (task, sha) of every entry whose comparison the scores file withholds (review G1, finding 0).
+
+    The entries of configs that are not their task's reference are linked when they hold the same config, or the
+    same rows in one task (``_links``), and so on. A written comparison gives the config's rows (the reference's rows
+    minus those only it has plus those only the config has), and these narrow the counts of every linked entry: in
+    another task, the rows only the config has minus those only that reference has are then known. So every entry
+    linked to one with a count from 1 to 9 (``comparison_small``) is withheld, unless its rows equal its
+    reference's: then its comparison (0, 0, 0 and 1.0) tells nothing that its equal flag does not."""
+    parent: dict = {}
+
+    def root(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    entries = {(t, s): e for t, task in tasks.items() for s, e in task["configs"].items()
+               if not e.get("reference") and e.get("runs")}
+    for (t, s), e in entries.items():
+        for link in _links(t, s, e):
+            parent[root(("entry", t, s))] = root(link)
+    small = {root(("entry", *n)) for n, e in entries.items() if comparison_small(e)}
+    return {n for n, e in entries.items() if root(("entry", *n)) in small and e.get("equal") is False}
+
+
+def written_entry(entry: dict, withheld: bool = False) -> dict:
+    """One raw entry as the scores file writes it, before ``publish``. A config that did not run: its error kind. A
+    task's reference: its sizes (``withhold_splits``) and its comparison with itself. Any other config: no size, and
+    its comparison, null when ``withheld`` (``linked_withheld``). ``comparison_withheld`` says which; it is None
+    when there is no comparison (the reference did not run). Under S1, equal_s1 and equal_alternatives_s1 only. A
+    copy: the raw entry is not changed."""
+    if entry.get("pending"):
+        return {f: entry[f] for f in PENDING_FIELDS if f in entry}
+    if not entry.get("runs"):
+        return {f: entry[f] for f in NOT_RUN_FIELDS if f in entry}
+    reference = bool(entry.get("reference"))
+    flag = None if entry.get("equal") is None else withheld
+    out = {f: flag if f == "comparison_withheld" else entry[f]
+           for f in (REFERENCE_FIELDS if reference else CONFIG_FIELDS) if f in entry or f == "comparison_withheld"}
+    if withheld:
+        out.update({f: None for f in COMPARED if f != "equal"})
+    return withhold_splits(out) if reference else out
 
 
 def withhold(tasks: dict) -> dict:
-    """The raw tasks with ``withhold_comparison`` and then ``withhold_splits`` applied to every config; an
-    alternative's entry repeats its config's sizes as they are written, never the exact ones. A copy: the raw
-    result keeps its exact counts."""
+    """The raw tasks as the scores file writes them, before ``publish``: every entry by ``written_entry``, with the
+    comparisons that ``linked_withheld`` names withheld, and each alternative by ``ALTERNATIVE_FIELDS``. A copy: the
+    raw result keeps its exact counts."""
+    hidden = linked_withheld(tasks)
     out = {}
     for t, task in tasks.items():
-        configs = {s: withhold_splits(withhold_comparison(e)) for s, e in task["configs"].items()}
-        out[t] = {**task, "configs": configs}
+        out[t] = {**task, "configs": {s: written_entry(e, (t, s) in hidden) for s, e in task["configs"].items()}}
         if "alternatives" in task:
-            out[t]["alternatives"] = {k: {**a, **{f: configs[a["sha"]][f] for f in SIZES}} if a.get("runs") else dict(a)
+            out[t]["alternatives"] = {k: {f: a[f] for f in ALTERNATIVE_FIELDS if f in a}
                                       for k, a in task["alternatives"].items()}
     return out
 
@@ -446,7 +575,7 @@ def floor3(num: int, den: int) -> float:
     about 20,000 rows the index, with the two exact row counts, narrows a small count and below about 2,000 rows can
     give it exactly; on larger sets a step that ends inside the band still tells on which side the count lies (the
     same holds with one exact count beside the small one, finding A-1). So a comparison with a count from 1 to 9
-    writes no index at all (``withhold_comparison``)."""
+    writes no index at all (``comparison_small``)."""
     return (num * 1000 // den) / 1000
 
 
@@ -497,12 +626,13 @@ def stopped_for_job(mark: dict) -> bool:
     return infrastructure_kind(mark.get("error_type", ""))
 
 
-def labels_stopped(work: str | Path, sha: str, shards: list[tuple[str, str, Path]]) -> bool:
+def labels_stopped(store: str | Path, sha: str, shards: list[tuple[str, str, Path]]) -> bool:
     """Whether a config's labels stopped for the job: a shard has no rows, and the config has no error mark (its
-    array task was killed) or one that records a failure of the job only (``stopped_for_job``)."""
-    if all(rows_file(Path(work), sha, sp, sh).is_file() for sp, sh, _ in shards):
+    array task was killed) or one that records a failure of the job only (``stopped_for_job``). ``store``: the
+    folder of the label version (``label_store``)."""
+    if all(rows_file(Path(store), sha, sp, sh).is_file() for sp, sh, _ in shards):
         return False
-    mark = Path(work) / ERROR_MARKS / f"{sha}.json"
+    mark = Path(store) / ERROR_MARKS / f"{sha}.json"
     return not mark.is_file() or stopped_for_job(json.loads(mark.read_text()))
 
 
@@ -579,8 +709,108 @@ def sorted_shards(meds_root: str | Path) -> list[tuple[str, str, Path]]:
     return sorted(data_shards(meds_root), key=lambda s: (s[0], s[1]))
 
 
-def rows_file(work: Path, sha: str, split: str, shard: str) -> Path:
-    return Path(work) / ROWS / sha / split / f"{shard}.parquet"
+def rows_file(store: Path, sha: str, split: str, shard: str) -> Path:
+    """Where the labels step keeps a config's rows of one shard, in the folder of the label version (``label_store``)."""
+    return Path(store) / ROWS / sha / split / f"{shard}.parquet"
+
+
+# ---------------------------------------------------------------------------
+# Label versions (review G1, finding 1): rows are reused only by the code and the data that labelled them
+# ---------------------------------------------------------------------------
+
+def _source(obj) -> str:
+    """The source of a function (its module and name when the source cannot be read)."""
+    try:
+        return inspect.getsource(obj)
+    except (OSError, TypeError):
+        return f"{getattr(obj, '__module__', '')}.{getattr(obj, '__qualname__', type(obj).__qualname__)}"
+
+
+def _sha256(data: str | bytes) -> str:
+    return hashlib.sha256(data.encode("utf-8") if isinstance(data, str) else data).hexdigest()
+
+
+def label_packages() -> dict[str, str | None]:
+    """The installed version of ACES (es-aces), of each of its requirements (an extra's left out) and of the other
+    ``LABEL_PACKAGES``; None for one that is not installed."""
+    names = set(LABEL_PACKAGES)
+    try:
+        for req in importlib.metadata.requires("es-aces") or []:
+            spec, _, marker = req.partition(";")
+            m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+            if m and "extra" not in marker:
+                names.add(m[1])
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    out = {}
+    for name in sorted(names, key=str.lower):
+        try:
+            out[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            out[name] = None
+    return out
+
+
+def label_fingerprint(meds_root: str | Path) -> dict:
+    """What labels the rows, part by part: the code that turns a config and a shard into rows (``_rows_job``,
+    ``_run_aces``, ``_as_labels`` and ``LABEL_SCHEMA``, as sha256 of their source, and all of
+    ``tools/aces_runner.py``), the versions of ACES and the packages it computes with (``label_packages``) and of
+    Python, and the dataset build (sha256 of ``metadata/dataset.json`` and of every shard's split, name and size).
+    The ``run`` that tests give ``make_rows`` in place of ACES is not part of it: the command line always runs
+    ``_run_aces``."""
+    meds_root = Path(meds_root)
+    meta = meds_root / "metadata" / "dataset.json"
+    shards = sorted_shards(meds_root)
+    return {
+        "code": {"fullscore._rows_job": _sha256(_source(_rows_job)),
+                 "downstream._run_aces": _sha256(_source(_run_aces)),
+                 "downstream._as_labels": _sha256(_source(_as_labels)),
+                 "downstream.LABEL_SCHEMA": _sha256(repr(LABEL_SCHEMA)),
+                 "tools/aces_runner.py": _sha256(Path(aces_runner.__file__).read_bytes())},
+        "packages": label_packages(),
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+        "dataset": {"metadata": _sha256(meta.read_bytes()) if meta.is_file() else None, "n_shards": len(shards),
+                    "shards": _sha256(json.dumps([[sp, sh, fp.stat().st_size] for sp, sh, fp in shards]))},
+    }
+
+
+def label_version(fingerprint: dict) -> str:
+    """The name of a label version: the first 16 hex digits of the sha256 of its fingerprint."""
+    return _sha256(json.dumps(fingerprint, sort_keys=True))[:16]
+
+
+def label_store(work: str | Path, meds_root: str | Path, *, create: bool = False) -> Path:
+    """``WORK/labels/<label version>``: the folder of the rows, error marks and attempts that the current labelling
+    code, packages and dataset build give (``label_fingerprint``). A change of any of them names another folder, so
+    the labels step labels every config again and compare reads none of the older rows (review G1, finding 1).
+    ``create`` writes the folder's ``version.json`` (the version, when it was made, and the fingerprint) when it has
+    none."""
+    fp = label_fingerprint(meds_root)
+    store = Path(work) / LABELS / label_version(fp)
+    if create and not (store / VERSION).is_file():
+        _write_json(store / VERSION, {"version": store.name, "created": _now(), **fp})
+    return store
+
+
+def label_stamp(store: Path) -> dict:
+    """What the scores file records about the rows it read: their label version, and the packages and Python of its
+    fingerprint."""
+    try:
+        meta = json.loads((Path(store) / VERSION).read_text())
+    except (OSError, ValueError):
+        meta = {}
+    return {"version": Path(store).name, "packages": meta.get("packages"), "python": meta.get("python"),
+            "created": meta.get("created")}
+
+
+def other_label_folders(work: str | Path, store: Path) -> list[str]:
+    """What the labels step does not read in ``work``: the folders of other label versions, and the rows, error
+    marks and attempts of the layout from before label versions (``WORK/rows``, ``errors``, ``attempts``)."""
+    work = Path(work)
+    versions = sorted(p.name for p in (work / LABELS).iterdir() if p.is_dir() and p != store) \
+        if (work / LABELS).is_dir() else []
+    old = [n for n in (ROWS, ERROR_MARKS, ATTEMPTS, ERRORS) if (work / n).exists()]
+    return [f"{LABELS}/{v}" for v in versions] + old
 
 
 # ---------------------------------------------------------------------------
@@ -698,25 +928,47 @@ def _batch_heldout(rows: list[dict], batch: Path, out: Path | None = None, root:
     return counts_only(rows, batch, out or batch, root) or bool((rescore_info(batch) or {}).get("heldout"))
 
 
-def export_limit(batch: Path, rows: list[dict], heldout: bool, runs: int | None) -> int | None:
-    """The run indices the export keeps (those below the limit; None for all), by the rule ``rescore`` keeps them
-    by (``rescore.run_limit``; plan §2, ROADMAP W9): once ``lock.json`` gives R, the run indices below R (``runs``
-    may ask for fewer, not more); before the lock, a held-out batch that holds run index 1 or 2 (a score row or an
-    attempt) is refused unless ``runs`` is 1, since no full-data scoring of those run indices is made before the
-    lock. Raises FullScoreError."""
+LATER_RUNS_OPTION = "--later-runs"
+"""The option of export and apply that takes run index 1 and 2 of a held-out batch before the lock: beyond plan §2
+(decided Dec 4: a process rule warns and stamps instead of refusing)."""
+LATER_RUNS_EXPORT_NOTE = ("the export holds the configs of run index 1 and 2 of a held-out batch before its "
+                          "confirmatory data were locked (export --later-runs): analysis plan §2 scores them on the "
+                          "full data only after the lock")
+
+
+def export_limit(batch: Path, rows: list[dict], heldout: bool, runs: int | None,
+                 later_runs: bool = False) -> tuple[int | None, str | None]:
+    """(the run indices the export keeps: those below the limit, None for all; where the limit comes from), by the
+    rule ``rescore`` keeps them by (``rescore.run_limit``; plan §2, ROADMAP W9): once ``lock.json`` gives R, the run
+    indices below R (``runs`` may ask for fewer, not more). Before the lock no full-data scoring of run index 1 or 2
+    of a held-out batch is made: for such a batch that holds them (a score row or an attempt), run index 0 alone by
+    default (``runs`` None or 1; ``LIMIT_BEFORE_LOCK``), and ``runs`` of 2 or more is refused with a hint, unless
+    ``later_runs`` (beyond the plan: the run indices below ``runs``, all when None; ``LIMIT_LATER_RUNS``, and the
+    export records ``LATER_RUNS_EXPORT_NOTE`` under ``beyond_plan``). Raises FullScoreError."""
+    if runs is not None and runs < 1:
+        raise FullScoreError(f"--runs {runs}: give 1 or more (the run indices below it are kept)")
+    if heldout and data_lock.lock_r(batch) is None and data_lock.later_runs(batch, rows):
+        if later_runs:
+            return runs, LIMIT_LATER_RUNS
+        if runs is None or runs == 1:
+            return 1, LIMIT_BEFORE_LOCK
+        raise FullScoreError(data_lock.lock_first(batch) + f" Until then an export keeps run index 0 alone (the "
+                             f"default, or --runs 1); {LATER_RUNS_OPTION} exports run index 1 and 2 too, beyond "
+                             "analysis plan §2: allowed with a warning, and the scores file records it.")
     try:
-        limit, _ = rescore_run_limit(batch, rows, heldout, runs, step="an export")
+        limit, rule = rescore_run_limit(batch, rows, heldout, runs, step="an export")
     except RescoreError as e:
         raise FullScoreError(str(e)) from None
-    return limit
+    return limit, rule
 
 
-def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> dict:
+def export(batch: str | Path, out: str | Path, run_limit: int | None = None, *, later_runs: bool = False) -> dict:
     """Write the configs of a batch's runs (run indices below the limit) and the references of its tasks into the
     new folder ``out``; return the manifest. The limit is ``export_limit``'s: ``run_limit``, checked against the
-    lock of the confirmatory data, or R once the batch is locked. A run whose attempt ended after the time of the
-    lock or was made after it, and a row scored after it, are left out (``lock.without_after_lock``: outside the
-    confirmatory data)."""
+    lock of the confirmatory data, or R once the batch is locked; before the lock run index 0 alone of a held-out
+    batch, unless ``later_runs`` (beyond the plan: the manifest lists it under ``beyond_plan``). A run whose attempt
+    ended after the time of the lock or was made after it, and a row scored after it, are left out
+    (``lock.without_after_lock``: outside the confirmatory data)."""
     batch, out = Path(batch), Path(out)
     rows = load_rows(batch)
     if not rows:
@@ -725,7 +977,7 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
         raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
     root, _ = scored_against(batch)
     heldout = _batch_heldout(rows, batch, out, root)
-    run_limit = export_limit(batch, rows, heldout, run_limit)
+    run_limit, limit_rule = export_limit(batch, rows, heldout, run_limit, later_runs)
     if run_limit is not None:
         rows = [r for r in rows if r.get("run_index", 0) < run_limit]
     rows = data_lock.without_after_lock(batch, rows)       # from after the lock: not confirmatory data
@@ -738,6 +990,8 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
         "exported_at": _now(),
         "heldout": heldout,
         "run_limit": run_limit,
+        "run_limit_rule": limit_rule,
+        BEYOND_PLAN: [LATER_RUNS_EXPORT_NOTE] if limit_rule == LIMIT_LATER_RUNS else [],
         "task_root": _shown(root) if root is not None else None,
         "tasks": tasks,
         "runs": runs,
@@ -837,6 +1091,11 @@ def print_export(manifest: dict, out: str | Path) -> None:
         parts.append("the runs' configs")
     print(f"exported {_n(len(manifest['tasks']), 'task')}, {_n(len(manifest['runs']), 'run')} and "
           f"{_n(len(shas), 'distinct config')} to {out} ({', '.join(parts[:-1])} and {parts[-1]})")
+    if manifest.get("run_limit_rule") == LIMIT_BEFORE_LOCK:
+        print(f"note: run index 0 alone: {LIMIT_BEFORE_LOCK}; {LATER_RUNS_OPTION} exports run index 1 and 2 too, "
+              "beyond the plan, with a warning, and the scores file records it")
+    for note in manifest.get(BEYOND_PLAN) or []:
+        print(f"warning: {note}")
     other = {t: v.get("alternatives_other") or [] for t, v in manifest["tasks"].items()}
     n_other = sum(len(v) for v in other.values())
     if n_other:
@@ -936,37 +1195,75 @@ def _rows_job(job: tuple) -> tuple[str, str, str, str | None, bool, float]:
     return sha, shard_path.parent.name, shard_path.stem, err, infra, time.perf_counter() - t0
 
 
-def check_attempt(attempt: int, step: str) -> None:
-    """Refuse an ``--attempt`` other than 1 or 2 (``MAX_ATTEMPT``): the labels job is repeated once, with four times
-    the memory and time, and a config that stops again does not run (plan §9). A further try would be a decision
-    outside the plan, and no command of this module makes it."""
-    if not 1 <= attempt <= MAX_ATTEMPT:
-        which = ("1 for the first labels job and 2 for its repeat" if step == "labels"
-                 else "1 for the first compare and 2 after the repeat of the labels job")
-        raise FullScoreError(f"--attempt is {which}, not {attempt}: the labels job is repeated once, with four times "
-                             "the memory and time, and a config that stops again does not run (analysis plan §9)")
+def check_attempt(attempt: int, step: str) -> str | None:
+    """None for an ``--attempt`` of 1 or 2 (``MAX_ATTEMPT``): the labels job is repeated once, with four times the
+    memory and time, and a config that stops again does not run (plan §9). A higher attempt is a further try beyond
+    the plan: allowed, and the warning returned says so (the scores file records it, ``attempt_notes``). Below 1,
+    FullScoreError."""
+    which = ("1 for the first labels job and 2 for its repeat" if step == "labels"
+             else "1 for the first compare and 2 after the repeat of the labels job")
+    if attempt < 1:
+        raise FullScoreError(f"--attempt is {which} (or more, for a try beyond analysis plan §9), not {attempt}")
+    if attempt > MAX_ATTEMPT:
+        return (f"--attempt {attempt} goes beyond analysis plan §9, which repeats the labels job once ({which}): "
+                f"allowed, and the scores file records it under {BEYOND_PLAN}")
+    return None
 
 
-def labelled_attempt(work: str | Path, sha: str) -> int:
-    """The highest ``--attempt`` of a labels call that labelled the config in ``work`` (0: none recorded)."""
-    path = Path(work) / ATTEMPTS / f"{sha}.json"
-    return int(json.loads(path.read_text()).get("attempt", 0)) if path.is_file() else 0
+def attempt_record(store: str | Path, sha: str) -> dict:
+    """What the labels calls recorded of a config in the folder of the label version (``label_store``): the highest
+    ``attempt`` that labelled it, and ``relabelled`` once ``labels --relabel`` labelled it again after its repeat;
+    {} when none is recorded."""
+    path = Path(store) / ATTEMPTS / f"{sha}.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def _record_attempt(work: Path, sha: str, attempt: int) -> None:
-    """Record, before a labels call labels a config, the call's attempt (the highest one stays): compare --attempt 2
-    counts a config that stopped again as not running only after a labels call of attempt 2 labelled it."""
-    _write_json(Path(work) / ATTEMPTS / f"{sha}.json", {"attempt": max(attempt, labelled_attempt(work, sha))})
+def labelled_attempt(store: str | Path, sha: str) -> int:
+    """The highest ``--attempt`` of a labels call that labelled the config in the folder of the label version
+    (``label_store``; 0: none recorded)."""
+    return int(attempt_record(store, sha).get("attempt", 0))
 
 
-def collect_errors(work: str | Path) -> dict[str, dict]:
-    """The error of every config that did not run on every shard, by sha; also written to ``WORK/errors.json``.
+def _record_attempt(store: Path, sha: str, attempt: int, relabelled: bool = False) -> None:
+    """Record, before a labels call labels a config, the call's attempt (the highest one stays), and whether the
+    call labels it again after its repeat (``--relabel``; it stays recorded): compare --attempt 2 counts a config that
+    stopped again as not running only after a labels call of attempt 2 labelled it."""
+    record = {"attempt": max(attempt, labelled_attempt(store, sha))}
+    if relabelled or attempt_record(store, sha).get("relabelled"):
+        record["relabelled"] = True
+    _write_json(Path(store) / ATTEMPTS / f"{sha}.json", record)
 
-    Each labels call writes or removes the error of the configs it ran in ``WORK/errors/<sha>.json``, so array
+
+def attempt_notes(store: str | Path, shas: Iterable[str], attempt: int) -> list[str]:
+    """What the scores file records under ``beyond_plan`` about the labels of ``shas`` and compare's own
+    ``attempt``: a compare of an attempt above ``MAX_ATTEMPT``, configs that a labels call of such an attempt
+    labelled, and configs that ``labels --relabel`` labelled again after their repeat (counts only)."""
+    records = {s: attempt_record(store, s) for s in shas}
+    notes = []
+    if attempt > MAX_ATTEMPT:
+        notes.append(f"compare ran with --attempt {attempt}: analysis plan §9 repeats the labels job once "
+                     f"(--attempt {MAX_ATTEMPT})")
+    further = [int(r["attempt"]) for r in records.values() if int(r.get("attempt", 0)) > MAX_ATTEMPT]
+    if further:
+        notes.append(f"the labels of {_n(len(further), 'config')} come from a labels call with --attempt "
+                     f"{MAX_ATTEMPT + 1} or more ({max(further)} at most): analysis plan §9 repeats the labels job "
+                     "once")
+    again = sum(bool(r.get("relabelled")) for r in records.values())
+    if again:
+        notes.append(f"{_n(again, 'config')} labelled again with labels --relabel after the repeat: analysis plan §9 "
+                     "repeats the labels job once")
+    return notes
+
+
+def collect_errors(store: str | Path) -> dict[str, dict]:
+    """The error of every config that did not run on every shard, by sha; also written to ``errors.json`` in the
+    folder of the label version (``label_store``).
+
+    Each labels call writes or removes the error of the configs it ran in ``errors/<sha>.json`` there, so array
     tasks never write one file at once; this gathers them."""
-    marks = Path(work) / ERROR_MARKS
+    marks = Path(store) / ERROR_MARKS
     errors = {p.stem: json.loads(p.read_text()) for p in sorted(marks.glob("*.json"))} if marks.is_dir() else {}
-    _write_json(Path(work) / ERRORS, errors)
+    _write_json(Path(store) / ERRORS, errors)
     return errors
 
 
@@ -989,38 +1286,54 @@ def _bind_dataset(work: Path, meds_root: str | Path) -> None:
 
 
 def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *, only: list[str] | None = None,
-              part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1,
+              part: tuple[int, int] | None = None, workers: int = 1, attempt: int = 1, relabel: bool = False,
               run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
     """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
     counts and seconds per config; the rows stay in ``work``. ``attempt`` (1, or 2 for the repeat that compare
-    --attempt 1 asks for; any other is refused, ``check_attempt``) is recorded per config that has shards to label
-    (``WORK/attempts/<sha>.json``).
+    --attempt 1 asks for; a higher one is a further try beyond plan §9, allowed with a warning, ``check_attempt``) is
+    recorded per config that has shards to label (``WORK/attempts/<sha>.json``).
 
     The job is repeated once (plan §9). Once a labels call of attempt 2 (the repeat) has started on a config whose
     labels are not complete, the config is left as the repeat left it (its error mark stays): a config whose labels
     stopped again is not labelled again (compare counts it as not running), and a call of attempt 1 (the first job's
     command submitted again, or another round that shares the work folder) does not label it at all. Only a call of
-    the repeat's own attempt labels again a config whose error is its own (a broken environment mended, say).
-    Configs that no repeat has labelled are tried again whatever their error, as before."""
-    check_attempt(attempt, "labels")
+    the repeat's own attempt labels again a config whose error is its own (a broken environment mended, say), and a
+    call of a higher attempt labels any of them. Configs that no repeat has labelled are tried again whatever their
+    error, as before. ``relabel`` labels the configs that this rule would leave anyway, with a warning: each is
+    recorded as ``relabelled`` and the scores file says how many (``attempt_notes``; decided Dec 4: a process rule
+    warns and stamps instead of refusing).
+
+    The rows, error marks and attempts live in the folder of the label version (``label_store``): a change of the
+    labelling code, of ACES or a package it computes with, or of the dataset build starts a new one, in which every
+    config is labelled again (review G1, finding 1); the older folders are not read."""
+    warning = check_attempt(attempt, "labels")
     work = _outside_repository(work)
     manifest, configs = read_export(export_dir)
     chosen = select_configs(configs, only, part)
     shards = sorted_shards(meds_root)
     work.mkdir(parents=True, exist_ok=True)
     _bind_dataset(work, meds_root)
-    jobs, done, held, held_stopped = [], 0, [], 0
+    store = label_store(work, meds_root, create=True)
+    unread = other_label_folders(work, store)
+    log(f"label version {store.name} ({store})" + (f"; not read: {', '.join(unread)} (rows of other label versions, "
+                                                   "or from before label versions)" if unread else ""))
+    if warning:
+        log(f"warning: {warning}")
+    jobs, done, held, held_stopped, again = [], 0, [], 0, set()
     for sha in chosen:
-        recorded = labelled_attempt(work, sha)
+        recorded = labelled_attempt(store, sha)
         if recorded >= 2 and attempt <= recorded:              # the repeat has labelled it: repeated once (plan §9)
-            stopped = labels_stopped(work, sha, shards)
-            if stopped or (attempt < recorded and not all(rows_file(work, sha, sp, sh).is_file()
+            stopped = labels_stopped(store, sha, shards)
+            if stopped or (attempt < recorded and not all(rows_file(store, sha, sp, sh).is_file()
                                                           for sp, sh, _ in shards)):
-                held.append(sha)
-                held_stopped += stopped
-                continue
+                if relabel:                                    # asked for: labelled again, and recorded
+                    again.add(sha)
+                else:
+                    held.append(sha)
+                    held_stopped += stopped
+                    continue
         for split, shard, fp in shards:
-            out = rows_file(work, sha, split, shard)
+            out = rows_file(store, sha, split, shard)
             if out.is_file():
                 done += 1
             else:
@@ -1030,9 +1343,12 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
     if held:
         log(f"not labelled again: {_n(len(held), 'config')} that the repeat labelled, left as it left them "
             f"({held_stopped} stopped again: compare counts them as not running); analysis plan §9: the labels job is "
-            "repeated once")
+            "repeated once (--relabel labels them again, beyond the plan, and the scores file records it)")
+    if again:
+        log(f"warning: labelled again with --relabel: {_n(len(again), 'config')} that the repeat had labelled, beyond "
+            f"analysis plan §9, which repeats the labels job once; the scores file records it under {BEYOND_PLAN}")
     for sha in sorted({j[0] for j in jobs}):
-        _record_attempt(work, sha, attempt)
+        _record_attempt(store, sha, attempt, relabelled=sha in again)
     t0 = time.perf_counter()
     results = []
     pool = (ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
@@ -1050,8 +1366,8 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
         if err:
             failed[sha].append((split, shard, err, infra))
     for sha in chosen:
-        mark = work / ERROR_MARKS / f"{sha}.json"
-        if all(rows_file(work, sha, s, n).is_file() for s, n, _ in shards):
+        mark = store / ERROR_MARKS / f"{sha}.json"
+        if all(rows_file(store, sha, s, n).is_file() for s, n, _ in shards):
             mark.unlink(missing_ok=True)
         elif failed.get(sha):
             # error_type: the config's own error when a shard failed with one (it decides: the config does not run),
@@ -1060,12 +1376,13 @@ def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *
             own = [f for f in fails if not f[3]]
             _write_json(mark, {"error_type": (own or fails)[0][2], "n_shards_failed": len(fails),
                                "error_types": sorted({f[2] for f in fails}), "infrastructure": not own})
-    errors = collect_errors(work)
-    out = {"configs": len(chosen), "shards": len(shards), "already_written": done,
+    errors = collect_errors(store)
+    out = {"label_version": store.name, "configs": len(chosen), "shards": len(shards), "already_written": done,
            "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
            "configs_failed": sum(s in errors for s in chosen),
            "configs_stopped": sum(s in errors and stopped_for_job(errors[s]) for s in chosen),
            "configs_not_labelled_again": len(held), "configs_stopped_twice": held_stopped,
+           "configs_relabelled": len(again),
            "wall_seconds": round(wall, 2), "seconds": {s: round(v, 2) for s, v in seconds.items()}}
     log(timing_line(out))
     return out
@@ -1174,7 +1491,7 @@ def write_repeat(path: Path, need: RepeatNeeded) -> Path:
     elsewhere): counts, sha prefixes, resources and paths only."""
     lines = ["#!/bin/bash",
              f"# The repeat of the full-data labels job (analysis plan §9, \"Scoring on the full data\"), written by "
-             f"compare --attempt 1 at {_now()}:",
+             f"compare --attempt {need.attempt} at {_now()}, with partial scores:",
              f"# the labels of {_n(len(need.configs), 'config')} stopped for memory, time or the file system. Run it "
              f"once on C2B2: bash {path}",
              "# It labels them again with four times the memory and time, one array task per config, then runs "
@@ -1187,8 +1504,11 @@ def write_repeat(path: Path, need: RepeatNeeded) -> Path:
 
 
 def repeat_message(need: RepeatNeeded) -> str:
-    """What compare --attempt 1 prints when the labels job stopped: the number of configs and the repeat's lines."""
-    return "\n".join([f"compare --attempt 1 wrote no scores file: {need}.",
+    """What compare prints when the labels job stopped for configs that the repeat has not labelled: the partial
+    scores file, the number of configs and the repeat's lines."""
+    wrote = (f"compare --attempt {need.attempt} wrote partial scores to {need.scores}" if need.scores is not None
+             else f"compare --attempt {need.attempt} wrote no scores file")
+    return "\n".join([f"{wrote}: {need}.",
                       f"The repeat for these {_n(len(need.configs), 'config')} (also in {need.path}; run it once):",
                       *need.commands])
 
@@ -1306,42 +1626,55 @@ def _comparison(c: Counter | None, digest: str, ref_digest: str | None, suffix: 
     return {k + suffix: v for k, v in out.items()}
 
 
-def _alternatives(alts: dict[str, str], entries: dict[str, dict], digest: dict[str, tuple[str, str]]) -> dict:
+def task_digest(salt: bytes, task: str, digest: str) -> str:
+    """A config's digest as the entries of one task write it: the digest of its rows keyed with the task too, so
+    that equal rows give equal digests within a task only. Across tasks an equal digest would tie an entry to
+    another task's, whose written counts narrow its own (review G1, finding 0); the same config in two tasks is
+    tied by its sha, which the manifest names (``linked_withheld``)."""
+    return hmac.new(salt, f"{task}\n{digest}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _alternatives(alts: dict[str, str], entries: dict[str, dict], digests: dict[str, tuple[str, str]]) -> dict:
     """A task's alternatives as the scores file gives them (plan §8, S2a on the full data), one entry per key K: its
-    sha; whether it ran (else its error kind); its rows, subjects and positives; whether its rows equal the
-    reference's, also under S1. Every config of the task that ran gets ``equal_alternatives`` (and
-    ``equal_alternatives_s1``): the sorted keys of the alternatives that ran and whose rows equal the config's rows,
-    by digest. A config whose text is an alternative's gives that alternative's rows, so it lists its own key."""
+    sha; whether it ran (else its error kind); whether its rows equal the reference's, also under S1. No size: an
+    alternative is a config that is not the task's reference (``written_entry``). Every config of the task that ran
+    gets ``equal_alternatives`` (and ``equal_alternatives_s1``): the sorted keys of the alternatives that ran and
+    whose rows equal the config's rows, by the task's digests (``digests``: sha -> its strict and its S1 digest). A
+    config whose text is an alternative's gives that alternative's rows, so it lists its own key."""
     ran = {k: s for k, s in alts.items() if entries[s]["runs"]}
-    for e in entries.values():
+    for s, e in entries.items():
         if e["runs"]:
-            e["equal_alternatives"] = sorted(k for k, s in ran.items()
-                                             if hmac.compare_digest(e["digest"], digest[s][0]))
-            e["equal_alternatives_s1"] = sorted(k for k, s in ran.items()
-                                                if hmac.compare_digest(e["digest_s1"], digest[s][1]))
-    out = {}
-    for k, s in sorted(alts.items()):
-        e = entries[s]
-        out[k] = ({"sha": s, "runs": True, "n_rows": e["n_rows"], "n_subjects": e["n_subjects"],
-                   "n_positive": e["n_positive"], "equal": e["equal"], "equal_s1": e["equal_s1"]}
-                  if e["runs"] else {"sha": s, "runs": False, "error_type": e["error_type"]})
-    return out
+            e["equal_alternatives"] = sorted(k for k, a in ran.items()
+                                             if hmac.compare_digest(digests[s][0], digests[a][0]))
+            e["equal_alternatives_s1"] = sorted(k for k, a in ran.items()
+                                                if hmac.compare_digest(digests[s][1], digests[a][1]))
+    return {k: ({"sha": s, "runs": True, "equal": entries[s]["equal"], "equal_s1": entries[s]["equal_s1"]}
+                if entries[s]["runs"] else {"sha": s, "runs": None, "pending": True} if entries[s].get("pending")
+                else {"sha": s, "runs": False, "error_type": entries[s]["error_type"]})
+            for k, s in sorted(alts.items())}
 
 
 def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None, *,
-                  attempt: int = 1) -> dict:
+                  attempt: int = 1, stopped_twice_pending: bool = False) -> dict:
     """Every config of every task against the task's reference, shard by shard; the raw result (exact counts).
 
     Only ``compare`` writes it, with small counts as a range. A config whose labels stopped for memory, time or the
     file system only (its error mark says so, or a shard has neither rows nor an error mark: its array task was
     killed) is a failure of the job, not of the config (plan §9, "Scoring on the full data"). The job is repeated
     once: once a labels call of attempt 2 has labelled such a config, it does not run, with the error kind
-    ``JOB_STOPPED_TWICE``, whatever ``attempt`` is. Before that, ``attempt`` 1 raises RepeatNeeded (no result) and
-    attempt 2 FullScoreError (run the repeat first). ``attempt`` is 1 or 2 (``check_attempt``). A config that no
-    labels call has started on (no rows, no error mark, no recorded attempt) raises FullScoreError at any attempt: the
-    labels job has not run for it, or still runs, and a repeat would be its first try. A config with an error of its
-    own on any shard does not run, with that error's kind."""
-    check_attempt(attempt, "compare")
+    ``JOB_STOPPED_TWICE``, whatever ``attempt`` is (``stopped_twice``: their shas), unless ``stopped_twice_pending``
+    (beyond plan §9, at the user's request): then they are pending, and ``beyond_plan`` says so. Before the repeat
+    such a config is pending (``pending``: ``PENDING_FIELDS``, never equal) at any ``attempt``: the result holds every
+    other config, and RepeatNeeded is raised with it (``raw``) once it is complete, so that compare writes it as a
+    partial scores file and the repeat (decided Dec 4: an order of steps warns and stamps instead of refusing). A
+    task whose reference is pending has ``reference_runs`` null and ``reference_pending``; its other configs ran
+    without a comparison. ``attempt`` is 1 or more (``check_attempt``). A config that no labels call has started on
+    (no rows, no error mark, no recorded attempt) raises FullScoreError at any attempt: the labels job has not run for
+    it, or still runs, and a repeat would be its first try. A config with an error of its own on any shard does not
+    run, with that error's kind."""
+    warning = check_attempt(attempt, "compare")
+    if warning:
+        log(f"warning: {warning}")
     work = _outside_repository(work)
     manifest, _ = read_export(export_dir)
     per_task = task_configs(manifest)
@@ -1349,23 +1682,21 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     needed = sorted({s for v in per_task.values() for s in v})
     shards = sorted_shards(meds_root)
     _bind_dataset(work, meds_root)
-    errors = collect_errors(work)
-    complete = {s for s in needed if all(rows_file(work, s, sp, sh).is_file() for sp, sh, _ in shards)}
+    store = label_store(work, meds_root)
+    errors = collect_errors(store)
+    complete = {s for s in needed if all(rows_file(store, s, sp, sh).is_file() for sp, sh, _ in shards)}
     stopped = {s for s in needed if s not in complete and (s not in errors or stopped_for_job(errors[s]))}
-    never = [s for s in stopped if s not in errors and labelled_attempt(work, s) == 0]
+    never = [s for s in stopped if s not in errors and labelled_attempt(store, s) == 0]
     if never:                        # no first try yet: a repeat now would be the config's first try
         raise FullScoreError(f"the labels of {len(never)} of the {len(needed)} configs are not complete and no labels "
-                             "call has started on them: run the labels step for them (it resumes) before comparing; "
-                             "if the labels job still runs, wait until it has ended (squeue lists none of its tasks)")
-    twice = {s for s in stopped if labelled_attempt(work, s) >= 2}       # stopped on the repeat too: do not run
-    pending = stopped - twice
-    if pending and attempt == 1:
-        raise RepeatNeeded(pending, needed)
-    if pending:
-        raise FullScoreError(f"{len(pending)} of the {len(stopped)} configs whose labels stopped for memory, time or "
-                             "the file system were not labelled again by a labels call with --attempt 2: run the "
-                             "repeat that compare --attempt 1 wrote next to the scores file before compare --attempt "
-                             f"{attempt}")
+                             f"call has started on them under label version {store.name} (a change of the labelling "
+                             "code, of ACES or a package it computes with, or of the dataset build starts a new one): "
+                             "run the labels step for them (it resumes) before comparing; if the labels job still "
+                             "runs, wait until it has ended (squeue lists none of its tasks)")
+    twice = {s for s in stopped if labelled_attempt(store, s) >= 2}       # stopped on the repeat too: do not run
+    waiting = stopped - twice                                             # the repeat has not labelled them
+    pending = {**{s: PENDING_REPEAT for s in waiting},
+               **({s: PENDING_STOPPED_TWICE for s in twice} if stopped_twice_pending else {})}
     running = sorted(complete)
     salt = salt_key(work)
     macs = {s: (hmac.new(salt, digestmod=hashlib.sha256), hmac.new(salt, digestmod=hashlib.sha256)) for s in running}
@@ -1379,7 +1710,7 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
         n_subjects += pl.scan_parquet(fp).select(pl.col("subject_id").n_unique()).collect().item()
         spans = same_minute_spans(_shard_events(fp))
         spans_all += spans
-        rows = {s: pl.read_parquet(rows_file(work, s, split, shard)) for s in running}
+        rows = {s: pl.read_parquet(rows_file(store, s, split, shard)) for s in running}
         rows_s1 = {s: without_spans(df, spans) for s, df in rows.items()}
         for s in running:
             df = rows[s]
@@ -1387,7 +1718,6 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
                       "n_positive": int(df["boolean_value"].sum() or 0)}
             stats[s].update(counts)                 # a subject's rows all lie in one shard: subjects add up
             by_split[s][split].update(counts)
-            stats[s]["n_rows_removed_s1"] += df.height - rows_s1[s].height
             macs[s][0].update(_canonical(df))
             macs[s][1].update(_canonical(rows_s1[s]))
         for (t, s), (strict, s1) in pairs.items():
@@ -1395,11 +1725,17 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             s1.update(row_diff(rows_s1[refs[t]], rows_s1[s]))
         if i % 25 == 0 or i == len(shards):
             log(f"compared {i}/{len(shards)} shards")
-    digest = {s: (m.hexdigest(), m1.hexdigest()) for s, (m, m1) in macs.items()}
+    digest = {s: (m.hexdigest(), m1.hexdigest()) for s, (m, m1) in macs.items()}     # keyed per task below
     tasks = {}
     for t, shas in per_task.items():
         ref, entries = refs[t], {}
+        digests = {s: (task_digest(salt, t, digest[s][0]), task_digest(salt, t, digest[s][1]))
+                   for s in shas if s in complete}
+        ref_digests = digests.get(ref, (None, None))
         for s in shas:
+            if s in pending:
+                entries[s] = {"reference": s == ref, "runs": None, "pending": True, "pending_reason": pending[s]}
+                continue
             entry = {"reference": s == ref, "runs": s in complete}
             if s not in complete:
                 entries[s] = {**entry, "error_type": JOB_STOPPED_TWICE if s in stopped else errors[s]["error_type"]}
@@ -1409,25 +1745,39 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
                          splits={sp: {f: c[f] for f in ("n_rows", "n_subjects", "n_positive")}
                                  for sp, c in by_split[s].items()},
                          one_label=st["n_rows"] > 0 and st["n_positive"] in (0, st["n_rows"]),
-                         digest=digest[s][0])
-            entry.update(_comparison(strict, digest[s][0], digest.get(ref, (None, None))[0]))
-            entry.update(n_rows_removed_s1=st["n_rows_removed_s1"], digest_s1=digest[s][1])
-            entry.update(_comparison(s1, digest[s][1], digest.get(ref, (None, None))[1], "_s1"))
+                         digest=digests[s][0])
+            entry.update(_comparison(strict, digests[s][0], ref_digests[0]))
+            entry["cells"] = comparison_cells(strict) if strict is not None else None
+            entry.update(_comparison(s1, digests[s][1], ref_digests[1], "_s1"))     # equal_s1 alone is written
             entries[s] = entry
         tasks[t] = {"reference": ref, "reference_runs": ref in complete, "configs": entries}
+        if ref in pending:                           # neither ran nor did not run: nothing compared with it yet
+            tasks[t].update(reference_runs=None, reference_pending=True)
         task = manifest["tasks"].get(t, {})
         if "second_reference" in task:               # references-only exports: the sha, or None when there is none
             tasks[t]["second_reference"] = task["second_reference"]
         if "alternatives" in task:                   # an export made before alternatives were exported has none
-            tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
+            tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digests)
     kinds = Counter(sp.kind for sp in spans_all)
-    return {
+    notes = attempt_notes(store, needed, attempt)
+    if stopped_twice_pending and twice:
+        notes.append(f"{_n(len(twice), 'config')} whose labels job stopped twice for memory, time or the file system "
+                     "left pending instead of not running (compare --stopped-twice-pending): analysis plan §9 counts "
+                     "them as not running")
+    result = {
+        BEYOND_PLAN: notes,
+        "pending": {PENDING_REPEAT: sorted(waiting), PENDING_STOPPED_TWICE: sorted(twice) if stopped_twice_pending
+                    else []},
+        "stopped_twice": sorted(twice),
+        "labels": label_stamp(store),
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
-        "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"],
-               "n_subjects_with_span": len({sp.subject_id for sp in spans_all})},
+        "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"]},
         "tasks": tasks,
         "manifest": manifest,
     }
+    if waiting:
+        raise RepeatNeeded(waiting, needed, raw=result, attempt=attempt)
+    return result
 
 
 def publish(x, key: str | None = None):
@@ -1443,35 +1793,46 @@ def publish(x, key: str | None = None):
 
 
 def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out: str | Path, log=print, *,
-            attempt: int = 1, name: str | None = None) -> dict:
+            attempt: int = 1, name: str | None = None, stopped_twice_pending: bool = False) -> dict:
     """Score every config and write the scores file ``out`` (aggregates only, with ``attempt``); return what was
-    written. With attempt 1, when the labels job stopped for some configs (``score_configs``), no scores file is
-    written: the repeat's lines go to ``repeat_path(out)`` and RepeatNeeded is raised (exit code 3 on the command
-    line). ``name``: the NAME the jobs were submitted with (default: the folder of ``out``).
+    written. When the labels job stopped for some configs that the repeat has not labelled (``score_configs``), the
+    scores file is partial: ``partial`` true, ``n_pending`` configs pending (never equal), the scores of every other
+    config; the repeat's lines go to ``repeat_path(out)`` and RepeatNeeded is raised (exit code 3 on the command
+    line). ``stopped_twice_pending``: configs that stopped twice are pending too, instead of not running (beyond plan
+    §9; recorded under ``beyond_plan``). The configs that stopped twice are named in the log (sha prefixes) with what
+    counts them. ``name``: the NAME the jobs were submitted with (default: the folder of ``out``).
 
     A file at ``out`` is what the last compare to it wrote: an older scores file is moved aside when compare starts
-    (``move_aside``), so a compare that writes none leaves none there; and once the scores are written, a repeat file
-    at ``repeat_path(out)`` is moved aside too (these scores need no repeat). A refusal leaves a repeat file where it
-    is: it may be the repeat still to run."""
+    (``move_aside``), so a compare that writes none leaves none there; and once scores that need no repeat are
+    written, a repeat file at ``repeat_path(out)`` is moved aside too. A refusal leaves a repeat file where it is: it
+    may be the repeat still to run."""
     out = Path(out)
     moved = move_aside(out)
     if moved is not None:
         log(f"an older scores file moved aside to {moved}")
+    need = None
     try:
-        raw = score_configs(meds_root, export_dir, work, log=log, attempt=attempt)
-    except RepeatNeeded as need:
+        raw = score_configs(meds_root, export_dir, work, log=log, attempt=attempt,
+                            stopped_twice_pending=stopped_twice_pending)
+    except RepeatNeeded as e:
+        need, raw = e, e.raw
         need.commands = repeat_commands(need.configs, need.needed, meds_root=meds_root, export_dir=export_dir,
                                         work=work, scores=out, name=name or out.resolve().parent.name)
         need.path = write_repeat(repeat_path(out.resolve()), need)
-        raise
+        need.scores = out
     manifest = raw["manifest"]
+    n_pending = sum(map(len, raw["pending"].values()))
     doc = {
         "format": FORMAT,
         "created": _now(),
         "code_commit": code_commit(),
         "attempt": attempt,
+        "partial": bool(n_pending),
+        "n_pending": n_pending,
+        BEYOND_PLAN: [*manifest.get(BEYOND_PLAN, []), *raw[BEYOND_PLAN]],
         "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
         "withheld": WITHHELD,
+        "labels": raw["labels"],
         "dataset": publish(raw["dataset"]),
         "export": {"batch": manifest["batch"], "batch_path": manifest.get("batch_path"),
                    "git_commit": manifest["git_commit"], "exported_at": manifest.get("exported_at"),
@@ -1484,11 +1845,34 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
         "manifest": manifest,
     }
     _write_json(Path(out), doc)
-    ran = move_aside(repeat_path(out.resolve()))
-    if ran is not None:
-        log(f"the repeat file moved aside to {ran}: these scores need no repeat")
+    if need is None:
+        ran = move_aside(repeat_path(out.resolve()))
+        if ran is not None:
+            log(f"the repeat file moved aside to {ran}: these scores need no repeat")
     log(compare_line(raw))
+    if raw["stopped_twice"]:
+        log(stopped_twice_line(raw["stopped_twice"], bool(raw["pending"][PENDING_STOPPED_TWICE]),
+                               sorted({s for shas in task_configs(manifest).values() for s in shas})))
+    if n_pending:
+        log(f"warning: the scores are partial: {_n(n_pending, 'config')} pending, never equal ({out}); apply carries "
+            "them as pending and counts none of their runs as correct")
+    if need is not None:
+        raise need
     return doc
+
+
+def stopped_twice_line(twice: list[str], pending: bool, among: list[str]) -> str:
+    """What compare says of the configs whose labels job stopped twice (review G1: the output names them): their sha
+    prefixes, and whether they count as not running (plan §9) or are left pending at the user's request."""
+    names = ", ".join(sha_prefixes(twice, among))
+    if pending:
+        return (f"warning: {_n(len(twice), 'config')} whose labels job stopped twice for memory, time or the file "
+                f"system left pending instead of not running (--stopped-twice-pending, beyond analysis plan §9; the "
+                f"scores file records it under {BEYOND_PLAN}): {names}")
+    return (f"{_n(len(twice), 'config')} whose labels job stopped twice for memory, time or the file system "
+            f"count as not running ({JOB_STOPPED_TWICE}; analysis plan §9: the job is repeated once): {names}. Beyond "
+            "the plan, at your request and recorded in the scores: compare --stopped-twice-pending leaves them "
+            "pending; labels --attempt 3 or --relabel labels them again")
 
 
 def compare_line(raw: dict) -> str:
@@ -1498,7 +1882,8 @@ def compare_line(raw: dict) -> str:
     return (f"compare: {_n(len(raw['tasks']), 'task')}, {len(entries)} task configs on {raw['dataset']['n_shards']} "
             f"shards: {len(ran)} ran, {sum(bool(e.get('equal')) for e in ran)} equal to their reference "
             f"({sum(bool(e.get('equal_s1')) for e in ran)} under S1); "
-            f"{sum(not t['reference_runs'] for t in raw['tasks'].values())} references did not run; "
+            f"{sum(t['reference_runs'] is False for t in raw['tasks'].values())} references did not run; "
+            f"{sum(bool(e.get('pending')) for e in entries)} task configs pending; "
             f"{sum(e.get('error_type') == JOB_STOPPED_TWICE for e in entries)} task configs stopped twice for memory, "
             "time or the file system")
 
@@ -1507,43 +1892,56 @@ def compare_line(raw: dict) -> str:
 # Apply (development Mac)
 # ---------------------------------------------------------------------------
 
-def _verdict(entry: dict | None, hidden_runs: bool | None, hidden_pass: bool | None, s1: bool) -> dict:
+def _verdict(entry: dict | None, hidden_runs: bool | None, hidden_pass: bool | None, s1: bool,
+             pending: bool = False) -> dict:
     """One config's full-data verdict from its scores entry (None: there is no config) and its hidden patients'
-    result."""
+    result. A pending entry, or any config of a task whose reference is pending (``pending``), is pending: not
+    correct, counted as failed (it has not run on the full data yet), with ``pending`` true."""
     if entry is None:
-        return {"full_runs": None, "equal": None, "runs": False, "correct": False, "status": "failed"}
+        return {"full_runs": None, "equal": None, "runs": False, "correct": False, "status": "failed",
+                "pending": False}
+    if pending or entry.get("pending"):
+        return {"full_runs": None, "equal": None, "runs": False, "correct": False, "status": "failed",
+                "pending": True}
     full_runs = bool(entry.get("runs"))
     equal = entry.get("equal_s1" if s1 else "equal") if full_runs else None
     runs = full_runs and hidden_runs is True
     correct = bool(runs and hidden_pass is True and equal is True)
     return {"full_runs": full_runs, "equal": equal, "runs": runs, "correct": correct,
-            "status": "correct" if correct else ("runs_but_wrong" if runs else "failed")}
+            "status": "correct" if correct else ("runs_but_wrong" if runs else "failed"), "pending": False}
 
 
 def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
-             alternatives: bool = False) -> dict:
+             alternatives: bool = False, reference_pending: bool = False) -> dict:
     """A score row with full-data verdicts: ``run`` is the run's manifest entry (its configs' shas), ``scores`` the
-    scores entries of its task's configs, ``alternatives`` whether the scores file has its task's alternatives. The
-    demo-based values stay as ``demo_<field>``.
+    scores entries of its task's configs, ``alternatives`` whether the scores file has its task's alternatives,
+    ``reference_pending`` whether its task's reference is pending in a partial scores file. The demo-based values
+    stay as ``demo_<field>``.
+
+    A config that is pending in a partial scores file (or every config of a task whose reference is) gives a pending
+    verdict (``_verdict``): ``full_pending`` (the final config) or ``full_pre_audit_pending`` is true, the run is not
+    correct and counts as failed, and neither ``repaired`` nor ``regressed`` holds while either config is pending.
 
     ``full_equal_alternatives`` (and ``_s1``): the keys of the alternatives whose rows the final config gives on the
     full data, [] for none, when the final config ran on the full data; None when there is no final config, it did
     not run there, or the scores file has no alternatives for the task (an older export). Coverage reads them for
     the full-data condition of S2a (plan §8).
 
-    The overlap indices (``jaccard``, from the variant's ``jaccard_rows``; ``full_jaccard_keys``,
-    ``full_label_agreement`` and their ``_s1`` forms) are null where the scores file withholds them: a comparison
-    with a count from 1 to 9 (``withhold_comparison``); the banded counts beside them say so."""
+    The comparison's counts and indices (``jaccard``, from the variant's ``jaccard_rows``; ``full_n_only_*``,
+    ``full_n_label_differs``, ``full_jaccard_keys``, ``full_label_agreement``) are null where the scores file
+    withholds them, and ``full_comparison_withheld`` says so (``linked_withheld``; None with no comparison, or from a
+    scores file older than it). A scores file writes none of them under S1 (their ``_s1`` forms and, with ``s1``,
+    ``jaccard`` are null), except an older one."""
     sfx = "_s1" if s1 else ""
     fe = scores[run["final"]] if run["final"] else None
-    fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1)
+    fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1, reference_pending)
     if not run["audited"]:
         pre = fin                                      # never audited: the final config is the pre-audit config
     elif run["pre_audit"] is None:
         pre = _verdict(None, None, None, s1)           # the first audited config was not saved: failed before
     else:
         pre = _verdict(scores[run["pre_audit"]], row.get("pre_audit_hidden_runs"), row.get("pre_audit_hidden_pass"),
-                       s1)
+                       s1, reference_pending)
     new = dict(row)
     new.update({f"demo_{f}": row[f] for f in DEMO_FIELDS if f in row})
     ran = bool(fe and fe.get("runs"))
@@ -1553,8 +1951,11 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
         "full_error_type": fe.get("error_type") if fe and not ran else None,
         "full_equal": fe.get("equal") if ran else None,
         "full_equal_s1": fe.get("equal_s1") if ran else None,
+        "full_comparison_withheld": fe.get("comparison_withheld") if ran else None,
+        "full_pending": fin["pending"],
+        "full_pre_audit_pending": pre["pending"],
     })
-    for f in ("n_only_reference", "n_only_config", "n_label_differs", "jaccard_keys", "label_agreement"):
+    for f in (*DIFF_COUNTS, "jaccard_keys", "label_agreement"):
         for x in ("", "_s1"):
             new[f"full_{f}{x}"] = fe.get(f + x) if ran else None
     for x in ("", "_s1"):
@@ -1570,10 +1971,11 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
         "pre_audit_status": pre["status"],
         "pre_audit_correct": pre["correct"],
     })
+    known = not (fin["pending"] or pre["pending"])
     if "repaired" in row:
-        new["repaired"] = (not pre["correct"]) and fin["correct"]
+        new["repaired"] = known and (not pre["correct"]) and fin["correct"]
     if "regressed" in row:
-        new["regressed"] = pre["correct"] and not fin["correct"]
+        new["regressed"] = known and pre["correct"] and not fin["correct"]
     return new
 
 
@@ -1598,8 +2000,9 @@ def _crosstab(pairs: Iterable[tuple[str, str, str]]) -> dict[str, dict[str, dict
 def alternatives_not_run(scored: dict[str, dict], task_ids: Iterable[str]) -> dict[str, int | None]:
     """Per task, the number of its alternatives that did not run on the full data; None when the scores file has no
     alternatives for the task (an older export). Plan §3: a decision whose alternative does not run is left out of
-    patient-grounded recall and of S2 for every system."""
-    return {t: sum(not a.get("runs") for a in scored[t]["alternatives"].values())
+    patient-grounded recall and of S2 for every system. A pending alternative is not counted here: the folder is
+    partial (``pending``)."""
+    return {t: sum(a.get("runs") is False for a in scored[t]["alternatives"].values())
             if "alternatives" in scored.get(t, {}) else None for t in sorted(task_ids)}
 
 
@@ -1607,27 +2010,40 @@ LIMIT_EXPORT = "the export's limit"
 LIMIT_LOCK = "R of the lock (lock.json)"
 LIMIT_BEFORE_LOCK = ("before the lock, run index 0 alone: the score rows of run index 1 and 2 of a held-out batch are "
                      "not read until the confirmatory data are locked (analysis plan §2)")
+LIMIT_LATER_RUNS = ("before the lock, at an explicit request beyond analysis plan §2 (--later-runs): run index 1 "
+                    "and 2 of a held-out batch too")
 
 
-def apply_limit(source: Path, rows: list[dict], heldout: bool, exported: int | None) -> tuple[int | None, str | None]:
+def later_runs_note(rows: int) -> str:
+    """The step ``fullscore.json`` lists under ``beyond_plan`` when apply --later-runs reads the score rows of run
+    index 1 and 2 of a held-out batch before the lock (counts only)."""
+    return (f"the score rows of run index 1 and 2 of a held-out batch ({_n(rows, 'row')}) were read before its "
+            f"confirmatory data were locked (apply {LATER_RUNS_OPTION}): analysis plan §2 reads them only after the "
+            "lock")
+
+
+def apply_limit(source: Path, rows: list[dict], heldout: bool, exported: int | None,
+                later_runs: bool = False) -> tuple[int | None, str | None]:
     """(the run indices apply keeps: those below the limit, None for all; why). The export's limit (``exported``),
     and the lock of the confirmatory data over it (plan §2, as ``rescore.run_limit``): once ``lock.json`` gives R,
     the run indices below R at most; before the lock, a held-out source that holds run index 1 or 2 (a score row or
-    an attempt, ``lock.later_runs``) gives run index 0 alone, whatever the export holds."""
+    an attempt, ``lock.later_runs``) gives run index 0 alone, whatever the export holds, unless ``later_runs``
+    (beyond the plan: the export's limit, ``LIMIT_LATER_RUNS``)."""
     r = data_lock.lock_r(source)
     if r is not None:
         return (exported, LIMIT_EXPORT) if exported is not None and exported <= r else (r, LIMIT_LOCK)
     if heldout and (exported is None or exported > 1) and data_lock.later_runs(source, rows):
-        return 1, LIMIT_BEFORE_LOCK
+        return (exported, LIMIT_LATER_RUNS) if later_runs else (1, LIMIT_BEFORE_LOCK)
     return exported, (LIMIT_EXPORT if exported is not None else None)
 
 
 def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: bool = False,
-                 figures: bool = True) -> tuple[dict, list[dict]]:
+                 figures: bool = True, later_runs: bool = False) -> tuple[dict, list[dict]]:
     """Write the new batch folder ``out``: the batch's rows (run indices below the limit of ``apply_limit``: the
-    export's, R of the lock at most, run index 0 alone for a held-out batch before its lock) with full-data
-    verdicts. Returns the content of ``fullscore.json`` and the new rows. Every check runs before anything is
-    written; a folder only partly written is taken back."""
+    export's, R of the lock at most, run index 0 alone for a held-out batch before its lock unless ``later_runs``,
+    which is beyond the plan and listed under ``beyond_plan``) with full-data verdicts. Returns the content of
+    ``fullscore.json`` and the new rows. Every check runs before anything is written; a folder only partly written
+    is taken back."""
     source, out, scores = Path(batch), Path(out), Path(scores)
     _check_out(source, out)
     all_rows = load_rows(source)
@@ -1639,10 +2055,11 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     manifest = doc["manifest"]
     root, _ = scored_against(source)
     heldout = _batch_heldout(all_rows, source, out, root) or bool(manifest.get("heldout"))
-    limit, limit_rule = apply_limit(source, all_rows, heldout, manifest.get("run_limit"))
+    limit, limit_rule = apply_limit(source, all_rows, heldout, manifest.get("run_limit"), later_runs)
     rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
     below = len(rows)
     rows = data_lock.without_after_lock(source, rows)      # from after the lock: not confirmatory data
+    confirmatory = len(rows)
     if not rows:
         raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
 
@@ -1670,13 +2087,28 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     if unscored:
         raise FullScoreError(f"{_n(unscored, 'config')} of the batch {'has' if unscored == 1 else 'have'} no score in "
                              f"{scores}")
-    no_ref = sum(not scored[t].get("reference_runs") for t in tasks)
-    if no_ref:
-        raise FullScoreError(f"the reference of {_n(no_ref, 'task')} did not run on the full data, so nothing could "
-                             "be compared with it: fix the task, then export, label and compare again")
+    no_ref = sorted(t for t in tasks if scored[t].get("reference_runs") is False)
+    notes = list(doc.get(BEYOND_PLAN) or [])
+    if limit_rule == LIMIT_LATER_RUNS:
+        notes.append(later_runs_note(sum(r.get("run_index", 0) > 0 for r in rows)))
+    if no_ref:                  # decided Dec 4 (review G1, rule e): the other tasks are applied, these left out
+        kept = [(r, run) for r, run in zip(rows, runs) if r["task_id"] not in no_ref]
+        if not kept:
+            raise FullScoreError(f"the reference of every task of the batch ({_n(len(no_ref), 'task')}) did not run "
+                                 "on the full data, so nothing could be compared with it: fix the tasks, then export, "
+                                 "label and compare again")
+        notes.append(reference_note(len(no_ref), len(rows) - len(kept)))
+        rows, runs = [r for r, _ in kept], [run for _, run in kept]
+        tasks = {t: v for t, v in tasks.items() if t not in no_ref}
+    no_ref_rows = confirmatory - len(rows)
 
     new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1,
-                         alternatives="alternatives" in scored[r["task_id"]]) for r, run in zip(rows, runs)]
+                         alternatives="alternatives" in scored[r["task_id"]],
+                         reference_pending=bool(scored[r["task_id"]].get("reference_pending")))
+                for r, run in zip(rows, runs)]
+    pending_runs = [{"label": cell(n)[0], "task_id": n["task_id"], "run_index": cell(n)[2]} for n in new_rows
+                    if n["full_pending"] or n["full_pre_audit_pending"]]
+    pending_alts = sum(bool(a.get("pending")) for t in tasks for a in scored[t].get("alternatives", {}).values())
     not_run = alternatives_not_run(scored, tasks)
     if heldout:                                  # a total: no task named
         known = [n for n in not_run.values() if n is not None]
@@ -1684,7 +2116,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     changes = [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2], "demo": o.get("status"),
                 "full": n["status"]} for o, n in zip(rows, new_rows) if o.get("status") != n["status"]]
     source_variant = ((rescore_info(source) or {}).get("variant") or {}).get("same_minute_free")
-    meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "dataset", "export", "s1")}
+    meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "attempt", "partial", "n_pending", "labels",
+                                    "dataset", "export", "s1")}
     info = {
         "source": _shown(source),
         "applied_at": _now(),
@@ -1700,7 +2133,9 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "source_rows": len(all_rows),
         "duplicate_rows_dropped": len(read_rows(source)) - len(all_rows),
         "left_out": len(all_rows) - below,
-        "left_out_after_lock": below - len(rows),
+        "left_out_after_lock": below - confirmatory,
+        "reference_did_not_run": {"tasks": len(no_ref), "rows": no_ref_rows,
+                                  "task_ids": [] if heldout else no_ref},   # held-out: no task named; counted only
         "rows": len(new_rows),
         "crosstab": _crosstab((cell(o)[0], o.get("status"), n["status"]) for o, n in zip(rows, new_rows)),
         "crosstab_pre_audit": _crosstab((cell(o)[0], o.get("pre_audit_status"), n["pre_audit_status"])
@@ -1711,19 +2146,41 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "status_changes_count": len(changes),
         "alternatives_not_run": not_run,
         "not_copied": [name for name in NOT_COPIED if (source / name).is_file()],
+        BEYOND_PLAN: notes,
+        "partial": bool(pending_runs or pending_alts),
+        "pending": {"rows": len(pending_runs), "alternatives": pending_alts,
+                    "runs": [] if heldout else pending_runs},           # held-out: no task named; counted only
     }
     created = _first_missing(out)
     try:
-        _write_batch(source, out, new_rows, info, limit, heldout, figures)
+        _write_batch(source, out, new_rows, info, limit, heldout, figures, leave_out=frozenset(no_ref))
     except BaseException:                       # an interrupt too: a half-built folder blocks the retry
         _discard(out, created)
         raise
     return info, new_rows
 
 
+REPORT_WRITTEN = "summary.json and table.md"
+REPORT_WAITS = ("waits for the lock: a held-out folder with run index 1 or 2 gets no table before its confirmatory "
+                "data are locked (analysis plan §2); apply again once the batch is locked")
+"""``fullscore.json``'s ``report``: whether apply wrote the folder's report (``report.write_report``)."""
+
+
+def reference_note(tasks: int, rows: int) -> str:
+    """The step ``fullscore.json`` lists under ``beyond_plan`` when apply leaves out the runs of tasks whose reference
+    did not run on the full data (counts only: no task)."""
+    one = tasks == 1
+    return (f"the runs of {_n(tasks, 'task')} whose reference did not run on the full data ({_n(rows, 'row')}) are "
+            f"left out of this folder, and every analysis leaves {'the task' if one else 'these tasks'} out: analysis "
+            f"plan §13 counts such a reference as a defect of the task, corrected before the batch")
+
+
 def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: int | None, heldout: bool,
-                 figures: bool) -> None:
-    keep = (lambda r: r.get("run_index", 0) < limit) if limit is not None else (lambda r: True)
+                 figures: bool, leave_out: frozenset[str] = frozenset()) -> None:
+    """The new folder: ``rows``, and of the runner's logs the records below ``limit`` and of no task in ``leave_out``
+    (a note of the whole batch, which names no task, stays)."""
+    def keep(r: dict) -> bool:
+        return (limit is None or r.get("run_index", 0) < limit) and r.get("task_id") not in leave_out
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     for name in RUNNER_LOGS:
@@ -1740,8 +2197,12 @@ def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: i
         shutil.copyfile(source / RESCORE_INFO, out / RESCORE_INFO)
     if (source / LOCK).is_file():               # the lock of the confirmatory data: the tables after it read it
         shutil.copyfile(source / LOCK, out / LOCK)
+    # apply --later-runs before the lock: no table of run index 1 or 2 is built until the lock (report.write_report)
+    waits = data_lock.needs_lock(out, heldout or is_heldout(rows, out), rows)
+    info["report"] = REPORT_WAITS if waits else REPORT_WRITTEN
     (out / PROVENANCE).write_text(json.dumps(info, indent=1) + "\n")
-    write_report(out, order=label_order(config), per_task=not heldout, figures=figures)
+    if not waits:
+        write_report(out, order=label_order(config), per_task=not heldout, figures=figures)
 
 
 def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
@@ -1755,6 +2216,12 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     if not info["scores"].get("full_data"):
         print(f"these scores do not come from the accepted full build, {fulldata.described(fulldata.FULL_BUILD)}: "
               f"{_shown(Path(out))} is a preview, not a result")
+    if info.get("partial"):
+        p = info["pending"]
+        print(f"warning: partial scores: {_n(p['rows'], 'row')} and {_n(p['alternatives'], 'alternative')} pending "
+              "(their labels job waits for its repeat, analysis plan §9): a pending run counts as failed and never "
+              f"as correct, and {_shown(Path(out))} is not a result until the repeat, compare --attempt 2 and apply "
+              "again")
     if info["source_same_minute_free"] is not None and bool(info["source_same_minute_free"]) != (info["variant"] == "s1"):
         print(f"note: the demo-based values of the source rows were scored "
               f"{'with' if info['source_same_minute_free'] else 'without'} S1, the full-data ones "
@@ -1762,11 +2229,25 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     if info["left_out"]:
         print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out "
               f"({info.get('run_limit_rule') or LIMIT_EXPORT})")
+        if info.get("run_limit_rule") == LIMIT_BEFORE_LOCK:
+            print(f"  apply {LATER_RUNS_OPTION} reads them too, beyond analysis plan §2, with a warning, and "
+                  "fullscore.json records it")
+    if info.get("run_limit_rule") == LIMIT_LATER_RUNS:
+        print(f"warning: {next(n for n in info[BEYOND_PLAN] if n.startswith('the score rows of run index 1'))}; "
+              "every tool stamps the folder, and its tables still wait for the lock (lock.json)")
     late = info.get("left_out_after_lock")
     if late:
         print(f"{_n(late, 'row')} from after the lock left out (analysis plan §2; lock.json): the rows of attempts "
               "that ended after the time of the lock or were made after it, and the rows scored after it (stamped "
               "after_lock), are outside the confirmatory data")
+    no_ref = info.get("reference_did_not_run") or {}
+    if no_ref.get("tasks"):
+        one = no_ref["tasks"] == 1
+        print(f"warning: the reference of {_n(no_ref['tasks'], 'task')} did not run on the full data: "
+              f"{'its' if one else 'their'} {_n(no_ref['rows'], 'row')} are left out of {_shown(Path(out))}, and every "
+              f"analysis leaves {'the task' if one else 'these tasks'} out (analysis plan §13: a defect of the task; "
+              f"correct {'it' if one else 'them'}, then export, label, compare and apply again)"
+              + (": " + ", ".join(no_ref["task_ids"]) if no_ref.get("task_ids") and not info["heldout"] else ""))
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)
@@ -1796,7 +2277,10 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     if info.get("not_copied"):
         print(f"not copied: {', '.join(info['not_copied'])}, computed from the source's demo-based statuses; compute "
               f"it on this folder: python -m clinforma.eval.coverage {out}")
-    print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
+    if info.get("report") == REPORT_WAITS:
+        print(f"wrote scores.jsonl and {PROVENANCE}; the report (summary.json, table.md) {REPORT_WAITS}")
+    else:
+        print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
 
 
 # ---------------------------------------------------------------------------
@@ -1852,48 +2336,52 @@ def _one_label(e: dict) -> bool | None:
 
 
 def _reference_size(sha: str, e: dict) -> dict:
+    if e.get("pending"):
+        return {"sha": sha, "runs": None, "pending": True}
     if not e.get("runs"):
         return {"sha": sha, "runs": False, "error_type": e.get("error_type")}
     splits = e.get("splits") or {}
     return {"sha": sha, "runs": True, "n_rows": e.get("n_rows"), "n_subjects": e.get("n_subjects"),
             "n_positive": e.get("n_positive"), "n_positive_train": (splits.get("train") or {}).get("n_positive"),
-            "share_positive": share_positive(e.get("n_positive"), e.get("n_rows")),
-            "n_rows_removed_s1": e.get("n_rows_removed_s1"), "one_label": _one_label(e),
+            "share_positive": share_positive(e.get("n_positive"), e.get("n_rows")), "one_label": _one_label(e),
             "no_rows": e.get("n_rows") == 0, "splits": splits}
 
 
 def _second_reference(mt: dict, configs: dict[str, dict]) -> dict | None:
-    """The second reference against the reference; None when the export did not take second references (a batch's)."""
+    """The second reference against the reference; None when the export did not take second references (a batch's).
+    Its counts are None where the scores file withholds them (``comparison_withheld``); under S1 only whether it gives
+    the reference's rows."""
     if "second_reference" not in mt:
         return None
     sha = mt["second_reference"]
     if not sha:
         return {"exists": False}
     e = configs.get(sha) or {}
+    if e.get("pending"):
+        return {"exists": True, "sha": sha, "runs": None, "pending": True}
     if not e.get("runs"):
         return {"exists": True, "sha": sha, "runs": False, "error_type": e.get("error_type")}
-    out = {"exists": True, "sha": sha, "runs": True, "equal": e.get("equal"), "equal_s1": e.get("equal_s1")}
-    for x in ("", "_s1"):
-        out.update({f"n_only_reference{x}": e.get(f"n_only_reference{x}"),
-                    f"n_only_second{x}": e.get(f"n_only_config{x}"),
-                    f"n_label_differs{x}": e.get(f"n_label_differs{x}")})
-    return out
+    return {"exists": True, "sha": sha, "runs": True, "equal": e.get("equal"), "equal_s1": e.get("equal_s1"),
+            "comparison_withheld": e.get("comparison_withheld"), "n_only_reference": e.get("n_only_reference"),
+            "n_only_second": e.get("n_only_config"), "n_label_differs": e.get("n_label_differs")}
 
 
 def _alternative_check(a: dict) -> dict:
-    """An alternative as refs reports it. Its rows and positives are None where the scores file withholds them: it
-    differs from the reference by 1 to 9 rows of one side or label changes (``withhold_comparison``)."""
+    """An alternative as refs reports it: whether it runs and gives the reference's rows (no size: the scores file
+    writes none for a config that is not the task's reference)."""
+    if a.get("pending"):
+        return {"sha": a.get("sha"), "runs": None, "pending": True, "changes_no_row": None}
     if not a.get("runs"):
         return {"sha": a.get("sha"), "runs": False, "error_type": a.get("error_type"), "changes_no_row": None}
-    return {"sha": a.get("sha"), "runs": True, "n_rows": a.get("n_rows"), "n_positive": a.get("n_positive"),
-            "equal": a.get("equal"), "equal_s1": a.get("equal_s1"), "changes_no_row": a.get("equal")}
+    return {"sha": a.get("sha"), "runs": True, "equal": a.get("equal"), "equal_s1": a.get("equal_s1"),
+            "changes_no_row": a.get("equal")}
 
 
 def references_report(doc: dict, scores: Path | None = None, out: Path | None = None) -> dict:
     """The task checks of plan §11 from a scores file alone: per task the reference's size on the full data (rows,
-    subjects, positives, positives in the train split, share positive, rows S1 leaves out, one label only), whether
-    the second reference exists, runs and gives the reference's rows (else the banded rows only one side has and
-    the label changes), and per alternative whether it runs and whether it gives the reference's rows. An
+    subjects, positives, positives in the train split, share positive, one label only), whether the second reference
+    exists, runs and gives the reference's rows (else the rows only one side has and the label changes, where the
+    scores file writes them), and per alternative whether it runs and whether it gives the reference's rows. An
     alternative that does is flagged (``changes_no_row``): its other answer changes no row on the full data, so no
     question about it can matter there. ``counts`` holds the totals a held-out set may show."""
     manifest = doc.get("manifest") or {}
@@ -1912,22 +2400,26 @@ def references_report(doc: dict, scores: Path | None = None, out: Path | None = 
     alts = [a for v in tasks.values() for a in (v["alternatives"] or {}).values()]
     counts = {
         "tasks": len(tasks),
-        "references_ran": sum(r["runs"] for r in refs),
-        "references_not_run": sum(not r["runs"] for r in refs),
+        "references_ran": sum(r["runs"] is True for r in refs),
+        "references_not_run": sum(r["runs"] is False for r in refs),
+        "references_pending": sum(bool(r.get("pending")) for r in refs),
         "references_no_rows": sum(bool(r.get("no_rows")) for r in refs),
         "references_one_label": sum(r.get("one_label") is True for r in refs),
         "second_references": len(seconds),
-        "second_references_not_run": sum(not s["runs"] for s in seconds),
+        "second_references_not_run": sum(s["runs"] is False for s in seconds),
+        "second_references_pending": sum(bool(s.get("pending")) for s in seconds),
         "references_differ": sum(s.get("equal") is False for s in seconds),
         "references_differ_s1": sum(s.get("equal_s1") is False for s in seconds),
         "alternatives": len(alts),
-        "alternatives_not_run": sum(not a["runs"] for a in alts),
+        "alternatives_not_run": sum(a["runs"] is False for a in alts),
+        "alternatives_pending": sum(bool(a.get("pending")) for a in alts),
         "alternatives_equal_reference": sum(a["changes_no_row"] is True for a in alts),
     }
     heldout = bool(manifest.get("heldout") or (doc.get("export") or {}).get("heldout")
                    or (out is not None and "heldout" in Path(out).name)
                    or (manifest.get("task_root") and "heldout" in Path(manifest["task_root"]).parts))
-    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "dataset", "s1", "withheld")}
+    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "partial", "n_pending", BEYOND_PLAN,
+                                    "labels", "dataset", "s1", "withheld")}
     return {
         "note": REFS_NOTE_HELDOUT if heldout else REFS_NOTE_DEV,
         "format": REFS_FORMAT,
@@ -1950,6 +2442,13 @@ def references_lines(report: dict) -> list[str]:
              f"references: {c['tasks']}; ran: {c['references_ran']}; did not run: {c['references_not_run']}; with no "
              f"rows: {c['references_no_rows']}; with one label only (no positive, or no negative): "
              f"{c['references_one_label']}"]
+    head = [f"beyond the analysis plan, as asked for: {note}" for note in report["scores"].get(BEYOND_PLAN) or []]
+    if report["scores"].get("partial"):
+        head.append(f"PARTIAL: {report['scores'].get('n_pending')} configs of the scores file are pending (their "
+                    "labels job waits for the repeat, analysis plan §9): references "
+                    f"{c.get('references_pending', 0)}, second references {c.get('second_references_pending', 0)}, "
+                    f"alternatives {c.get('alternatives_pending', 0)}")
+    lines = head + lines
     if any(v["second_reference"] is not None for v in report["tasks"].values()):
         lines.append(f"second references (reference_g.yaml): {c['second_references']}; ran: "
                      f"{c['second_references'] - c['second_references_not_run']}; did not run: "
@@ -1977,9 +2476,9 @@ def references_markdown(report: dict) -> str:
            f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
            f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose train count is 10 or "
            "more and whose part outside train is from 1 to 9 is the range of its values (\"2001-2009\"); share "
-           "positive comes from the counts. An alternative's rows and positives are withheld when it differs from "
-           "the reference by 1 to 9 rows that only one side has, or label changes (strictly or under S1); the "
-           "references keep theirs.",
+           "positive comes from the counts. Only the references' sizes are written. A second reference's counts are "
+           "withheld when a count of it or of its comparison with the reference is from 1 to 9 (the scores file "
+           "says why under withheld); under S1 only whether it gives the reference's rows.",
            "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
     return "\n".join(out) + "\n"
 
@@ -1987,16 +2486,19 @@ def references_markdown(report: dict) -> str:
 def references_tables(report: dict) -> list[str]:
     """Per task: the reference's size, the second reference against it, and each alternative."""
     out = ["## References", "",
-           "| Task | Runs | Rows | Subjects | Positives | Positives in train | Share positive | Rows S1 leaves out | "
-           "One label only |", "|---|---|---|---|---|---|---|---|---|"]
+           "| Task | Runs | Rows | Subjects | Positives | Positives in train | Share positive | One label only |",
+           "|---|---|---|---|---|---|---|---|"]
     for t, v in report["tasks"].items():
         r = v["reference"]
+        if r.get("pending"):
+            out.append(f"| {t} | pending | - | - | - | - | - | - |")
+            continue
         if not r["runs"]:
-            out.append(f"| {t} | no ({r.get('error_type')}) | - | - | - | - | - | - | - |")
+            out.append(f"| {t} | no ({r.get('error_type')}) | - | - | - | - | - | - |")
             continue
         out.append(f"| {t} | yes | {_v(r['n_rows'])} | {_v(r['n_subjects'])} | {_v(r['n_positive'])} | "
                    f"{_v(r['n_positive_train'])} | {share_text(r['n_positive'], r['n_rows'])} | "
-                   f"{_v(r['n_rows_removed_s1'])} | {_yes(r['one_label'])} |")
+                   f"{_yes(r['one_label'])} |")
     out += ["", "## Second references (reference_g.yaml)", "",
             "| Task | Present | Runs | Gives the reference's rows | Rows only the reference has | Rows only the second "
             "has | Label changes | Gives them under S1 (spans left out) |", "|---|---|---|---|---|---|---|---|"]
@@ -2004,27 +2506,26 @@ def references_tables(report: dict) -> list[str]:
         g = v["second_reference"]
         if g is None or not g["exists"]:
             out.append(f"| {t} | {'not exported' if g is None else 'no'} | - | - | - | - | - | - |")
+        elif g.get("pending"):
+            out.append(f"| {t} | yes | pending | - | - | - | - | - |")
         elif not g["runs"]:
             out.append(f"| {t} | yes | no ({g.get('error_type')}) | - | - | - | - | - |")
         else:
-            out.append(f"| {t} | yes | yes | {_yes(g['equal'])} | {_v(g['n_only_reference'])} | "
-                       f"{_v(g['n_only_second'])} | {_v(g['n_label_differs'])} | {_yes(g['equal_s1'])} |")
-    out += ["", "## Alternatives", "", "| Task | Key | Runs | Rows | Positives | Gives the reference's rows | Flag |",
-            "|---|---|---|---|---|---|---|"]
+            counts = (g["n_only_reference"], g["n_only_second"], g["n_label_differs"])
+            cells = " | ".join("withheld" if g.get("comparison_withheld") else _v(x) for x in counts)
+            out.append(f"| {t} | yes | yes | {_yes(g['equal'])} | {cells} | {_yes(g['equal_s1'])} |")
+    out += ["", "## Alternatives", "", "| Task | Key | Runs | Gives the reference's rows | Flag |", "|---|---|---|---|---|"]
     for t, v in report["tasks"].items():
         for k, a in (v["alternatives"] or {}).items():
+            if a.get("pending"):
+                out.append(f"| {t} | {k} | pending | - | its labels job waits for the repeat |")
+                continue
             if not a["runs"]:
-                out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | - | - | does not run on the full data |")
+                out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | does not run on the full data |")
                 continue
             flag = "its other answer changes no row on the full data" if a["changes_no_row"] else ""
-            out.append(f"| {t} | {k} | yes | {_withheld(a['n_rows'])} | {_withheld(a['n_positive'])} | "
-                       f"{_yes(a['equal'])} | {flag} |")
+            out.append(f"| {t} | {k} | yes | {_yes(a['equal'])} | {flag} |")
     return out
-
-
-def _withheld(x) -> str:
-    """A size of an entry that ran: None only where the scores file withholds it."""
-    return "withheld" if x is None else str(x)
 
 
 def _json_with_note(obj: dict) -> str:
@@ -2097,6 +2598,9 @@ def main(argv: list[str] | None = None) -> int:
                                                   "its alternatives")
     e.add_argument("--out", required=True, help="a new or empty folder for configs/ and manifest.json")
     e.add_argument("--runs", type=int, metavar="N", help="only run indices below N (a batch only)")
+    e.add_argument(LATER_RUNS_OPTION, action="store_true",
+                   help="before the lock of a held-out batch, export run index 1 and 2 too (below --runs, if given): "
+                        "beyond analysis plan §2, with a warning, and the scores file records it")
     lab = sub.add_parser("labels", help="run every config on every shard; resumable; rows stay in WORK")
     c = sub.add_parser("compare", help="the scores file: every config against its task's reference, aggregates only")
     for p in (lab, c):
@@ -2112,15 +2616,26 @@ def main(argv: list[str] | None = None) -> int:
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
                                                                        "I-th on (0 <= I < N): one Slurm array task")
     lab.add_argument("--attempt", type=int, default=1, metavar="N",
-                     help="1, or 2 for the repeat that compare --attempt 1 asks for (recorded per config); any other "
-                          "value is refused (exit code 2): the labels job is repeated once (analysis plan §9)")
+                     help="1, or 2 for the repeat that compare asks for (recorded per config); 3 or more is a "
+                          "further try beyond analysis plan §9, which repeats the labels job once: allowed with a "
+                          "warning, and the scores file records it")
+    lab.add_argument("--relabel", action="store_true",
+                     help="label again the configs that the repeat has labelled and that analysis plan §9 leaves as "
+                          "the repeat left them (a config that stopped twice, say): beyond the plan, with a warning; "
+                          "each is recorded and the scores file says how many")
     c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
     c.add_argument("--attempt", type=int, default=1, metavar="N",
-                   help="1 (default): configs whose labels job stopped for memory, time or the file system give no "
-                        "scores file, exit code 3 and the repeat; 2 after the repeat: such a config does not run; "
-                        "any other value is refused (exit code 2)")
+                   help="1 (default) for the first compare, 2 after the repeat. At any attempt, configs whose labels "
+                        "job stopped for memory, time or the file system and that the repeat has not labelled are "
+                        "pending in a partial scores file, with exit code 3 and the repeat; once the repeat has "
+                        "labelled them, such a config does not run. 3 or more is beyond analysis plan §9: allowed "
+                        "with a warning and recorded; below 1 is refused (exit code 2)")
     c.add_argument("--name", help="the NAME the jobs were submitted with, for the repeat (default: the folder of "
                                   "--out)")
+    c.add_argument("--stopped-twice-pending", action="store_true",
+                   help="leave the configs whose labels job stopped twice pending (a partial scores file) instead of "
+                        "counting them as not running: beyond analysis plan §9, with a warning, and recorded under "
+                        "beyond_plan")
     r = sub.add_parser("refs", help="the references' sizes, second references and alternatives on the full data, "
                                     "from a scores file alone (plan §11, task checks)")
     r.add_argument("--scores", required=True, help="the scores file compare wrote")
@@ -2130,6 +2645,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--scores", required=True, help="the scores file compare wrote")
     a.add_argument("--out", required=True, help="a new or empty folder for the new batch")
     a.add_argument("--s1", action="store_true", help="compare without the rows of the same-minute spans (S1)")
+    a.add_argument(LATER_RUNS_OPTION, action="store_true",
+                   help="before the lock of a held-out batch, read the score rows of run index 1 and 2 that the export "
+                        "holds too: beyond analysis plan §2, with a warning, and fullscore.json records it")
     args = ap.parse_args(argv)
 
     error_file = Path(args.error_file) if getattr(args, "error_file", None) else None
@@ -2143,8 +2661,8 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(str(err))
     if args.step == "export" and (args.batch is None) == (args.tasks is None):
         ap.error("export takes a batch folder or --tasks DIR (references only), and not both")
-    if args.step == "export" and args.tasks is not None and args.runs is not None:
-        ap.error("--runs limits the runs of a batch; --tasks exports no run")
+    if args.step == "export" and args.tasks is not None and (args.runs is not None or args.later_runs):
+        ap.error("--runs and --later-runs take the runs of a batch; --tasks exports no run")
     if args.step == "export" and args.tasks is not None:
         heldout = task_root_heldout(args.tasks)
     elif args.step == "refs":
@@ -2154,17 +2672,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.step == "export":
             manifest = (export_references(args.tasks, args.out) if args.tasks is not None
-                        else export(args.batch, args.out, args.runs))
+                        else export(args.batch, args.out, args.runs, later_runs=args.later_runs))
             print_export(manifest, args.out)
         elif args.step == "labels":
             make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers,
-                      attempt=args.attempt)
+                      attempt=args.attempt, relabel=args.relabel)
         elif args.step == "compare":
-            compare(args.meds_root, args.export, args.work, args.out, attempt=args.attempt, name=args.name)
+            compare(args.meds_root, args.export, args.work, args.out, attempt=args.attempt, name=args.name,
+                    stopped_twice_pending=args.stopped_twice_pending)
         elif args.step == "refs":
             print_references(write_references(args.scores, args.out), args.out)
         else:
-            info, rows = apply_scores(args.batch, args.scores, args.out, s1=args.s1)
+            info, rows = apply_scores(args.batch, args.scores, args.out, s1=args.s1, later_runs=args.later_runs)
             print_apply(info, rows, args.out)
     except RepeatNeeded as need:
         print(repeat_message(need))

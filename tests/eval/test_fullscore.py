@@ -175,6 +175,11 @@ def synthetic(tmp_path):
     return meds, export, tmp_path / "work"
 
 
+def store(work: Path, meds: Path) -> Path:
+    """The folder of the current label version in ``work``: the rows, error marks and attempts (``fs.label_store``)."""
+    return fs.label_store(work, meds)
+
+
 # ---------------------------------------------------------------------------
 # Pieces
 # ---------------------------------------------------------------------------
@@ -278,8 +283,9 @@ WRONG, OTHER, BIG = "kind: wrong\n", "kind: other\n", "kind: big\n"
 AUDIT = [AuditReport(ok=True, n_patients=1, n_passed=1)]
 
 
-def save(run_id: str, final: str | None, pre: str | None = None, audited: bool = False, system: str = "single"):
-    RunState(run_id=run_id, system=system, request="q", task_id=PLAIN.name, spec=TaskSpec(request="q"),
+def save(run_id: str, final: str | None, pre: str | None = None, audited: bool = False, system: str = "single",
+         task_id: str = PLAIN.name):
+    RunState(run_id=run_id, system=system, request="q", task_id=task_id, spec=TaskSpec(request="q"),
              final_config=final, pre_audit_config=pre, audit_reports=AUDIT if audited or pre else [],
              status="done").save(runs_dir() / run_id)
 
@@ -415,18 +421,51 @@ def three_runs(tmp_path: Path, name: str = "heldout-x") -> Path:
 LOCKED_R2 = {"locked_at": "2026-12-10T08:00:00-05:00", "condition": "settled", "R": 2}
 
 
-def test_export_of_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, capsys):
-    # plan §2 and ROADMAP W9: no full-data scoring of run index 1 or 2 before the lock; as rescore, run index 0
-    # alone (--runs 1) until then
+def test_export_of_a_heldout_batch_with_later_runs_keeps_run_index_0_before_the_lock_unless_asked(tmp_path, runs,
+                                                                                                 capsys):
+    # plan §2 and ROADMAP W9: no full-data scoring of run index 1 or 2 before the lock. Decided Dec 4 (review G1,
+    # rigid rule f): run index 0 alone stays the default, without a refusal; --later-runs exports the later run
+    # indices too, beyond the plan, with a warning, and the manifest records it (the scores file copies it)
     held = three_runs(tmp_path)
-    assert fs.main(["export", str(held), "--out", str(tmp_path / "e0")]) == 2
-    err = capsys.readouterr().err
-    assert "not locked yet" in err and "--runs 1" in err and "an export" in err
-    assert not (tmp_path / "e0").exists()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e0")]) == 0
+    m = json.loads((tmp_path / "e0" / "manifest.json").read_text())
+    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and len(m["runs"]) == 3
+    assert m[fs.BEYOND_PLAN] == [] and m["run_limit_rule"] == fs.LIMIT_BEFORE_LOCK
+    shown = capsys.readouterr().out
+    assert "note: run index 0 alone: before the lock" in shown and "--later-runs" in shown
     assert fs.main(["export", str(held), "--out", str(tmp_path / "e2"), "--runs", "2"]) == 2
+    err = capsys.readouterr().err
+    assert "not locked yet" in err and "run index 0 alone" in err and "--later-runs" in err
+    assert not (tmp_path / "e2").exists()
     assert fs.main(["export", str(held), "--out", str(tmp_path / "e1"), "--runs", "1"]) == 0
     m = json.loads((tmp_path / "e1" / "manifest.json").read_text())
-    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and len(m["runs"]) == 3
+    assert m["run_limit"] == 1 and {r["run_index"] for r in m["runs"]} == {0} and m[fs.BEYOND_PLAN] == []
+    capsys.readouterr()
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "eall"), "--later-runs"]) == 0
+    m = json.loads((tmp_path / "eall" / "manifest.json").read_text())
+    assert m["run_limit"] is None and {r["run_index"] for r in m["runs"]} == {0, 1, 2} and len(m["runs"]) == 9
+    note = ("the export holds the configs of run index 1 and 2 of a held-out batch before its confirmatory data were "
+            "locked (export --later-runs): analysis plan §2 scores them on the full data only after the lock")
+    assert m[fs.BEYOND_PLAN] == [note] and m["run_limit_rule"] == fs.LIMIT_LATER_RUNS
+    assert f"warning: {note}" in capsys.readouterr().out
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e2l"), "--runs", "2", "--later-runs"]) == 0
+    m = json.loads((tmp_path / "e2l" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and {r["run_index"] for r in m["runs"]} == {0, 1} and m[fs.BEYOND_PLAN] == [note]
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e00"), "--runs", "0", "--later-runs"]) == 2
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))         # after the lock the flag changes nothing
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "elock"), "--later-runs"]) == 0
+    m = json.loads((tmp_path / "elock" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and m[fs.BEYOND_PLAN] == [] and m["run_limit_rule"] == "lock.json"
+
+
+def test_the_flag_for_later_runs_scores_them_beyond_the_plan_and_every_step_says_so(tmp_path, runs):
+    # the export's note reaches the scores file (compare copies the manifest's beyond_plan first)
+    held = three_runs(tmp_path)
+    m = fs.export(held, tmp_path / "e", later_runs=True)
+    meds, work = fake_meds(tmp_path / "meds"), tmp_path / "work"
+    fs.make_rows(meds, tmp_path / "e", work, run=lambda cfg, shard: frame(REFERENCE_ROWS), log=quiet)
+    doc = fs.compare(meds, tmp_path / "e", work, tmp_path / "s.json", log=quiet)
+    assert doc[fs.BEYOND_PLAN] == m[fs.BEYOND_PLAN] and len(doc[fs.BEYOND_PLAN]) == 1
 
 
 def test_export_of_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
@@ -652,11 +691,11 @@ def test_labels_write_each_config_s_rows_per_shard_and_resume(synthetic):
     assert res["configs"] == 7 and res["shards"] == 4 and res["written"] == 24 and res["failed"] == 4
     for name in OUTPUTS:
         for split, shard in SHARDS:
-            df = pl.read_parquet(work / "rows" / sha(name) / split / f"{shard}.parquet")
+            df = pl.read_parquet(store(work, meds) / "rows" / sha(name) / split / f"{shard}.parquet")
             assert df.columns == ["subject_id", "prediction_time", "boolean_value"]
-    assert pl.read_parquet(work / "rows" / sha("duplicate") / "train" / "0.parquet").height == 3
-    assert not (work / "rows" / sha("broken")).exists() or not list((work / "rows" / sha("broken")).rglob("*.parquet"))
-    errors = json.loads((work / "errors.json").read_text())
+    assert pl.read_parquet(store(work, meds) / "rows" / sha("duplicate") / "train" / "0.parquet").height == 3
+    assert not (store(work, meds) / "rows" / sha("broken")).exists() or not list((store(work, meds) / "rows" / sha("broken")).rglob("*.parquet"))
+    errors = json.loads((store(work, meds) / "errors.json").read_text())
     assert errors == {sha("broken"): {"error_type": "ValueError", "n_shards_failed": 4, "error_types": ["ValueError"],
                                       "infrastructure": False}}
     assert not list(work.rglob("*.tmp"))
@@ -665,31 +704,31 @@ def test_labels_write_each_config_s_rows_per_shard_and_resume(synthetic):
     calls.clear()
     assert fs.make_rows(meds, export, work, run=run, log=quiet)["written"] == 0
     assert sorted(calls) == sorted(("broken", s, n) for s, n in SHARDS)
-    (work / "rows" / sha("reference") / "train" / "1.parquet").unlink()
-    (work / "rows" / sha("reference") / "train" / ".1.parquet.123.tmp").write_bytes(b"cut off")
+    (store(work, meds) / "rows" / sha("reference") / "train" / "1.parquet").unlink()
+    (store(work, meds) / "rows" / sha("reference") / "train" / ".1.parquet.123.tmp").write_bytes(b"cut off")
     calls.clear()
     assert fs.make_rows(meds, export, work, run=run, log=quiet, only=[sha("reference")])["written"] == 1
     assert calls == [("reference", "train", "1")]
-    assert (work / "rows" / sha("reference") / "train" / "1.parquet").is_file()
+    assert (store(work, meds) / "rows" / sha("reference") / "train" / "1.parquet").is_file()
 
 
 def test_a_config_that_runs_again_loses_its_error(synthetic):
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("broken")])
-    assert sha("broken") in json.loads((work / "errors.json").read_text())
+    assert sha("broken") in json.loads((store(work, meds) / "errors.json").read_text())
 
     def fixed(cfg, shard):
         return fake_run(cfg.replace("broken", "reference"), shard)
 
     fs.make_rows(meds, export, work, run=fixed, log=quiet, only=[sha("broken")])
-    assert json.loads((work / "errors.json").read_text()) == {}
+    assert json.loads((store(work, meds) / "errors.json").read_text()) == {}
 
 
 def test_array_tasks_each_label_their_slice(synthetic):
     meds, export, work = synthetic
     done = [fs.make_rows(meds, export, work, run=fake_run, log=quiet, part=(i, 3))["configs"] for i in range(3)]
     assert sum(done) == 7
-    assert set(json.loads((work / "errors.json").read_text())) == {sha("broken")}
+    assert set(json.loads((store(work, meds) / "errors.json").read_text())) == {sha("broken")}
     raw = fs.score_configs(meds, export, work)                     # every slice done: compare can run
     assert raw["tasks"]["t1"]["configs"][sha("same_rows")]["equal"] is True
 
@@ -709,6 +748,54 @@ def test_the_export_s_configs_must_match_their_names(synthetic):
         fs.make_rows(meds, export, work, run=fake_run, log=quiet)
 
 
+def test_a_change_of_what_labels_the_rows_labels_every_config_again(synthetic, monkeypatch):
+    """Review G1, finding 1: the rows are kept per label version, the fingerprint of what labels them (the labelling
+    code, ACES and the packages it runs on, the dataset build). The same version reuses every shard; a change of any
+    part labels every config again, compare reads the current version's rows only, and the scores file says which
+    version it read."""
+    meds, export, work = synthetic
+    calls, lines = [], []
+
+    def run(cfg, shard):
+        calls.append(re.search(r"kind: (\w+)", cfg)[1])
+        return fake_run(cfg, shard)
+
+    fs.make_rows(meds, export, work, run=run, log=quiet)
+    assert len(calls) == 7 * 4
+    first = store(work, meds)
+    assert first.parent == work / fs.LABELS and (first / fs.VERSION).is_file()
+    version = json.loads((first / fs.VERSION).read_text())
+    assert version["version"] == first.name and version["packages"]["es-aces"] == "0.8.2"
+    assert set(version["code"]) >= {"fullscore._rows_job", "downstream._as_labels", "downstream._run_aces",
+                                    "tools/aces_runner.py"}
+    calls.clear()                                     # the same version: only the config that failed is tried again
+    assert fs.make_rows(meds, export, work, run=run, log=quiet)["already_written"] == 6 * 4 and set(calls) == {"broken"}
+    assert fs.compare(meds, export, work, work.parent / "s.json", log=quiet)["labels"]["version"] == first.name
+    real = fs._as_labels
+    changes = {
+        "the labelling code": lambda: monkeypatch.setattr(fs, "_as_labels", lambda df: real(df)),
+        "ACES or a package it runs on": lambda: monkeypatch.setattr(
+            fs, "label_packages", lambda: {**version["packages"], "es-aces": "0.8.3"}),
+        "the dataset build": lambda: (meds / "metadata" / "dataset.json").write_text(json.dumps(
+            {**json.loads((meds / "metadata" / "dataset.json").read_text()), "created_at": "2150-02-01T00:00:00"})),
+    }
+    seen = {first.name}
+    for what, change in changes.items():
+        change()
+        new = store(work, meds)
+        assert new.name not in seen, what
+        seen.add(new.name)
+        with pytest.raises(fs.FullScoreError, match=f"label version {new.name}"):
+            fs.score_configs(meds, export, work)                         # the old rows are not read
+        calls.clear()
+        res = fs.make_rows(meds, export, work, run=run, log=lines.append)
+        assert len(calls) == 7 * 4 and res["already_written"] == 0, what
+        assert any(f"label version {new.name}" in line for line in lines), lines
+        doc = fs.compare(meds, export, work, work.parent / "s.json", log=quiet)
+        assert doc["labels"]["version"] == new.name and doc["tasks"]["t1"]["configs"][sha("same_rows")]["equal"]
+    assert sorted(p.name for p in (work / fs.LABELS).iterdir()) == sorted(seen)      # older versions stay, unread
+
+
 # ---------------------------------------------------------------------------
 # Compare (cluster)
 # ---------------------------------------------------------------------------
@@ -719,7 +806,7 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
     raw = fs.score_configs(meds, export, work)
     assert raw["dataset"]["n_shards"] == 4 and raw["dataset"]["n_subjects"] == 6
     assert raw["dataset"]["dataset_name"] == "SYNTHETIC" and "created_at" not in raw["dataset"]
-    assert raw["s1"] == {"n_spans": 1, "n_spans_hospital": 1, "n_spans_icu": 0, "n_subjects_with_span": 1}
+    assert raw["s1"] == {"n_spans": 1, "n_spans_hospital": 1, "n_spans_icu": 0}
     task = raw["tasks"]["t1"]
     assert task["reference"] == sha("reference") and task["reference_runs"] is True
     c = task["configs"]
@@ -727,7 +814,7 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
 
     ref = c[sha("reference")]
     assert ref["reference"] is True and ref["runs"] is True and ref["equal"] is True and ref["equal_s1"] is True
-    assert (ref["n_rows"], ref["n_subjects"], ref["n_positive"], ref["n_rows_removed_s1"]) == (7, 6, 3, 1)
+    assert (ref["n_rows"], ref["n_subjects"], ref["n_positive"]) == (7, 6, 3) and "n_rows_removed_s1" not in ref
     assert (ref["jaccard_rows"], ref["jaccard_keys"], ref["label_agreement"]) == (1.0, 1.0, 1.0)
 
     same = c[sha("same_rows")]                                      # another text, the same rows
@@ -739,6 +826,8 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
     assert (miss["n_only_reference"], miss["n_only_config"], miss["n_label_differs"]) == (1, 0, 0)
     assert miss["jaccard_keys"] == 0.857 and miss["label_agreement"] == 1.0          # 6/7, rounded down
     assert miss["jaccard_rows"] == 0.857
+    assert miss["cells"] == {"common": 6, "only_reference": 1, "only_config": 0, "label_differs": 0, "keys_agree": 6,
+                             "keys_disagree": 0, "keys_only_reference": 1, "keys_only_config": 0}
 
     flip = c[sha("label_flip")]
     assert flip["equal"] is False and (flip["n_only_reference"], flip["n_only_config"], flip["n_label_differs"]) == (
@@ -752,9 +841,9 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
 
     span = c[sha("span_only")]                                      # S1 leaves the difference out of both sides
     assert span["equal"] is False and (span["n_only_reference"], span["n_only_config"]) == (1, 1)
-    assert span["equal_s1"] is True and span["digest_s1"] == ref["digest_s1"] != ref["digest"]
+    assert span["equal_s1"] is True and "digest_s1" not in span                # raw: S1's digest is kept apart
     assert (span["n_only_reference_s1"], span["n_only_config_s1"], span["n_label_differs_s1"]) == (0, 0, 0)
-    assert span["n_rows_removed_s1"] == 1 and span["jaccard_keys_s1"] == 1.0
+    assert span["jaccard_keys_s1"] == 1.0                                     # raw only: never written
 
     broken = c[sha("broken")]
     assert broken == {"reference": False, "runs": False, "error_type": "ValueError"}
@@ -781,23 +870,26 @@ def test_compare_writes_aggregates_only_with_small_counts_as_a_range(synthetic, 
     assert again["tasks"] == doc["tasks"] and (work / ".salt").read_text().strip() == salt
 
 
-def test_compare_withholds_the_indices_and_sizes_of_a_config_with_a_count_from_1_to_9(synthetic, tmp_path):
+def test_compare_withholds_the_comparison_of_a_config_with_a_count_from_1_to_9(synthetic, tmp_path):
+    """Review G1, finding 0: a config that is not the reference writes no size, and its comparison only when no
+    count of it is from 1 to 9 (here every config has at most 8 rows, so every one that differs is withheld); a
+    config with the reference's rows writes 0, 0, 0 and 1.0; the reference keeps its sizes; nothing under S1 but the
+    equal flags."""
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
     c = doc["tasks"]["t1"]["configs"]
     ref, same, miss, span = (c[sha(n)] for n in ("reference", "same_rows", "missing_row", "span_only"))
-    assert (ref["n_rows"], ref["n_rows_removed_s1"], ref["jaccard_rows"]) == ("1-9", "1-9", 1.0)   # sizes kept
-    assert (same["n_rows"], same["jaccard_rows"], same["jaccard_keys_s1"]) == ("1-9", 1.0, 1.0)    # nothing small
-    assert (miss["n_only_reference"], span["n_only_reference"], span["n_only_reference_s1"]) == ("1-9", "1-9", 0)
-    for f in fs.INDICES:
-        assert miss[f] is None and miss[f + "_s1"] is None and span[f] is None, f
-        assert span[f + "_s1"] == 1.0, f                              # equal under S1: its S1 indices stay
+    assert (ref["n_rows"], ref["jaccard_rows"], ref["comparison_withheld"]) == ("1-9", 1.0, False)   # sizes kept
+    assert (same["n_only_reference"], same["jaccard_rows"], same["comparison_withheld"]) == (0, 1.0, False)
     for e in (miss, span):
-        assert all(e[f] is None for f in fs.ENTRY_SIZES)
-        assert all(v is None for counts in e["splits"].values() for v in counts.values())
-        assert e["digest"] and e["equal"] is False                     # what stays
-    assert doc["withheld"] == fs.WITHHELD and "jaccard_rows" in doc["withheld"]
+        assert e["comparison_withheld"] is True and e["equal"] is False and e["digest"], e     # what stays
+        assert all(e[f] is None for f in fs.COMPARED if f != "equal"), e
+    assert span["equal_s1"] is True                                   # equal under S1: the flag stays
+    for e in (same, miss, span):
+        assert not {*fs.SIZES, "splits", "one_label", "n_rows_removed_s1", "digest_s1"} & set(e), e
+        assert not {k for k in e if k.endswith("_s1")} - {"equal_s1", "equal_alternatives_s1"}, e
+    assert doc["withheld"] == fs.WITHHELD and "comparison_withheld" in doc["withheld"]
 
 
 def test_a_digest_tells_equality_only(synthetic, tmp_path):
@@ -809,12 +901,18 @@ def test_a_digest_tells_equality_only(synthetic, tmp_path):
     b = fs.score_configs(meds, export, other)["tasks"]["t1"]["configs"]
     assert a[sha("reference")]["digest"] != b[sha("reference")]["digest"]        # another salt
     assert {k: v["equal"] for k, v in a.items() if v["runs"]} == {k: v["equal"] for k, v in b.items() if v["runs"]}
+    # the same rows in another task: another digest (keyed with the task, review G1 finding 0)
+    two = write_export(tmp_path / "two", {"single": "label_flip"}, task="t2")
+    fs.make_rows(meds, two, work, run=fake_run, log=quiet)
+    t2 = fs.score_configs(meds, two, work)["tasks"]["t2"]["configs"]
+    assert t2[sha("reference")]["digest"] != a[sha("reference")]["digest"]
+    assert t2[sha("reference")]["equal"] is True and t2[sha("label_flip")]["equal"] is False
 
 
 def test_compare_refuses_labels_that_are_not_complete(synthetic):
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
     with pytest.raises(fs.FullScoreError, match="1 of the 7 configs"):
         fs.score_configs(meds, export, work)
 
@@ -848,7 +946,7 @@ def test_compare_counts_rows_subjects_and_positives_per_split(synthetic, tmp_pat
     ref = doc["tasks"]["t1"]["configs"][sha("reference")]
     assert ref["splits"]["train"] == {"n_rows": "1-9", "n_subjects": "1-9", "n_positive": "1-9"}
     assert ref["splits"]["held_out"] == {"n_rows": None, "n_subjects": None, "n_positive": None}   # withheld
-    assert ref["n_rows_removed_s1"] == "1-9"
+    assert "splits" not in doc["tasks"]["t1"]["configs"][sha("duplicate")]           # not the reference: no size
     assert_no_small_counts(doc)
 
 
@@ -878,8 +976,7 @@ def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
     alts = task["alternatives"]
     assert list(alts) == sorted(ALTERNATIVES)
     assert alts["cohort.sampling"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
-    assert alts["codes.x"] == {"sha": sha("ref_again"), "runs": True, "n_rows": 7, "n_subjects": 6, "n_positive": 3,
-                               "equal": True, "equal_s1": True}
+    assert alts["codes.x"] == {"sha": sha("ref_again"), "runs": True, "equal": True, "equal_s1": True}   # no size
     assert (alts["outcome.boundary"]["equal"], alts["outcome.boundary"]["equal_s1"]) == (False, False)
     assert (alts["timing.s1"]["equal"], alts["timing.s1"]["equal_s1"]) == (False, True)
     c = task["configs"]
@@ -895,7 +992,8 @@ def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
         assert (c[sha(name)]["equal_alternatives"], c[sha(name)]["equal_alternatives_s1"]) == ([], [])
     assert c[sha("broken")] == {"reference": False, "runs": False, "error_type": "ValueError"}   # no rows to compare
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
-    assert doc["tasks"]["t1"]["alternatives"]["codes.x"]["n_rows"] == "1-9"
+    assert doc["tasks"]["t1"]["alternatives"]["codes.x"] == alts["codes.x"]
+    assert doc["tasks"]["t1"]["configs"][sha("flip_again")]["equal_alternatives"] == ["outcome.boundary"]
     assert_no_small_counts(doc)
     # an export made before alternatives were exported: nothing about them in the scores
     task = fs.score_configs(meds, write_export(tmp_path / "old", ALL), work)["tasks"]["t1"]
@@ -956,7 +1054,7 @@ def test_labels_take_a_failure_of_the_job_from_its_cause_and_a_config_s_own_erro
                                                 "adaptive": "late_own"})
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    errors = json.loads((work / "errors.json").read_text())
+    errors = json.loads((store(work, meds) / "errors.json").read_text())
     assert errors[sha("aces_numpy_oom")] == {"error_type": "AcesError(_ArrayMemoryError)", "n_shards_failed": 4,
                                              "error_types": ["AcesError(_ArrayMemoryError)"], "infrastructure": True}
     # out of memory on held_out, the first failed shard in sorted order, and an error of its own on train: its own
@@ -967,8 +1065,9 @@ def test_labels_take_a_failure_of_the_job_from_its_cause_and_a_config_s_own_erro
     assert e.value.configs == [sha("aces_numpy_oom")]                 # "late_own" does not run: no repeat
 
 
-def _attempt(work: Path, name: str) -> dict:
-    return json.loads((work / "attempts" / f"{sha(name)}.json").read_text())
+def _attempt(folder: Path, name: str) -> dict:
+    """The attempt record of a config in the folder of the label version."""
+    return json.loads((folder / "attempts" / f"{sha(name)}.json").read_text())
 
 
 def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_its_own(tmp_path):
@@ -977,7 +1076,7 @@ def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_i
     work = tmp_path / "work"
     res = fs.make_rows(meds, export, work, run=fake_run, log=quiet)
     assert (res["configs"], res["configs_failed"], res["configs_stopped"]) == (8, 7, 5)
-    errors = json.loads((work / "errors.json").read_text())
+    errors = json.loads((store(work, meds) / "errors.json").read_text())
     assert errors[sha("oom")] == {"error_type": "MemoryError", "n_shards_failed": 4, "error_types": ["MemoryError"],
                                   "infrastructure": True}
     assert {k: (errors[sha(k)]["error_type"], errors[sha(k)]["infrastructure"]) for k in JOB_STOPS} == {
@@ -988,18 +1087,21 @@ def test_labels_record_whether_a_config_stopped_for_the_job_or_for_an_error_of_i
                                    "error_types": ["MemoryError", "ValueError"], "infrastructure": False}
     assert errors[sha("broken")]["infrastructure"] is False
     # every config that had shards to label records the highest attempt of a labels call that labelled it
-    assert all(_attempt(work, n) == {"attempt": 1} for n in STOPPED.values())
+    assert all(_attempt(store(work, meds), n) == {"attempt": 1} for n in STOPPED.values())
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("oom")], attempt=2)
-    assert _attempt(work, "oom") == {"attempt": 2} and _attempt(work, "disk") == {"attempt": 1}
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2} and _attempt(store(work, meds), "disk") == {"attempt": 1}
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    assert _attempt(work, "oom") == {"attempt": 2}
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2}
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("reference")], attempt=2)
-    assert _attempt(work, "reference") == {"attempt": 1}                # nothing left to label: no new attempt
+    assert _attempt(store(work, meds), "reference") == {"attempt": 1}                # nothing left to label: no new attempt
     with pytest.raises(fs.FullScoreError, match="attempt"):
         fs.make_rows(meds, export, work, run=fake_run, log=quiet, attempt=0)
 
 
-def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_repeat(tmp_path, capsys):
+def test_compare_attempt_1_writes_partial_scores_when_the_job_stopped_and_gives_the_repeat(tmp_path, capsys):
+    """Decided Dec 4 (review G1, rigid rule d): the configs whose labels job stopped are pending, never equal, and
+    the scores of every other config are written, in a file stamped partial; the repeat is written next to it, and
+    compare exits with code 3."""
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", STOPPED)
     work = tmp_path / "work"
@@ -1008,7 +1110,15 @@ def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_r
     with pytest.raises(fs.RepeatNeeded, match="5 of the 8 configs") as e:
         fs.compare(meds, export, work, out, log=quiet)
     assert e.value.configs == sorted(sha(n) for n in JOB_STOPS)        # "half" and "broken" do not run: no repeat
-    assert not out.exists()
+    doc = json.loads(out.read_text())
+    assert (doc["partial"], doc["n_pending"], doc["attempt"], e.value.scores) == (True, 5, 1, out)
+    c = doc["tasks"]["t1"]["configs"]
+    for n in JOB_STOPS:
+        assert c[sha(n)] == {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}, n
+    assert c[sha("reference")]["runs"] is True and c[sha("half")] == {"reference": False, "runs": False,
+                                                                     "error_type": "ValueError"}
+    assert doc["tasks"]["t1"]["reference_runs"] is True and "reference_pending" not in doc["tasks"]["t1"]
+    assert_no_small_counts(doc)
     repeat = tmp_path / "fullscore" / "dev-x" / "full_scores.repeat.sh"
     assert e.value.path == repeat and e.value.commands == [ln for ln in repeat.read_text().splitlines()
                                                            if ln.startswith(("JOB=", "sbatch "))]
@@ -1022,13 +1132,15 @@ def test_compare_attempt_1_writes_no_scores_when_the_job_stopped_and_gives_the_r
     for cmd in (labels, then):
         assert (f",EXPORT_DIR={export.resolve()}," in cmd and f",MEDS_ROOT={meds.resolve()}," in cmd
                 and f",FS_WORK={work.resolve()}," in cmd)
-    # the command line: exit code 3, and on stdout the number of configs and the commands; still no scores file
+    # the command line: exit code 3, and on stdout the number of configs and the commands; the partial scores file
     argv = ["compare", "--meds-root", str(meds), "--export", str(export), "--work", str(work), "--out", str(out),
             "--name", "dev-x"]
     assert fs.main(argv) == 3
     shown = capsys.readouterr().out
     assert "5 configs" in shown and labels in shown and then in shown and str(repeat) in shown
-    assert not out.exists()
+    assert f"compare --attempt 1 wrote partial scores to {out}: the labels of 5 of the 8 configs" in shown
+    assert "warning: the scores are partial: 5 configs pending, never equal" in shown
+    assert json.loads(out.read_text())["partial"] is True and repeat.is_file()
     assert fs.main([*argv, "--attempt", "0"]) == 2
 
 
@@ -1037,15 +1149,25 @@ def test_compare_attempt_2_counts_a_config_that_stopped_again_as_not_running(tmp
     export = write_export(tmp_path / "export", STOPPED)
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    with pytest.raises(fs.FullScoreError, match="5 of the 5 configs whose labels stopped"):
-        fs.score_configs(meds, export, work, attempt=2)               # the repeat has not run: nothing is marked
+    with pytest.raises(fs.RepeatNeeded, match="5 of the 8 configs stopped for memory, time or the file system and "
+                                              "no labels call of --attempt 2 or more has labelled them") as e:
+        fs.score_configs(meds, export, work, attempt=2)               # the repeat has not run: they are pending
+    assert e.value.attempt == 2 and e.value.raw["pending"]["repeat"] == sorted(sha(n) for n in JOB_STOPS)
 
     def repeat(cfg, shard):              # four times the memory and time: "slow" finishes, the others stop again
         return fake_run(cfg.replace("slow", "reference"), shard)
 
     fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
-    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet, attempt=2)
+    lines = []
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=lines.append, attempt=2)
     assert doc["attempt"] == 2 and json.loads((tmp_path / "s.json").read_text()) == doc
+    assert (doc["partial"], doc["n_pending"], doc[fs.BEYOND_PLAN]) == (False, 0, [])
+    twice = sorted(sha(n) for n in ("oom", "aces_oom", "numpy_oom", "disk"))
+    named = fs.sha_prefixes(twice, fs.task_configs(doc["manifest"])["t1"])
+    assert (f"4 configs whose labels job stopped twice for memory, time or the file system count as not running "
+            f"(JobStoppedTwice; analysis plan §9: the job is repeated once): {', '.join(named)}. Beyond the plan, at "
+            "your request and recorded in the scores: compare --stopped-twice-pending leaves them pending; labels "
+            "--attempt 3 or --relabel labels them again") in lines
     c = doc["tasks"]["t1"]["configs"]
     for n in ("oom", "aces_oom", "numpy_oom", "disk"):
         assert c[sha(n)] == {"reference": False, "runs": False, "error_type": "JobStoppedTwice"}, n
@@ -1053,6 +1175,23 @@ def test_compare_attempt_2_counts_a_config_that_stopped_again_as_not_running(tmp
     assert c[sha("slow")]["runs"] is True and c[sha("slow")]["equal"] is True       # what the finished job gives
     assert c[sha("half")] == c[sha("broken")] == {"reference": False, "runs": False, "error_type": "ValueError"}
     assert_no_small_counts(doc)
+    # beyond plan §9 at the user's request: pending instead of not running, partial, recorded; no repeat to run
+    lines.clear()
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=lines.append, attempt=2, stopped_twice_pending=True)
+    c = doc["tasks"]["t1"]["configs"]
+    assert (doc["partial"], doc["n_pending"]) == (True, 4) and not fs.repeat_path(tmp_path / "s.json").exists()
+    for s in twice:
+        assert c[s] == {"reference": False, "runs": None, "pending": True, "pending_reason": "stopped_twice"}
+    assert doc[fs.BEYOND_PLAN] == ["4 configs whose labels job stopped twice for memory, time or the file system "
+                                   "left pending instead of not running (compare --stopped-twice-pending): analysis "
+                                   "plan §9 counts them as not running"]
+    assert any(line.startswith("warning: 4 configs whose labels job stopped twice") and named[0] in line
+               for line in lines), lines
+    argv = ["compare", "--meds-root", str(meds), "--export", str(export), "--work", str(work), "--out",
+            str(tmp_path / "s2.json"), "--attempt", "2"]
+    assert fs.main([*argv, "--stopped-twice-pending"]) == 0                  # partial, and no repeat: exit code 0
+    assert json.loads((tmp_path / "s2.json").read_text())["n_pending"] == 4
+    assert fs.main(argv) == 0 and json.loads((tmp_path / "s2.json").read_text())["partial"] is False
 
 
 def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
@@ -1060,7 +1199,7 @@ def test_a_shard_without_rows_or_error_is_a_killed_job_repeated_once(tmp_path):
     export = write_export(tmp_path / "export", ALL)
     work = tmp_path / "work"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # its array task was killed
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # its array task was killed
     with pytest.raises(fs.RepeatNeeded, match="1 of the 7 configs") as e:
         fs.score_configs(meds, export, work)
     assert e.value.configs == [sha("missing_row")]
@@ -1105,10 +1244,10 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
 
     fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet)     # before the repeat the first job resumes
     assert set(calls) == {*JOB_STOPS, "half", "broken"}
-    assert all(_attempt(work, n) == {"attempt": 1} for n in JOB_STOPS)
+    assert all(_attempt(store(work, meds), n) == {"attempt": 1} for n in JOB_STOPS)
     fs.make_rows(meds, export, work, run=repeat, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
     twice = ("oom", "aces_oom", "numpy_oom")
-    marks = {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")}
+    marks = {n: (store(work, meds) / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")}
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)          # compare --attempt 1 again
     c = doc["tasks"]["t1"]["configs"]
     for n in twice:
@@ -1121,52 +1260,99 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
     assert set(calls) == {"half", "broken"}                  # errors of their own, never repeated: tried again
     assert (res["configs_not_labelled_again"], res["configs_stopped_twice"], res["configs_failed"]) == (4, 3, 6)
     assert any(line.startswith("not labelled again: 4 configs that the repeat labelled") for line in lines), lines
-    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks   # marks stay
+    assert {n: (store(work, meds) / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks   # marks stay
     calls.clear()
     res = fs.make_rows(meds, export, work, run=recorded(repeat), log=quiet, only=[sha(n) for n in JOB_STOPS],
                        attempt=2)                                                   # the repeat submitted again
     assert set(calls) == {"disk"} and (res["configs_not_labelled_again"], res["configs_stopped_twice"]) == (3, 3)
-    assert {n: (work / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks
-    assert all(_attempt(work, n) == {"attempt": 2} for n in (*twice, "disk"))
+    assert {n: (store(work, meds) / "errors" / f"{sha(n)}.json").read_text() for n in (*twice, "disk")} == marks
+    assert all(_attempt(store(work, meds), n) == {"attempt": 2} for n in (*twice, "disk"))
     assert fs.score_configs(meds, export, work, attempt=2)["tasks"]["t1"]["configs"][sha("oom")]["error_type"] == (
         fs.JOB_STOPPED_TWICE)
-    # a further try would be outside plan §9, and --attempt 3 is refused: nothing is labelled, nothing recorded
+    assert doc[fs.BEYOND_PLAN] == []                                    # within plan §9: nothing to record
+
+
+def test_a_config_is_labelled_beyond_its_repeat_only_when_asked_with_a_warning_and_a_record(tmp_path):
+    """Decided Dec 4: a process rule warns and stamps instead of refusing. --relabel labels again a config that the
+    repeat left as it left it, and --attempt 3 or more is a further try; each warns, is recorded per config, and the
+    scores file lists it under beyond_plan, which the export's own notes precede."""
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", STOPPED)
+    manifest = json.loads((export / "manifest.json").read_text())
+    (export / "manifest.json").write_text(json.dumps({**manifest, fs.BEYOND_PLAN: ["a note of the export"]}))
+    work = tmp_path / "work"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha(n) for n in JOB_STOPS], attempt=2)
+    calls, lines = [], []
+
+    def recorded(cfg, shard):
+        calls.append(re.search(r"kind: (\w+)", cfg)[1])
+        return fake_run(cfg, shard)
+
+    res = fs.make_rows(meds, export, work, run=recorded, log=lines.append, only=[sha("oom")], attempt=2)
+    assert not calls and res["configs_not_labelled_again"] == 1               # by default, as the repeat left it
+    assert any("--relabel labels them again" in line for line in lines)
+    lines.clear()
+    res = fs.make_rows(meds, export, work, run=recorded, log=lines.append, only=[sha("oom")], attempt=2,
+                       relabel=True)
+    assert set(calls) == {"oom"} and (res["configs_relabelled"], res["configs_not_labelled_again"]) == (1, 0)
+    assert any(line.startswith("warning: labelled again with --relabel: 1 config that the repeat had labelled")
+               for line in lines), lines
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2, "relabelled": True}
     calls.clear()
-    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
-        fs.make_rows(meds, export, work, run=recorded(fake_run), log=quiet, only=[sha("oom")], attempt=3)
-    assert not calls and _attempt(work, "oom") == {"attempt": 2}
-    with pytest.raises(fs.FullScoreError, match=r"not 3: the labels job is repeated once"):
-        fs.score_configs(meds, export, work, attempt=3)
+    lines.clear()
+    fs.make_rows(meds, export, work, run=recorded, log=lines.append, only=[sha("disk")], attempt=3)
+    assert set(calls) == {"disk"} and _attempt(store(work, meds), "disk") == {"attempt": 3}
+    assert any(line.startswith("warning: --attempt 3 goes beyond analysis plan §9, which repeats the labels job once")
+               for line in lines), lines
+    assert _attempt(store(work, meds), "oom") == {"attempt": 2, "relabelled": True}            # the record stays
+    lines.clear()
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=lines.append, attempt=3)
+    c = doc["tasks"]["t1"]["configs"]
+    assert c[sha("oom")]["error_type"] == c[sha("disk")]["error_type"] == fs.JOB_STOPPED_TWICE      # stopped again
+    assert doc["attempt"] == 3 and doc[fs.BEYOND_PLAN] == [
+        "a note of the export",
+        "compare ran with --attempt 3: analysis plan §9 repeats the labels job once (--attempt 2)",
+        "the labels of 1 config come from a labels call with --attempt 3 or more (3 at most): analysis plan §9 "
+        "repeats the labels job once",
+        "1 config labelled again with labels --relabel after the repeat: analysis plan §9 repeats the labels job once"]
+    assert any(line.startswith("warning: --attempt 3 goes beyond analysis plan §9") for line in lines), lines
 
 
 def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_aside(tmp_path):
     """A file at --out is what the last compare to it wrote, and only a repeat still to run is at <scores>.repeat.sh
-    (review A-4): an older scores file is moved aside when compare starts, so a compare that ends with exit code 3 or
-    a refusal leaves none there; a repeat is moved aside once compare writes the scores it led to."""
+    (review A-4): an older scores file is moved aside when compare starts, so a compare that ends with exit code 3
+    leaves its partial scores there and a refusal leaves none; a repeat is moved aside once compare writes scores
+    that need none."""
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", ALL)
     work, out = tmp_path / "work", tmp_path / "fullscore" / "x" / "full_scores.json"
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
     first = fs.compare(meds, export, work, out, log=quiet)
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # an array task killed in a later round
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # an array task killed in a later round
     with pytest.raises(fs.RepeatNeeded):
         fs.compare(meds, export, work, out, log=quiet)
-    assert not out.exists() and fs.repeat_path(out).is_file()
+    partial = json.loads(out.read_text())
+    assert partial["partial"] is True and partial["tasks"]["t1"]["configs"][sha("missing_row")]["pending"] is True
+    assert fs.repeat_path(out).is_file()
     aside = list(out.parent.glob("full_scores.before-*.json"))
     assert len(aside) == 1 and json.loads(aside[0].read_text()) == first
     assert re.fullmatch(r"full_scores\.before-\d{8}T\d{6}\.json", aside[0].name)
-    with pytest.raises(fs.FullScoreError, match="not labelled again"):
-        fs.compare(meds, export, work, out, log=quiet, attempt=2)               # the repeat has not run: refused
-    assert not out.exists() and fs.repeat_path(out).is_file()                   # the repeat still to run stays
+    with pytest.raises(fs.RepeatNeeded, match="no labels call of --attempt 2 or more has labelled them"):
+        fs.compare(meds, export, work, out, log=quiet, attempt=2)        # the repeat has not run: partial again
+    assert json.loads(out.read_text())["partial"] is True and fs.repeat_path(out).is_file()     # still to run
+    with pytest.raises(fs.FullScoreError, match="no labels call has started on them"):
+        fs.compare(meds, write_export(tmp_path / "other", {"single": "flip_again"}), work, out, log=quiet)
+    assert not out.exists() and fs.repeat_path(out).is_file()                   # a refusal: no scores, the repeat stays
     fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("missing_row")], attempt=2)
     doc = fs.compare(meds, export, work, out, log=quiet, attempt=2)
-    assert json.loads(out.read_text()) == doc and not fs.repeat_path(out).exists()
+    assert json.loads(out.read_text()) == doc and doc["partial"] is False and not fs.repeat_path(out).exists()
     assert len(list(out.parent.glob("full_scores.repeat.before-*.sh"))) == 1
-    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 1
+    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 3
     # moved aside twice in one second: neither file is written over
     for _ in range(2):
         fs.compare(meds, export, work, out, log=quiet, attempt=2)
-    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 3
+    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 5
 
 
 def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, monkeypatch, capsys):
@@ -1186,7 +1372,7 @@ def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, m
     monkeypatch.setattr(fs, "make_rows", lambda *a, **k: make_rows(*a, **k, run=fake_run, log=quiet))
     assert fs.main(["labels", *common]) == 0 and not err.exists()
     assert fs.main(compare) == 0 and not err.exists() and out.is_file()
-    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
+    (store(work, meds) / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
     assert fs.main(compare) == 3
     text = err.read_text()
     assert text.startswith("RepeatNeeded: the labels of 1 of the 7 configs stopped for memory, time or the file "
@@ -1206,24 +1392,34 @@ def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, m
     assert not err.exists()
 
 
-def test_an_attempt_other_than_one_or_two_is_refused_with_its_reason_in_the_error_file(tmp_path):
-    """Plan §9: the labels job is repeated once, so --attempt is 1 (the first job) or 2 (its repeat). labels and
-    compare refuse any other (exit code 2), with the reason in --error-file as other refusals; labels labels nothing
-    and records no attempt."""
+def test_an_attempt_below_one_is_refused_and_one_above_two_is_allowed_with_a_warning(tmp_path, monkeypatch,
+                                                                                      capsys):
+    """Plan §9: the labels job is repeated once, so --attempt is 1 (the first job) or 2 (its repeat). Below 1 is no
+    attempt: labels and compare refuse it (exit code 2), with the reason in --error-file as other refusals, and
+    labels labels nothing. Above 2 is a further try beyond the plan, allowed with a warning (decided Dec 4)."""
     assert fs.MAX_ATTEMPT == 2
+    assert fs.check_attempt(1, "labels") is None and fs.check_attempt(2, "compare") is None
+    assert fs.check_attempt(3, "labels").startswith("--attempt 3 goes beyond analysis plan §9")
     meds = fake_meds(tmp_path / "meds")
     export = write_export(tmp_path / "export", ALL)
     work, out, err = tmp_path / "work", tmp_path / "s" / "full_scores.json", tmp_path / "status" / "job.error.txt"
     common = ["--meds-root", str(meds), "--export", str(export), "--work", str(work), "--error-file", str(err)]
-    for attempt in ("3", "0"):
-        assert fs.main(["labels", *common, "--attempt", attempt]) == 2
-        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first labels job and 2 for its "
-                                          f"repeat, not {attempt}: the labels job is repeated once")
-        assert not work.exists()
-        assert fs.main(["compare", *common, "--out", str(out), "--attempt", attempt]) == 2
-        assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first compare and 2 after the "
-                                          f"repeat of the labels job, not {attempt}: the labels job is repeated once")
-        assert not out.exists() and not fs.repeat_path(out).exists()
+    assert fs.main(["labels", *common, "--attempt", "0"]) == 2
+    assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first labels job and 2 for its repeat "
+                                      "(or more, for a try beyond analysis plan §9), not 0")
+    assert not work.exists()
+    assert fs.main(["compare", *common, "--out", str(out), "--attempt", "0"]) == 2
+    assert err.read_text().startswith("FullScoreError: --attempt is 1 for the first compare and 2 after the repeat of "
+                                      "the labels job (or more, for a try beyond analysis plan §9), not 0")
+    assert not out.exists() and not fs.repeat_path(out).exists()
+    make_rows = fs.make_rows
+    monkeypatch.setattr(fs, "make_rows", lambda *a, **k: make_rows(*a, **k, run=fake_run))
+    capsys.readouterr()
+    assert fs.main(["labels", *common, "--attempt", "3"]) == 0 and not err.exists()
+    assert "warning: --attempt 3 goes beyond analysis plan §9" in capsys.readouterr().out
+    assert fs.main(["compare", *common, "--out", str(out), "--attempt", "3"]) == 0
+    doc = json.loads(out.read_text())
+    assert doc["attempt"] == 3 and len(doc[fs.BEYOND_PLAN]) == 2 and "warning: --attempt 3" in capsys.readouterr().out
 
 
 def test_compare_refuses_configs_that_no_labels_call_has_started_on(tmp_path, capsys):
@@ -1268,7 +1464,8 @@ def test_a_reference_that_stops_twice_leaves_the_batch_unscored(tmp_path, batch)
     assert task["reference_runs"] is False
     assert task["configs"][fs.config_sha(REF)] == {"reference": True, "runs": False,
                                                    "error_type": fs.JOB_STOPPED_TWICE}
-    with pytest.raises(fs.FullScoreError, match="reference"):
+    # its task's runs are left out (rule e, below); the batch's one task: nothing is left to apply
+    with pytest.raises(fs.FullScoreError, match="the reference of every task of the batch .1 task. did not run"):
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
     assert not (tmp_path / "out").exists()
 
@@ -1343,32 +1540,31 @@ def test_refs_gives_each_reference_its_size_and_checks_its_second_reference_and_
     r1 = t["t1"]["reference"]
     assert (r1["runs"], r1["n_rows"], r1["n_subjects"], r1["n_positive"], r1["n_positive_train"]) == (
         True, "1-9", "1-9", "1-9", "1-9")
-    assert (r1["share_positive"], r1["n_rows_removed_s1"], r1["one_label"], r1["no_rows"]) == (None, "1-9", False, False)
+    assert (r1["share_positive"], r1["one_label"], r1["no_rows"]) == (None, False, False)
+    assert "n_rows_removed_s1" not in r1                                   # not written for any entry
     assert r1["splits"]["held_out"] == {"n_rows": None, "n_subjects": None, "n_positive": None}    # withheld
     assert t["t2"]["reference"]["one_label"] is True and t["t4"]["reference"]["no_rows"] is True
     assert t["t3"]["reference"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
     assert t["t1"]["second_reference"] == {
         "exists": True, "sha": sha("same_rows"), "runs": True, "equal": True, "equal_s1": True,
-        "n_only_reference": 0, "n_only_second": 0, "n_label_differs": 0,
-        "n_only_reference_s1": 0, "n_only_second_s1": 0, "n_label_differs_s1": 0}
-    t5 = t["t5"]["second_reference"]
-    assert (t5["equal"], t5["equal_s1"], t5["n_only_reference"], t5["n_only_second"], t5["n_label_differs"]) == (
-        False, True, "1-9", "1-9", 0)
+        "comparison_withheld": False, "n_only_reference": 0, "n_only_second": 0, "n_label_differs": 0}
+    t5 = t["t5"]["second_reference"]                     # 1 row only on each side: withheld
+    assert (t5["equal"], t5["equal_s1"], t5["comparison_withheld"]) == (False, True, True)
+    assert (t5["n_only_reference"], t5["n_only_second"], t5["n_label_differs"]) == (None, None, None)
     assert t["t3"]["second_reference"] == {"exists": False}
     alts = t["t1"]["alternatives"]
-    assert alts["a.equal"] == {"sha": sha("ref_again"), "runs": True, "n_rows": "1-9", "n_positive": "1-9",
-                               "equal": True, "equal_s1": True, "changes_no_row": True}
+    assert alts["a.equal"] == {"sha": sha("ref_again"), "runs": True, "equal": True, "equal_s1": True,
+                               "changes_no_row": True}                         # no size: not the reference
     assert (alts["a.differs"]["equal"], alts["a.differs"]["changes_no_row"]) == (False, False)
-    assert (alts["a.differs"]["n_rows"], alts["a.differs"]["n_positive"]) == (None, None)   # 1 label change: withheld
     assert report["scores"]["withheld"] == fs.WITHHELD
     assert alts["a.broken"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError",
                                 "changes_no_row": None}
     assert t["t3"]["alternatives"]["b.span"]["equal"] is None              # its reference did not run
     assert report["counts"] == {
-        "tasks": 5, "references_ran": 4, "references_not_run": 1, "references_no_rows": 1,
+        "tasks": 5, "references_ran": 4, "references_not_run": 1, "references_pending": 0, "references_no_rows": 1,
         "references_one_label": 1, "second_references": 3, "second_references_not_run": 0,
-        "references_differ": 2, "references_differ_s1": 1, "alternatives": 4, "alternatives_not_run": 1,
-        "alternatives_equal_reference": 1}
+        "second_references_pending": 0, "references_differ": 2, "references_differ_s1": 1, "alternatives": 4,
+        "alternatives_not_run": 1, "alternatives_pending": 0, "alternatives_equal_reference": 1}
 
 
 def test_refs_for_development_tasks_prints_the_tables(tmp_path, ref_scores, capsys):
@@ -1377,10 +1573,12 @@ def test_refs_for_development_tasks_prints_the_tables(tmp_path, ref_scores, caps
     assert "t1" in shown and "a.equal" in shown and "| Task |" in shown
     md = (tmp_path / "dev-refs" / "references.md").read_text()
     assert md.splitlines()[0].startswith("Development tasks") and "changes no row on the full data" in md
-    for text in (md, shown):         # an alternative's sizes withheld: it differs from the reference by 1 label
-        assert "| t1 | a.differs | yes | withheld | withheld | no |" in text
-        assert "| t1 | a.equal | yes | 1-9 | 1-9 | yes |" in text
-    assert "An alternative's rows and positives are withheld when it differs" in md
+    for text in (md, shown):         # no alternative's size; the second reference's counts withheld (1 row a side)
+        assert "| t1 | a.differs | yes | no |  |" in text
+        assert "| t1 | a.equal | yes | yes | its other answer changes no row on the full data |" in text
+        assert "| t5 | yes | yes | no | withheld | withheld | withheld | yes |" in text
+        assert "Rows S1 leaves out" not in text and "| One label only |" in text
+    assert "Only the references' sizes are written." in md
 
 
 def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie(tmp_path, ref_scores, capsys):
@@ -1401,6 +1599,36 @@ def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie
         first = (out / f).read_text().splitlines()[0]
         assert "For Howie" in first and "held-out per-task values" in first, f
     assert json.loads((out / "references.json").read_text())["tasks"]["t1"]["reference"]["runs"] is True
+
+
+def test_refs_shows_what_is_pending_and_the_steps_beyond_the_plan(tmp_path):
+    """A partial scores file (compare, review G1 rigid rule d) and steps beyond the plan reach the refs report: its
+    first lines say so, a pending reference, second reference or alternative is neither run nor not run, and the
+    tables say pending."""
+    ref = {"reference": True, "runs": True, "n_rows": 2250, "n_subjects": 2000, "n_positive": 150,
+           "splits": {"train": {"n_rows": 2000, "n_subjects": 1800, "n_positive": 120}}, "one_label": False,
+           "equal": True, "equal_s1": True}
+    pend = {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}
+    doc = {"partial": True, "n_pending": 3, fs.BEYOND_PLAN: ["compare ran with --attempt 3", "another step"],
+           "tasks": {"a": {"reference": "r", "reference_runs": True, "configs": {"r": ref, "g": pend},
+                           "alternatives": {"k": {"sha": "p", "runs": None, "pending": True}}},
+                     "b": {"reference": "x", "reference_runs": None, "reference_pending": True,
+                           "configs": {"x": {**pend, "reference": True}}}},
+           "manifest": {"tasks": {"a": {"folder": "f/a", "second_reference": "g"},
+                                  "b": {"folder": "f/b", "second_reference": None}},
+                        "heldout": False, "task_root": "eval/tasks/dev"},
+           "export": {"heldout": False}}
+    report = fs.references_report(doc)
+    c = report["counts"]
+    assert (c["references_ran"], c["references_not_run"], c["references_pending"]) == (1, 0, 1)
+    assert (c["second_references_pending"], c["alternatives_pending"], c["alternatives_not_run"]) == (1, 1, 0)
+    lines = fs.references_lines(report)
+    assert lines[:3] == ["beyond the analysis plan, as asked for: compare ran with --attempt 3",
+                         "beyond the analysis plan, as asked for: another step",
+                         "PARTIAL: 3 configs of the scores file are pending (their labels job waits for the repeat, "
+                         "analysis plan §9): references 1, second references 1, alternatives 1"]
+    tables = "\n".join(fs.references_tables(report))
+    assert "| b | pending | - |" in tables and "| a | yes | pending |" in tables and "| a | k | pending |" in tables
 
 
 def test_refs_read_each_count_where_it_is_written_and_any_heldout_mark(tmp_path):
@@ -1451,14 +1679,15 @@ def assert_no_split_given_back(doc: dict) -> None:
     """In every config entry that ran, the per-split counts are all exact (0, or 10 and more), or the tuning and
     held_out counts are withheld: never a banded cell next to exact ones that sum to a total (analysis plan §3)."""
     for task in doc["tasks"].values():
-        for e in (e for e in task["configs"].values() if e["runs"]):
+        for e in (e for e in task["configs"].values() if e["runs"] and "splits" in e):
             if not all(isinstance(v, int) for c in e["splits"].values() for v in c.values()):
                 assert all(v is None for sp, c in e["splits"].items() if sp != "train" for v in c.values()), e
 
 
 def assert_no_small_counts(doc: dict) -> None:
-    """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones."""
-    structural = {"format", "n_shards", "run_limit", "attempt"}
+    """Every whole number outside the embedded manifest is 0 or at least 10, except the structural ones (the number
+    of pending configs counts configs, not patients or rows)."""
+    structural = {"format", "n_shards", "run_limit", "attempt", "n_pending"}
 
     def walk(x, key=None):
         if isinstance(x, dict):
@@ -1480,10 +1709,11 @@ def assert_no_small_counts(doc: dict) -> None:
 def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = True) -> dict:
     """A scores document as compare writes it, with the given entries for the configs of the plain task."""
     return {"format": fs.FORMAT, "created": "2026-12-05T10:00:00", "code_commit": "def5678",
+            "labels": {"version": "0123456789abcdef", "packages": {"es-aces": "0.8.2"}, "python": "3.12"},
             "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "etl_name": "MEDS_transforms",
                         "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 366, "n_subjects": 364627},
             "export": {"batch": manifest["batch"], "git_commit": manifest["git_commit"]},
-            "s1": {"n_spans": 1000, "n_spans_hospital": 900, "n_spans_icu": 100, "n_subjects_with_span": 900},
+            "s1": {"n_spans": 1000, "n_spans_hospital": 900, "n_spans_icu": 100},
             "tasks": {PLAIN.name: {"reference": manifest["tasks"][PLAIN.name]["reference"],
                                    "reference_runs": reference_runs, "configs": entries}},
             "manifest": manifest}
@@ -1491,21 +1721,27 @@ def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = 
 
 def entry(equal: bool | None, equal_s1: bool | None = None, runs: bool = True, reference: bool = False, **kw) -> dict:
     """A config entry as compare writes it: ``kw`` sets raw values (exact counts) before the rule and the band
-    (``fs.withhold_comparison``, ``fs.publish``). Not equal: 12 rows only the reference has and 3 label changes, so
-    the strict indices and the config's sizes are withheld; under S1, 12 rows only the reference has."""
+    (``fs.comparison_small``, ``fs.written_entry``, ``fs.publish``). Not equal: 12 rows only the reference has and 3
+    label changes, so the comparison is withheld; with ``n_label_differs=0`` it is written. The S1 counts are raw
+    only: the scores file writes equal_s1 alone."""
     if not runs:
         return {"reference": reference, "runs": False, "error_type": kw.get("error_type", "AcesError(MemoryError)")}
     equal_s1 = equal if equal_s1 is None else equal_s1
     out = {"reference": reference, "runs": True, "n_rows": 5000, "n_subjects": 4000, "n_positive": 700,
-           "digest": "x", "equal": equal, "n_only_reference": 0 if equal else 12, "n_only_config": 0,
-           "n_label_differs": 0 if equal else 3, "jaccard_rows": 1.0 if equal else 0.99,
+           "one_label": False, "digest": "x", "equal": equal, "n_only_reference": 0 if equal else 12,
+           "n_only_config": 0, "n_label_differs": 0 if equal else 3, "jaccard_rows": 1.0 if equal else 0.99,
            "jaccard_keys": 1.0 if equal else 0.995, "label_agreement": 1.0 if equal else 0.998,
-           "n_rows_removed_s1": 20, "digest_s1": "y", "equal_s1": equal_s1,
-           "n_only_reference_s1": 0 if equal_s1 else 12, "n_only_config_s1": 0,
+           "equal_s1": equal_s1, "n_only_reference_s1": 0 if equal_s1 else 12, "n_only_config_s1": 0,
            "n_label_differs_s1": 0, "jaccard_rows_s1": 1.0 if equal_s1 else 0.99,
            "jaccard_keys_s1": 1.0 if equal_s1 else 0.995, "label_agreement_s1": 1.0}
     out.update(kw)
-    return fs.publish(fs.withhold_comparison(out))
+    if equal is not None:
+        common = out["n_rows"] - out["n_only_config"] - out["n_label_differs"]
+        out["cells"] = {"common": common, "only_reference": out["n_only_reference"],
+                        "only_config": out["n_only_config"], "label_differs": out["n_label_differs"],
+                        "keys_agree": common, "keys_disagree": out["n_label_differs"],
+                        "keys_only_reference": out["n_only_reference"], "keys_only_config": out["n_only_config"]}
+    return fs.publish(fs.written_entry(out, fs.comparison_small(out) and out["equal"] is False))
 
 
 @pytest.fixture
@@ -1537,10 +1773,11 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     fixed = by[("fixed", 0)]                         # right on the demo, wrong on the full data
     assert (fixed["demo_status"], fixed["demo_correct"], fixed["status"], fixed["correct"]) == (
         "correct", True, "runs_but_wrong", False)
-    assert (fixed["full_equal"], fixed["full_equal_s1"], fixed["full_n_only_reference"]) == (False, True, 12)
-    assert fixed["full_n_label_differs"] == "1-9" and fixed["jaccard"] is None and fixed["demo_jaccard"] == 1.0
-    assert (fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (None, None)     # withheld: 1 to 9 changes
-    assert (fixed["full_jaccard_keys_s1"], fixed["full_label_agreement_s1"]) == (1.0, 1.0)   # none under S1
+    assert (fixed["full_equal"], fixed["full_equal_s1"], fixed["full_comparison_withheld"]) == (False, True, True)
+    assert fixed["full_n_label_differs"] is None and fixed["jaccard"] is None and fixed["demo_jaccard"] == 1.0
+    assert (fixed["full_n_only_reference"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (
+        None, None, None)                                                   # withheld: 3 label changes
+    assert (fixed["full_jaccard_keys_s1"], fixed["full_label_agreement_s1"]) == (None, None)   # never written
     assert (fixed["pre_audit_status"], fixed["pre_audit_correct"], fixed["full_pre_audit_equal"]) == (
         "runs_but_wrong", False, False)
     assert (fixed["repaired"], fixed["regressed"], fixed["demo_repaired"]) == (False, False, True)
@@ -1566,6 +1803,7 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     prov = json.loads((out / fs.PROVENANCE).read_text())
     assert prov == info and prov["source"].endswith("dev-x") and prov["rows"] == 6
     assert prov["scores"]["dataset"]["dataset_version"] == "3.1:0.5.0" and prov["scores"]["code_commit"] == "def5678"
+    assert prov["scores"]["labels"]["version"] == "0123456789abcdef"            # the label version the scores read
     assert prov["scores"]["full_data"] is True and fulldata.check(out) is None      # the accepted full build
     assert prov["crosstab"]["fixed"] == {"correct": {"runs_but_wrong": 1, "correct": 1}}
     assert prov["crosstab"]["adaptive"] == {"runs_but_wrong": {"failed": 1}, "failed": {"failed": 1}}
@@ -1581,30 +1819,33 @@ def test_apply_under_s1_compares_without_the_same_minute_spans(tmp_path, scored)
     info, rows = fs.apply_scores(batch, scores, tmp_path / "s1", s1=True, figures=False)
     fixed = next(r for r in rows if (r["label"], r["run_index"]) == ("fixed", 0))
     assert (fixed["status"], fixed["full_equal"], fixed["full_equal_s1"], fixed["jaccard"]) == (
-        "correct", False, True, 1.0)
+        "correct", False, True, None)                    # no overlap is written under S1
     assert fixed["full_variant"] == info["variant"] == "s1"
 
 
-def test_apply_writes_null_where_the_scores_file_withholds_an_index(tmp_path, batch):
-    """A config whose comparison has a count from 1 to 9 has no index in the scores file (fs.withhold_comparison):
-    its rows' jaccard, full_jaccard_keys and full_label_agreement are null, per variant; a config without such a
-    count keeps them."""
+def test_apply_writes_null_where_the_scores_file_withholds_a_comparison(tmp_path, batch):
+    """A config whose comparison has a count from 1 to 9 has no count and no index in the scores file
+    (fs.linked_withheld): its rows' jaccard, full_n_*, full_jaccard_keys and full_label_agreement are null and
+    full_comparison_withheld is true; a config without such a count keeps them. Under S1 nothing is written."""
     m = fs.export(batch, tmp_path / "export")
     doc = scores_for(m, {fs.config_sha(REF): entry(True, reference=True),
                          fs.config_sha(OTHER): entry(False, n_label_differs=0),      # 12 rows only the reference has
                          fs.config_sha(WRONG): entry(False),                         # and 3 label changes
                          fs.config_sha(BIG): entry(None, runs=False)})
-    assert doc["tasks"][PLAIN.name]["configs"][fs.config_sha(WRONG)]["n_rows"] is None     # its sizes too
+    wrong_entry = doc["tasks"][PLAIN.name]["configs"][fs.config_sha(WRONG)]
+    assert "n_rows" not in wrong_entry and wrong_entry["comparison_withheld"] is True
     (tmp_path / "s.json").write_text(json.dumps(doc))
     for s1 in (False, True):
         _, rows = fs.apply_scores(batch, tmp_path / "s.json", tmp_path / f"out-{s1}", s1=s1, figures=False)
         by = {(r["label"], r["run_index"]): r for r in rows}
         fixed, wrong = by[("fixed", 0)], by[("single", 1)]                           # OTHER, WRONG
-        assert (fixed["jaccard"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (0.99, 0.995, 0.998)
-        assert (wrong["jaccard"], wrong["full_jaccard_keys"], wrong["full_label_agreement"]) == (
-            (0.99, None, None) if s1 else (None, None, None))
-        assert (wrong["full_jaccard_keys_s1"], wrong["full_label_agreement_s1"], wrong["full_n_label_differs"]) == (
-            0.995, 1.0, "1-9")
+        assert (fixed["full_comparison_withheld"], wrong["full_comparison_withheld"]) == (False, True)
+        assert (fixed["jaccard"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (
+            (None, 0.995, 0.998) if s1 else (0.99, 0.995, 0.998))
+        assert (fixed["full_n_only_reference"], fixed["full_n_label_differs"]) == (12, 0)
+        assert (wrong["jaccard"], wrong["full_jaccard_keys"], wrong["full_label_agreement"]) == (None, None, None)
+        assert (wrong["full_n_only_reference"], wrong["full_n_label_differs"]) == (None, None)
+        assert (wrong["full_jaccard_keys_s1"], wrong["full_n_label_differs_s1"]) == (None, None)
 
 
 def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, scored):
@@ -1769,12 +2010,157 @@ def test_apply_refuses_a_config_without_a_score(tmp_path, scored):
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
 
 
-def test_apply_refuses_a_reference_that_did_not_run_on_the_full_data(tmp_path, scored):
+def test_apply_refuses_a_batch_whose_every_reference_did_not_run_on_the_full_data(tmp_path, scored):
     batch, scores, doc = scored
     doc["tasks"][PLAIN.name]["reference_runs"] = False
     scores.write_text(json.dumps(doc))
-    with pytest.raises(fs.FullScoreError, match="reference"):
+    with pytest.raises(fs.FullScoreError, match="the reference of every task of the batch .1 task. did not run"):
         fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
+    assert not (tmp_path / "out").exists()
+
+
+def second_task_without_reference(tmp_path: Path, batch: Path, doc: dict) -> tuple[str, Path]:
+    """The batch with a second development task, run once by each system with its reference as the final config,
+    whose reference did not run on the full data (compare: JobStoppedTwice); its runner's log holds an attempt of
+    every run of both tasks and a note of the whole batch. Returns the task and the scores file."""
+    second = next(t for t in DEV_TASKS if t != PLAIN.name)
+    ref2 = (DEV / second / "reference.yaml").read_text()
+    extra = []
+    for system in ("single", "fixed", "adaptive"):
+        save(f"r2-{system}-0", ref2, system=system, task_id=second)
+        extra.append(row(system, task_id=second, run_id=f"r2-{system}-0"))
+    rows = read_rows(batch) + extra
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    attempts = [{"label": r["label"], "task_id": r["task_id"], "run_index": r["run_index"], "class": "complete"}
+                for r in rows]
+    attempts.append({"kind": "note", "at": "2026-12-06T10:00:00-05:00"})
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    m = fs.export(batch, tmp_path / "export2")
+    plain = doc["tasks"][PLAIN.name]
+    doc = {**doc, "manifest": m, "tasks": {
+        PLAIN.name: {**plain, "reference": m["tasks"][PLAIN.name]["reference"]},
+        second: {"reference": m["tasks"][second]["reference"], "reference_runs": False,
+                 "configs": {fs.config_sha(ref2): {"reference": True, "runs": False,
+                                                   "error_type": fs.JOB_STOPPED_TWICE}}}}}
+    path = tmp_path / "s2.json"
+    path.write_text(json.dumps(doc))
+    return second, path
+
+
+def test_apply_leaves_out_the_runs_of_a_task_whose_reference_did_not_run_and_applies_the_others(tmp_path, scored,
+                                                                                                capsys):
+    """Decided Dec 4 (review G1, rigid rule e): a task whose reference did not run on the full data no longer stops
+    the batch. apply writes the other tasks' runs with their full-data verdicts and leaves that task's runs out of
+    the folder (its score rows and its runner's records, so that every analysis leaves the task out: plan §13 counts
+    such a reference as a defect of the task, never as a failure of a system); fullscore.json records them
+    (reference_did_not_run) and the step (beyond_plan), apply prints the count, and every tool stamps the folder."""
+    batch, _, doc = scored
+    second, scores = second_task_without_reference(tmp_path, batch, doc)
+    out = tmp_path / "eval" / "dev-x-full"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    rows = read_rows(out)
+    assert len(rows) == 6 and {r["task_id"] for r in rows} == {PLAIN.name}
+    assert {(r["label"], r["run_index"]): r["status"] for r in rows}[("single", 0)] == "correct"
+    attempts = [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()]
+    assert {a.get("task_id") for a in attempts} == {PLAIN.name, None} and len(attempts) == 7    # the note stays
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert info["reference_did_not_run"] == {"tasks": 1, "rows": 3, "task_ids": [second]}
+    assert (info["rows"], info["source_rows"], info["left_out"], info["left_out_after_lock"]) == (6, 9, 0, 0)
+    note = ("the runs of 1 task whose reference did not run on the full data (3 rows) are left out of this folder, "
+            "and every analysis leaves the task out: analysis plan §13 counts such a reference as a defect of the "
+            "task, corrected before the batch")
+    assert info[fs.BEYOND_PLAN] == [note] and info["partial"] is False
+    shown = capsys.readouterr().out
+    assert (f"warning: the reference of 1 task did not run on the full data: its 3 rows are left out of {out}, and "
+            "every analysis leaves the task out (analysis plan §13: a defect of the task; correct it, then export, "
+            f"label, compare and apply again): {second}") in shown
+    assert fulldata.check(out) == "\n".join([fulldata.BEYOND_PLAN_STAMP, f"- {note}"])
+    assert fulldata.scored_on_full_data(out)                      # a result, labelled by what produced it
+
+
+def test_apply_to_a_heldout_batch_counts_the_tasks_whose_reference_did_not_run_and_names_none(tmp_path, scored,
+                                                                                               capsys):
+    batch, _, doc = scored
+    second, scores = second_task_without_reference(tmp_path, batch, doc)
+    held = batch.rename(batch.parent / "heldout-x")
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert info["heldout"] is True
+    assert info["reference_did_not_run"] == {"tasks": 1, "rows": 3, "task_ids": []}
+    assert info["run_limit"] == 1 and info["left_out"] == 3                 # before the lock: run index 0 alone
+    assert {(r["task_id"], r["run_index"]) for r in read_rows(out)} == {(PLAIN.name, 0)}
+    shown = capsys.readouterr().out
+    assert "warning: the reference of 1 task did not run on the full data: its 3 rows are left out" in shown
+    assert second not in shown and second not in json.dumps(info)
+
+
+PENDING_ENTRY = {"reference": False, "runs": None, "pending": True, "pending_reason": "repeat"}
+
+
+def test_apply_carries_pending_configs_through_and_counts_none_of_their_runs_as_correct(tmp_path, scored):
+    """Decided Dec 4 (review G1, rigid rule d): compare writes partial scores, and apply carries a pending config
+    through: its run is failed and not correct, neither repaired nor regressed, and the folder is partial, which
+    every tool stamps (fulldata.PARTIAL_STAMP) and which is not a result."""
+    batch, scores, doc = scored
+    configs = doc["tasks"][PLAIN.name]["configs"]
+    configs[fs.config_sha(OTHER)] = PENDING_ENTRY                          # fixed 0's final config
+    configs[fs.config_sha(WRONG)] = PENDING_ENTRY                          # fixed 0's first audited config
+    scores.write_text(json.dumps({**doc, "partial": True, "n_pending": 2}))
+    out = tmp_path / "eval" / "dev-x-full"
+    info, rows = fs.apply_scores(batch, scores, out, figures=False)
+    by = {(r["label"], r["run_index"]): r for r in rows}
+    fixed = by[("fixed", 0)]
+    assert (fixed["full_pending"], fixed["full_pre_audit_pending"], fixed["status"], fixed["correct"]) == (
+        True, True, "failed", False)
+    assert (fixed["runs"], fixed["full_runs"], fixed["full_equal"], fixed["jaccard"]) == (False, None, None, None)
+    assert (fixed["pre_audit_status"], fixed["repaired"], fixed["regressed"]) == ("failed", False, False)
+    single = by[("single", 1)]                                             # final WRONG pending, first audited REF
+    assert (single["full_pending"], single["full_pre_audit_pending"], single["pre_audit_correct"]) == (
+        True, False, True)
+    assert single["regressed"] is False                                    # unknown while its final is pending
+    assert by[("single", 0)]["full_pending"] is False and by[("single", 0)]["status"] == "correct"
+    assert info["partial"] is True and info["scores"]["partial"] is True and info["scores"]["n_pending"] == 2
+    assert info["pending"] == {"rows": 2, "alternatives": 0,
+                               "runs": [{"label": "fixed", "task_id": PLAIN.name, "run_index": 0},
+                                        {"label": "single", "task_id": PLAIN.name, "run_index": 1}]}
+    assert json.loads((out / fs.PROVENANCE).read_text())["partial"] is True
+    assert fulldata.full_build_rows(out) and not fulldata.scored_on_full_data(out)
+    assert (out / "table.md").read_text().startswith(fulldata.PARTIAL_STAMP)
+    assert fulldata.check(out).split("\n")[1].startswith("Pending rows: 2; pending alternatives: 0.")
+
+
+def test_apply_over_partial_scores_leaves_every_run_of_a_task_with_a_pending_reference_pending(tmp_path, batch,
+                                                                                              capsys):
+    """A task whose reference waits for the repeat has nothing to compare with yet: compare writes its other configs
+    without a comparison and the reference pending, and apply leaves every run of the task pending, never wrong."""
+    export = tmp_path / "export"
+    fs.export(batch, export)
+    meds, work, scores = fake_meds(tmp_path / "meds"), tmp_path / "work", tmp_path / "s.json"
+
+    def run(cfg, shard):                       # the reference runs out of memory; every other config gives rows
+        if cfg == REF:
+            raise MemoryError()
+        return frame(REFERENCE_ROWS)
+
+    fs.make_rows(meds, export, work, run=run, log=quiet)
+    with pytest.raises(fs.RepeatNeeded, match="1 of the"):
+        fs.compare(meds, export, work, scores, log=quiet)
+    task = json.loads(scores.read_text())["tasks"][PLAIN.name]
+    assert (task["reference_runs"], task["reference_pending"]) == (None, True)
+    assert task["configs"][fs.config_sha(REF)] == {"reference": True, "runs": None, "pending": True,
+                                                   "pending_reason": "repeat"}
+    assert task["configs"][fs.config_sha(OTHER)]["runs"] is True and task["configs"][fs.config_sha(OTHER)]["equal"] is None
+    assert all(a == {"sha": a["sha"], "runs": True, "equal": None, "equal_s1": None}
+               for a in task["alternatives"].values())
+    out = tmp_path / "eval" / "dev-x-full"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    rows = read_rows(out)
+    with_config = [r for r in rows if r["full_runs"] is not None or r["full_pending"]]
+    assert len(with_config) == 5 and all(r["full_pending"] and r["status"] == "failed" for r in with_config)
+    assert not any(r["correct"] for r in rows)
+    shown = capsys.readouterr().out
+    assert "warning: partial scores: 5 rows and 0 alternatives pending" in shown
 
 
 def test_apply_needs_rows_that_record_the_hidden_result_apart(tmp_path, scored):
@@ -1821,12 +2207,44 @@ def test_apply_to_a_heldout_batch_with_later_runs_keeps_run_index_0_until_the_lo
     assert {r["run_index"] for r in read_rows(out)} == {0}
     info = json.loads((out / fs.PROVENANCE).read_text())
     assert (info["rows"], info["run_limit"], info["left_out"]) == (3, 1, 6)
-    assert info["run_limit_rule"].startswith("before the lock")
+    assert info["run_limit_rule"].startswith("before the lock") and info[fs.BEYOND_PLAN] == []
     assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0]
     assert yaml.safe_load((out / "config.resolved.yaml").read_text())["runs"] == 1
     assert not (out / "lock.json").exists()
     shown = capsys.readouterr().out
     assert "6 rows at or above run index 1 left out (before the lock" in shown
+    assert "apply --later-runs reads them too, beyond analysis plan §2" in shown
+
+
+def test_apply_with_later_runs_reads_them_before_the_lock_with_a_warning_and_a_stamp(tmp_path, runs, capsys):
+    """Decided Dec 4 (review G1, rigid rule f): apply --later-runs keeps the run indices the export holds before the
+    lock too, beyond analysis plan §2: it warns, fullscore.json records the step (beyond_plan), and every tool
+    stamps the folder; its tables still wait for the lock (lock.needs_lock)."""
+    held, scores = _all_runs_scored(tmp_path, runs)
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out), "--later-runs"]) == 0
+    assert {r["run_index"] for r in read_rows(out)} == {0, 1, 2}
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["run_limit"], info["left_out"]) == (9, None, 0)
+    assert info["run_limit_rule"] == fs.LIMIT_LATER_RUNS
+    note = ("the score rows of run index 1 and 2 of a held-out batch (6 rows) were read before its confirmatory data "
+            "were locked (apply --later-runs): analysis plan §2 reads them only after the lock")
+    assert info[fs.BEYOND_PLAN] == [note]
+    assert [json.loads(x)["run_index"] for x in (out / "attempts.jsonl").read_text().splitlines()] == [0, 1, 2]
+    shown = capsys.readouterr().out
+    assert f"warning: {note}" in shown
+    assert fulldata.check(out, demo_preview=True) == "\n".join([fulldata.BEYOND_PLAN_STAMP, f"- {note}"])
+    from clinforma.eval import lock as data_lock
+    assert data_lock.needs_lock(out, heldout=True)                 # the tables of the folder wait for the lock
+    assert info["report"] == fs.REPORT_WAITS and not (out / "summary.json").exists()
+    assert f"wrote scores.jsonl and {fs.PROVENANCE}; the report (summary.json, table.md) waits for the lock" in shown
+    # a locked batch: R decides, and the flag adds nothing
+    (held / "lock.json").write_text(json.dumps(LOCKED_R2))
+    out2 = tmp_path / "eval" / "heldout-x-full2"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out2), "--later-runs"]) == 0
+    info = json.loads((out2 / fs.PROVENANCE).read_text())
+    assert (info["run_limit"], info["run_limit_rule"], info[fs.BEYOND_PLAN]) == (2, fs.LIMIT_LOCK, [])
+    assert info["report"] == fs.REPORT_WRITTEN and (out2 / "summary.json").is_file()
 
 
 def test_apply_to_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, capsys):
@@ -1975,9 +2393,10 @@ def test_references_only_on_the_demo_from_export_to_refs(tmp_path):
     fs.compare(meds_dataset_dir(), export, work, scores, log=quiet)
     report = fs.write_references(scores, tmp_path / "refs")
     assert report["counts"] == {
-        "tasks": 4, "references_ran": 4, "references_not_run": 0, "references_no_rows": 0, "references_one_label": 0,
-        "second_references": 2, "second_references_not_run": 0, "references_differ": 1,
-        "references_differ_s1": 1, "alternatives": 10, "alternatives_not_run": 0,
+        "tasks": 4, "references_ran": 4, "references_not_run": 0, "references_pending": 0, "references_no_rows": 0,
+        "references_one_label": 0, "second_references": 2, "second_references_not_run": 0,
+        "second_references_pending": 0, "references_differ": 1, "references_differ_s1": 1, "alternatives": 10,
+        "alternatives_not_run": 0, "alternatives_pending": 0,
         "alternatives_equal_reference": 3}      # on the demo: two of the heart-failure task's, one of the plain task's
     plain, hf_r = report["tasks"][PLAIN.name], report["tasks"]["hf_readmission_30d"]
     # 15 positives, 12 of them in train (3 in held_out): the total is the range above the exact train count
@@ -2049,9 +2468,12 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
         x = "_s1" if r["full_variant"] == "s1" else ""
         if r["demo_jaccard"] is None:
             assert r["jaccard"] is None
-        elif r["jaccard"] is None:  # withheld: the comparison has a count from 1 to 9 (fs.withhold_comparison)
-            assert "1-9" in [r[f"full_{c}{x}"] for c in fs.DIFF_COUNTS], r["label"]
-            assert r[f"full_jaccard_keys{x}"] is None and r[f"full_label_agreement{x}"] is None
+        elif x:                     # S1: the scores file writes no index and no count
+            assert r["jaccard"] is None and r["full_jaccard_keys_s1"] is None and r["full_n_only_config_s1"] is None
+        elif r["jaccard"] is None:  # withheld: a count of the comparison or of the config is from 1 to 9
+            assert r["full_comparison_withheld"] is True, r["label"]
+            assert all(r[f"full_{c}"] is None for c in fs.DIFF_COUNTS), r["label"]
+            assert r["full_jaccard_keys"] is None and r["full_label_agreement"] is None
         else:                       # the full data's index is rounded down to 3 decimals, the demo's to nearest at 4
             assert -0.00005 <= r["demo_jaccard"] - r["jaccard"] < 0.00105, (r["jaccard"], r["demo_jaccard"])
             assert (r["jaccard"] == 1.0) == (r["demo_jaccard"] == 1.0)

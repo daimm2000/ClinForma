@@ -109,6 +109,7 @@ def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(st
     assert "--only" not in o and opts(guard)["--name"] == ["fullscore-labels-dev-x-77_0"]
     error = f"{tmp}/c/status/fullscore-labels-dev-x-77_0.error.txt"          # a refusal's reason, next to the status
     assert o["--error-file"] == [error] and opts(guard)["--expect"][-1] == error
+    assert opts(guard)["--expect"] == [f"{tmp}/c/work/fullscore-mimiciv_full/{fs.LABELS}", error]   # every version
     guard, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, ONLY="aaaaaaaaaaaa:bbbbbbbbbbbbb", ATTEMPT="2",
                            FS_WORK="/w", SLURM_ARRAY_JOB_ID="9", SLURM_ARRAY_TASK_ID="5", SLURM_ARRAY_TASK_MIN="4",
                            SLURM_ARRAY_TASK_COUNT="2"))
@@ -117,6 +118,11 @@ def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(st
         ["aaaaaaaaaaaa", "bbbbbbbbbbbbb"], ["2"], ["/w"], ["1/2"])
     assert opts(guard)["--name"] == ["fullscore-labels-dev-x-9_1"]
     assert o["--error-file"] == [f"{tmp}/c/status/fullscore-labels-dev-x-9_1.error.txt"]
+    assert "--relabel" not in cmd                                # beyond plan §9 only when asked for
+    _, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, RELABEL="1", ATTEMPT="3"))
+    assert "--relabel" in cmd and opts(cmd)["--attempt"] == ["3"] and "--only" not in opts(cmd)
+    _, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, RELABEL="1", ONLY="aaaaaaaaaaaa"))
+    assert opts(cmd)["--only"] == ["aaaaaaaaaaaa"] and cmd[-1] == "--relabel"
 
 
 def test_the_compare_job_passes_attempt_and_name_and_expects_the_repeat(stubs):
@@ -135,6 +141,9 @@ def test_the_compare_job_passes_attempt_and_name_and_expects_the_repeat(stubs):
     assert (o["--out"], o["--attempt"], o["--work"]) == ([f"{tmp}/s/x.json"], ["2"], ["/w"])
     assert opts(guard)["--expect"] == [f"{tmp}/s/x.json", f"{tmp}/s/x.repeat.sh",
                                        f"{tmp}/c/status/fullscore-compare-dev-x-77.error.txt"]
+    assert "--stopped-twice-pending" not in cmd                       # beyond plan §9 only when asked for
+    _, cmd = split(job(stubs, "fullscore_compare.sbatch", **BASE, STOPPED_TWICE_PENDING="1", ATTEMPT="2"))
+    assert cmd[-1] == "--stopped-twice-pending" and opts(cmd)["--attempt"] == ["2"]
 
 
 def test_the_repeat_labels_each_config_in_its_own_array_task_then_runs_compare_attempt_2(stubs):
