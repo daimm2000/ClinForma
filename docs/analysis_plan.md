@@ -55,7 +55,8 @@ one type share a template, so those intervals are approximate (§6).
   and *fully specified* otherwise. The frozen folders are never edited after the batch has started, and no
   task is ever removed from an analysis (§13).
 - **Runs.** Three run indices (0, 1, 2) for every system and task. A *cell* is one system, task and run
-  index. Run 0 is made on Dec 6. Runs 1 and 2 are made by resuming the same batch with
+  index. Run 0 is made on Dec 5 or Dec 6, after the tag `eval-freeze`. Runs 1 and 2 are made by resuming
+  the same batch with
   `python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout --runs 3`,
   started no later than Dec 8, 12:00, whatever run 0 showed.
 - **Order.** Jobs go run index by run index and task by task, with the three systems interleaved, so that
@@ -74,7 +75,10 @@ one type share a template, so those intervals are approximate (§6).
 **Two data locks.**
 - *Talk data*: run 0 as settled (§9) at Dec 7, 09:00. A task counts when all three of its run-0 cells are
   settled. If fewer than 15 tasks count, the talk gives the number and the reason.
-- *Confirmatory data*: locked Dec 12, 23:59. The extension is resumed with the same command after every
+- *Confirmatory data*: locked at the first moment when every cell with a run index below 3 is settled and
+  the reference check of §13 is closed (Howie's answers are recorded, or no task needs the check, or Dec 9,
+  23:59 has passed), and on Dec 12, 23:59 at the latest. The attempt log records the time of the lock.
+  The extension is resumed with the same command after every
   stop until every cell is settled. Its start and every stop and resume are in the batch's attempt log
   with the time and the failure class, and the log is committed. Between the two locks the batch prints
   only how many cells are settled; no table or figure that includes run index 1 or 2 is built, and their
@@ -382,7 +386,7 @@ system and class.
 
 For every batch session, `config.resolved.yaml` records the commit and whether tracked files were modified,
 the resolved model and effort, `claude --version` at the start and at the end, the cache directory, and the
-digest of the task manifest. Automatic CLI updates are off from Dec 6 to Dec 12. The formal batch, its
+digest of the task manifest. Automatic CLI updates are off from the start of run 0 to the lock of the confirmatory data. The formal batch, its
 extension to three runs and the ablation share one new cache directory. The first attempt of every cell of
 the formal batch and of its extension must show no reply cached by an earlier process; any that does is
 reported. (The ablation's runs replay adaptive run 0 by design.) The report states whether the CLI version
@@ -475,8 +479,9 @@ value of choosing questions, or anything about the single agent.
     `hidden_spec.yaml`, in the request or in a note is reported as a limitation and changes no score.
   - *Which tasks are looked at, by Dec 9.* Each task on which at least two systems' run-0 final configs
     give the same rows on the full data and on the hidden patients (the scoring job gives a keyed digest
-    of every config's rows), and those rows differ from the reference's. Howie judges patients of that task against `hidden_spec.yaml`: every hidden patient on
-    which the two labellings differ, and one demo patient for each kind of difference. The kinds are, in
+    of every config's rows), and those rows differ from the reference's. Howie judges patients of that
+    task against `hidden_spec.yaml`: every hidden patient on which the two labellings differ, and one
+    demo patient for each kind of difference. The kinds are, in
     this order: a row only the reference has; a row only the systems' config has; the same row with
     label 1 in the reference and 0 in the systems' config; the reverse. A patient's kind is the first
     that applies to it. The demo patient shown for a kind is the one with the fewest events shown, the
@@ -599,6 +604,11 @@ departs from earlier project documents.
   items, as the references do). The tooling for S3 on the full data (the trigger from the digests and the
   corrected scoring) is completed after `eval-freeze`; it implements the rule of §13 and changes no other
   result.
+- Dec 4, with the amendment above, before any held-out run: **two dates of §2.** Run 0 may be made on
+  Dec 5 as well as Dec 6. The confirmatory data are locked as soon as every cell is settled and the
+  reference check is closed, and on Dec 12 at the latest (before: on Dec 12). Reason: time to write the
+  report. Once every cell is settled no run can be added or repeated, and the reference check is closed
+  before any confirmatory table exists, as before; so the time of the lock still cannot follow a result.
 
 ## 17. Limits known in advance
 
