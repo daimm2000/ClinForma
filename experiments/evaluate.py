@@ -87,7 +87,8 @@ Exit codes
 - 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD, on Ctrl-C, or (held-out)
      when Dec 12, 23:59 (New York) passed during the session
 - 2  stopped because the provider looks unavailable; the same command resumes later
-- 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
+- 3  refused before anything ran: --force on a held-out batch, a held-out task folder that does not match its
+     manifest or whose manifest differs from the batch's first session, a config that differs
      from the batch's first session (held-out), a held-out batch after Dec 12, 23:59 (New York; also with
      ``--dry-run``), a held-out batch folder with a task set that is not held-out,
      another runner at work on the batch folder, a batch folder with ``lock.json`` (also with ``--dry-run`` and
@@ -98,8 +99,11 @@ Exit codes
 ``--score-unscored`` exits with 0 when no unscored cell is left, 1 when one is, 3 when it was refused.
 
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
-match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`` and the task-authoring kit must
-equal git tag ``heldout-freeze``. Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
+match its MANIFEST.sha256, or the batch is refused (one batch holds one version of the tasks). The systems' code
+(``provenance.FROZEN_PATHS``) is compared with git tag ``system-freeze`` and the task-authoring kit with git tag
+``heldout-freeze``: a difference, or a tag that git cannot compare with, prints a WARNING and the batch runs all the
+same; the session entry records which files differ (``frozen_paths_changed``, ``kit_paths_changed``) and the
+warnings (``provenance_warnings``). Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
 
 No report (``--no-report``; automatic for every session of a held-out batch): the session builds no summary.json,
 table.md or figure and prints no table. A held-out batch shows counts only, never a task: during run 0 its attempts
@@ -749,30 +753,60 @@ def resolved_llm(entries: list[SystemEntry], cfg: dict) -> dict[str, dict]:
     return out
 
 
-def heldout_checks(base: Path) -> tuple[dict, list[str]]:
-    """What a held-out batch must show before it runs: the facts for the session record, and the reasons to
-    refuse (none when every check passes). The reasons carry counts and tag names, never a task's name."""
-    facts: dict = {"manifest_sha256": None, "frozen_paths_unchanged": None, "kit_unchanged_since_heldout_freeze": None}
-    problems = []
+def heldout_checks(base: Path) -> tuple[dict, list[str], list[str]]:
+    """What a held-out batch shows before it runs: the facts for the session record, the reasons to refuse, and the
+    warnings.
+
+    The task folder must match its MANIFEST.sha256, or the batch is refused: one batch holds one version of the
+    tasks. The systems' code and the task-authoring kit are compared with their git tags (``system-freeze``,
+    ``heldout-freeze``): a difference, or a tag that git cannot compare with, is a warning, and the batch runs all the
+    same (Howie, Dec 4: a process rule warns and stamps instead of refusing). The facts record which files differ
+    (``frozen_paths_changed``, ``kit_paths_changed``: [] when none, None when not known). The texts carry counts, tag
+    names and repository files, never a task's name."""
+    facts: dict = {"manifest_sha256": None, "frozen_paths_unchanged": None, "kit_unchanged_since_heldout_freeze": None,
+                   "frozen_paths_changed": None, "kit_paths_changed": None}
+    problems, warnings = [], []
     try:
         facts["manifest_sha256"] = provenance.verify_manifest(base)
     except ValueError as e:
         problems.append(f"task set: {e}")
     except OSError as e:
         problems.append(f"task set: the task folder could not be read ({type(e).__name__})")
-    for key, check, tag, what, where in (
-            ("frozen_paths_unchanged", provenance.frozen_paths_unchanged, SYSTEM_TAG,
+    for key, names_key, check, tag, what, where in (
+            ("frozen_paths_unchanged", "frozen_paths_changed", provenance.frozen_paths_unchanged, SYSTEM_TAG,
              "the systems' code or prompts differ", provenance.FROZEN_PATHS),
-            ("kit_unchanged_since_heldout_freeze", provenance.kit_unchanged_since, HELDOUT_TAG,
+            ("kit_unchanged_since_heldout_freeze", "kit_paths_changed", provenance.kit_unchanged_since, HELDOUT_TAG,
              "the task-authoring kit differs", provenance.KIT_PATHS)):
         try:
             facts[key] = bool(check(tag))
         except ValueError as e:
-            problems.append(f"git tag {tag}: {e}")
-        else:
-            if not facts[key]:
-                problems.append(f"{what} from git tag {tag}{_changed_files(tag, where)}")
-    return facts, problems
+            warnings.append(f"git tag {tag}: {e}")
+            continue
+        facts[names_key] = [] if facts[key] else _changed_names(tag, where)
+        if not facts[key]:
+            warnings.append(f"{what} from git tag {tag}{_listed(facts[names_key])}")
+    return facts, problems, warnings
+
+
+def verified(checks: Mapping) -> str:
+    """The line that says what the checks of a held-out batch found: never "unchanged" for what differs or for
+    what git could not compare."""
+    def state(ok: bool | None, what: str, tag: str) -> str:
+        return {True: f"{what} unchanged since {tag}", False: f"{what} DIFFERS from {tag}"}.get(
+            ok, f"{what} not compared with {tag}")
+    return (f"held-out batch: task manifest verified (sha256 {checks['manifest_sha256'][:12]}), "
+            f"{state(checks['frozen_paths_unchanged'], 'system code', SYSTEM_TAG)}, "
+            f"{state(checks['kit_unchanged_since_heldout_freeze'], 'authoring kit', HELDOUT_TAG)}")
+
+
+def warn_provenance(warnings: Iterable[str]) -> None:
+    """Print the warnings of ``heldout_checks`` loudly, before anything runs."""
+    warnings = list(warnings)
+    for w in warnings:
+        print(f"WARNING: held-out batch: {w}", flush=True)
+    if warnings:
+        print("The batch runs all the same: the session entry of config.resolved.yaml records it (frozen_paths_changed, "
+              "kit_paths_changed, provenance_warnings).", flush=True)
 
 
 TASKS_CHANGED = "the task set changed since the first session of this batch (another MANIFEST.sha256)"
@@ -785,15 +819,21 @@ def manifest_changed(sessions: Iterable[Mapping], checks: Mapping) -> bool:
     return bool(digests and checks.get("manifest_sha256") and digests[0] != checks["manifest_sha256"])
 
 
-def _changed_files(tag: str, where: tuple[str, ...], limit: int = 5) -> str:
-    """The files of the system or of the kit that differ from ``tag``, for a refusal. These are repository files,
-    never task files."""
+def _changed_names(tag: str, where: tuple[str, ...]) -> list[str] | None:
+    """The files of the system or of the kit that differ from ``tag``; None when git cannot tell. These are
+    repository files, never task files."""
     try:
-        names = provenance.changed_paths(tag, where)
+        return provenance.changed_paths(tag, where)
     except ValueError:
+        return None
+
+
+def _listed(names: list[str] | None, limit: int = 5) -> str:
+    """``": a, b, c and 2 more"`` for a warning; "" when there are no names."""
+    if not names:
         return ""
     more = f" and {len(names) - limit} more" if len(names) > limit else ""
-    return f": {', '.join(names[:limit])}{more}" if names else ""
+    return f": {', '.join(names[:limit])}{more}"
 
 
 def batch_conflicts(resolved: dict, cfg: dict, llm: dict[str, dict]) -> list[str]:
@@ -1160,15 +1200,16 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         return refuse(str(e))
     conflicts = batch_conflicts(resolved, cfg, llm)
     checks: dict = {}
+    warned: list[str] = []
     if heldout:
-        checks, problems = heldout_checks(base)
+        checks, problems, warned = heldout_checks(base)
         if manifest_changed(earlier, checks):
             problems.append(f"{TASKS_CHANGED}; one batch must not mix task versions: use a new --name")
         problems += [f"{c} differs from the first session of this batch" for c in conflicts]
         if problems:
             return refuse("held-out batch refused", problems)
-        print(f"held-out batch: task manifest verified (sha256 {checks['manifest_sha256'][:12]}), system code unchanged "
-              f"since {SYSTEM_TAG}, authoring kit unchanged since {HELDOUT_TAG}", flush=True)
+        print(verified(checks), flush=True)
+        warn_provenance(warned)
     elif conflicts:
         print(f"note: the config differs from the first session of this batch: {', '.join(conflicts)}", flush=True)
     if a.dry_run:
@@ -1192,6 +1233,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         if kept:
             print(f"runs raised from {before} to {runs}: the report so far is kept in {show(kept)}", flush=True)
         session = new_session(cfg, llm, jobs, heldout, checks, a)
+        if warned:
+            session["provenance_warnings"] = warned
         if cut is not None:
             session["scores_line_set_aside"] = cut
         resolved = resolved or {**cfg, "started": session["started"]}
@@ -1218,8 +1261,9 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         if _uses_cli(llm):
             session["cli_version_end"] = provenance.cli_version()
         if heldout:
-            facts, problems = heldout_checks(base)
-            session["checks_at_end"] = "same" if facts == checks and not problems else {**facts, "problems": problems}
+            facts, problems, warned_end = heldout_checks(base)
+            session["checks_at_end"] = ("same" if facts == checks and not problems
+                                        else {**facts, "problems": problems + warned_end})
         write_resolved(out, resolved)
 
     if no_report and not heldout:
@@ -1252,7 +1296,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             print(f"note: {set_aside} response-cache entries that held a provider limit message were set aside "
                   f"(renamed to *.json{LIMIT_REPLY_SUFFIX}), so that the reruns ask the provider again", flush=True)
         if session.get("checks_at_end", "same") != "same":
-            print("WARNING: the provenance checks of this held-out batch no longer pass at the end of the session: "
+            print("WARNING: the provenance checks of this held-out batch give another answer at the end of the session: "
                   + "; ".join(session["checks_at_end"]["problems"] or ["the task manifest changed"]), flush=True)
     count = Counter("waiting" if c in waiting else s for c, s in states.items())
     print("cells: " + (settled_counts(count, SETTLED_STATES) if blind else _counts(count, CELL_STATES)), flush=True)
@@ -1362,13 +1406,14 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
         return refuse(f"{show(d / 'config.resolved.yaml')} does not give the batch's systems, task folder and runs, "
                       "so its unscored cells are not known")
     entries, tasks, runs = grid
-    heldout, checks = batch_is_heldout(resolved, rows), {}
+    heldout, checks, warned = batch_is_heldout(resolved, rows), {}, []
     if heldout:
-        checks, problems = heldout_checks(task_base(resolved["task_set"]))
+        checks, problems, warned = heldout_checks(task_base(resolved["task_set"]))
         if manifest_changed(resolved.get("sessions") or [], checks):
             problems.append(f"{TASKS_CHANGED}; the saved runs must be scored against the tasks they ran on")
         if problems:
             return refuse("held-out batch refused", problems)
+        warn_provenance(warned)
     _, states = plan_jobs(entries, tasks, runs, rows, attempts)
     todo, scored, stateless = unscored_attempts(states, attempts), 0, 0
     cut = set_aside_cut_row(d) if todo else None
@@ -1385,6 +1430,8 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
         git = provenance.git_state()
         entry = {"at": datetime.now().isoformat(), "cells": len(todo), "scored": scored, "git_commit": git["commit"],
                  "git_dirty": git["dirty"], **checks}
+        if warned:
+            entry["provenance_warnings"] = warned
         if cut is not None:
             entry["scores_line_set_aside"] = cut
         resolved.setdefault("scored_later", []).append(entry)

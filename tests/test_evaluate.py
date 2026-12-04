@@ -1052,7 +1052,8 @@ def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_
     session = lab.resolved()["sessions"][0]
     assert session["heldout"] is True and session["manifest_sha256"] == digest
     assert session["frozen_paths_unchanged"] is True and session["kit_unchanged_since_heldout_freeze"] is True
-    assert session["checks_at_end"] == "same"
+    assert session["frozen_paths_changed"] == session["kit_paths_changed"] == [] and "provenance_warnings" not in session
+    assert session["checks_at_end"] == "same" and "WARNING" not in out
     code, out = lab.run()
     assert code == 0 and not [word for word in HIDDEN if word in out]
     assert len(lab.rows()) == 4 and lab.resolved()["sessions"][1]["manifest_sha256"] == digest
@@ -1061,36 +1062,54 @@ def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_
 @pytest.mark.parametrize("breakage, words", [
     ("manifest", "1 changed, 0 missing, 0 unlisted"),
     ("no_manifest", "no MANIFEST.sha256"),
-    ("frozen", "differ from git tag system-freeze"),
-    ("kit", "differs from git tag heldout-freeze"),
-    ("no_tag", "unknown revision 'heldout-freeze'"),
 ])
-def test_a_heldout_batch_is_refused_when_a_provenance_check_fails(make_lab, breakage, words):
+def test_a_heldout_batch_is_refused_when_its_task_folder_does_not_match_its_manifest(make_lab, breakage, words):
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
     if breakage == "manifest":
         (lab.tasks / "aki_stage2" / "request.md").write_text("edited after the freeze\n")
-    elif breakage == "no_manifest":
-        (lab.tasks / "MANIFEST.sha256").unlink()
-    elif breakage == "frozen":
-        lab.checks(frozen=False, kit=True)
-    elif breakage == "kit":
-        lab.checks(frozen=True, kit=False)
     else:
-        lab.checks(frozen=True, kit=ValueError("git cannot compare the working tree: unknown revision 'heldout-freeze'"))
+        (lab.tasks / "MANIFEST.sha256").unlink()
     code, out = lab.run()
     assert code == 3 and "held-out batch refused" in out and words in out
     assert lab.started() == [] and not lab.out.exists() and "aki_stage2" not in out
 
 
-def test_the_refusal_names_the_changed_system_files(make_lab, monkeypatch):
+NAMES = [f"src/clinforma/agents/a{i}.py" for i in range(7)]
+
+
+@pytest.mark.parametrize("breakage, words, key, names_key", [
+    ("frozen", "the systems' code or prompts differ from git tag system-freeze: " + ", ".join(NAMES[:5]) + " and 2 more",
+     "frozen_paths_unchanged", "frozen_paths_changed"),
+    ("kit", "the task-authoring kit differs from git tag heldout-freeze: " + ", ".join(NAMES[:5]) + " and 2 more",
+     "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
+    ("no_tag", "git tag heldout-freeze: git cannot compare the working tree: unknown revision 'heldout-freeze'",
+     "kit_unchanged_since_heldout_freeze", "kit_paths_changed"),
+])
+def test_a_heldout_batch_whose_code_or_kit_differs_runs_with_a_loud_warning(make_lab, monkeypatch, breakage, words,
+                                                                             key, names_key):
+    # a process rule warns and stamps instead of refusing (Howie, Dec 4): the session records what differs
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
-    lab.checks(frozen=False, kit=True)
-    names = [f"src/clinforma/agents/a{i}.py" for i in range(7)]
-    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: names)
+    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: NAMES)
+    if breakage == "frozen":
+        lab.checks(frozen=False, kit=True)
+    elif breakage == "kit":
+        lab.checks(frozen=True, kit=False)
+    else:
+        lab.checks(frozen=True, kit=ValueError("git cannot compare the working tree: unknown revision 'heldout-freeze'"))
+    code, out = lab.run("--dry-run")
+    assert code == 0 and f"WARNING: held-out batch: {words}" in out and not lab.out.exists()
     code, out = lab.run()
-    assert code == 3 and "differ from git tag system-freeze: " + ", ".join(names[:5]) + " and 2 more" in out
+    assert code == 0 and f"WARNING: held-out batch: {words}" in out and "records it" in out
+    assert len(lab.rows()) == 2 and "aki_stage2" not in out
+    verified = next(line for line in out.splitlines() if line.startswith("held-out batch: task manifest verified"))
+    assert ("unchanged since heldout-freeze" in verified) is (breakage == "frozen")
+    assert ("unchanged since system-freeze" in verified) is (breakage != "frozen")
+    session = lab.resolved()["sessions"][0]
+    assert session[key] is (None if breakage == "no_tag" else False)
+    assert session[names_key] == (None if breakage == "no_tag" else NAMES)
+    assert session["provenance_warnings"] == [words] and session["checks_at_end"] == "same"
 
 
 def test_the_real_checks_run_when_nothing_replaces_them(make_lab, monkeypatch):
@@ -1149,10 +1168,12 @@ def test_a_heldout_batch_checks_its_provenance_again_at_the_end(make_lab, monkey
     lab.manifest()
     answers = iter([True, False])                               # a frozen file is edited while the batch runs
     monkeypatch.setattr(lab.ev.provenance, "frozen_paths_unchanged", lambda tag: next(answers))
+    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: ["src/clinforma/run.py"])
     code, out = lab.run()
-    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze" in out
+    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze: src/clinforma/run.py" in out
     at_end = lab.resolved()["sessions"][0]["checks_at_end"]
     assert at_end["frozen_paths_unchanged"] is False and len(at_end["problems"]) == 1
+    assert at_end["frozen_paths_changed"] == ["src/clinforma/run.py"]
     assert lab.resolved()["sessions"][0]["frozen_paths_unchanged"] is True
 
 
@@ -1649,14 +1670,13 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     assert code == 3 and "changed since the first session" in out and len(lab.rows()) == 3
     request.write_text(text)
     lab.manifest()
-    lab.checks(frozen=False, kit=True)
-    code, out = lab.score()
-    assert code == 3 and "system-freeze" in out and len(lab.rows()) == 3
-    lab.checks(frozen=True, kit=True)
+    lab.checks(frozen=False, kit=True)                          # a warning, not a refusal
     lab.monkeypatch.setenv("FAKE_SCORE", "fail")
     code, out = lab.score()                                     # why a cell is left: as counts, without its name
-    assert code == 1 and "left: 1 (0 without a saved state, 1 whose scoring failed" in out
-    assert not [word for word in HIDDEN if word in out]
+    assert code == 1 and "WARNING: held-out batch: the systems' code or prompts differ from git tag system-freeze" in out
+    assert "left: 1 (0 without a saved state, 1 whose scoring failed" in out and len(lab.rows()) == 3
+    assert not [word for word in HIDDEN if word in out] and "scored_later" not in lab.resolved()
+    lab.checks(frozen=True, kit=True)
     lab.monkeypatch.delenv("FAKE_SCORE")
     code, out = lab.score()
     assert code == 0 and "unscored cells: 1; scored from the saved state: 1; left: 0\n" in out
