@@ -286,8 +286,8 @@ def write_trace(folder, records):
     return folder / "trace.jsonl"
 
 
-def call(key, cached, tokens):
-    return {"kind": "llm_call", "cache_key": key, "cached": cached, "usage": {"tokens": tokens}}
+def call(key, cached, tokens, role="auditor"):
+    return {"kind": "llm_call", "role": role, "cache_key": key, "cached": cached, "usage": {"tokens": tokens}}
 
 
 def test_cache_use_separates_replays_within_the_run_from_replies_of_an_earlier_process(tmp_path):
@@ -296,7 +296,7 @@ def test_cache_use_separates_replays_within_the_run_from_replies_of_an_earlier_p
                call("k3", False, 7), {"kind": "run_end"}]
     use = cache_use(write_trace(tmp_path, records))
     assert (use.calls_cached, use.calls_cached_within_run, use.calls_cached_cross_run) == (3, 2, 1)
-    assert use.tokens_replayed_within_run == 150 and use.llm_retries == 1
+    assert use.tokens_replayed_within_run == 150 and use.llm_retries == 1 and use.replayed_by_role == {"auditor": 150}
     assert cache_use(tmp_path / "missing" / "trace.jsonl") is None and cache_use(None) is None
 
 
@@ -352,17 +352,21 @@ def test_trace_file_prefers_the_run_folder_and_falls_back_to_the_runs_dir(tmp_pa
 
 @pytest.mark.demo_data
 def test_score_reports_cache_use_tokens_spent_and_tokens_by_role(task, tmp_path):
-    write_trace(tmp_path / "run", [call("k1", False, 100), call("k1", True, 100), call("k2", True, 40)])
+    write_trace(tmp_path / "run", [call("k1", False, 100), call("k1", True, 100),
+                                   call("k2", True, 40, "specialist:lab")])
     usage = {"total": {"tokens": 240, "calls": 3},
              "by_role": {"auditor": {"tokens": 200, "calls": 2}, "specialist:lab": {"tokens": 40, "calls": 1}}}
     s = score_run(task, state(task, task.reference_yaml, usage=usage, meta={"run_dir": str(tmp_path / "run")}))
     assert (s.calls_cached, s.calls_cached_within_run, s.calls_cached_cross_run) == (2, 1, 1)
     assert s.tokens_replayed_within_run == 100 and s.tokens_spent == 140 and s.llm_retries == 0
     assert s.tokens_by_role == {"auditor": 200, "specialist:lab": 40} and s.n_specialists == 1
+    # the auditor's replay is taken off the auditor; the specialist's reply came from an earlier process
+    assert s.tokens_spent_by_role == {"auditor": 100, "specialist:lab": 40}
+    assert sum(s.tokens_spent_by_role.values()) == s.tokens_spent
     # without a trace the cache use is unknown, not zero
     s = score_run(task, state(task, task.reference_yaml, usage=usage))
     assert (s.calls_cached, s.calls_cached_within_run, s.calls_cached_cross_run, s.tokens_replayed_within_run,
-            s.tokens_spent, s.llm_retries) == (None,) * 6
+            s.tokens_spent, s.llm_retries, s.tokens_spent_by_role) == (None,) * 7
     assert s.tokens == 240 and s.tokens_by_role == {"auditor": 200, "specialist:lab": 40}
 
 

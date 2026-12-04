@@ -552,6 +552,7 @@ def test_rescoring_the_development_batches_reproduces_their_rows():
             total[k] += sum(r[k] for r in res.rows)
             total[(name, k)] = sum(r[k] for r in res.rows)
         assert all(r["tokens_spent"] == r["tokens"] - r["tokens_replayed_within_run"] for r in res.rows)
+        assert all(sum(r["tokens_spent_by_role"].values()) == r["tokens_spent"] for r in res.rows)
     assert total["rows"] == 113 and unexpected == []
     assert dict(differing) == {("dev-ablation", "pre_audit_correct"): 1, ("dev-ablation", "repaired"): 1,
                                ("dev-ablation", "regressed"): 1, ("dev-ablation", "recall"): 1}

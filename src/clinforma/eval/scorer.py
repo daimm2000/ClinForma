@@ -310,7 +310,8 @@ class Score(BaseModel):
     calls_cached_within_run: int | None = None      # ... with a reply this same run had already received
     calls_cached_cross_run: int | None = None       # ... with a reply written by an earlier process
     tokens_replayed_within_run: int | None = None   # tokens the within-run replays added to ``tokens``
-    tokens_spent: int | None = None                 # ``tokens`` without them
+    tokens_spent: int | None = None                 # ``tokens`` without them (the token measure of plan §3)
+    tokens_spent_by_role: dict[str, int] | None = None   # ``tokens_by_role`` without each role's replays
     llm_retries: int | None = None                  # transient backend failures the client waited out and retried
     # per-patient diffs on hidden patients: never print these for held-out tasks
     details: dict = Field(default_factory=dict)
@@ -430,6 +431,7 @@ class CacheUse:
     calls_cached_within_run: int = 0     # ... whose request an earlier llm_call of the same trace had already made
     tokens_replayed_within_run: int = 0  # tokens those replays added to the run's totals a second time
     llm_retries: int = 0                 # llm_retry records: transient failures the client waited out
+    replayed_by_role: dict = field(default_factory=dict)   # role -> the replayed tokens of its calls
 
     @property
     def calls_cached_cross_run(self) -> int:
@@ -469,6 +471,7 @@ def cache_use(trace: str | Path | None) -> CacheUse | None:
         return None
     seen: set[str] = set()
     cached = within = replayed = retries = 0
+    by_role: dict[str, int] = {}
     for line in lines:
         try:
             rec = json.loads(line)
@@ -485,17 +488,25 @@ def cache_use(trace: str | Path | None) -> CacheUse | None:
                     within += 1
                     usage = rec.get("usage")
                     tokens = usage.get("tokens") if isinstance(usage, dict) else None
-                    replayed += tokens if isinstance(tokens, int) else 0
+                    tokens = tokens if isinstance(tokens, int) else 0
+                    replayed += tokens
+                    role = str(rec.get("role") or "?")
+                    by_role[role] = by_role.get(role, 0) + tokens
             seen.add(request)
-    return CacheUse(cached, within, replayed, retries)
+    return CacheUse(cached, within, replayed, retries, by_role)
 
 
-def _cache_fields(cache: CacheUse | None, tokens: int) -> dict:
-    """The Score fields about the response cache: all None when the run's trace could not be read."""
+def _cache_fields(cache: CacheUse | None, tokens: int, by_role: dict[str, int] | None = None) -> dict:
+    """The Score fields about the response cache: all None when the run's trace could not be read.
+
+    ``tokens_spent_by_role`` is the meter's tokens per role (``by_role``) without each role's replays within the
+    run; their sum is ``tokens_spent`` when the meter and the trace agree."""
     if cache is None:
         return dict.fromkeys(("calls_cached", "calls_cached_within_run", "calls_cached_cross_run",
-                              "tokens_replayed_within_run", "tokens_spent", "llm_retries"))
+                              "tokens_replayed_within_run", "tokens_spent", "llm_retries", "tokens_spent_by_role"))
+    by_role = by_role or {}
     return {
+        "tokens_spent_by_role": {role: n - cache.replayed_by_role.get(role, 0) for role, n in by_role.items()},
         "calls_cached": cache.calls_cached,
         "calls_cached_within_run": cache.calls_cached_within_run,
         "calls_cached_cross_run": cache.calls_cached_cross_run,
@@ -555,6 +566,6 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Sp
         calls=tot.get("calls", 0), usd_list=tot.get("usd_list", 0.0), usd_billed=tot.get("usd_billed", 0.0),
         seconds=round(state.seconds, 2), llm_seconds=round(tot.get("seconds", 0.0), 2), stopped=state.stopped,
         tokens_by_role=role_tokens(state.usage), n_specialists=n_specialists(state.usage),
-        **_cache_fields(cache_use(trace_file(state)), tot.get("tokens", 0)),
+        **_cache_fields(cache_use(trace_file(state)), tot.get("tokens", 0), role_tokens(state.usage)),
         details={"hidden_diffs": {str(k): v for k, v in fin.hidden_diffs.items()}},
     )
