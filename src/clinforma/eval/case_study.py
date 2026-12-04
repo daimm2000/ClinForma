@@ -15,6 +15,11 @@ is given (the status is then the run's own ``score.json``), it is a demo preview
 ``fulldata.PREVIEW_STAMP`` and its status line says "demo preview". A held-out folder that is not scored on the full
 data is refused unless ``--demo-preview`` is given.
 
+The audit line follows the status. With a row it gives the row's status before and after the audit, with the data
+it was found on (``fullscore apply`` puts the full data's there and keeps the demo's as ``demo_pre_audit_status``
+and ``demo_status``, which the line adds): plan §13 picks the repaired case by the full-data fields. Without a row it
+comes from ``score.json`` and says that it is the demo data's; the row lines of ``score.json`` say "demo data" too.
+
 A case study shows one run in full, its task included. For a held-out batch its first line says that it is for
 Howie's eyes (CLAUDE.md hard rule 2); the cases shown in the talk and the report are chosen by the rule of plan §13.
 """
@@ -61,10 +66,37 @@ def _full_line(row: dict) -> str:
             f"config: {only_cfg}, same key with another label: {other}.")
 
 
+STATUS_WORDS = {"correct": "correct", "runs_but_wrong": "runs but wrong", "failed": "failed"}
+
+
+def _row_status(row: dict) -> str | None:
+    """The run's status as its row gives it: a run that ended in a system failure is failed (plan §9)."""
+    return "failed (system failure)" if row.get("failure_class") == "system_error" else row.get("status")
+
+
+def _audit_line(row: dict, full: bool) -> str:
+    """The run's status before and after the audit, from its row, on the data the row was scored on (module
+    docstring). A run that was never audited returns the config it had (the scorer's rule)."""
+    if row.get("audited") is False:
+        return "- Not audited: the final config is the config it had before any audit."
+    where = "on full MIMIC-IV and the hidden patients" if full else "on the demo data and the hidden patients"
+    pre = row.get("pre_audit_status")
+    if pre is None and row.get("pre_audit_correct") is not None:
+        pre = "correct" if row["pre_audit_correct"] else "wrong"
+    after = _row_status(row)
+    flag = " (repaired)" if row.get("repaired") else " (regressed)" if row.get("regressed") else ""
+    line = (f"- The audit, {where}: before it the config was {STATUS_WORDS.get(pre, pre or 'not recorded')}, after it "
+            f"{STATUS_WORDS.get(after, after)}{flag}; repair rounds: {row.get('repair_rounds')}.")
+    if full and "demo_pre_audit_status" in row:
+        line += (f" On the demo data: {STATUS_WORDS.get(row['demo_pre_audit_status'], row['demo_pre_audit_status'])} "
+                 f"before it, {STATUS_WORDS.get(row.get('demo_status'), row.get('demo_status'))} after it.")
+    return line
+
+
 def _status_line(state: RunState, score: dict | None, row: dict | None, preview: bool) -> str:
     """Whose status the case study shows, and on which data (module docstring)."""
     if row is not None:
-        status = "failed (system failure)" if row.get("failure_class") == "system_error" else row.get("status")
+        status = _row_status(row)
     else:
         status = (score or {}).get("status") or state.status
     full = row is not None and FULL_FIELD in row and not preview
@@ -144,17 +176,25 @@ def case_study_md(state: RunState, events: list[dict], score: dict | None = None
                 out += [f"  - Review by {iss.get('by')} on `{iss.get('key') or 'general'}`: {iss.get('problem')}"]
         out += [""]
 
-    if score:
+    if score or row is not None:
         out += ["**Score.**", ""]
+    if row is not None:                   # the row's audit line, on the data the row was scored on
+        out += [_audit_line(row, FULL_FIELD in row and not preview)]
+    if score:
         out += [f"- Demo data: {score.get('demo_rows')} rows, {score.get('demo_positive')} positive "
                 f"(reference {score.get('ref_rows')}, {score.get('ref_positive')}); rows equal: "
                 f"{score.get('demo_equal')}. Hidden patients failed: {score.get('hidden_failed')}.",
                 f"- Should ask: {', '.join(f'`{k}`' for k in score.get('must_ask') or []) or 'none'}; asked: "
                 f"{', '.join(f'`{k}`' for k in score.get('asked') or []) or 'none'} (must-ask answers received "
-                f"(key-matched): {score.get('recall')}; precision: {score.get('precision')}).",
-                f"- Before the audit the config was {'right' if score.get('pre_audit_correct') else 'wrong'}; "
-                f"repair rounds: {score.get('repair_rounds')}.",
-                f"- Cost: {score.get('tokens')} tokens, {score.get('calls')} LLM calls, {score.get('seconds')} s.", ""]
+                f"(key-matched): {score.get('recall')}; precision: {score.get('precision')})."]
+        if row is None:
+            out += [f"- On the demo data and the hidden patients, before the audit the config was "
+                    f"{'right' if score.get('pre_audit_correct') else 'wrong'}; repair rounds: "
+                    f"{score.get('repair_rounds')}."]
+        out += [f"- Cost: {score.get('tokens')} tokens, {score.get('calls')} LLM calls, {score.get('seconds')} s."]
+    if score or row is not None:
+        out += [""]
+    if score:
         if details and score.get("details"):
             out += ["Hidden-patient differences:", "", "```json",
                     json.dumps(score["details"], indent=1, default=str)[:4000], "```", ""]
