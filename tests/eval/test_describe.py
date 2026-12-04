@@ -176,6 +176,40 @@ def test_gate_table_for_the_self_test():
     assert (g["correct_final"], g["correct_final_repair_cap"]) == (2, 1)
 
 
+def test_a_system_failure_is_failed_and_not_correct_in_the_outcome_and_the_gate_tables():
+    # plan §9: a run that ended in a system failure is failed and not correct, whatever its config earned; the
+    # report (report.counted_status) and confirm (confirm.run_from_row) count it so
+    from clinforma.eval import confirm
+    from clinforma.eval.report import counted_status
+    passed = [("A", report(4))]
+    runs = [
+        run("fixed", "t1", 0, "runs_but_wrong", state("fixed", "A", passed), audited=True,
+            pre_audit_status="runs_but_wrong", failure_class="system_error", stopped="audit_pass"),
+        run("fixed", "t2", 0, "correct", state("fixed", "A", passed), audited=True, pre_audit_status="correct",
+            failure_class="system_error", stopped="audit_pass"),
+        run("fixed", "t3", 0, "correct", state("fixed", "A", passed), audited=True, pre_audit_status="correct",
+            failure_class="complete", stopped="audit_pass"),
+    ]
+    o = describe.outcome_table(runs, ["fixed"])["fixed"]
+    assert (o["runs"], o["correct"], o["runs_but_wrong"], o["failed"], o["system_failures"]) == (3, 1, 0, 2, 2)
+    assert o["failed"] == sum(counted_status(r.row) == "failed" for r in runs)
+    assert o["silent"] == 0                     # a failed run is not a wrong run whose check passed
+    g = describe.gate_table(runs, ["fixed"])["fixed"]
+    assert g["before_after"] == {"correct": {"correct": 1, "runs_but_wrong": 0, "failed": 1},
+                                 "runs_but_wrong": {"correct": 0, "runs_but_wrong": 0, "failed": 1},
+                                 "failed": {"correct": 0, "runs_but_wrong": 0, "failed": 0}}
+    after = [(confirm.run_from_row(r.row).before, confirm.run_from_row(r.row).status) for r in runs]
+    assert after == [("runs_but_wrong", "failed"), ("correct", "failed"), ("correct", "correct")]
+    assert (g["repaired"], g["regressed"]) == (0, 1)
+    assert (g["wrong_final"], g["wrong_final_passed"], g["correct_final"]) == (0, 0, 1)
+    assert describe.task_shares(runs) == {"t1": 0, "t2": 0, "t3": 1}
+    # the demo preview of a folder scored on the full data: failed on either data, not a demo-correct run that the
+    # full data turned into a failure
+    t = describe.demo_preview_table([run("fixed", "t2", 0, "correct", demo_status="correct",
+                                         failure_class="system_error")], ["fixed"])["fixed"]
+    assert t["demo_by_full"]["failed"]["failed"] == 1 and t["demo_correct"] == 0
+
+
 # ---------------------------------------------------------------------------
 # Clarification
 # ---------------------------------------------------------------------------

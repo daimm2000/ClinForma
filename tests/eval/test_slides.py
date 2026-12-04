@@ -529,24 +529,29 @@ def test_an_interim_analysis_of_other_rows_is_refused_when_the_counts_of_rows_an
 
 
 def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, capsys):
-    # plan §9: a run that ended in a system failure is failed, whatever its config earned. confirm's H1 counts it
-    # so; a describe.json that counts it by its config's status gives the auditor slide a gate that disagrees
+    # plan §9: a run that ended in a system failure is failed, whatever its config earned. confirm's H1 and describe
+    # count it so; a describe.json that counts it by its config's status gives the auditor slide a gate that disagrees
     rs = rows()
     for r in rs:
-        if (r["label"], r["task_id"]) == ("fixed", "h03"):              # correct before and after on its row
+        if (r["label"], r["task_id"]) in (("fixed", "h03"), ("fixed", "h04")):    # correct; runs but wrong
             r["failure_class"] = "system_error"
     d = analysed(tmp_path / "heldout-full", rs)
     desc = json.loads((d / "describe.json").read_text())
+    fixed = desc["outcome"]["fixed"]
+    assert (fixed["correct"], fixed["runs_but_wrong"], fixed["failed"]) == (5, 1, 2)
+    assert desc["gate"]["fixed"]["before_after"]["correct"]["failed"] == 1
+    assert desc["gate"]["fixed"]["before_after"]["runs_but_wrong"]["failed"] == 1
+    assert "whatever its config earned (analysis plan §9); fixed: 2." in (d / "describe.md").read_text()
     capsys.readouterr()
-    if desc["outcome"]["fixed"]["failed"] == 0:                         # describe counts it as correct
-        with pytest.raises(SystemExit):
-            main([str(d)])
-        err = capsys.readouterr().err
-        assert "describe.json counts 1 fixed or adaptive run that ended in a system failure" in err
-        assert "analysis plan §9" in err and "h03" not in err
-    desc["outcome"]["fixed"]["failed"] = 1                              # as a describe that follows plan §9
+    assert main([str(d)]) == 0                                          # describe follows plan §9
+    fixed.update(correct=6, runs_but_wrong=2, failed=0)                 # as a describe that counts them by config
     (d / "describe.json").write_text(json.dumps(desc))
-    assert main([str(d)]) == 0
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main([str(d)])
+    err = capsys.readouterr().err
+    assert "describe.json counts 2 fixed or adaptive runs that ended in a system failure" in err
+    assert "analysis plan §9" in err and "h03" not in err and "h04" not in err
 
 
 def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):

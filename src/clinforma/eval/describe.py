@@ -62,6 +62,9 @@ Once ``lock.json`` gives R (``eval/lock.py``), cells with a run index of R or mo
 are left out of every table (``lock.confirmatory_rows``), and describe.md says R and how many rows it left out
 (``lock_r``, ``rows_beyond_lock``).
 
+A run that ended in a system failure (its row's ``failure_class``) is failed and not correct in every table, whatever
+its config earned (plan §9, ``Run.status``), as confirm and the report count it.
+
 Correctness is the folder's (``fulldata.check``, plan §3): in a folder that ``fullscore apply`` wrote, every status
 here is the full data's, and nothing is stamped. Any other folder holds correctness on the demo data and the hidden
 patients: a held-out one is refused (exit 3; the message names the commands that score it on the full data) unless
@@ -157,8 +160,15 @@ class Run:
         return self.row.get("run_index", 0)
 
     @property
+    def system_failure(self) -> bool:
+        """The run ended in a system failure (plan §9): failed and not correct, whatever its config earned."""
+        return self.row.get("failure_class") in cf.SYSTEM_FAILURE_CLASSES
+
+    @property
     def status(self) -> str:
-        return self.row["status"]
+        """The status every table counts: failed for a run that ended in a system failure (plan §9), else the row's;
+        as ``confirm.run_from_row`` and ``report.counted_status`` count it."""
+        return "failed" if self.system_failure else self.row["status"]
 
 
 @dataclass
@@ -331,6 +341,7 @@ def outcome_table(runs: list[Run], labels: list[str]) -> dict:
         entry = {
             "system": rs[0].system if rs else None,
             "runs": len(rs), **{s: status.get(s, 0) for s in STATUSES},
+            "system_failures": sum(r.system_failure for r in rs),           # in "failed" whatever their status
             "stopped": dict(sorted(Counter(r.row.get("stopped") or "not recorded" for r in rs).items())),
             "silent": len(silent),
             "silent_runs": [[r.task_id, r.run_index] for r in silent],
@@ -791,16 +802,18 @@ def demo_preview_table(runs: list[Run], labels: list[str]) -> dict:
     """Per label: the runs by their status on the demo data and the hidden patients (``demo_status``, which
     ``fullscore apply`` keeps) against their status on the full data and the hidden patients (``status``); and,
     among the runs whose demo status is correct, how many are correct on the full data (plan §11). This is the only
-    table in which a demo-based status appears."""
+    table in which a demo-based status appears. A run that ended in a system failure is failed on both sides
+    (plan §9): the data did not decide it."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         cross = {d: {f: 0 for f in STATUSES} for d in (*STATUSES, NOT_RECORDED)}
+        demo_of = {id(r): "failed" if r.system_failure else r.row.get("demo_status") for r in rs}
         for r in rs:
-            demo = r.row.get("demo_status")
+            demo = demo_of[id(r)]
             cross[demo if demo in STATUSES else NOT_RECORDED][r.status] += 1
         if not sum(cross[NOT_RECORDED].values()):
             del cross[NOT_RECORDED]
-        demo_correct = [r for r in rs if r.row.get("demo_status") == "correct"]
+        demo_correct = [r for r in rs if demo_of[id(r)] == "correct"]
         out[lab] = {"runs": len(rs), "demo_by_full": cross, "demo_correct": len(demo_correct),
                     "demo_correct_full_correct": sum(r.status == "correct" for r in demo_correct)}
     return out
@@ -1056,7 +1069,11 @@ def markdown(desc: dict) -> str:
                    "No saved state"], rows)
     out += ["Silent: the final config runs, is wrong, and its last check passed every audit patient (the auditor's "
             "last report; for the single agent the last self-test of its final config). Untested (single agent): "
-            "the run never tested its final config; such a run is listed here and is never silent.", ""]
+            "the run never tested its final config; such a run is listed here and is never silent. A run that ended "
+            "in a system failure is failed and not correct here and in every table below, whatever its config "
+            "earned (analysis plan §9)" + "".join(
+                f"; {lab}: {desc['outcome'][lab]['system_failures']}" for lab in labels
+                if desc["outcome"][lab].get("system_failures")) + ".", ""]
     for lab in labels:
         o = desc["outcome"][lab]
         if o.get("silent_runs"):
