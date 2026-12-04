@@ -7,12 +7,19 @@ one row per cell: the last one in the file, that is, the latest attempt.
 
 Rows are plain dicts. A row written before a Score field existed simply lacks that key; nothing here needs any
 key beyond ``task_id`` and ``system``.
+
+The tools that read a batch also share the rule for what they may show of it: ``is_heldout`` says when only
+aggregate numbers may be printed, and ``library_messages_silenced`` keeps library log messages off the console
+while held-out configs are evaluated.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from clinforma.paths import REPO_ROOT
@@ -97,3 +104,20 @@ def _heldout_task_set(task_set: str | None) -> bool:
         return False
     folder = Path(task_set)
     return "heldout" in (folder if folder.is_absolute() else REPO_ROOT / folder).resolve().parts
+
+
+@contextmanager
+def library_messages_silenced(on: bool = True) -> Iterator[None]:
+    """Keep every library log message off the console inside the block (nothing changes when ``on`` is False).
+
+    ACES logs warnings that quote the config it runs (a predicate name, the one label every row got), and Python
+    prints the warnings of a logger that has no handler to stderr. While the configs of a held-out batch are
+    evaluated that would show more than aggregate numbers. A failure is not silenced: it is still raised.
+    """
+    before = logging.root.manager.disable
+    if on:
+        logging.disable(logging.CRITICAL)
+    try:
+        yield
+    finally:
+        logging.disable(before)

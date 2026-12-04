@@ -1,4 +1,5 @@
 import json
+import logging
 
 import pytest
 
@@ -85,3 +86,31 @@ def test_is_heldout(tmp_path, task_set, name, expected):
 def test_is_heldout_counts_one_heldout_row_and_handles_no_rows(tmp_path):
     assert rows.is_heldout([row("single", "a", task_set="dev"), row("single", "b", task_set="heldout")]) is True
     assert rows.is_heldout([]) is False and rows.is_heldout([], tmp_path / "heldout") is True
+
+
+def test_library_messages_are_silenced_inside_the_block_only(caplog):
+    # ACES logs warnings that quote the config it runs; for a held-out batch they must not reach the console
+    log = logging.getLogger("aces.query")
+    with rows.library_messages_silenced():
+        log.warning("No valid rows found for the trigger event 'a_heldout_predicate'. Exiting.")
+        log.error("an error that quotes a held-out task")
+    with rows.library_messages_silenced(False):
+        log.warning("shown: the batch is not held-out")
+    log.warning("shown again after the block")
+    assert [r.getMessage() for r in caplog.records] == ["shown: the batch is not held-out", "shown again after the block"]
+
+
+def test_library_messages_come_back_after_a_failure_and_an_outer_setting_is_kept(caplog):
+    log = logging.getLogger("aces.query")
+    with pytest.raises(RuntimeError):
+        with rows.library_messages_silenced():
+            raise RuntimeError("scoring failed")
+    log.warning("shown after a failure")
+    logging.disable(logging.INFO)                     # someone else's setting: put back as it was
+    try:
+        with rows.library_messages_silenced():
+            pass
+        assert logging.root.manager.disable == logging.INFO
+    finally:
+        logging.disable(logging.NOTSET)
+    assert [r.getMessage() for r in caplog.records] == ["shown after a failure"]

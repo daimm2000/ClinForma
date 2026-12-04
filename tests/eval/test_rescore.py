@@ -1,0 +1,404 @@
+import json
+import logging
+import shutil
+from collections import Counter
+
+import pytest
+import yaml
+
+from clinforma.eval import rescore
+from clinforma.eval.check_task import load_task
+from clinforma.eval.rows import cell, read_rows
+from clinforma.eval.scorer import Score
+from clinforma.paths import REPO_ROOT, runs_dir
+from clinforma.spec import TaskSpec
+from clinforma.state import RunState
+
+DEV = REPO_ROOT / "eval" / "tasks" / "dev"
+PLAIN = DEV / "readmission_30d_plain"
+TARGET_EXCLUSIVE = "    start_inclusive: False\n    end_inclusive: False\n    label: admission"
+TARGET_INCLUSIVE = "    start_inclusive: False\n    end_inclusive: True\n    label: admission"
+SAME_MINUTE = 10002930          # the public demo subject of finding CV1
+
+# The tracked development batches, scored before the newer Score fields existed: 113 rows.
+DEV_BATCHES = ("dev", "dev-ablation", "dev-m8b", "dev-m8c", "dev-m8d", "dev-m8e", "dev-m8f", "dev-scope")
+
+
+def old_row(run_id, label, **kw):
+    """A row as the batch runner wrote it before the newer Score fields existed."""
+    row = {"task_id": PLAIN.name, "system": label.split("-")[0], "run_id": run_id, "run_index": 0,
+           "status": "runs_but_wrong", "correct": False, "runs": True, "demo_equal": True, "hidden_equal": False,
+           "must_ask": ["cohort.sampling", "outcome.boundary"], "n_questions": 0, "recall": 0.0, "precision": None,
+           "tokens": 0, "calls": 0, "seconds": 0.0, "stopped": None,
+           "label": label, "task_set": "dev", "returncode": 0}
+    row.update(kw)
+    return row
+
+
+def write_batch(folder, rows, systems=("single", "fixed", "adaptive")):
+    folder.mkdir(parents=True)
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (folder / "config.resolved.yaml").write_text(
+        yaml.safe_dump({"name": folder.name, "task_set": "dev", "systems": list(systems)}, sort_keys=False))
+    return folder
+
+
+def save_run(run_id, task, config, system):
+    RunState(run_id=run_id, system=system, request=task.request, task_id=task.task_id,
+             spec=TaskSpec(request=task.request), final_config=config, status="done").save(runs_dir() / run_id)
+
+
+def snapshot(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def log_like_aces(monkeypatch):
+    """Make loading a task log what ACES logs while it runs a config: a warning that quotes a predicate."""
+    real = rescore.load_task
+
+    def load(folder):
+        logging.getLogger("aces.query").warning("No valid rows found for the trigger event 'a_quoted_predicate'.")
+        return real(folder)
+
+    monkeypatch.setattr(rescore, "load_task", load)
+
+
+@pytest.fixture
+def runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    return tmp_path / "runs"
+
+
+@pytest.fixture
+def batch(tmp_path, runs):
+    """Two saved runs on the plain readmission task and one row whose run folder is gone."""
+    task = load_task(PLAIN)
+    assert TARGET_EXCLUSIVE in task.reference_yaml
+    save_run("r-right", task, task.reference_yaml, "adaptive")
+    save_run("r-wrong", task, task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE), "single")
+    return write_batch(tmp_path / "eval" / "dev-x", [
+        old_row("r-right", "adaptive"),                                   # stale, as after a reference fix
+        old_row("r-wrong", "single", user="no-answers", requeued=True),   # keys only the batch runner knows
+        old_row("r-gone", "fixed")])
+
+
+# ---------------------------------------------------------------------------
+# Pieces
+# ---------------------------------------------------------------------------
+
+def test_changed_fields_compares_only_the_score_fields_the_old_row_had():
+    old = {"status": "failed", "correct": False, "tokens": 5, "label": "a", "returncode": 1, "details": {"x": 1}}
+    new = {"status": "correct", "correct": True, "tokens": 5, "label": "b", "returncode": 0, "audited": False}
+    assert rescore.changed_fields(old, new) == ["status", "correct"]
+    assert rescore.changed_fields(old, dict(old)) == []
+
+
+def test_changes_are_counted_per_field_in_score_order_and_per_label():
+    res = rescore.Rescored(changes=[
+        rescore.Change(("b", "t1", 0), "correct", False, True),
+        rescore.Change(("b", "t1", 0), "status", "failed", "correct"),
+        rescore.Change(("a", "t2", 1), "status", "failed", "runs_but_wrong")])
+    assert list(res.changed().items()) == [("status", 2), ("correct", 1)]
+    assert res.changed_by_label() == {"a": {"status": 1}, "b": {"status": 1, "correct": 1}}
+    assert rescore.Rescored().changed() == {} and rescore.Rescored().changed_by_label() == {}
+
+
+def test_label_order_follows_the_batch_config():
+    systems = ["single", {"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}, {"system": "fixed"}]
+    assert rescore.label_order({"systems": systems}) == ["single", "adaptive-no-answers", "fixed"]
+    assert rescore.label_order({}) is None and rescore.label_order(None) is None
+
+
+def test_config_for_keeps_only_the_kept_labels_in_the_planned_systems():
+    systems = ["single", {"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}, "fixed"]
+    config = {"name": "x", "systems": list(systems), "runs": 3}
+    assert rescore.config_for(config, None) is config
+    assert rescore.config_for(config, ["fixed", "adaptive-no-answers"]) == {"name": "x", "systems": systems[1:], "runs": 3}
+    assert config["systems"] == systems                                   # the source's config is left as it was
+
+
+def test_task_dir_follows_the_task_set_unless_a_root_is_given(tmp_path):
+    row = {"task_id": "t1", "task_set": "dev"}
+    assert rescore.task_dir(row) == DEV / "t1"
+    assert rescore.task_dir({"task_id": "t1", "task_set": str(tmp_path)}) == tmp_path / "t1"
+    assert rescore.task_dir({"task_id": "t1", "task_set": "heldout"}, tmp_path / "copy") == tmp_path / "copy" / "t1"
+
+
+def test_saved_state_is_missing_without_a_run_id_or_a_state_file(runs):
+    (runs / "r1").mkdir(parents=True)
+    assert rescore.saved_state("r1") is None and rescore.saved_state(None) is None and rescore.saved_state("") is None
+    (runs / "r1" / "state.json").write_text("{}")
+    assert rescore.saved_state("r1") == runs / "r1" / "state.json"
+
+
+def test_missing_task_folders_lists_only_what_the_rows_to_rescore_need(tmp_path, runs):
+    (runs / "r1").mkdir(parents=True)
+    (runs / "r1" / "state.json").write_text("{}")
+    rows = [old_row("r1", "single", task_set=str(tmp_path / "a")), old_row("r1", "adaptive", task_set=str(tmp_path / "a")),
+            old_row("r-gone", "fixed", task_set=str(tmp_path / "b"))]            # no saved run: needs no task folder
+    assert rescore.missing_task_folders(rows) == [tmp_path / "a" / PLAIN.name]
+    assert rescore.missing_task_folders(rows, DEV) == []
+
+
+@pytest.mark.parametrize("task_set, source, out, root, expected", [
+    ("dev", "dev-x", "dev-x-r1", None, False),
+    ("heldout", "formal", "formal-r1", None, True),             # held-out rows
+    ("dev", "heldout", "x", None, True),                        # a held-out name on the source ...
+    ("dev", "dev-x", "heldout-r1", None, True),                 # ... or on the new folder
+    ("dev", "dev-x", "dev-x-r1", "eval/tasks/heldout", True),   # task folders under a heldout folder
+    ("dev", "dev-x", "dev-x-r1", "tasks-copy", False)])
+def test_counts_only(tmp_path, task_set, source, out, root, expected):
+    rows = [{"system": "single", "task_id": "t", "task_set": task_set}]
+    root = tmp_path / root if root else None
+    assert rescore.counts_only(rows, tmp_path / source, tmp_path / out, root) is expected
+
+
+@pytest.mark.demo_data
+def test_rescore_row_gives_the_current_score_and_keeps_what_the_runner_added(runs):
+    task = load_task(PLAIN)
+    save_run("r1", task, task.reference_yaml, "single")
+    old = old_row("r1", "single", user="no-answers", note="kept", details={"per patient": "dropped"})
+    new = rescore.rescore_row(old, task, RunState.load(runs / "r1"))
+    assert (new["status"], new["correct"], new["run_id"]) == ("correct", True, "r1") and "details" not in new
+    assert list(new)[:len(rescore.SCORE_FIELDS)] == list(rescore.SCORE_FIELDS)
+    assert (new["label"], new["task_set"], new["returncode"], new["user"], new["note"]) == (
+        "single", "dev", 0, "no-answers", "kept")
+
+
+def test_rescore_refuses_to_write_into_the_source_or_a_folder_in_use(tmp_path, capsys):
+    src = write_batch(tmp_path / "dev-x", [old_row("r1", "single")])
+    before = snapshot(src)
+    taken = tmp_path / "taken"
+    taken.mkdir()
+    (taken / "table.md").write_text("an earlier result")
+    for out in (src, src / "again", taken):
+        with pytest.raises(SystemExit):
+            rescore.main([str(src), "--out", str(out)])
+    with pytest.raises(SystemExit):
+        rescore.main([str(tmp_path / "no-such-batch"), "--out", str(tmp_path / "new")])
+    with pytest.raises(SystemExit):
+        rescore.main([str(src), "--out", str(tmp_path / "new"), "--only-labels", "adaptive"])   # no such rows
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        rescore.main([str(src), "--out", str(tmp_path / "new"), "--only-labels", "single", "adaptve"])   # a typo
+    assert "adaptve" in capsys.readouterr().err
+    assert snapshot(src) == before and snapshot(taken) == {"table.md": b"an earlier result"}
+    assert not (tmp_path / "new").exists() and not (src / "again").exists()
+
+
+# ---------------------------------------------------------------------------
+# A batch end to end
+# ---------------------------------------------------------------------------
+
+@pytest.mark.demo_data
+def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monkeypatch, caplog):
+    log_like_aces(monkeypatch)
+    before = snapshot(batch)
+    out = tmp_path / "eval" / "dev-x-r1"
+    out.mkdir()                                                           # an empty folder is accepted
+    assert rescore.main([str(batch), "--out", str(out)]) == 0
+    assert snapshot(batch) == before                                      # the source is never written to
+
+    old, new = read_rows(batch), read_rows(out)
+    assert [cell(r) for r in new] == [cell(r) for r in old]
+    right, wrong, gone = new
+    assert (right["status"], right["correct"], right["hidden_equal"]) == ("correct", True, True)
+    assert (wrong["status"], wrong["correct"], wrong["hidden_equal"]) == ("runs_but_wrong", False, False)
+    assert set(Score.model_fields) - {"details"} <= set(right) and "details" not in right
+    assert right["audited"] is False and right["pre_audit_correct"] is True and right["demo_subjects_excluded"] == 0
+    # what the batch runner added stays
+    assert (wrong["label"], wrong["task_set"], wrong["returncode"], wrong["user"], wrong["requeued"]) == (
+        "single", "dev", 0, "no-answers", True)
+    assert gone == old[2]                                                 # no saved run: copied as it was
+
+    assert (out / "config.resolved.yaml").read_bytes() == (batch / "config.resolved.yaml").read_bytes()
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["rows"], info["rescored"], info["missing_run"], info["left_out"]) == (3, 2, 1, 0)
+    assert info["changed"] == {"status": 1, "correct": 1, "hidden_equal": 1}
+    assert info["changed_by_label"] == {"adaptive": {"status": 1, "correct": 1, "hidden_equal": 1}}
+    assert info["variant"] == {"same_minute_free": False, "excluded_demo_subjects": []}
+    assert info["only_labels"] is None and info["task_root"] is None and info["heldout"] is False
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["labels"] == ["single", "fixed", "adaptive"]            # the order of the batch config
+    assert summary["systems"]["adaptive"]["correct"] == 1
+    assert "### Per task" in (out / "table.md").read_text()
+    printed = capsys.readouterr()
+    assert "rescored 2 of 3 rows" in printed.out and "status 1, correct 1, hidden_equal 1" in printed.out
+    assert "adaptive readmission_30d_plain r0: status runs_but_wrong -> correct" in printed.out
+    assert "1 row" in printed.err and "copied unchanged" in printed.err
+    assert "a_quoted_predicate" in caplog.text                            # a development batch hides nothing
+
+
+@pytest.mark.demo_data
+def test_only_labels_keeps_and_rescores_only_those_rows(batch, tmp_path):
+    out = tmp_path / "eval" / "dev-x-adaptive"
+    info, res = rescore.rescore_batch(batch, out, only_labels=["adaptive", "fixed"], figures=False)
+    assert [cell(r)[0] for r in read_rows(out)] == ["adaptive", "fixed"]
+    assert (info["rows"], info["rescored"], info["missing_run"], info["left_out"]) == (2, 1, 1, 1)
+    assert info["only_labels"] == ["adaptive", "fixed"] and [c.field for c in res.changes] == ["status", "correct", "hidden_equal"]
+    config = yaml.safe_load((out / "config.resolved.yaml").read_text())       # the new batch plans what it holds
+    assert (config["name"], config["task_set"], config["systems"]) == ("dev-x", "dev", ["fixed", "adaptive"])
+    assert json.loads((out / "summary.json").read_text())["labels"] == ["fixed", "adaptive"]
+
+
+@pytest.mark.demo_data
+def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch, caplog):
+    """Held-out rows, with the task folders taken from --task-root: nothing printed names a task."""
+    log_like_aces(monkeypatch)
+    root = tmp_path / "tasks"
+    shutil.copytree(PLAIN, root / PLAIN.name)
+    must = yaml.safe_load((root / PLAIN.name / "must_ask.yaml").read_text())
+    (root / PLAIN.name / "must_ask.yaml").write_text(yaml.safe_dump(must[:1]))      # so the two folders differ
+    src = write_batch(tmp_path / "eval" / "formal", [dict(r, task_set="heldout") for r in read_rows(batch)])
+    out = tmp_path / "eval" / "formal-r1"
+    assert rescore.main([str(src), "--out", str(out), "--task-root", str(root)]) == 0
+    printed = capsys.readouterr()
+    assert PLAIN.name not in printed.out + printed.err and "runs_but_wrong -> correct" not in printed.out
+    assert "a_quoted_predicate" not in caplog.text                        # nor does a library message quote a config
+    assert "rescored 2 of 3 rows" in printed.out and "must_ask 2" in printed.out and "| adaptive |" in printed.out
+    new = read_rows(out)
+    assert new[0]["must_ask"] == [must[0]["key"]] and new[0]["task_set"] == "heldout"   # the folder under --task-root
+    info = json.loads((out / "rescore.json").read_text())
+    assert info["heldout"] is True and info["task_root"] == str(root) and info["changed"]["must_ask"] == 2
+    assert "### Per task" not in (out / "table.md").read_text()
+
+
+@pytest.mark.demo_data
+def test_a_batch_named_after_the_heldout_set_is_treated_as_heldout(batch, tmp_path, capsys):
+    held = batch.with_name("heldout-x")
+    shutil.copytree(batch, held)
+    assert rescore.main([str(held), "--out", str(tmp_path / "eval" / "heldout-x-r1")]) == 0
+    printed = capsys.readouterr()
+    assert PLAIN.name not in printed.out + printed.err and "status 1" in printed.out
+
+
+def test_missing_task_folders_stop_the_rescoring_before_anything_is_written(tmp_path, runs, capsys):
+    (runs / "r1").mkdir(parents=True)
+    (runs / "r1" / "state.json").write_text("{}")
+    nowhere = tmp_path / "no-tasks"
+    for name, shown in (("dev-y", True), ("heldout-y", False)):
+        src = write_batch(tmp_path / name, [old_row("r1", "single", task_set=str(nowhere))])
+        with pytest.raises(SystemExit):
+            rescore.main([str(src), "--out", str(tmp_path / f"{name}-r1")])
+        err = capsys.readouterr().err
+        assert "1 task folder" in err and (PLAIN.name in err) is shown
+        assert not (tmp_path / f"{name}-r1").exists()
+
+
+def test_an_unexpected_failure_on_a_heldout_batch_shows_no_details(tmp_path, runs, monkeypatch, capsys):
+    (runs / "r1").mkdir(parents=True)
+    (runs / "r1" / "state.json").write_text("{}")
+    root = tmp_path / "tasks"
+    (root / PLAIN.name).mkdir(parents=True)
+
+    def boom(folder):
+        raise ValueError(f"hidden_spec.yaml of {folder.name}: a secret detail")
+
+    monkeypatch.setattr(rescore, "load_task", boom)
+    src = write_batch(tmp_path / "heldout-z", [old_row("r1", "single")])
+    assert rescore.main([str(src), "--out", str(tmp_path / "heldout-z-r1"), "--task-root", str(root)]) == 1
+    printed = capsys.readouterr()
+    assert "secret" not in printed.out + printed.err and PLAIN.name not in printed.out + printed.err
+    assert "ValueError" in printed.err and not (tmp_path / "heldout-z-r1").exists()
+    dev = write_batch(tmp_path / "dev-z", [old_row("r1", "single")])
+    with pytest.raises(ValueError, match="a secret detail"):                 # a dev batch fails in full view
+        rescore.main([str(dev), "--out", str(tmp_path / "dev-z-r1"), "--task-root", str(root)])
+
+
+# ---------------------------------------------------------------------------
+# The same-minute-free variant (finding CV1)
+# ---------------------------------------------------------------------------
+
+# One task in two structures: every admission, predicted at its discharge, positive on a readmission within 30 days.
+EVERY_ADMISSION = """
+predicates:
+  admission: {{code: {{regex: "^HOSPITAL_ADMISSION//.*"}}}}
+  discharge: {{code: {{regex: "^HOSPITAL_DISCHARGE//.*"}}}}
+trigger: {trigger}
+windows:
+  index_stay:
+    start: {start}
+    end: {end}
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: True
+    label: admission
+"""
+ADMISSION_TRIGGERED = EVERY_ADMISSION.format(trigger="admission", start="trigger", end="start -> discharge")
+DISCHARGE_TRIGGERED = EVERY_ADMISSION.format(trigger="discharge", start="end <- admission", end="trigger")
+ONE_STAY = {"patients": [{
+    "subject_id": 9000901, "probes": ["outcome.window"], "note": "one stay, no readmission",
+    "events": [{"time": "2150-01-10 08:00", "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"},
+               {"time": "2150-01-15 10:00", "code": "HOSPITAL_DISCHARGE//HOME"},
+               {"time": "2150-06-01 09:00", "code": "LAB//RESULT//50912//mg/dL", "value": 1.0}],
+    "expected": [{"prediction_time": "2150-01-15 10:00", "label": False}]}]}
+
+
+@pytest.mark.demo_data
+def test_same_minute_free_flips_a_run_that_was_wrong_only_by_its_structure(tmp_path, runs):
+    root = tmp_path / "tasks"
+    shutil.copytree(PLAIN, root / PLAIN.name)
+    (root / PLAIN.name / "reference.yaml").write_text(ADMISSION_TRIGGERED)      # the template structure
+    (root / PLAIN.name / "timelines.yaml").write_text(yaml.safe_dump(ONE_STAY, sort_keys=False))
+    save_run("r-discharge", load_task(root / PLAIN.name), DISCHARGE_TRIGGERED, "fixed")
+    src = write_batch(tmp_path / "eval" / "dev-cv1", [
+        old_row("r-discharge", "fixed", demo_equal=False, hidden_equal=True, task_set=str(root))])
+
+    strict = tmp_path / "eval" / "dev-cv1-strict"
+    info, _ = rescore.rescore_batch(src, strict, figures=False)
+    [row] = read_rows(strict)
+    assert (row["status"], row["demo_equal"], row["hidden_equal"]) == ("runs_but_wrong", False, True)
+    assert info["changed"] == {} and info["variant"] == {"same_minute_free": False, "excluded_demo_subjects": []}
+
+    free = tmp_path / "eval" / "dev-cv1-smf"
+    assert rescore.main([str(src), "--out", str(free), "--same-minute-free"]) == 0
+    [flipped] = read_rows(free)
+    assert (flipped["status"], flipped["demo_equal"], flipped["jaccard"]) == ("correct", True, 1.0)
+    assert flipped["demo_subjects_excluded"] == 1 and flipped["ref_rows"] == flipped["demo_rows"] < row["ref_rows"]
+    info = json.loads((free / "rescore.json").read_text())
+    assert info["variant"] == {"same_minute_free": True, "excluded_demo_subjects": [SAME_MINUTE]}
+    assert info["changed"] == {"status": 1, "correct": 1, "demo_equal": 1}
+    assert info["changed_by_label"] == {"fixed": {"status": 1, "correct": 1, "demo_equal": 1}}
+
+
+# ---------------------------------------------------------------------------
+# Regression: the development batches
+# ---------------------------------------------------------------------------
+
+@pytest.mark.demo_data
+def test_rescoring_the_development_batches_reproduces_their_rows():
+    """Every Score field of all 113 development rows comes back as it was scored, with two intended exceptions:
+    the pre-audit fields of runs that were never audited (finding M3), and an audit agreement that was 0.0
+    because the reference could not run on the audit patients (finding M7)."""
+    if not runs_dir().is_dir():
+        pytest.skip("no saved runs (results/runs)")
+    differing, unexpected, total = Counter(), [], Counter()
+    for name in DEV_BATCHES:
+        old = read_rows(REPO_ROOT / "results" / "eval" / name)
+        res = rescore.rescore_rows(old)
+        if res.missing_run:
+            pytest.skip(f"{name}: {res.missing_run} of its saved runs are not in results/runs")
+        new = {cell(r): r for r in res.rows}
+        for c in res.changes:
+            differing[(name, c.field)] += 1
+            never_audited = c.field in ("pre_audit_correct", "repaired", "regressed") and new[c.cell]["audited"] is False
+            could_not_run = c.field == "audit_agree" and c.old == 0.0 and c.new is None
+            if not (never_audited or could_not_run):
+                unexpected.append((name, c))
+        total["rows"] += len(old)
+        for k in ("calls", "calls_cached", "calls_cached_within_run", "tokens_replayed_within_run"):
+            total[k] += sum(r[k] for r in res.rows)
+            total[(name, k)] = sum(r[k] for r in res.rows)
+        assert all(r["tokens_spent"] == r["tokens"] - r["tokens_replayed_within_run"] for r in res.rows)
+    assert total["rows"] == 113 and unexpected == []
+    assert dict(differing) == {("dev-ablation", "pre_audit_correct"): 1, ("dev-ablation", "repaired"): 1,
+                               ("dev-ablation", "regressed"): 1}
+    # finding M8's figures, from the same traces
+    assert (total["calls_cached_within_run"], total["tokens_replayed_within_run"]) == (20, 214_314)
+    assert (total[("dev-m8f", "calls")], total[("dev-m8f", "calls_cached")]) == (230, 67)

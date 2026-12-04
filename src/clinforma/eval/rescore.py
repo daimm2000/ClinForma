@@ -1,0 +1,356 @@
+"""Rescore a batch from its saved runs, with the scoring code and the task folders as they are now.
+
+    python -m clinforma.eval.rescore results/eval/<name> --out results/eval/<name>-<tag>
+        [--task-root DIR] [--same-minute-free] [--only-labels LABEL ...]
+
+A batch's ``scores.jsonl`` is written while its runs happen, by the scorer and the task folders of that day. When a
+reference config, a hidden patient or the scorer is corrected afterwards, the runs themselves stay valid (a system
+never sees a task's hidden files), but their scores are stale. This tool scores every run again from its saved
+``results/runs/<run_id>/state.json``. It calls no model and starts no run.
+
+It never writes into the batch it reads. ``--out`` must be a new or empty folder, and receives:
+
+- ``scores.jsonl``: one row per source row, in the same order. A rescored row holds every current Score field,
+  plus the keys the batch runner added (``label``, ``task_set``, ``returncode``, ``user``, and any other key that
+  is not a Score field). A row whose run folder is gone cannot be rescored and is copied as it was;
+- ``config.resolved.yaml``: a copy of the batch's (with ``--only-labels``, its ``systems`` list keeps only those
+  labels, so the runs the new batch plans are the runs it holds);
+- ``rescore.json``: where the rows came from, how many were rescored or copied, and, for every Score field the
+  source rows already had, in how many rows its value changed;
+- ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows.
+
+Options:
+
+- ``--task-root DIR`` takes every task folder from ``DIR/<task_id>``, instead of the folder each row's ``task_set``
+  names (the rule of ``eval/errors.py``). Use it to score against a corrected copy of the tasks.
+- ``--same-minute-free`` leaves the demo subjects with a discharge and an admission in the same minute out of the
+  demo comparison (``scorer.same_minute_subjects``). On such a subject two faithful configs for one task give
+  different rows only because they are built differently, so this variant shows how many verdicts rest on that.
+- ``--only-labels`` keeps and rescores the rows of these system labels only. The other rows are left out of the
+  new batch, so every row in it is scored by the same code against the same task folders.
+
+For a held-out batch only counts are printed: no task, no row, no library warning and no error message
+(CLAUDE.md hard rule 2).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+from clinforma.eval.check_task import TaskFolder, load_task
+from clinforma.eval.errors import task_folder
+from clinforma.eval.report import write_report
+from clinforma.eval.rows import Cell, cell, is_heldout, library_messages_silenced, read_rows
+from clinforma.eval.scorer import Score, same_minute_subjects, score_run
+from clinforma.orchestrator import git_commit
+from clinforma.paths import REPO_ROOT, runs_dir
+from clinforma.state import RunState
+
+SCORE_FIELDS = tuple(f for f in Score.model_fields if f != "details")
+"""What a score row holds of a Score: every field but the per-patient details, which stay in the run folder."""
+
+
+class RescoreError(Exception):
+    """The rescoring cannot start as asked. The message never names a held-out task, so it is always shown."""
+
+
+class Withheld(Exception):
+    """A failure while rescoring a held-out batch. It carries the kind of error only, never its message."""
+
+
+@dataclass(frozen=True)
+class Change:
+    """One Score field of one row whose value is no longer what the source row says."""
+
+    cell: Cell
+    field: str
+    old: object
+    new: object
+
+
+@dataclass
+class Rescored:
+    """The rows of the new batch, in source order, and what the rescoring did to them."""
+
+    rows: list[dict] = field(default_factory=list)
+    rescored: int = 0
+    missing_run: int = 0
+    changes: list[Change] = field(default_factory=list)
+
+    def changed(self) -> dict[str, int]:
+        """Per field, the number of rows whose value changed (fields in Score order; unchanged fields left out)."""
+        return _by_field(self.changes)
+
+    def changed_by_label(self) -> dict[str, dict[str, int]]:
+        """The same counts for each system label that has a changed row."""
+        labels = sorted({c.cell[0] for c in self.changes})
+        return {lab: _by_field([c for c in self.changes if c.cell[0] == lab]) for lab in labels}
+
+
+def _by_field(changes: list[Change]) -> dict[str, int]:
+    seen = [c.field for c in changes]
+    return {f: seen.count(f) for f in SCORE_FIELDS if f in seen}
+
+
+def task_dir(row: dict, task_root: str | Path | None = None) -> Path:
+    """The task folder a row is scored against: ``task_root/<task_id>`` when a root is given, else the folder its
+    ``task_set`` names."""
+    if task_root is not None:
+        return Path(task_root) / row["task_id"]
+    return task_folder(row.get("task_set"), row["task_id"])
+
+
+def saved_state(run_id: str | None) -> Path | None:
+    """The saved state of a run, or None when the row names no run or its run folder holds no state."""
+    if not run_id:
+        return None
+    path = runs_dir() / run_id / "state.json"
+    return path if path.is_file() else None
+
+
+def changed_fields(old: dict, new: dict) -> list[str]:
+    """The Score fields the old row already had whose value differs in the new row, in Score order.
+
+    A field the old row lacks was added to Score after the row was written: its value is new, not changed. Keys
+    that are not Score fields belong to the batch runner and are carried over, so they cannot change.
+    """
+    return [f for f in SCORE_FIELDS if f in old and old[f] != new.get(f)]
+
+
+def rescore_row(row: dict, task: TaskFolder, state: RunState,
+                exclude_demo_subjects: Iterable[int] | None = None) -> dict:
+    """A row scored again from the run's saved state; what the batch runner added to the old row is kept."""
+    score = score_run(task, state, exclude_demo_subjects=exclude_demo_subjects)
+    new = json.loads(score.model_dump_json(exclude={"details"}))
+    new.update((k, v) for k, v in row.items() if k not in Score.model_fields)
+    return new
+
+
+def rescore_rows(rows: list[dict], *, task_root: str | Path | None = None,
+                 exclude_demo_subjects: Iterable[int] | None = None) -> Rescored:
+    """Score every row again, in order. A row without a saved run is copied as it is and counted."""
+    tasks: dict[Path, TaskFolder] = {}
+    out = Rescored()
+    for row in rows:
+        state_file = saved_state(row.get("run_id"))
+        if state_file is None:
+            out.rows.append(row)
+            out.missing_run += 1
+            continue
+        folder = task_dir(row, task_root)
+        if folder not in tasks:
+            tasks[folder] = load_task(folder)
+        new = rescore_row(row, tasks[folder], RunState.load(state_file), exclude_demo_subjects)
+        out.changes += [Change(cell(row), f, row[f], new.get(f)) for f in changed_fields(row, new)]
+        out.rows.append(new)
+        out.rescored += 1
+    return out
+
+
+def missing_task_folders(rows: list[dict], task_root: str | Path | None = None) -> list[Path]:
+    """The task folders that the rows to rescore need and that do not exist (rows without a saved run need none)."""
+    folders = {task_dir(r, task_root) for r in rows if saved_state(r.get("run_id")) is not None}
+    return sorted(f for f in folders if not f.is_dir())
+
+
+def _label(entry: str | dict) -> str:
+    """The label of one ``systems`` entry of a batch config: a bare system name, or a mapping with its own label."""
+    return entry if isinstance(entry, str) else entry.get("label") or entry["system"]
+
+
+def label_order(config: dict | None) -> list[str] | None:
+    """The system labels in the order of the batch config, so the new table lists the systems as the old one does."""
+    return [_label(it) for it in (config or {}).get("systems") or []] or None
+
+
+def config_for(config: dict, only_labels: list[str] | None) -> dict:
+    """The batch config of the new batch: the source's, with only the kept labels in ``systems``.
+
+    A reader that compares the rows with the runs the config plans (labels x tasks x run indices) would otherwise
+    count every left-out label as missing runs.
+    """
+    if only_labels is None:
+        return config
+    return {**config, "systems": [it for it in config.get("systems") or [] if _label(it) in only_labels]}
+
+
+def counts_only(rows: list[dict], source: Path, out: Path, task_root: Path | None = None) -> bool:
+    """True when only aggregate numbers may be shown: held-out rows, a held-out batch name on either side, or a
+    task folder under a ``heldout`` folder."""
+    if is_heldout(rows, source) or "heldout" in out.name:
+        return True
+    return any("heldout" in task_dir(r, task_root).resolve().parts for r in rows)
+
+
+def _shown(path: Path) -> str:
+    """A path as it is recorded and printed: from the repository root when it lies inside the repository."""
+    try:
+        return str(path.resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def _n(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _check_folders(source: Path, out: Path) -> None:
+    """Refuse a source without scores, and an ``--out`` that would overwrite the source or an earlier result."""
+    if not (source / "scores.jsonl").is_file():
+        raise RescoreError(f"no scores.jsonl in {source}")
+    if out.resolve() == source.resolve() or source.resolve() in out.resolve().parents:
+        raise RescoreError("--out is the batch being rescored or lies inside it; a rescoring never writes there")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise RescoreError(f"--out {out} exists and is not empty; give a new folder")
+
+
+def _rows_to_rescore(source: Path, only_labels: list[str] | None) -> tuple[list[dict], list[dict]]:
+    """Every row of the source, and the ones to rescore (all of them, or those of the given labels)."""
+    try:
+        rows = read_rows(source)
+    except ValueError as e:                                   # a line that is not JSON: the message gives its number
+        raise RescoreError(str(e)) from None
+    if not rows:
+        raise RescoreError(f"{source / 'scores.jsonl'} holds no rows")
+    if only_labels is None:
+        return rows, rows
+    labels = sorted({cell(r)[0] for r in rows})
+    unknown = [lab for lab in only_labels if lab not in labels]
+    if unknown:
+        raise RescoreError(f"no row has the label {', '.join(unknown)} (the batch has: {', '.join(labels)})")
+    return rows, [r for r in rows if cell(r)[0] in only_labels]
+
+
+def _batch_config(source: Path) -> dict | None:
+    path = source / "config.resolved.yaml"
+    config = yaml.safe_load(path.read_text()) if path.is_file() else None
+    return config if isinstance(config, dict) else None
+
+
+def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool) -> None:
+    """The new batch folder: rows, the batch config, what the rescoring did, and the report."""
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res.rows))
+    config = _batch_config(source)
+    if config is not None and info["only_labels"] is not None:
+        config = config_for(config, info["only_labels"])
+        (out / "config.resolved.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    elif (source / "config.resolved.yaml").is_file():
+        shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
+    (out / "rescore.json").write_text(json.dumps(info, indent=1) + "\n")
+    write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
+
+
+def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path | None = None,
+                  same_minute_free: bool = False, only_labels: list[str] | None = None,
+                  figures: bool = True) -> tuple[dict, Rescored]:
+    """Rescore the batch in ``source`` into the new folder ``out``; returns the content of rescore.json and the
+    rescoring itself.
+
+    Everything that can be checked is checked before the first row is scored, and nothing is written until every
+    row is scored, so a rescoring that is refused or fails on a row leaves no folder behind. Raises RescoreError
+    when it cannot start, and Withheld when a held-out batch fails on the way.
+    """
+    source, out = Path(source), Path(out)
+    root = Path(task_root) if task_root is not None else None
+    _check_folders(source, out)
+    rows, kept = _rows_to_rescore(source, only_labels)
+    heldout = counts_only(rows, source, out, root)
+    missing = missing_task_folders(kept, root)
+    if missing:
+        where = "; say where the tasks are with --task-root" if heldout else ": " + ", ".join(map(str, missing))
+        raise RescoreError(f"{_n(len(missing), 'task folder')} not found{where}")
+    excluded = sorted(same_minute_subjects()) if same_minute_free else []
+    info = {
+        "source": _shown(source),
+        "rescored_at": datetime.now().isoformat(timespec="seconds"),
+        "git_commit": git_commit(),
+        "heldout": heldout,
+        "task_root": _shown(root) if root is not None else None,
+        "only_labels": list(only_labels) if only_labels is not None else None,
+        "variant": {"same_minute_free": same_minute_free, "excluded_demo_subjects": excluded},
+        "source_rows": len(rows),
+        "left_out": len(rows) - len(kept),
+        "duplicate_rows": len(kept) - len({cell(r) for r in kept}),
+    }
+    try:
+        with library_messages_silenced(heldout):
+            res = rescore_rows(kept, task_root=root, exclude_demo_subjects=excluded if same_minute_free else None)
+            info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
+                        changed=res.changed(), changed_by_label=res.changed_by_label())
+            _write(source, out, res, info, figures)
+    except Exception as e:
+        if not heldout:
+            raise
+        raise Withheld(type(e).__name__) from None             # the message could quote a held-out task
+    return info, res
+
+
+def _counts(changed: dict[str, int]) -> str:
+    return ", ".join(f"{f} {n}" for f, n in changed.items())
+
+
+def _print_result(info: dict, res: Rescored, out: Path) -> None:
+    """What changed: counts for every batch, and the changed rows themselves for a development batch."""
+    print(f"rescored {info['rescored']} of {_n(info['rows'], 'row')} from {info['source']} into {_shown(out)}")
+    if info["left_out"]:
+        print(f"{_n(info['left_out'], 'row')} of other labels left out (--only-labels)")
+    if info["variant"]["same_minute_free"]:
+        n = len(info["variant"]["excluded_demo_subjects"])
+        print(f"same-minute-free: {_n(n, 'demo subject')} left out of the demo comparison")
+    if not info["changed"]:
+        print("no field of the source rows changed")
+    else:
+        print(f"fields of the source rows that changed (number of rows): {_counts(info['changed'])}")
+        print("by system label:")
+        for label, changed in info["changed_by_label"].items():
+            print(f"  {label}: {_counts(changed)}")
+    if res.changes and not info["heldout"]:
+        by_cell: dict[Cell, list[Change]] = {}
+        for c in res.changes:
+            by_cell.setdefault(c.cell, []).append(c)
+        print("changed rows:")
+        for (label, task_id, run_index), changes in by_cell.items():
+            print(f"  {label} {task_id} r{run_index}: " + ", ".join(f"{c.field} {c.old} -> {c.new}" for c in changes))
+    print("\n" + (out / "table.md").read_text())
+    print(f"wrote scores.jsonl, rescore.json, summary.json and table.md to {_shown(out)}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m clinforma.eval.rescore", description=__doc__.split("\n\n")[0])
+    ap.add_argument("batch", help="the batch folder to rescore, e.g. results/eval/dev (it is only read)")
+    ap.add_argument("--out", required=True, help="a new or empty folder for the rescored batch")
+    ap.add_argument("--task-root", metavar="DIR",
+                    help="take every task folder from DIR/<task_id> instead of the rows' task set")
+    ap.add_argument("--same-minute-free", action="store_true",
+                    help="leave demo subjects with a same-minute discharge and admission out of the demo comparison")
+    ap.add_argument("--only-labels", nargs="+", metavar="LABEL",
+                    help="keep and rescore only the rows of these system labels")
+    args = ap.parse_args(argv)
+    try:
+        info, res = rescore_batch(args.batch, args.out, task_root=args.task_root,
+                                  same_minute_free=args.same_minute_free, only_labels=args.only_labels)
+    except RescoreError as e:
+        ap.error(str(e))
+    except Withheld as e:
+        print(f"error: the rescoring failed ({e}); the details are not shown for a held-out batch",
+              file=sys.stderr)
+        return 1
+    if info["missing_run"]:
+        print(f"warning: {_n(info['missing_run'], 'row')} without a saved run under {_shown(runs_dir())}: "
+              "copied unchanged, not rescored", file=sys.stderr)
+    _print_result(info, res, Path(args.out))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
