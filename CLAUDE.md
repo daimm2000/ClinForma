@@ -11,6 +11,7 @@ This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on t
 - Repo: https://github.com/daimm2000/ClinForma. Howie commits to main.
 - `docs/PROJECT_BRIEF.md`: the full design, evaluation plan, schedule and verified technical facts. Read all of it in the first session. After that, read the section for the part you are working on.
 - `docs/PROGRESS.md`: status. Read it at the start of every session and update it at the end.
+- `docs/ROADMAP.md`: the plan for Dec 4 to Dec 15 (decisions in force, critical path, work packages, review gates, risks). Read it after PROGRESS.md.
 - `docs/proposal.pdf`: the Oct 26 proposal, which sets the scope.
 
 ## Deadlines (late work gets zero)
@@ -24,7 +25,7 @@ This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on t
 
 1. **Credentialed data never reaches an LLM.**
    - Never open, print, sample or summarize full MIMIC-IV, or anything patient-level derived from it: cohorts, labels, features or logs. Never send any of it to an API.
-   - For full-data work, write the scripts. Howie runs them himself, outside Claude Code, and the scripts print aggregate numbers only.
+   - For full-data work, write scripts that print aggregate numbers only. Since Dec 4 (Howie): full-data and compute-heavy jobs run on C2B2 (`ssh c2b2`, project folder `/groups/mm6677_gp/hg2817/clinforma`), and Claude Code submits them itself; small tests run locally. Read only the status files that `guard.py` writes and the scripts' aggregate outputs. Never read a full-data job's private log, its row files or the data shards.
    - You and the agents may use only the public MIMIC-IV demo and synthetic timelines.
 2. **Held-out tasks stay unseen.**
    - A separate Claude Code session writes them in `../ClinForma-heldout/` (brief §5.8). Never open that folder from this repo.
@@ -82,7 +83,7 @@ This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on t
   - run the tests and commit;
   - update PROGRESS.md: done, next, blockers, decisions and gotchas;
   - post a one-line status, and continue.
-- **After a context compaction,** re-read this file and PROGRESS.md before you continue.
+- **After a context compaction,** re-read this file, PROGRESS.md and ROADMAP.md before you continue.
 
 ## Repository layout
 
@@ -129,6 +130,7 @@ These are targets: create them, then keep this list accurate.
 - Error analysis (one category per wrong run, from the decision points of its failing hidden patients): `python -m clinforma.eval.errors results/eval/<name>` (held-out batches print counts only)
 - Slide values, charts and tables (after the formal run): `python -m clinforma.eval.slides results/eval/heldout --into docs/slides/project/slides`
 - Downstream (configs here; labels and MEDS-Tab on the credentialed machine): `python -m clinforma.downstream {export,labels,summarize}` and `bash scripts/downstream/run_meds_tab.sh <MEDS_ROOT> <WORK>` (see `scripts/downstream/README.md`)
+- Full MEDS build on C2B2 (guarded, no download; needs the ontology cache, see PROGRESS Gotchas): `sbatch --export=ALL,NAME=mimiciv_full,RAW=$C/raw/mimiciv_3.1,KEY=dataset $C/code/current/scripts/downstream/c2b2/jobs/build_meds.sbatch`; aggregate summary of a MEDS folder: `python scripts/downstream/c2b2/meds_summary.py <root> [--compare <other root>]`
 - MCP server: `python -m clinforma.mcp_server`
 - Demo: `streamlit run demo/app.py` (offline replay of a saved run: `streamlit run demo/app.py -- --replay demo/replays/hf_adaptive`; save a run for replay: `python -m clinforma.live save results/runs/<run_id> demo/replays/<name>`)
 - Before any demo: `python scripts/preflight.py` (`--no-llm` skips the live model call)

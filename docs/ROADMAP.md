@@ -1,0 +1,387 @@
+# ClinForma roadmap, Dec 4 to Dec 15
+
+Written on Fri Dec 4, 2026 (02:45 EST) by the planning session, at Howie's request, for the sessions that
+carry the work out. It says what is decided, where things stand, what to do in which order, how to tell
+that a step is done, and when to stop and ask.
+
+- `docs/PROGRESS.md` stays the log: status, decisions, gotchas. This file is the plan. Update the state
+  table (§2) and tick the packages (§4) as they close; record decisions in PROGRESS as before.
+- The analysis plan (`docs/analysis_plan.md` on branch `analysis-plan`) is the authority on outcomes,
+  tests, dates and wording. Where this file and the plan differ, the plan wins.
+- This file holds process only: no development result, no prompt text, nothing about how the systems
+  behave. Keep it that way while the task-authoring session can read the main tree.
+
+Paths used below: `MAIN=/Users/gin/Desktop/COMSE6998/ClinForma/ClinForma`,
+`WT=/private/tmp/claude-501/s/524972695661/scratchpad/wt` (git worktrees; if the scratchpad was cleared,
+recreate one with `git -C $MAIN worktree prune && git -C $MAIN worktree add <dir> <branch>`),
+`C=/groups/mm6677_gp/hg2817/clinforma` on `ssh c2b2`, `OUT=/Users/gin/Desktop/COMSE6998/ClinForma` (files
+for Howie that are not part of the repo).
+
+## 1. Decisions in force
+
+1. **Results are reported on full MIMIC-IV, never on the demo** (Howie, Dec 4). A run is correct when its
+   final config gives the reference's rows on full MIMIC-IV 3.1 and the expected rows on every hidden
+   patient (plan §3). The systems still see only the public demo. A demo-based status may appear in one
+   table only, the one that sets it beside the full-data status (plan §11).
+2. **The full data are built on C2B2 with `MIMIC_IV_MEDS` 0.5.0**, the demo's version (Howie, Dec 4). The
+   older builds (0.0.6 on the group share; 0.2.0 in Howie's other project and on T7) write codes
+   differently and are not used.
+3. **Hard rule 1 as Howie amended it on Dec 4:** Claude Code connects to C2B2 and submits the full-data
+   and compute-heavy jobs itself; small tests run locally. It reads only the status files that `guard.py`
+   writes and aggregate outputs. Every other part of rule 1 stands (§6).
+4. **No floor on demo rows for the held-out tasks.** Instead each reference's size on the full data is
+   reported before run 0 (W5).
+5. **The analysis plan's choices stand as written** (Howie was asked on Dec 4 and did not object). A
+   change needs an entry in plan §16, made before the data it concerns exist, and a line to Howie.
+6. **The three systems stay as tagged `system-freeze`** (`claude-sonnet-5-5`, effort low).
+7. **Who does what** (Howie, Dec 4): the strongest model plans, reviews and decides; Opus implements.
+   Details in §9.
+8. **When Howie has decided something, carry it out.** Do not ask him to choose again, and do not
+   announce a different course. If a decision has a cost he may not have seen, state the cost once, in one
+   line, and go on with what he decided.
+
+## 2. State (update this table)
+
+| Thing | State on Dec 4, 02:45 | Where |
+|---|---|---|
+| Systems | frozen | tag `system-freeze` |
+| Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
+| Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session is idle and waits for Howie to paste the message | `$OUT/heldout_message_2026-12-04_full_data.md` (the two other `heldout_message_2026-12-04*.md` files are superseded) |
+| Analysis plan | amended on Dec 4 for full-data scoring; commit `954fb91`, sha256 `eca7008c953445489b2e0456a39c78bc3d0faed37fe790540d6759a1e31bdd21`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
+| Evaluation code | three branches, local only: `eval-d` `a7fcd54` (scoring fixes, analysis module, `confirm`, `coverage`, `describe`, reference check; 514 tests pass), `eval-b` `fd8f49c` (batch harness with a review's fixes, committed by a background agent at 02:10; its report was still to come), `full-score` `950ef8c` (full-data scoring; branched from an earlier `eval-d`) | `$WT/wpd`, `$WT/wpb`, `$WT/full` |
+| Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload (31 GB) is still there until W3 has passed | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json`, `$C/raw/mimiciv_3.1` |
+| Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
+
+## 3. Critical path
+
+The chain that decides whether the talk has results: **held-out freeze (Howie and the authoring session)
+→ `eval-freeze` → run 0 → full-data scoring on the cluster → slides.** Everything else yields to it.
+W1 to W3 must be finished before the held-out freeze arrives, so that `eval-freeze` then takes minutes.
+
+| Latest time (EST) | What | Who |
+|---|---|---|
+| done Dec 4, 02:11 | W1: full build accepted | session |
+| Fri Dec 4 | the held-out message is pasted into the authoring session | Howie |
+| Fri Dec 4, night | W2: integration branch green. W3: rehearsal on a dev batch passed | session |
+| Sat Dec 5, 12:00 | review of the held-out set done; `heldout-freeze` | Howie, authoring session |
+| Sat Dec 5, 16:00 | G1 passed; `eval-freeze`; W5: reference sizes on the full data sent to Howie | session |
+| Sat Dec 5, evening (latest Sun Dec 6, 10:00) | W7: run 0 started | session |
+| Sun Dec 6, 15:00 | run 0 scored on the full data; interim analysis | session |
+| Sun Dec 6, 20:00 | slides filled and republished (G2); two rehearsals; backup video | session, Howie |
+| Mon Dec 7, 09:00 | lock of the talk data (plan §2) | fixed |
+| Mon Dec 7, 15:00 | talk and live demo; preflight at 14:30 | Howie |
+| Mon Dec 7, evening (latest Tue Dec 8, 12:00) | W9: extension to 3 runs started | session |
+| Wed Dec 9, 23:59 | reference check closed (plan §13) | Howie |
+| every cell settled and the check closed (latest Sat Dec 12, 23:59) | lock of the confirmatory data; W11 | session |
+| Fri Dec 11 | W12: downstream models done, or reported as not done | session |
+| Sun Dec 13 | report complete (G3) | session |
+| Mon Dec 14 | submit the report and the repo (due Dec 15) | Howie |
+
+## 4. Work packages
+
+Each package has an owner (the working session unless Howie is named), steps, a done-when line and, where
+it matters, a stop-if line. Flags marked *(to build)* do not exist yet; pick the name, record it in
+`CLAUDE.md` under Commands.
+
+### W1. Full build and its acceptance (done Dec 4, 02:11)
+
+- Job 1962400 (`scripts/downstream/c2b2/jobs/build_meds.sbatch`, `NAME=mimiciv_full`, `KEY=dataset`,
+  48 CPUs, 256 GB, 8 workers) built on the node's local scratch and copied the result to
+  `$C/data/mimiciv_full`. The three status files show exit code 0; the summary is in the state table;
+  `metadata/dataset.json` records the enrichment as done. A build of the public demo with the same script
+  (job 1962433, 37 s) gives the local demo's numbers exactly: 1,025,796 events, 11,292 codes.
+- The heavy stages took about 12 minutes. The last stage (`sumeds_enrich`, which only adds ontology
+  columns to `metadata/codes.parquet`) fetches files from GitHub; compute nodes have no internet, so it
+  stalled until the files were put into the cache it reads: `~/.cache/sumeds/ontologies` on the cluster,
+  397 files, filled on a machine with internet by `suMEDS-enrich --prefetch`, copied over, and checked
+  there with `suMEDS-enrich --prefetch --offline`. A rebuild needs that cache and about 15 minutes.
+- **What the two code tables show** (code strings only): 11,196 of the demo's 11,292 codes occur in the
+  full data. The other 96 are spellings that only the demo has: the unit of all 39 fluid-output items and
+  of 54 infusion-amount items (`ml` in the demo, `mL` in the full data), two `LANGUAGE//` values and
+  `TRANSFER_TO//discharge//UNK`. The full data also hold results without a unit (`UNK`, `N/A`) for about
+  one lab item in nine. The message for the authoring session carries these facts (its step 3e), and the
+  plan lists them as a limit (§17). A config that copies such a spelling from the demo selects nothing on
+  the full data: W3 and W5 are where this would show.
+- To rebuild after a failure: read the status file only (exception type and frames). Memory:
+  `--mem=512G`, `WORKERS=4`. Time: a longer `--time`. Anything else: reproduce with the public demo,
+  whose log may be read.
+- Keep `$C/raw/mimiciv_3.1` until W3 has passed, then delete it (Howie was told; the source is on T7).
+  `$C/data/mimiciv_demo_buildtest` can go at the same time.
+
+### W2. One integration branch, `eval-int`
+
+a. Check that the review fixes on `eval-b` are committed and its tests pass. If the background agent
+   left uncommitted work in `$WT/wpb`, read the diff, run the tests, commit or discard.
+b. `git -C $MAIN worktree add $WT/int -b eval-int eval-d`, then merge `eval-b`, then `full-score`.
+   Resolve conflicts in favour of the plan's text. Full suite green. Push `eval-int` (the other topic
+   branches stay local and are deleted at W14).
+c. What the plan needs and the code does not have yet. All of it lands before `eval-freeze`, each with
+   tests:
+   1. **No demo-based result can reach a table by accident.** `confirm`, `coverage`, `describe`,
+      `errors`, `slides`, `report`, `figures` and `case_study` refuse a held-out batch folder that has no
+      `fullscore.json`, and name the command that makes one. A flag *(to build, e.g. `--demo-preview`)*
+      lets them run and stamps every output "demo preview, not a result".
+   2. `fullscore export` also takes each task's `alternatives/<K>.yaml`; `compare` says which
+      alternatives a config's rows equal; `apply` writes it to the row; `coverage` uses it for the
+      full-data condition of S2a (plan §8).
+   3. `fullscore` in a references-only mode *(to build)*: reference, second reference and alternatives of
+      every task in a task root, no batch needed. Per reference: rows, subjects, positives, the same per
+      split, the number of S1 spans, and whether the two references' rows are equal (W5; plan §11).
+   4. `describe`: the table "demo preview against the full data" and the table "overlap on the full
+      data" (plan §11). Indices leave the cluster rounded down to three decimals.
+   5. `errors`: a category for a run that passes every hidden patient and differs on the full data.
+   6. **The lock** (plan §2 as amended): one command *(to build)* checks that every cell with a run index
+      below 3 is settled and the reference check is closed, or that Dec 12, 23:59 has passed; it writes
+      the time to the batch folder and to the attempt log. The non-interim `confirm` and the table of an
+      extended batch (`evaluate.py --table … --after-lock` on `eval-b`) require that record.
+   7. A scoring job that stops for memory or time is repeated once with four times both; a config that
+      stops again counts as not running (plan §9).
+   8. One definition of the clarification measure everywhere: `confirm` and `describe` must give the same
+      number on one fixture (today one averages per task, the other per run). Follow plan §3 and §6.
+   9. Wording (plan §14): docstrings in `describe.py` and `report.py` that still say "demo"; "clarification
+      recall" in `docs/slides/project/slides/*.html`, `docs/report/sections/*.tex` and
+      `docs/report/outline.md`.
+   10. `CLAUDE.md`, Commands: every new command.
+   Suggested split into three parallel Opus agents with disjoint files, each in its own worktree branched
+   from `eval-int`: (A) `fullscore.py` and the job scripts: items 2, 3, 7; (B) `confirm.py`,
+   `coverage.py`, `describe.py`: items 1, 4, 6, 8; (C) `errors.py`, `slides.py`, `report.py`, deck and
+   report text: items 5, 9. Read each diff before merging it.
+d. After `eval-freeze`, needed by Dec 8: the reference check on the full data (plan §13 and §16): the
+   trigger from the digests in `fullscore.json`, the item that shows two configs side by side, and S3
+   scoring by digest.
+- **Done when** the suite is green on `eval-int`, the saved development rows are reproduced by
+  `rescore` apart from new fields, and W3 has passed on this branch.
+
+### W3. Rehearsal on the cluster with a development batch
+
+Purpose: prove the whole scoring path before any held-out run, time it, and see how a demo-based status
+relates to the full-data status. Needs W1 and W2b (not W2c).
+
+1. Local, in `$WT/int`: `python -m clinforma.eval.rescore results/eval/<dev batch>`; then
+   `python -m clinforma.eval.fullscore export results/eval/<dev batch> --out <dir> --runs <n>`.
+2. `bash scripts/downstream/c2b2/sync_code.sh` from `$WT/int` (it ships `git archive HEAD` of the
+   checkout it runs in); `rsync` the export folder (configs and a manifest, no data) to
+   `$C/work/fullscore/<name>/`.
+3. Cluster: `fullscore_labels.sbatch` as an array over config slices with
+   `--export=ALL,NAME=…,EXPORT_DIR=…,MEDS_ROOT=$C/data/mimiciv_full`, then `fullscore_compare.sbatch`
+   with `--dependency=afterok:<array id>`. Wait with one background command that ends when the job
+   leaves the queue; never a polling loop.
+4. Local: copy back the one aggregate file that `compare` wrote, then
+   `python -m clinforma.eval.fullscore apply results/eval/<dev batch> --scores <file> --out results/eval/<dev batch>-full`,
+   then `coverage`, `confirm --interim` and `describe` on the new folder.
+5. Record in PROGRESS: wall time per step, the number of configs, and the development cross-table.
+   Development numbers go to PROGRESS and to Howie, never to the real slides.
+- **Done when** all five steps ran from a clean checkout of `eval-int` and the timing says run 0 can be
+  scored in under two hours.
+- **Stop and tell Howie** (with the cross-table and the overlap table) if a development reference does
+  not run on the full data, or if more than half of the development runs that the demo calls correct are
+  not correct on the full data. Change no system file. He decides whether to go on as planned.
+
+### W4. Held-out round and freeze (Howie and the authoring session; this session prepares)
+
+1. Howie pastes `$OUT/heldout_message_2026-12-04_full_data.md` into the authoring session
+   (`pbcopy < …`). He does not say "freeze".
+2. The session works and stops. Howie reads `review.md` and `AUTHORING_LOG.md` in
+   `../ClinForma-heldout/` and tells this session "审完了", or what must change.
+3. Meanwhile this session turns `$OUT/freeze_commands_draft.md` into the message Howie pastes next
+   (`$OUT/heldout_freeze_message.md`). Check every line against the code on `eval-int`: which folders
+   count as tasks, the manifest format that `verify_manifest` accepts (make a manifest for a copy of the
+   dev tasks with the message's own command and verify it), the deny rules. The message says nothing
+   about the systems.
+4. The authoring session copies the tasks into `eval/tasks/heldout/`, writes `MANIFEST.sha256`, commits
+   only that path, tags `heldout-freeze` and pushes. Howie relays four facts: commit, manifest sha256,
+   number of files, kit commit.
+- This session never reads, lists or prints anything under `eval/tasks/heldout/` or
+  `../ClinForma-heldout/`, and never contacts the authoring session. From the freeze on, no git command
+  that prints those files.
+- **Done when** the tag `heldout-freeze` is on origin and the four facts are in PROGRESS.
+
+### W5. The references on the full data, before run 0
+
+1. Export references, second references and alternatives of the frozen set with the references-only
+   mode (W2c.3); run `labels` and `compare` on the cluster.
+2. The terminal shows counts only: how many references ran, how many have no rows, how many have one
+   label only, on how many tasks the two references differ. The per-task table goes to a file for Howie
+   (`results/eval/heldout-refs/`); this session reads it only after run 0 is scored.
+3. Run the other task checks of plan §11 (they print counts only).
+- **Stop and tell Howie** if a reference does not run, has no rows or one label only, or if two
+  references differ on the full data. Before the batch such a defect is corrected by the authoring session
+  from aggregate numbers that Howie relays; the set is frozen again under a new tag; plan §16 records it
+  (plan §13).
+- **Done when** Howie has the table and has said to go on.
+
+### W6. `eval-freeze`
+
+1. After `heldout-freeze`: in `$MAIN`, `git pull --rebase -q`, merge `analysis-plan`, merge `eval-int`.
+   Check `shasum -a 256 docs/analysis_plan.md` against §2 of this file.
+2. Full suite; `python scripts/preflight.py`; the demo smoke test; one small live development batch end
+   to end.
+3. Gate G1 (§5).
+4. `git tag eval-freeze && git push origin main eval-freeze`. Record the commit in PROGRESS.
+- From here the evaluation code changes only through plan §13 ("Defects in the evaluation code") and an
+  entry in §16.
+
+### W7. Run 0 and its scoring
+
+1. Before: tags `system-freeze`, `heldout-freeze`, `eval-freeze` present; `git status` clean;
+   `claude --version` recorded in PROGRESS; automatic CLI updates off until the confirmatory lock (tell
+   Howie not to update either); `python scripts/preflight.py` gets a live reply.
+2. `python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout`,
+   in the background. It prints only how many cells are settled. While it runs, start no subagent and
+   keep this session quiet: the batch and the session draw on the same Claude plan.
+3. If it stops (two infrastructure failures in a row): preflight until a live reply, then the same
+   command. Nobody stops a run by hand, and no run is repeated for its outcome (plan §9).
+4. Scoring, as rehearsed in W3: `fullscore export … --runs 1`, cluster, `apply` to
+   `results/eval/heldout-full`. Then `coverage`, `confirm --interim`, `describe`, `errors` on that folder.
+5. Commit the attempt log, the aggregate files and the tables. Never a file with patient rows.
+- **Done when** `results/eval/heldout-full/` holds the interim tables and the commit is pushed.
+- If the full-data scoring is not finished on Mon Dec 7 at 09:00, the talk shows no correctness result
+  (plan §3): method, live demo, and what was measured without the full data (tokens, questions, time).
+
+### W8. Talk and demo (Dec 7, 15:00 to 15:15)
+
+1. Deck source `docs/slides/project/`: the evaluation slide now says that the systems see 100 public
+   patients and are scored on full MIMIC-IV plus the hidden patients; the limits slide names strict
+   equality and the overlap table.
+2. `python -m clinforma.eval.slides results/eval/heldout-full --into docs/slides/project/slides`;
+   case studies by the rule of plan §13; republish the deck (slug
+   `f030a051-e215-4c4a-9167-1c21ccd45995`: list its files first, then publish in patch mode).
+3. Gate G2 (§5).
+4. `docs/demo_runbook.md`: only the heart-failure 30-day readmission example; replay as the fallback.
+   Remind Howie: backup video, two rehearsals, preflight 30 minutes before. Tag `demo-dec7`.
+
+### W9. Extension and ablation (from Dec 7, evening)
+
+- `… --name heldout --task-set heldout --runs 3` resumes the batch; started no later than Dec 8, 12:00,
+  whatever run 0 showed. Between the locks, read nothing of run index 1 or 2 and build no table that
+  includes them (plan §2). Run no full-data scoring for them before the lock.
+- `python experiments/evaluate.py --config experiments/ablation.yaml` after run 0. Its runs are scored on
+  the full data in the same pass as W11.
+
+### W10. Work on run 0 that the plan schedules for Dec 7 to 9 (plan §13)
+
+Failure classes and reruns; S1; the reference check (W2d: items for Howie as A and B, his answers by
+Dec 9, 23:59; without them S3 is not run and the report says so); the simulated-user spot-check (20
+questions, default seed); error categories; cases.
+
+### W11. Lock and confirmatory analysis
+
+1. The lock command (W2c.6). Then full-data scoring for run indices 1 and 2 and for the ablation.
+2. `confirm` (with `--s1`, `--s3` when it exists), `describe`, tables and figures, built once.
+3. Gate G3 (§5) covers the numbers and the wording of the report.
+
+### W12. Downstream experiment (plan §13; brief §5.7)
+
+One task per type, chosen by the plan's rule from the references' label counts alone. XGBoost and RETAIN
+(PROGRESS, Decisions of Dec 3) on the cluster. Florent's private code stays in the scratchpad or on C2B2
+and is never committed; Howie asks Florent about citing by Dec 8. If time runs short this drops to one
+task (brief §6); if nothing is done by Dec 11 the report says "not done".
+
+### W13. Report (ACM `sigconf`, body at most 8 pages; `docs/report/`)
+
+- Dec 8 to 10: everything that does not need the confirmatory numbers. New since the outline: scoring on
+  the full data; the deviations from the proposal (correctness on full MIMIC-IV instead of the demo;
+  test-set separation by an isolated session instead of a second teammate's check); the limits of plan
+  §17; the AI-use statement.
+- After the lock: results and discussion from `confirm` and `describe` only; every entry of plan §16 in a
+  "deviations from the plan" paragraph.
+- Open with Howie: does the course want a contributions statement?
+
+### W14. Repo and submission (by Mon Dec 14)
+
+README tutorial on a clean clone again; `docs/` (architecture, task authoring, TA feedback response,
+AI-use statement); `CLAUDE.md` commands accurate; stale branches deleted locally and on origin; `pytest -q`
+green; remind Howie about the outputs stored in `ClinSQL_benchmarking/data_test.ipynb` (never open it);
+after his go, delete `$C/work/fullscore/*/` row files and `$C/tmp` on the cluster.
+
+## 5. Review gates
+
+A gate is a short, bounded review by the strongest model available. Ask Howie before spending it. If he
+says no, or the quota is gone, run the checklist yourself and send him what you found.
+
+**G1, before `eval-freeze`.** Input: the diff of `src/clinforma/eval/`, `experiments/` and `scripts/`
+between `main` and `eval-int`, and the plan.
+- The plan in the tree is byte-identical to the recorded hash.
+- Every plan section that names code has code and a test: §3 outcomes on the full data, §5 and §6 with
+  the plan's vectors, §8 S1 to S4 (S3 tooling is the one item allowed later), §9 classes, reruns and the
+  scoring-job rule, §10 provenance, §11 tables and task checks, §12, §13 rules, §14 names.
+- No path from a demo-based status to a results table (W2c.1 has a test).
+- A held-out batch prints counts only until it is scored; nothing prints run index 1 or 2 before the lock.
+- `git diff --stat system-freeze -- src/clinforma/agents src/clinforma/prompts src/clinforma/llm.py
+  src/clinforma/orchestrator.py src/clinforma/state.py src/clinforma/audit.py src/clinforma/tools
+  src/clinforma/spec.py` prints nothing. No kit file changed since `d546941`.
+- Saved development rows reproduced; one live development batch and W3 passed on this code.
+
+**G2, before the talk.** Input: `confirm --interim` output and the slide text.
+- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-full`.
+- The slide says: run 0, one run per cell, interim; the confirmatory analysis is in the report. Verdict
+  words are the interim ones of plan §14. The number of tasks that count is shown.
+- No development number, no demo-based correctness.
+
+**G3, before submission.** Input: the outputs of `confirm` and `describe` on the locked batch, and the
+report's results, discussion and limits.
+- Numbers and verdict words come from those outputs; S1 to S4 and the statement on robustness are there;
+  the demo-against-full table and the overlap table are there; every §16 entry and every §17 limit is in
+  the report; the deviations from the proposal are stated as deviations.
+
+## 6. Rules that bind every step
+
+`CLAUDE.md` holds the hard rules. What this stretch adds or sharpens:
+
+- **Full data.** Read only `$C/status/*.json` and the aggregate files the scoring writes. Never read
+  `$C/logs/private` of a full-data job, row files under `$C/work`, or the data shards. Of a data folder
+  only `metadata/dataset.json` is read directly. The code table (`metadata/codes.parquet`) may be
+  compared with the demo's by a script that prints code strings and numbers of codes, never a number of
+  patients or events per code. Treat NWICU and eICU the same way.
+- **C2B2.** Light commands on the login node; work through `sbatch --account=mm6677_gp`. Write only under
+  `$C`. Never write to, or read data from, `/groups/mm6677_gp/hg2817/meds-code-text` or
+  `/groups/mm6677_gp/data`. The group share is 98% full: intermediates go to the node's local scratch.
+- **Never run `srun --jobid=<id> --overlap` against a running job:** when that step ends, the cluster
+  deletes the job's `/localscratch/$USER/<id>`. `ssh` from the login node to a compute node is refused.
+  To see whether a job is alive, use `sstat -j <id>.batch --format=AveCPU,MaxRSS,MaxDiskWrite`.
+- **Compute nodes have no internet.** Anything a job downloads must be in a cache on the share first.
+- **Held-out separation** as in W4. Never tune anything against a held-out result.
+- **Main tree.** While the authoring session may still work, change no `src/` file and no kit file in
+  `$MAIN`; work in worktrees. Never `git add -A` (worktrees hold symlinks to data).
+- **Git.** `git pull --rebase -q` before a push; no force-push; no history rewriting.
+- **Slides** never carry a development number.
+- **Do not contact Florent or the authoring session.** Howie relays.
+
+## 7. Risks and what is already decided about them
+
+| Risk | Response |
+|---|---|
+| The full build fails or stalls | W1. Fallback if C2B2 is unusable: Howie runs the same build and the scoring on his Mac from T7 with the scripts as they are (rule 1 as originally written) |
+| C2B2 is down on Dec 6 | Same fallback. It needs a copy of the built data on T7: ask Howie once, after W1, whether to copy `$C/data/mimiciv_full` (a few GB) to `/Volumes/T7/MIMIC-IV/` |
+| The held-out freeze is late | `eval-freeze` is prepared in advance, so run 0 can start within the hour. After Sun Dec 6, 12:00 the talk follows plan §2 (it gives the number of tasks that count) or shows no correctness result. Cutting tasks (brief §6) is Howie's decision and needs the authoring session |
+| A usage limit stops the batch | W7 step 3. Start run 0 on Saturday evening so that Sunday is the reserve |
+| A reference fails or is degenerate on the full data; two references differ | W5 |
+| A config depends on a spelling that only the demo has (W1) | References: step 3e of the authoring message, then W5. Systems: frozen; the effect is reported with the two tables of plan §11 and the limit of §17 |
+| The full-data result is much lower than the demo preview | Report it as it is, with the two tables of plan §11. No system change, no rerun, no change to a reference outside S3 |
+| The scoring is slow or the queue is long | `labels` resumes; fewer and larger array tasks; the `cpu` partition has nodes with 64 cores |
+| The scratchpad is cleared | Branches live in `$MAIN/.git`; recreate the worktree. Commit often; `eval-int` is pushed |
+| The live demo fails | Replay mode, then the backup video |
+| The strongest model's quota runs out | The gates' checklists are in §5 and can be run by any session |
+
+## 8. What only Howie can do
+
+1. Now: paste the held-out message into the authoring session (W4.1). Since Dec 4, 02:40 it has a step
+   3e with what the full data's code table shows.
+2. By Sat Dec 5, 12:00: read `review.md` and `AUTHORING_LOG.md`, say "审完了", paste the freeze message,
+   relay the four facts.
+3. After W1: yes or no to the T7 copy of the built data (§7).
+4. After W5: read the reference sizes, say go.
+5. From run 0 to the lock: do not update the `claude` CLI.
+6. Sun Dec 6: backup video, two rehearsals. Mon Dec 7: preflight at 14:30, the talk.
+7. By Dec 8: ask Florent about citing. By Dec 9: the reference-check items, if any.
+8. Before Dec 14: the contributions statement question; the stored outputs in
+   `ClinSQL_benchmarking/data_test.ipynb`; read the report; submit.
+
+## 9. Models and tokens
+
+- Main loop and subagents: Opus. Mechanical subagents may use a smaller model.
+- The strongest model only at the gates of §5, for a change to the analysis plan, or when a result
+  contradicts an assumption of this file; one bounded agent each time, and Howie is asked first.
+- No multi-agent workflows unless Howie asks. No polling loops: one background command that ends when the
+  thing waited for ends.
+- While a formal batch runs, no subagents (§4, W7).
