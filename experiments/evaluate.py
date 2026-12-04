@@ -610,8 +610,8 @@ def session_notes(session: dict, earlier: list[dict], after: str | None = None) 
     return notes
 
 
-def guidance(count: Mapping[str, int], stop: str | None) -> list[str]:
-    """The closing lines: what the cells without a score mean, and what to do next."""
+def guidance(count: Mapping[str, int], stop: str | None, where: str) -> list[str]:
+    """The closing lines: what the cells without a score mean, and what to do next. ``where`` is the batch folder."""
     lines = []
     if count.get("crash_system"):
         lines.append("crash_system: the run died on an error of the system; it has no score row and counts as an "
@@ -622,8 +622,9 @@ def guidance(count: Mapping[str, int], stop: str | None) -> list[str]:
     if count.get("unscored"):
         lines.append("unscored: the run ended but was not scored; score its saved state. It is never run again.")
     if stop == "provider_unavailable":
-        lines.append("Stopped early. Run the same command again once the provider works: an attempt made before "
-                     f"that uses up one of a cell's {failures.MAX_ATTEMPTS}.")
+        lines.append(f"Stopped early; the error of each attempt is in {where}/attempts.jsonl. Run the same command "
+                     "again once the provider works: an attempt made before that uses up one of a cell's "
+                     f"{failures.MAX_ATTEMPTS}.")
     elif stop == "max_usd":
         lines.append("Stopped at MAX_USD. Raise it in .env, then run the same command again.")
     elif stop == "interrupted":
@@ -785,7 +786,7 @@ def run_batch(a: argparse.Namespace) -> int:
                   + "; ".join(session["checks_at_end"]["problems"] or ["the task manifest changed"]), flush=True)
     count = Counter("waiting" if c in waiting else s for c, s in states.items())
     print(f"cells: {_counts(count, CELL_STATES)}", flush=True)
-    for line in guidance(count, stop):
+    for line in guidance(count, stop, show(out)):
         print(line, flush=True)
     return exit_code(stop, states, waiting)
 

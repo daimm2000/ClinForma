@@ -483,7 +483,8 @@ def test_two_infrastructure_endings_in_a_row_stop_the_batch_with_exit_code_2(mak
     lab.plan({"single/t1/r0": ["limit", "complete"], "single/t2/r0": ["vanish", "complete"]})
     code, out = lab.run()
     assert code == 2
-    assert "provider looks unavailable" in out and "same command" in out
+    assert "provider looks unavailable" in out and "Run the same command again once the provider works" in out
+    assert f"{lab.out}/attempts.jsonl" in out
     assert lab.started() == ["single/t1/r0/a1", "single/t2/r0/a1"]          # t3 never started
     assert lab.rows() == [] and [a["class"] for a in lab.attempts()] == ["infra", "infra_missing"]
     session = lab.resolved()["sessions"][0]
@@ -1060,6 +1061,39 @@ def test_plan_jobs_queues_new_cells_and_reruns_in_grid_order():
     forced, _ = ev.plan_jobs(entries, tasks, 1, rows, attempts, force=True)
     assert [(j.entry.label, j.task_id, j.attempt) for j in forced] == [("single", "a", 1), ("fixed", "a", 2),
                                                                       ("single", "b", 4), ("fixed", "b", 2)]
+
+
+def test_batch_conflicts_names_what_changed_since_the_first_session():
+    ev = load_evaluate()
+    cfg = {"task_set": "dev", "llm": {"provider": "claude_code"}, "caps": {"token_cap": 1}, "tools": "mcp",
+           "systems": ["single"], "runs": 1, "workers": 2}
+    llm = {"single": {"provider": "claude_code", "model": "m", "effort": "low"}}
+    resolved = {**cfg, "started": "t", "sessions": [{"llm": llm}]}
+    assert ev.batch_conflicts({}, cfg, llm) == []                                   # a new batch
+    assert ev.batch_conflicts(resolved, {**cfg, "runs": 3, "workers": 1}, llm) == []
+    assert ev.batch_conflicts(resolved, {**cfg, "caps": {"token_cap": 2}, "after": "x"}, llm) == ["caps", "after"]
+    changed = {"single": {**llm["single"], "model": "other"}, "fixed": llm["single"]}
+    assert ev.batch_conflicts(resolved, cfg, changed) == ["the provider, model or effort of single"]
+    assert ev.batch_conflicts({**cfg, "started": "t"}, cfg, changed) == []          # an old file: no model on record
+
+
+def test_runs_before_is_the_largest_number_of_runs_a_session_used():
+    ev = load_evaluate()
+    assert ev.runs_before({}) == 0
+    assert ev.runs_before({"runs": 2}) == 2                                         # a file from before sessions
+    assert ev.runs_before({"runs": 1, "sessions": [{"runs": 1}, {"runs": 3}, {"runs": 2}]}) == 3
+
+
+def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
+    ev = load_evaluate()
+    assert ev.guidance({"scored": 4}, None, "results/eval/b") == []
+    assert ev.guidance({"scored": 3, "rerun": 1}, None, "x") == ["Run the same command again for the cells that are left."]
+    [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/b")
+    assert "results/eval/b/attempts.jsonl" in line and "once the provider works" in line
+    assert "MAX_USD" in ev.guidance({"new": 2}, "max_usd", "x")[0]
+    assert "interrupted" in ev.guidance({"new": 2}, "interrupted", "x")[0]
+    lines = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1}, None, "x")
+    assert [line.split(":")[0] for line in lines] == ["crash_system", "exhausted", "unscored"]
 
 
 def test_exit_code_tells_settled_from_open_and_unavailable():
