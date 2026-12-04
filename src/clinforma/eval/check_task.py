@@ -3,20 +3,22 @@
     python -m clinforma.eval.check_task eval/tasks/dev/<task_id> [--no-mutation] [--json] [--tasks tasks.yaml]
 
 Checks, in order:
-1. the six files exist and parse; decision-point keys are valid; must_ask keys are in hidden_spec; no two
-   keys of one family share a name or an alias;
-2. every timeline code exists in the demo vocabulary;
-3. reference.yaml loads in ACES;
+1. the six files exist and parse; decision-point keys are valid; must_ask keys are in hidden_spec, each once;
+   every alias leads to its own key (``alias_collisions``);
+2. every timeline code exists in the demo vocabulary, and every diagnosis, ICD-procedure, DRG and HCPCS
+   event of a hidden patient is at one of that patient's discharge times, as in the data;
+3. reference.yaml loads in ACES, and no window with has constraints has zero length (ACES ignores them);
 4. reference.yaml on the hidden patients reproduces every expected row;
 5. reference.yaml on the demo data: rows and positives (warn on 0 rows or a single label);
 6. mutation check: every mutant must change the output on some hidden patient, compared with
    the reference's own output (or be waived in mutation_waivers.yaml with a reason). A waived
    mutant must also leave every demo row unchanged;
 7. the other answer: for each must_ask key, alternatives/<key>.yaml is the reference rewritten for the
-   answer a system would use without asking. It must change the rows of at least one hidden patient
-   (warn when the file is missing);
-8. codes recorded at discharge (diagnoses, ICD procedures, DRG, HCPCS): warn when a window tests them
-   and ends after the prediction time (``eval/timing.py``).
+   answer a system would use without asking. The file must exist, run, and change the rows of at least
+   one hidden patient, and no two files may be the same config. The report lists the hidden patients it
+   changes and the config paths in which it differs from the reference;
+8. codes recorded at discharge (diagnoses, ICD procedures, DRG, HCPCS): warn when the reference selects
+   samples by them after the prediction time (``eval/timing.py``).
 With ``--tasks tasks.yaml`` it also checks the task set's file (``check_task_set``): one entry per task
 folder given, with a known type, clinical areas, the guide-example flag and a default / non-default label
 for every must_ask key. The results are reported by these groups, and the file cannot change after the
@@ -39,8 +41,8 @@ from pydantic import TypeAdapter, ValidationError
 from clinforma.eval.compare import compare_rows, per_patient_diffs, row_counter
 from clinforma.eval.decisions import carriers
 from clinforma.eval.mutation import mutants
-from clinforma.eval.timing import late_code_windows
-from clinforma.spec import HiddenSpec, MustAskItem, Timelines, _norm_name, parse_key
+from clinforma.eval.timing import LATE_PREFIXES, late_code_windows
+from clinforma.spec import HiddenSpec, MustAskItem, Timelines, _norm_name, is_valid_key, match_key, parse_dt, parse_key
 from clinforma.tools.aces_runner import AcesError, load_config, run_aces_df
 from clinforma.tools.timelines import build_timeline
 
@@ -71,7 +73,8 @@ class CheckReport:
     demo_subjects: int | None = None
     timeline_mismatches: dict[int, str] = field(default_factory=dict)
     also_answered_under: dict[str, list[str]] = field(default_factory=dict)   # must-ask key -> other keys with its note
-    # must-ask key -> {"hidden_changed": [subject ids], "demo_changed": n patients} for alternatives/<key>.yaml
+    # must-ask key -> what alternatives/<key>.yaml does: {"hidden_changed": [subject ids], "demo_changed": n patients
+    # (None: not compared), "differs_in": [config paths that differ from reference.yaml] (None: not compared)}
     other_answers: dict[str, dict] = field(default_factory=dict)
     # has-constraints on codes recorded at discharge whose window ends after the prediction time
     late_code_windows: list[dict] = field(default_factory=list)
@@ -91,10 +94,16 @@ class CheckReport:
         for key, others in self.also_answered_under.items():
             line = f"  must-ask {key}: also answered under {', '.join(others) if others else '(no other key)'}"
             o = self.other_answers.get(key)
-            if o:
+            if o and o["demo_changed"] is None:
+                line += f"; the other answer changes {len(o['hidden_changed'])} hidden patient(s) (demo data not compared)"
+            elif o:
                 line += (f"; the other answer changes {len(o['hidden_changed'])} hidden and "
                          f"{o['demo_changed']} demo patient(s)")
             lines.append(line)
+            if o and o["hidden_changed"]:
+                lines.append(f"      hidden patients changed: {', '.join(map(str, o['hidden_changed']))}")
+            if o and o["differs_in"] is not None:
+                lines.append(f"      differs from reference.yaml in: {', '.join(o['differs_in']) or '(nothing)'}")
         if self.n_mutants:
             lines.append(f"  mutants: {self.n_mutants} total, {len(self.surviving_mutants)} surviving, "
                          f"{len(self.waived_mutants)} waived, {len(self.invalid_mutants)} invalid (config no longer runs)")
@@ -165,18 +174,23 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
     if task.hidden_spec.task_id != task.task_id:
         rep.warnings.append(f"hidden_spec.task_id {task.hidden_spec.task_id!r} differs from folder name {task.task_id!r}")
     hidden_keys = set(task.hidden_spec.fields)
-    for item in task.must_ask:
-        if item.key not in hidden_keys:
-            rep.fail(f"must_ask key {item.key} is not in hidden_spec.yaml")
-    for item in task.must_ask:
-        if item.key in hidden_keys:
-            rep.also_answered_under[item.key] = carriers(task.hidden_spec, item.key)[1:]
+    listed = [m.key for m in task.must_ask]
+    must_keys = list(dict.fromkeys(listed))                # a key listed twice is reported once, and checked once
+    for key in must_keys:
+        if listed.count(key) > 1:
+            rep.fail(f"must_ask.yaml lists {key} more than once")
+        if key not in hidden_keys:
+            rep.fail(f"must_ask key {key} is not in hidden_spec.yaml")
+    for key in must_keys:
+        if key in hidden_keys:
+            rep.also_answered_under[key] = carriers(task.hidden_spec, key)[1:]
     for msg in alias_collisions(task.hidden_spec):
         rep.fail(msg)
     probed = {k for p in task.timelines.patients for k in p.probes}
-    for item in task.must_ask:
-        if item.key not in probed:
-            rep.warnings.append(f"no hidden patient probes must_ask key {item.key}")
+    for key in must_keys:
+        # a patient may be tagged with any key that carries the decision's sentence (guide §2)
+        if not probed.intersection(carriers(task.hidden_spec, key) or [key]):
+            rep.warnings.append(f"no hidden patient probes must_ask key {key}")
     for p in task.timelines.patients:
         if not p.probes:
             rep.warnings.append(f"patient {p.subject_id} has no probes")
@@ -194,13 +208,19 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
             rep.fail(f"timeline code not in the demo vocabulary: {code}")
         for w in built["warnings"]:
             rep.warnings.append(f"timelines: {w}")
+        for msg in misplaced_discharge_codes(task.timelines):
+            rep.fail(msg)
 
         # 3. reference loads
         try:
-            load_config(task.reference_yaml)
+            ref_config = load_config(task.reference_yaml)
         except AcesError as e:
             rep.fail(f"reference.yaml does not load in ACES: {e}")
             return rep
+        for wname, w in ref_config.windows.items():
+            if w.has and w.start_endpoint_expr is None and w.end_endpoint_expr is None:
+                rep.fail(f"reference.yaml: window {wname} has zero length, so ACES ignores its has constraints "
+                         f"({', '.join(w.has)}); give the window a length or move the constraints to another window")
 
         # 4. reference on hidden patients
         ref_tl = None
@@ -268,12 +288,34 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
     return rep
 
 
-def alias_collisions(hidden: HiddenSpec) -> list[str]:
-    """Aliases that can never lead to their own key, as error messages.
+def misplaced_discharge_codes(timelines: Timelines) -> list[str]:
+    """Hidden patients whose diagnosis, ICD-procedure, DRG or HCPCS events are not at one of their discharge
+    times, one message per patient. In the data every such event carries its admission's discharge time
+    (``eval/timing.py``), so a patient that has one at another time is a record that cannot occur, and a
+    reference written to the same belief would reproduce its expected rows.
+    """
+    out = []
+    for p in timelines.patients:
+        discharges = {parse_dt(e.time) for e in p.events if e.time and e.code.startswith("HOSPITAL_DISCHARGE//")}
+        off = [e for e in p.events
+               if e.code.startswith(LATE_PREFIXES) and (not e.time or parse_dt(e.time) not in discharges)]
+        if off:
+            when = f"at {off[0].time}" if off[0].time else "with no time"
+            out.append(f"patient {p.subject_id}: {off[0].code} {when} is not at one of the patient's "
+                       f"HOSPITAL_DISCHARGE times ({len(off)} such event{'s' if len(off) > 1 else ''}). In the data, "
+                       "diagnosis, ICD-procedure, DRG and HCPCS events carry their admission's discharge time "
+                       "(demo_vocab.md §2), so this record cannot occur: give each the time of its stay's "
+                       "HOSPITAL_DISCHARGE event, then check the patient's expected rows against hidden_spec.yaml. "
+                       "If hidden_spec.yaml counts a code of the current stay before that stay's discharge, correct it")
+    return out
 
-    ``match_key`` returns the asked key itself when the hidden spec has it; otherwise the first key of the
-    family whose name or alias equals the asked name. So an alias is dead when it equals another key's
-    name, or an alias of a key written earlier in the file: a question filed under it gets that key's answer.
+
+def alias_collisions(hidden: HiddenSpec) -> list[str]:
+    """Aliases that do not lead to their own key, as error messages.
+
+    The verdict is ``match_key``'s own, since that is what the simulated user and the scorer call: an alias
+    is reported when a question filed under it, in its key's family, gets another key. That happens when the
+    alias is another key's name, or when a key written earlier in the file lists it too.
     """
     out = []
     names: dict[tuple[str, str], str] = {}
@@ -284,22 +326,36 @@ def alias_collisions(hidden: HiddenSpec) -> list[str]:
         first = names.setdefault((fam, _norm_name(name)), key)
         if first != key:
             out.append(f"{key}: its name differs from {first} only in underscores; rename one of the two keys")
-    alias_owner: dict[tuple[str, str], str] = {}
+    candidates = hidden.aliases()
     for key, f in hidden.fields.items():
         fam, name = parse_key(key)
         if name is None:
             continue
         for alias in f.aliases:
-            n = _norm_name(str(alias))
-            if not n:
-                out.append(f"{key}: alias {alias!r} has no letters or digits")
+            n = _norm_name(alias)
+            if is_valid_key(alias.strip()):
+                out.append(f"{key}: alias {alias!r} is a full key; an alias is the <name> part only, and a question "
+                           "only matches keys of its own family. Remove it")
                 continue
-            winner = names.get((fam, n))
-            if winner is None or winner == key:
-                winner = alias_owner.setdefault((fam, n), key)
-            if winner != key:
-                out.append(f"{key}: alias {alias!r} is also the name or an alias of {winner}; a question filed "
-                           f"under it gets the answer of {winner}. Remove it or make it specific to {key}")
+            if not n:
+                out.append(f"{key}: alias {alias!r} has no ASCII letters or digits; remove it")
+                continue
+            asked = f"codes.{n}.threshold" if fam == "codes.threshold" else f"{fam}.{n}"
+            if is_valid_key(asked):
+                winner = match_key(asked, candidates)
+            else:
+                # The alias starts with a digit, so no key can be spelled with it. It still matches by shared
+                # words, and the first key of the family that lists it wins every such match.
+                winner = next(k for k, g in hidden.fields.items()
+                              if parse_key(k)[0] == fam and n in {_norm_name(a) for a in g.aliases})
+            if winner == key:
+                continue
+            if _norm_name(parse_key(winner)[1]) == n:
+                out.append(f"{key}: alias {alias!r} is also the name of {winner}; a question filed under it gets "
+                           f"the answer of {winner}. Remove it or make it specific to {key}")
+            else:
+                out.append(f"{key}: alias {alias!r} is listed under both {winner} and {key}; a question that matches "
+                           f"it goes to {winner}, which is written first. Keep it only under the key it describes")
     return out
 
 
@@ -308,58 +364,122 @@ def _patients_changed(a, b) -> set[int]:
     return {r[0] for r in d.missing + d.extra} | {r[0] for r in d.wrong_label} | {r[0] for r in d.duplicates}
 
 
+_ABSENT = object()
+
+
+def _config(text: str) -> dict | None:
+    """A config as plain data without its ``metadata`` block; None when the text is not a YAML mapping."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    return {k: v for k, v in data.items() if k != "metadata"} if isinstance(data, dict) else None
+
+
+def _config_diff(a: dict, b: dict) -> list[str]:
+    """The paths, such as ``windows.target.end_inclusive``, whose values differ between two configs."""
+    def flat(node, path: str = "") -> dict:
+        if isinstance(node, dict) and node:
+            out = {}
+            for k, v in node.items():
+                out.update(flat(v, f"{path}.{k}" if path else str(k)))
+            return out
+        return {path: node}
+
+    fa, fb = flat(a), flat(b)
+    return sorted(k for k in fa.keys() | fb.keys() if fa.get(k, _ABSENT) != fb.get(k, _ABSENT))
+
+
 def _check_other_answers(task: TaskFolder, rep: CheckReport, ref_tl, tl_path: Path, ref_demo) -> None:
-    """Step 7: alternatives/<key>.yaml must change the rows of at least one hidden patient."""
+    """Step 7: every must-ask key has alternatives/<key>.yaml, and that config changes a hidden patient's rows.
+
+    Rows show that a file changes something, not that it changes its own decision. For that the report lists
+    the config paths in which each file differs from the reference, and two files may not be the same config.
+    """
     alt_dir = task.path / "alternatives"
-    must = [m.key for m in task.must_ask if m.key in task.hidden_spec.fields]
-    for f in sorted(alt_dir.glob("*.yaml")) if alt_dir.is_dir() else []:
-        if f.stem not in must:
-            rep.warnings.append(f"alternatives/{f.name}: {f.stem} is not a must_ask key of this task")
+    listed = {m.key for m in task.must_ask}
+    must = list(dict.fromkeys(m.key for m in task.must_ask if m.key in task.hidden_spec.fields))
+    for f in sorted(alt_dir.iterdir()) if alt_dir.is_dir() else []:
+        if not f.name.startswith(".") and not (f.suffix == ".yaml" and f.stem in listed):
+            rep.warnings.append(f"alternatives/{f.name} is not named <must_ask key>.yaml for a must_ask key of this "
+                                "task, so the file is not checked")
     probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
+    ref_config = _config(task.reference_yaml)
+    configs: dict[str, dict] = {}
     for key in must:
         f = alt_dir / f"{key}.yaml"
         if not f.exists():
-            rep.warnings.append(f"no alternatives/{key}.yaml: nothing shows that the other answer to must-ask "
-                                f"{key} changes a label")
+            rep.fail(f"no alternatives/{key}.yaml: write reference.yaml with the other answer to must-ask {key} "
+                     "into that file (guide §2, alternatives)")
             continue
         alt = f.read_text()
         try:
             changed = _patients_changed(run_aces_df(alt, tl_path), ref_tl)
-            demo_changed = len(_patients_changed(run_aces_df(alt, _demo_path()), ref_demo)) if ref_demo is not None else 0
         except AcesError as e:
-            rep.fail(f"alternatives/{key}.yaml does not run: {e}")
+            rep.fail(f"alternatives/{key}.yaml does not run on the hidden patients: {e}")
             continue
-        rep.other_answers[key] = {"hidden_changed": sorted(changed), "demo_changed": demo_changed}
+        demo_changed = None                # stays None when the reference or this file does not run on the demo data
+        if ref_demo is not None:
+            try:
+                demo_changed = len(_patients_changed(run_aces_df(alt, _demo_path()), ref_demo))
+            except AcesError as e:
+                rep.fail(f"alternatives/{key}.yaml does not run on the demo data: {e}")
+        config = _config(alt)
+        if config is not None:
+            configs[key] = config
+        rep.other_answers[key] = {
+            "hidden_changed": sorted(changed), "demo_changed": demo_changed,
+            "differs_in": _config_diff(config, ref_config) if config is not None and ref_config is not None else None}
+        same_decision = set(carriers(task.hidden_spec, key))       # the key, and the keys that carry its sentence
         if not changed:
             rep.fail(f"alternatives/{key}.yaml gives the reference's rows on every hidden patient: add a hidden "
-                     f"patient whose rows depend on {key}, or correct the file if it is not the other answer")
-        elif not any(key in probes.get(sid, ()) for sid in changed):
+                     f"patient whose rows depend on {key}, or correct the file if it is not the other answer. If no "
+                     f"patient's rows can depend on {key}, it is not a must-ask decision: take it out of must_ask.yaml")
+        elif not any(same_decision & probes.get(sid, set()) for sid in changed):
             rep.warnings.append(f"alternatives/{key}.yaml changes patient(s) {', '.join(map(str, sorted(changed)))}, "
-                                f"none of which lists {key} under probes")
+                                f"none of which lists {key} under probes: add the key to the probes of a patient it "
+                                "changes, or correct the file")
+    keys = list(configs)
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            if configs[a] == configs[b]:
+                rep.fail(f"alternatives/{a}.yaml and alternatives/{b}.yaml are the same config: each file changes "
+                         f"only its own decision. If {a} and {b} are one decision, list it once in must_ask.yaml "
+                         "(guide §2, One decision, several keys)")
 
 
 def _check_late_codes(reference_yaml: str, rep: CheckReport, tl_path: Path) -> None:
-    """Step 8: warn about windows that test codes recorded at discharge and end after the prediction time."""
-    found: dict[tuple[str, str], dict] = {}
+    """Step 8: warn where the reference selects samples by codes recorded at discharge, after the prediction time."""
+    found: dict[tuple[str, str, str], dict] = {}
+    ran = []
     for where, path in (("demo", _demo_path()), ("hidden", tl_path)):
         try:
             late = late_code_windows(reference_yaml, path)
         except AcesError:
             continue                                   # a reference that does not run is reported above
+        ran.append(where)
         for lw in late:
-            item = found.setdefault((lw.window, lw.predicate), {"window": lw.window, "predicate": lw.predicate})
+            item = found.setdefault((lw.window, lw.predicate, lw.kind),
+                                    {"window": lw.window, "predicate": lw.predicate, "kind": lw.kind})
             item[f"{where}_rows"], item[f"{where}_after"] = lw.rows, lw.rows_after
     for item in found.values():
         if not (item.get("demo_after") or item.get("hidden_after")):
             continue
         rep.late_code_windows.append(item)
+        counts = " and ".join(f"{item.get(f'{where}_after') or 0} of {item.get(f'{where}_rows', 0)} {name} rows"
+                              for where, name in (("demo", "demo"), ("hidden", "hidden-patient")) if where in ran)
+        if "demo" not in ran:
+            counts += " (the demo data was not run)"
+        what = {"has": f"window {item['window']} tests {item['predicate']} and ends after the prediction time in",
+                "bound": f"window {item['window']} runs to an event of {item['predicate']}, which comes after the "
+                         "prediction time in",
+                "trigger": f"the trigger {item['predicate']} comes after the prediction time in"}[item["kind"]]
         rep.warnings.append(
-            f"window {item['window']} tests {item['predicate']} and ends after the prediction time in "
-            f"{item.get('demo_after', 0)} of {item.get('demo_rows', 0)} demo rows and {item.get('hidden_after', 0)} of "
-            f"{item.get('hidden_rows', 0)} hidden-patient rows. Diagnosis, ICD-procedure, DRG and HCPCS codes carry "
-            "their admission's discharge time, so they are not in the record yet when the prediction is made "
-            "(guide §4, trap 1). Predict at discharge or test the codes only up to the prediction time; if the "
-            "window is meant to look past the prediction time, say why in notes.md")
+            f"{what} {counts}. Diagnosis, ICD-procedure, DRG and HCPCS codes carry their admission's discharge time, "
+            "so they are not in the record yet when the prediction is made (guide §4, trap 1; demo_vocab.md §2). "
+            "Predict at discharge, or test the codes only up to the prediction time (only codes of earlier "
+            "admissions then count; do not move the codes in timelines.yaml). If this is meant to look past the "
+            "prediction time, say why in notes.md")
 
 
 def _demo_path() -> Path:

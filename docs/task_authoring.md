@@ -74,10 +74,13 @@ fields:
   Questions about keys that are not in `hidden_spec.yaml` get "No preference; use the usual definition."
 - `aliases`: only on parametric keys. List other names a system might use for the same concept
   (`hf`, `chf`): synonyms, abbreviations, another word order, the negated wording. Give every parametric
-  key four to eight, each specific enough that it cannot match another key of the same task. `check_task`
-  rejects an alias that is also the name or an alias of another key of the same family, because a question
-  filed under it would get that other key's answer. Fixed keys always match exactly, and `check_task`
-  rejects aliases on them.
+  key four to eight, each specific enough that it cannot match another key of the same task. An alias is
+  the `<name>` part only, never a full key, and a question only matches keys of its own family. A family
+  is one row of the parametric table in §3 (`cohort.inclusion`, `cohort.exclusion`, `codes.<concept>`,
+  `codes.<concept>.threshold`), so `codes.sodium` and `codes.sodium.threshold` each need their own aliases.
+  `check_task` rejects an alias that is also the name of another key of its family, and an alias listed
+  under two keys of one family, because a question filed under it would get the other key's answer. Fixed
+  keys always match exactly, and `check_task` rejects aliases on them.
 
 **One decision, several keys.** The simulated user answers by key, so a question filed under a key that
 `hidden_spec.yaml` does not have gets "No preference; use the usual definition", even when it asks about a
@@ -103,8 +106,9 @@ any key, and `check_task` prints the other keys that carry each must-ask sentenc
   answer: A readmission exactly 30 days after discharge counts as a readmission.
 ```
 
-- Each key must be in `hidden_spec.yaml`, and at least one hidden patient should probe it. The file
-  `alternatives/<key>.yaml` shows that the patient does (next section).
+- Each key must be in `hidden_spec.yaml` and is listed once. At least one hidden patient should probe it,
+  or probe another key that carries its sentence. The file `alternatives/<key>.yaml` shows that the patient
+  does (next section).
 - `answer` restates the hidden decision for the review table; keep it consistent with the field's `note`.
 - Fully specified tasks: `[]`.
 - Across the underspecified tasks, about half of the must-ask answers should differ from the common
@@ -122,15 +126,21 @@ to the answer an analyst would most plausibly use without asking.
   the request.
 
 Start the file with a comment line that states the other answer in one sentence, and change nothing else
-in the config. `check_task` runs each file (§5, check 7):
-- its rows must differ from the reference's rows for at least one hidden patient, and that patient should
-  list the key under `probes`;
+in the config. The sentence covers everything the change does to the rows: a flag that two rules share
+changes both. `check_task` runs each file (§5, check 7):
+- the file must exist, and its rows must differ from the reference's rows for at least one hidden patient.
+  That patient should list the key under `probes`;
+- `check_task` prints the hidden patients whose rows change and the config paths in which the file differs
+  from `reference.yaml`. Read both lists: the paths are the ones this decision needs and no others, and no
+  two files may be the same config;
 - `check_task` prints how many demo patients get different rows. Zero is allowed: the decision then shows
   only on the hidden patients (for example a boundary that no demo patient sits on).
 
-Write these files once `reference.yaml` reproduces the expected rows. If an alternative changes no hidden
-patient, the task has no patient at that decision's boundary: add one, with expected rows written from
-`hidden_spec.yaml` as always.
+Write these files once `reference.yaml` reproduces the expected rows, and rewrite them whenever
+`reference.yaml` changes. If an alternative changes no hidden patient, the task has no patient at that
+decision's boundary: add one, with expected rows written from `hidden_spec.yaml` as always. If no patient's
+rows can depend on the decision (for example an input window that carries no criterion), it is not a
+must-ask decision: take the key out of `must_ask.yaml`.
 
 ### reference.yaml
 
@@ -168,7 +178,11 @@ patients:
 - Put each patient right at a boundary: on it and one unit past it (day 30 and day 31), a code just inside
   and just outside the code set, a lab value exactly at the threshold, a death inside the gap, a record that
   ends early. Start with 4-8 patients per task and add more until no mutant survives (§5).
-- Avoid events at the same minute unless the decision is about them (§4, trap 2).
+- Give every diagnosis, ICD-procedure, DRG and HCPCS event (`DIAGNOSIS//`, `PROCEDURE//ICD//`, `DRG//`,
+  `HCPCS//`) the exact time of its stay's `HOSPITAL_DISCHARGE` event, as in the data (`demo_vocab.md` §2;
+  §4, trap 1). `check_task` fails otherwise. A code of the current stay is therefore never in the record
+  before that stay's discharge, and no patient may show one earlier.
+- Avoid other events at the same minute unless the decision is about them (§4, trap 2).
 - Start a patient's `note` with `[convention]` when its expected rows depend on a convention that neither
   `request.md` nor any hidden-spec note states (for example counting 18 years as 6570 days), and with
   `[added-after-check]` when the patient was written after the first `check_task` run on the task.
@@ -334,14 +348,16 @@ first per patient, add a window that allows no earlier trigger event:
 
 ## 5. check_task
 
-`$PY -m clinforma.eval.check_task <folder> [--no-mutation] [--json]` exits with 1 when any check fails.
-It takes about a second per task. Its checks, in order:
+`$PY -m clinforma.eval.check_task <folder> [--no-mutation] [--json] [--tasks tasks.yaml]` exits with 1 when
+any check fails. It takes about a second per task. Its checks, in order:
 
-1. The files exist and parse, the keys are valid, every `must_ask` key is in `hidden_spec.yaml`, the
-   `probes` are hidden-spec keys, and no alias is also the name or an alias of another key of its family.
-   It warns when no patient probes a `must_ask` key.
-2. Every timeline code is in the demo vocabulary.
-3. `reference.yaml` loads in ACES.
+1. The files exist and parse, the keys are valid, every `must_ask` key is in `hidden_spec.yaml` and listed
+   once, the `probes` are hidden-spec keys, and every alias leads to its own key (§2, `aliases`). It warns
+   when no patient probes a `must_ask` key or a key that carries its sentence.
+2. Every timeline code is in the demo vocabulary, and every diagnosis, ICD-procedure, DRG and HCPCS event
+   is at one of its patient's `HOSPITAL_DISCHARGE` times, because no other record can occur in the data.
+3. `reference.yaml` loads in ACES, and no window with `has` constraints has zero length (for example
+   `end: start + 0h`): ACES ignores the constraints of such a window without a message.
 4. `reference.yaml` on the hidden patients reproduces every expected row, and nothing else. Duplicate rows
    count as a difference.
 5. `reference.yaml` on the demo data: rows, positives and patients. It warns on 0 rows or a single label value.
@@ -352,18 +368,31 @@ It takes about a second per task. Its checks, in order:
    - `drop_has:windows.<w>.has.<predicate>`: drop one `has` constraint.
 
    A mutant **survives** when its output on the hidden patients equals the reference's output. Add a
-   patient that tells the two apart, or waive the mutant with a reason.
+   patient that tells the two apart, or waive the mutant with a reason. Do not add a patient that could
+   not occur. When a window tests diagnosis, ICD-procedure, DRG or HCPCS codes up to a prediction time
+   before discharge, a code sits exactly at its end only when a stay is discharged at that very minute:
+   use such a patient if the cohort allows one, and otherwise waive the window's `end_inclusive` mutant.
 7. The other answer. For each `must_ask` key it runs `alternatives/<key>.yaml` on the hidden patients and on
-   the demo data. The check fails when the file gives the reference's rows on every hidden patient. It
-   warns when the file is missing, and when none of the patients whose rows change lists the key under
-   `probes`.
+   the demo data, and prints the hidden patients whose rows change and the config paths in which the file
+   differs from `reference.yaml`. The check fails when the file is missing or does not run, when it gives
+   the reference's rows on every hidden patient, and when two files are the same config. It warns when
+   none of the patients whose rows change lists the key, or a key that carries its sentence, under
+   `probes`, and when a file in `alternatives/` is not named `<must_ask key>.yaml`: such a file is not
+   checked.
 8. Codes recorded at discharge. Diagnosis, ICD-procedure, DRG and HCPCS events carry their admission's
-   discharge time (§4, trap 1). It warns when a window has a `has` constraint on such codes and ends after
-   the prediction time, counted over the reference's rows on the demo data and on the hidden patients:
-   the criterion then uses codes that are not in the record yet when the prediction is made. Predict at
-   discharge, or test the codes only up to the prediction time. A window that carries the `label` is not
-   checked, because an outcome may be defined by later codes. If a window is meant to look past the
-   prediction time, give the reason in `notes.md`. To run this check on any config:
+   discharge time (§4, trap 1; `demo_vocab.md` §2). It warns when the reference selects samples by such
+   codes after the prediction time, counted over the reference's rows on the demo data and on the hidden
+   patients: the criterion then uses codes that are not in the record yet when the prediction is made.
+   Three forms are reported: a `has` constraint on such codes in a window that ends after the prediction
+   time; a window that runs to an event of such codes (`start -> <predicate>`) that comes after the
+   prediction time; and a trigger on such codes that comes after the prediction time. Predict at
+   discharge, or test the codes only up to the prediction time. Only codes of earlier admissions then
+   count, and the codes in `timelines.yaml` stay at their discharge times. On the window that carries the
+   `label`, a `has` constraint on the label predicate's own codes is not checked, because an outcome may
+   be defined by later codes; any other `has` constraint there is. A window that only requires the record
+   to continue (§4, trap 3) should use ACES's built-in `_ANY_EVENT: (1, None)`, which this check ignores;
+   a pattern over several code families that include these codes is reported. If the reference is meant
+   to look past the prediction time, give the reason in `notes.md`. To run this check on any config:
    `$PY -m clinforma.eval.timing <config.yaml>`.
 
 With `--tasks tasks.yaml`, `check_task` also checks the task set's file against the folders given: every
@@ -381,13 +410,19 @@ check_task tasks.yaml: PASS
 A task is finished when `check_task` prints PASS and no warning, or when `notes.md` gives the reason for
 each warning that remains. The task set is finished when every task is, and the `--tasks` check passes.
 
-Example output:
+Example output (`--json` prints the same as data):
 ```
 check_task hf_readmission_30d: PASS
   demo data: 81 rows, 21 positive, 22 patients
   must-ask codes.heart_failure: also answered under (no other key); the other answer changes 1 hidden and 0 demo patient(s)
+      hidden patients changed: 9000103
+      differs from reference.yaml in: predicates.heart_failure.code.regex
   must-ask outcome.boundary: also answered under (no other key); the other answer changes 2 hidden and 0 demo patient(s)
+      hidden patients changed: 9000101, 9000112
+      differs from reference.yaml in: windows.target.end_inclusive
   must-ask outcome.censoring: also answered under (no other key); the other answer changes 3 hidden and 3 demo patient(s)
+      hidden patients changed: 9000107, 9000108, 9000112
+      differs from reference.yaml in: windows.target.has.death
   mutants: 15 total, 0 surviving, 2 waived, 0 invalid (config no longer runs)
 ```
 
@@ -422,4 +457,7 @@ only `hidden_spec.yaml` and §4 writes `reference_b.yaml` instead (`--other refe
   the number of events, the number of patients, and the unit and value range for labs.
 - `aces_runner <config.yaml> [--data demo|<parquet>] [--rows N]` runs a config and prints rows and
   positives.
+- `timing <config.yaml> [--data demo|<parquet>] [--json]` runs check 8 on any config. Exit code 0: nothing
+  is reported; 1: a window, a bound or the trigger is reported; 2: the check could not be made (the config
+  does not run, has no prediction time, or gives no rows on the data).
 - `check_task` builds the hidden patients' MEDS file itself, so you never need to build timelines by hand.

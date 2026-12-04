@@ -1,4 +1,4 @@
-# The other answer to outcome.boundary: A readmission exactly 30 days after discharge does not count.
+# The other answer to outcome.boundary: The window ends just before day 30: a readmission exactly 30 days after discharge does not count, and a death exactly 30 days after discharge no longer leaves the discharge out.
 # reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
 predicates:
   admission:
