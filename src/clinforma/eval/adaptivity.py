@@ -982,7 +982,8 @@ def _selection_md(desc: dict, counts: bool) -> list[str]:
                       "Relevant, not called", "Called, not relevant", "Runs calling 0 / 1 / 2 or more"], rows)
     why = {}
     for t, rel in (desc.get("relevance") or {}).items():
-        parts = [f"{p} ({', '.join(f'`{c}`' for c in reasons)})" for p, reasons in (rel.get("because") or {}).items()]
+        parts = [f"{p} ({', '.join(c if c.startswith('a value bound') else f'`{c}`' for c in reasons)})"
+                 for p, reasons in (rel.get("because") or {}).items()]
         if rel.get("unmapped"):
             parts.append("no rule for " + ", ".join(f"`{c}`" for c in rel["unmapped"]))
         if rel.get("error"):
