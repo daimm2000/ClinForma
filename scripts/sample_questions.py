@@ -59,19 +59,17 @@ def no_preference(q: dict) -> bool:
 def fill_quotas(available: dict[str, int], slots: int) -> dict[str, int]:
     """How many of the ``slots`` each system gets, as evenly as the questions it has available allow.
 
-    Odd slots go to the systems that come first by name. What a system cannot use is passed on to the others, so
-    the slots are all used whenever there are enough questions.
+    The slots are handed out one at a time, each to the system that has the fewest so far among those with a
+    question left (the first by name on a tie). So odd slots go to the systems that come first by name, what a
+    system cannot use is shared by the others, two systems that could both take more never differ by more than
+    one, and the slots are all used whenever there are enough questions.
     """
     quota = dict.fromkeys(available, 0)
-    while slots > 0:
+    for _ in range(max(slots, 0)):
         unfilled = [s for s in sorted(available) if quota[s] < available[s]]
         if not unfilled:
             break
-        share, odd = divmod(slots, len(unfilled))
-        for i, s in enumerate(unfilled):
-            take = min(available[s] - quota[s], share + (1 if i < odd else 0))
-            quota[s] += take
-            slots -= take
+        quota[min(unfilled, key=quota.__getitem__)] += 1          # min keeps the first by name on a tie
     return quota
 
 

@@ -73,6 +73,24 @@ def test_fill_quotas_spread_the_slots_evenly_and_pass_on_what_a_system_cannot_us
     assert sq.fill_quotas({"adaptive": 2, "fixed": 1}, 0) == {"adaptive": 0, "fixed": 0} and sq.fill_quotas({}, 5) == {}
 
 
+def test_fill_quotas_stay_even_when_a_system_runs_out_of_questions():
+    # what a system with few questions cannot use goes to the system that has the fewest so far, not the first by name
+    assert sq.fill_quotas({"adaptive": 9, "fixed": 1, "single": 9}, 7) == {"adaptive": 3, "fixed": 1, "single": 3}
+    assert sq.fill_quotas({"a": 8, "b": 1, "c": 5, "d": 6}, 10) == {"a": 3, "b": 1, "c": 3, "d": 3}
+    assert sq.fill_quotas({"a": 7, "b": 5, "c": 3, "d": 11, "e": 5}, 22) == {"a": 5, "b": 5, "c": 3, "d": 5, "e": 4}
+    rng = random.Random(7)
+    for _ in range(500):
+        available = {f"s{i}": rng.randint(0, 12) for i in range(rng.randint(1, 5))}
+        slots = rng.randint(0, 30)
+        quota = sq.fill_quotas(available, slots)
+        assert sum(quota.values()) == min(slots, sum(available.values()))
+        assert all(0 <= quota[s] <= available[s] for s in available)
+        left = [quota[s] for s in sorted(available) if quota[s] < available[s]]   # systems with a question left
+        if left:
+            assert max(quota.values()) <= min(left) + 1           # no system is two ahead of one that could take more
+            assert left == sorted(left, reverse=True)             # odd slots go to the first by name
+
+
 def test_every_no_preference_answer_is_in_the_sample_before_the_random_fill():
     # finding CL8: a random 20 of 72 missed every question the simulated user could not match
     unmatched = [_q("single", 90, NO_PREFERENCE), _q("single", 91, NO_PREFERENCE), _q("fixed", 92, NO_PREFERENCE),
