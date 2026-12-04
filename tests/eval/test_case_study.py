@@ -36,6 +36,7 @@ def test_case_study_score_section_hides_details_unless_asked():
              "calls": 9, "seconds": 70, "details": {"hidden_diffs": {"9000001": "secret"}}}
     md = case_study_md(state, events, score)
     assert "**correct**" in md and "81 rows, 21 positive (reference 81, 21)" in md and "secret" not in md
+    assert "(must-ask answers received (key-matched): 1.0; precision: 1.0)" in md       # plan §14's name
     assert "secret" in case_study_md(state, events, score, details=True)
 
 

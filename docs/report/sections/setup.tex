@@ -7,9 +7,14 @@ ICU stays, 1,025,796 events and 10,286 distinct codes. Two properties of these d
 codes carry the discharge time of their admission, so a diagnosis from the current stay is not known before
 discharge, and using it at admission would leak future data. And no patient is readmitted on day 30: of the 53
 discharges of living patients that are followed by a readmission within 30 days, the latest readmission comes
-27.3 days after discharge. The day-30 decision can therefore be tested only with synthetic patients. Full
-MIMIC-IV~\cite{johnson2023mimiciv} is used only in the downstream experiment
-(Section~\ref{sec:downstream}), by a person, and never reaches a language model.
+27.3 days after discharge. The day-30 decision can therefore be tested only with synthetic patients.
+
+The systems see only these 100 patients and their codes. Every run is scored on full
+MIMIC-IV~\cite{johnson2023mimiciv}, version 3.1, converted to MEDS with the same pipeline version
+(Section~\ref{sec:problem}). A person runs the scoring script on a computing cluster; only aggregate numbers
+leave it, and the full data never reaches a language model. The downstream experiment uses the same data
+(Section~\ref{sec:downstream}). The two versions spell some codes differently: 96 of the demo's codes, those of fluid-output and
+infusion-amount events, carry their unit as \texttt{ml} on one side and \texttt{mL} on the other.
 
 \subsection{Tasks and the Task Kit}
 Each task is a folder with six files: the request the user types; a hidden spec with the intended value of
@@ -53,14 +58,23 @@ and it answers anything else with ``No preference; use the usual definition.'' I
 Every question, its key and its answer are logged. We checked 20 sampled answers from development runs by hand, and all 20 settled the question asked; \ph{the same check on 20 held-out answers}.
 
 \subsection{Metrics}
-The primary metric is whole-task correctness (Section~\ref{sec:problem}). A run is \emph{runs-but-wrong} if its
-configuration executes but is not correct, and \emph{failed} if it produced no configuration or one that does
-not run. Clarification recall is the share of $M(r)$ that a system asked about; precision is the share of its
-questions whose key is in $M(r)$. Audit agreement is the share of the auditor's expected rows that the reference
+The primary metric is whole-task correctness (Section~\ref{sec:problem}). A script on the cluster runs the
+reference and every distinct final configuration on every shard of the full data and writes aggregates only:
+whether a configuration's rows equal the reference's, the numbers of rows, of rows that only one side has and of
+rows whose label differs, and two overlap indices. A count from 1 to 9 leaves the cluster only as ``1--9''. The
+result on the demo data is a development preview; it is never reported as a result, and one table sets it beside
+the full-data result. A run is \emph{runs-but-wrong} if its configuration executes but is not correct, and
+\emph{failed} if it produced no configuration, one that does not run on the full data or on the hidden patients,
+or ended in a system failure. \emph{Must-ask answers received (key-matched)} is, for a run on an underspecified
+task, the share of $M(r)$ whose answer the run received, under any key that carries it; the questions filed
+under a key that matches no decision of the task are counted beside it. Precision, the share of a system's
+questions whose key is in $M(r)$, is descriptive. Audit agreement is the share of the auditor's expected rows that the reference
 configuration reproduces on the auditor's own patients. A run is \emph{repaired} if its configuration was wrong
 before the audit and right after it, and \emph{regressed} in the opposite case. Cost is tokens (input, including
-cached input, plus output), model calls, wall time, and dollars at list price. As a secondary measure, we report
-the Jaccard overlap between the system's demo rows and the reference rows.
+cached input, plus output), model calls, wall time, and dollars at list price. For the runs that run but are
+wrong, we report how far they are from the reference on the full data: the Jaccard overlap of the rows and of
+the patient and prediction-time keys, the share of shared keys with the same label, and the banded numbers of
+rows that only one side has.
 
 \subsection{Protocol and Statistics}
 All systems use \key{claude-sonnet-5-5}~\cite{claudesonnet55,claudesonnet55card} through the Claude Code command-line

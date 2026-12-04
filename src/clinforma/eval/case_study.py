@@ -150,8 +150,8 @@ def case_study_md(state: RunState, events: list[dict], score: dict | None = None
                 f"(reference {score.get('ref_rows')}, {score.get('ref_positive')}); rows equal: "
                 f"{score.get('demo_equal')}. Hidden patients failed: {score.get('hidden_failed')}.",
                 f"- Should ask: {', '.join(f'`{k}`' for k in score.get('must_ask') or []) or 'none'}; asked: "
-                f"{', '.join(f'`{k}`' for k in score.get('asked') or []) or 'none'} (recall {score.get('recall')}, "
-                f"precision {score.get('precision')}).",
+                f"{', '.join(f'`{k}`' for k in score.get('asked') or []) or 'none'} (must-ask answers received "
+                f"(key-matched): {score.get('recall')}; precision: {score.get('precision')}).",
                 f"- Before the audit the config was {'right' if score.get('pre_audit_correct') else 'wrong'}; "
                 f"repair rounds: {score.get('repair_rounds')}.",
                 f"- Cost: {score.get('tokens')} tokens, {score.get('calls')} LLM calls, {score.get('seconds')} s.", ""]

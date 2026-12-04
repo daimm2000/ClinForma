@@ -7,11 +7,12 @@ All numbers in this section come from the held-out tasks: \ph{N} tasks, three ru
 \caption{Held-out results, three runs per system and task. Correct: whole-task correct runs with a Wilson 95\%
 interval; \ph{per-task means with a bootstrap interval over tasks}. Repaired: wrong before the audit and right
 after, out of runs wrong before the audit. Regressed: right before and wrong after, out of runs right before.
-Tokens: median per run with the interquartile range. Dollars: list-price equivalent per run.}
+Received: must-ask answers received (key-matched), on the underspecified tasks. Tokens: median per run with
+the interquartile range. Dollars: list-price equivalent per run.}
 \label{tab:results}
 \begin{tabular}{@{}lccccccccc@{}}
 \toprule
-System & Correct (95\% CI) & Runs but wrong & Failed & Recall & Precision & Repaired & Regressed & Tokens &
+System & Correct (95\% CI) & Runs but wrong & Failed & Received & Precision & Repaired & Regressed & Tokens &
 \$ / run \\
 \midrule
 Single & \ph{k/n (lo--hi)} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{x/y} & \ph{x/y} & \ph{k [q1--q3]} &
@@ -27,8 +28,8 @@ Adaptive & \ph{k/n (lo--hi)} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{\%} & \ph{x/y} 
 \subsection{Whole-Task Correctness}
 \ph{Correct runs per system with intervals (Table~\ref{tab:results}, Figure~\ref{fig:correctness}); runs-but-wrong
 and failure rates; paired sign tests (single vs.\ fixed, single vs.\ adaptive, fixed vs.\ adaptive) with $p$;
-agreement across runs: tasks solved in 3, 2, 1 and 0 of 3 runs. H3, correctness part: adaptive vs.\ fixed,
-reported as a tie if it is one.}
+agreement across runs: tasks solved in 3, 2, 1 and 0 of 3 runs. H3, correctness part: adaptive minus fixed
+with its interval, and the non-inferiority check.}
 
 \begin{figure}[t]
 \centering
@@ -40,8 +41,9 @@ horizontal line, and the count of correct runs beside it.}
 \end{figure}
 
 \subsection{Clarification (H2)}
-\ph{Recall and precision per system; questions per run; questions the desk rejected, per system, and why. H2
-holds if both multi-agent systems have higher recall than the single agent; per-task paired comparison.}
+\ph{Must-ask answers received (key-matched) per system, with the questions under an unmatched key beside it;
+precision (descriptive); questions per run; questions the desk rejected, per system, and why. H2: fixed and
+adaptive each against the single agent, per task.}
 
 \subsection{The Auditor (H1)}
 \ph{Fixed and adaptive runs together: correct before the audit k/2n, after it k/2n; repaired x/y; regressed x/y;
@@ -55,11 +57,12 @@ billed per call.}
 
 \begin{figure}[t]
 \centering
-\resultfig{fig_questions_cost}{Figure: clarification recall, precision and median tokens with IQR}
-\Description{One row per system in each panel: clarification recall, clarification precision, and tokens per
-run as the median with the interquartile range.}
-\caption{Clarification recall, clarification precision and tokens per run (median and interquartile range) on
-the held-out tasks.}
+\resultfig{fig_questions_cost}{Figure: must-ask answers received (key-matched), precision and median tokens
+with IQR}
+\Description{One row per system in each panel: must-ask answers received (key-matched), clarification
+precision, and tokens per run as the median with the interquartile range.}
+\caption{Must-ask answers received (key-matched), clarification precision and tokens per run (median and
+interquartile range) on the held-out tasks.}
 \label{fig:cost}
 \end{figure}
 

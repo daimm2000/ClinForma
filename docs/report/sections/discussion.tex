@@ -24,7 +24,10 @@ answer a question that carries a patient differently from one that does not. All
 effort level, and the command-line interface gave no control over temperature. We tuned prompts on four
 development tasks and did not measure how much tuning each system received. One person built the system and
 reviewed the held-out tasks, and the model family that drafted the tasks also runs the systems, so shared blind
-spots would not show up as errors. The demo data has 100 patients, so the comparison on demo rows misses rare
-cases, and the hidden patients test only the boundaries their author thought of. The question rule checks the
+spots would not show up as errors. The systems saw only the 100 demo patients and the demo's codes. The demo
+is MIMIC-IV 2.2 and the full data 3.1, built with one ETL version, and 96 of the demo's codes are spelled
+differently in the full data (\texttt{ml} against \texttt{mL} in the unit of fluid-output and infusion-amount
+events). Equality on the full data is strict: one differing row makes a run wrong, and the overlap table shows
+how far the wrong runs are. The hidden patients test only the boundaries their author thought of. The question rule checks the
 outcomes an agent states, not outcomes computed by running the patient under both alternatives. Finally, ACES
 merges events that share a minute, which limited the patients we could write.
