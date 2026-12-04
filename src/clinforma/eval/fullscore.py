@@ -32,7 +32,9 @@ its error only (the exception's class; never its message, which can quote data v
 
 **compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
 of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
-and positives; a digest of its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
+and positives, overall and per split (``splits``: train, tuning and held_out, the split folder of the shard);
+whether its rows have one label only (``one_label``: rows, and no positive or no negative among them); a digest of
+its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
 only the reference has, only the config has, and the label changes between them; the Jaccard index of the two row
 multisets (``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys
 (``jaccard_keys``); and the share of shared keys with the same label (``label_agreement``, a key positive when any of
@@ -98,7 +100,7 @@ from pathlib import Path
 import polars as pl
 import yaml
 
-from clinforma.downstream import _as_labels, _Inline, _run_aces, data_shards
+from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
 from clinforma.eval.rescore import (
@@ -710,6 +712,8 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
     salt = salt_key(work)
     macs = {s: (hmac.new(salt, digestmod=hashlib.sha256), hmac.new(salt, digestmod=hashlib.sha256)) for s in running}
     stats = {s: Counter() for s in running}
+    splits = [sp for sp in SPLITS if any(sh[0] == sp for sh in shards)]
+    by_split = {s: {sp: Counter() for sp in splits} for s in running}
     pairs = {(t, s): (Counter(), Counter()) for t, shas in per_task.items() if refs[t] in complete
              for s in shas if s in complete}
     n_subjects, spans_all = 0, []
@@ -720,11 +724,12 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
         rows = {s: pl.read_parquet(rows_file(work, s, split, shard)) for s in running}
         rows_s1 = {s: without_spans(df, spans) for s, df in rows.items()}
         for s in running:
-            df, st = rows[s], stats[s]
-            st["n_rows"] += df.height
-            st["n_positive"] += int(df["boolean_value"].sum() or 0)
-            st["n_subjects"] += df["subject_id"].n_unique()
-            st["n_rows_removed_s1"] += df.height - rows_s1[s].height
+            df = rows[s]
+            counts = {"n_rows": df.height, "n_subjects": df["subject_id"].n_unique(),
+                      "n_positive": int(df["boolean_value"].sum() or 0)}
+            stats[s].update(counts)                 # a subject's rows all lie in one shard: subjects add up
+            by_split[s][split].update(counts)
+            stats[s]["n_rows_removed_s1"] += df.height - rows_s1[s].height
             macs[s][0].update(_canonical(df))
             macs[s][1].update(_canonical(rows_s1[s]))
         for (t, s), (strict, s1) in pairs.items():
@@ -743,6 +748,9 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
                 continue
             st, (strict, s1) = stats[s], pairs.get((t, s), (None, None))
             entry.update(n_rows=st["n_rows"], n_subjects=st["n_subjects"], n_positive=st["n_positive"],
+                         splits={sp: {f: c[f] for f in ("n_rows", "n_subjects", "n_positive")}
+                                 for sp, c in by_split[s].items()},
+                         one_label=st["n_rows"] > 0 and st["n_positive"] in (0, st["n_rows"]),
                          digest=digest[s][0])
             entry.update(_comparison(strict, digest[s][0], digest.get(ref, (None, None))[0]))
             entry.update(n_rows_removed_s1=st["n_rows_removed_s1"], digest_s1=digest[s][1])

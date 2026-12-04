@@ -83,7 +83,10 @@ OUTPUTS = {
     "span_only": _replace(REFERENCE_ROWS, (3, at(10), True), (3, at(11), True)),       # differs inside S1's span only
 }
 ROWS_OF = {**OUTPUTS, "flip_again": OUTPUTS["label_flip"],                           # alternatives' texts
-           "ref_again": REFERENCE_ROWS}
+           "ref_again": REFERENCE_ROWS,
+           "all_false": [(s, at(1), False) for s in range(1, 7)],                    # one label only
+           "all_true": [(s, at(1), True) for s in range(1, 7)],
+           "no_rows": []}
 CONFIGS = {name: f"kind: {name}\n" for name in [*ROWS_OF, "broken"]}
 CONFIGS["same_rows"] = "# the reference's rows, written another way\nkind: same_rows\n"
 
@@ -537,6 +540,40 @@ def test_without_a_working_reference_nothing_is_compared(tmp_path):
     assert flip["runs"] is True and flip["n_rows"] == 7 and flip["equal"] is None and flip["equal_s1"] is None
 
 
+def test_compare_counts_rows_subjects_and_positives_per_split(synthetic, tmp_path):
+    meds, export, work = synthetic
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    c = fs.score_configs(meds, export, work)["tasks"]["t1"]["configs"]
+    ref = c[sha("reference")]                   # train: subjects 1 to 4 (5 rows, 2 positive); tuning 5; held_out 6
+    assert ref["splits"] == {"train": {"n_rows": 5, "n_subjects": 4, "n_positive": 2},
+                             "tuning": {"n_rows": 1, "n_subjects": 1, "n_positive": 1},
+                             "held_out": {"n_rows": 1, "n_subjects": 1, "n_positive": 0}}
+    assert list(ref["splits"]) == ["train", "tuning", "held_out"] and ref["one_label"] is False
+    assert c[sha("duplicate")]["splits"]["train"] == {"n_rows": 6, "n_subjects": 4, "n_positive": 3}
+    for e in (e for e in c.values() if e["runs"]):
+        for f in ("n_rows", "n_subjects", "n_positive"):
+            assert sum(v[f] for v in e["splits"].values()) == e[f]
+    assert "splits" not in c[sha("broken")]
+    doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
+    ref = doc["tasks"]["t1"]["configs"][sha("reference")]
+    assert ref["splits"]["train"] == {"n_rows": "1-9", "n_subjects": "1-9", "n_positive": "1-9"}
+    assert ref["splits"]["held_out"]["n_positive"] == 0 and ref["n_rows_removed_s1"] == "1-9"
+    assert_no_small_counts(doc)
+
+
+def test_compare_says_when_a_config_gives_one_label_only(tmp_path):
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", {"single": "all_false", "fixed": "no_rows", "adaptive": "duplicate",
+                                                "single-b": "all_true"})
+    fs.make_rows(meds, export, tmp_path / "work", run=fake_run, log=quiet)
+    c = fs.score_configs(meds, export, tmp_path / "work")["tasks"]["t1"]["configs"]
+    assert (c[sha("all_false")]["one_label"], c[sha("all_false")]["n_positive"]) == (True, 0)        # no positive
+    assert (c[sha("all_true")]["one_label"], c[sha("all_true")]["n_positive"]) == (True, 6)          # no negative
+    assert (c[sha("no_rows")]["one_label"], c[sha("no_rows")]["n_rows"]) == (False, 0)     # no rows: counted apart
+    assert c[sha("no_rows")]["splits"]["tuning"] == {"n_rows": 0, "n_subjects": 0, "n_positive": 0}
+    assert c[sha("duplicate")]["one_label"] is False
+
+
 ALTERNATIVES = {"outcome.boundary": "flip_again", "cohort.sampling": "broken", "codes.x": "ref_again",
                 "timing.s1": "span_only"}
 
@@ -893,6 +930,30 @@ def test_compare_on_the_demo_writes_no_subject_id_and_no_timestamp(tmp_path):
     for t in list(times)[:2000]:
         for shown in (t.isoformat(), str(t), t.strftime("%Y-%m-%d %H:%M"), str(int(t.timestamp()))):
             assert shown not in text
+
+
+@pytest.mark.demo_data
+def test_per_split_counts_on_the_demo_give_the_reference_s_rows_by_the_split_of_their_subject(tmp_path):
+    from clinforma.tools.aces_runner import run_aces_df
+
+    manifest = {"format": fs.FORMAT, "batch": None, "batch_path": None, "git_commit": "abc", "references_only": True,
+                "exported_at": "2026-12-04T10:00:00", "heldout": False, "run_limit": None, "task_root": "x",
+                "tasks": {"t": {"folder": "x", "reference": fs.config_sha(REF), "second_reference": None,
+                                "alternatives": {}}}, "runs": []}
+    export = fs.write_export(tmp_path / "export", manifest, {fs.config_sha(REF): REF})
+    fs.make_rows(meds_dataset_dir(), export, tmp_path / "work", log=quiet)
+    ref = fs.score_configs(meds_dataset_dir(), export, tmp_path / "work")["tasks"]["t"]["configs"][fs.config_sha(REF)]
+    # apart from the labels step: the reference on all demo patients at once, each row in its subject's split
+    rows = run_aces_df(REF, demo_data_path())
+    split_of = {sid: split for split, _, fp in fs.sorted_shards(meds_dataset_dir())
+                for sid in pl.read_parquet(fp, columns=["subject_id"])["subject_id"].unique().to_list()}
+    expected = {}
+    for split in ("train", "tuning", "held_out"):
+        part = rows.filter(pl.col("subject_id").is_in([s for s, sp in split_of.items() if sp == split]))
+        expected[split] = {"n_rows": part.height, "n_subjects": part["subject_id"].n_unique(),
+                           "n_positive": int(part["label"].sum())}
+    assert ref["splits"] == expected and (ref["n_rows"], ref["n_positive"]) == (95, 15)
+    assert all(v["n_rows"] > 0 for v in expected.values())
 
 
 def _demo_batch(tmp_path: Path, monkeypatch, same_minute_free: bool) -> tuple[Path, Path]:
