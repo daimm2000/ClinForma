@@ -67,7 +67,6 @@ CLAIMS = {
     "H2": "fixed and adaptive receive more must-ask answers (key-matched) than single",
     "H3": "adaptive uses fewer tokens than fixed and is not worse in correctness by 20 points or more",
 }
-ROLE = {"single": "the single agent", "fixed": "the fixed workflow", "adaptive": "the adaptive graph"}
 S2B_SENTENCE = "more often correct with this simulated user; not shown when answers that were not asked for are discounted"
 
 
@@ -723,10 +722,11 @@ class Inputs:
     unresolved: set[Cell]
     unscored: set[Cell]
     sessions: list[dict] | None = None              # attempt_sessions of the attempt log; None without one
+    coverage: list[dict] | None = None              # the objects of coverage.jsonl; None without one
 
 
 def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping] | None,
-                 s1: Inputs | None, s3: Inputs | None) -> dict:
+                 s1: Inputs | None, s3: Inputs | None, interim: bool = False) -> dict:
     out: dict[str, dict] = {"frozen": _view(sel)}
     labels, runs = sel.labels, sel.runs
     for name, other, flag in (("S1", s1, "--s1"), ("S3", s3, "--s3")):
@@ -736,6 +736,10 @@ def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping
         osel = select(other.rows, labels, runs, other.crashed, other.unresolved)
         out[name] = _with_changes(_view(osel), _changed(sel, osel), labels)
         out[name]["n_dropped"] = len(osel.dropped)
+        if name == "S3" and osel.tasks:          # plan §8: every table on the corrected references, beside these
+            full = analyse(other.rows, labels=labels, runs=runs, crashed=other.crashed, unresolved=other.unresolved,
+                           coverage=other.coverage, interim=interim, run0_beside=False)
+            out[name]["tables"] = {"hypotheses": full["hypotheses"], "secondary": full["secondary"]}
     for name in ("S2a", "S2b", "S2a+S2b"):
         if coverage is None:
             out[name] = {"run": False, "reason": f"not computed (no {COVERAGE})"}
@@ -812,7 +816,7 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
             return x
         return Inputs([r for r in x if cell(r)[0] in labels], set(), set(), set())
 
-    sens = _sensitivity(sel, inputs, cov, as_inputs(s1_rows), as_inputs(s3_rows))
+    sens = _sensitivity(sel, inputs, cov, as_inputs(s1_rows), as_inputs(s3_rows), interim)
     _robust(h, sens, interim)
     _sentences(h, labels, interim)
     kept = sum(len(v) for v in sel.cells.values())
@@ -934,6 +938,17 @@ def _hypothesis_table(h: Mapping, labels: Sequence[str], interim: bool) -> list[
     return lines
 
 
+def _accuracy_table(sec: Mapping, labels: Sequence[str]) -> list[str]:
+    lines = ["| System | Tasks | Mean share correct | 95% interval (Wilson, n = tasks) | Solved (most runs) | Runs | "
+             "Correct / runs but wrong / failed | System failures |", "|---|---|---|---|---|---|---|---|"]
+    for lab in labels:
+        x = sec["accuracy"][lab]
+        lines.append(f"| {lab} | {x['n_tasks']} | {_pct(x['mean'])} | {_pct(x['low'])} to {_pct(x['high'])} | "
+                     f"{x['solved']} of {x['n_tasks']} | {x['runs']} | {x[CORRECT]} / {x[RBW]} / {x[FAILED]} | "
+                     f"{x['system_failures']} |")
+    return lines
+
+
 def markdown(res: Mapping, title: str = "") -> str:
     """confirm.md: the hypothesis table and sentences, the secondary comparisons, the sensitivity table."""
     labels = tuple(res["labels"][k] for k in SYSTEMS)
@@ -966,6 +981,9 @@ def markdown(res: Mapping, title: str = "") -> str:
     L += ["", "## Hypotheses", ""] + _hypothesis_table(h, labels, interim) + [""]
     for name in MEMBERS:
         L.append(f"- **{name}**: {h[name]['sentence']}")
+    h2_left = h["H2"].get("left_out")
+    if show and h2_left:
+        L.append(f"\nH2 leaves out (a system has no recall on them): {', '.join(h2_left)}")
     if "run0" in res:
         L += ["", "### Run 0 alone", ""] + _hypothesis_table(res["run0"], labels, False)
     if show:
@@ -980,14 +998,8 @@ def markdown(res: Mapping, title: str = "") -> str:
                      f"{v(h2, f) if h2 else '-'} | {v(h2, a) if h2 else '-'} | "
                      f"{v(h['H3']) if h['H3']['computed'] else '-'} |")
 
-    L += ["", "## Secondary comparisons", "", "Estimates and intervals only; no claim rests on these.", "",
-          "| System | Tasks | Mean share correct | 95% interval (Wilson, n = tasks) | Solved (most runs) | Runs | "
-          "Correct / runs but wrong / failed | System failures |", "|---|---|---|---|---|---|---|---|"]
-    for lab in labels:
-        x = sec["accuracy"][lab]
-        L.append(f"| {lab} | {x['n_tasks']} | {_pct(x['mean'])} | {_pct(x['low'])} to {_pct(x['high'])} | "
-                 f"{x['solved']} of {x['n_tasks']} | {x['runs']} | {x[CORRECT]} / {x[RBW]} / {x[FAILED]} | "
-                 f"{x['system_failures']} |")
+    L += ["", "## Secondary comparisons", "", "Estimates and intervals only; no claim rests on these.", ""]
+    L += _accuracy_table(sec, labels)
     L += ["", "| Difference in correctness | (a) mean | (b) solved | 95% interval | Split (higher-lower) | "
               "Majority table (both, first only, second only, neither) |", "|---|---|---|---|---|---|"]
     for name, d in sec["differences"].items():
@@ -1051,6 +1063,13 @@ def markdown(res: Mapping, title: str = "") -> str:
             v = sens[name]
             if v["run"] and v.get("changed_runs"):
                 L.append(f"\n{name} changed: " + "; ".join(f"{lab} {t} run {i}" for lab, t, i in v["changed_runs"]))
+    s3 = sens["S3"].get("tables")
+    if s3:
+        L += ["", "### S3: the tables on the corrected references", "",
+              "A sensitivity analysis: the verdicts above, on the frozen references, stand.", ""]
+        L += _hypothesis_table(s3["hypotheses"], labels, interim) + [""]
+        L += [f"- **{name}**: {s3['hypotheses'][name]['sentence']}" for name in MEMBERS] + [""]
+        L += _accuracy_table(s3["secondary"], labels)
     if not interim:
         for name in ("P", "H3"):
             m = h[name]
@@ -1077,7 +1096,10 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}
     sessions = attempt_sessions(attempts) if (Path(batch) / ATTEMPTS).is_file() else None
-    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions)
+    cov = read_jsonl(Path(batch) / COVERAGE)
+    if cov is not None:
+        cov = [c for c in cov if keep(cell(c))]
+    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions, cov)
 
 
 def _parse_cell(text: str) -> Cell:
@@ -1100,9 +1122,7 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     if not inputs.rows:
         raise ValueError(f"no score rows for {', '.join(labels)}")
     heldout = is_heldout(inputs.rows, batch)
-    cov = read_jsonl(batch / COVERAGE)
-    if cov is not None:
-        cov = [c for c in cov if not interim or cell(c)[2] < 1]
+    cov = inputs.coverage
     others = {}
     for name, folder in (("s1", s1), ("s3", s3)):
         if folder is not None:

@@ -464,3 +464,34 @@ def test_r_below_three_shows_run_zero_beside_and_the_attempt_log(tmp_path):
     assert data["runs"] == 2 and data["run0"]["P"]["k"] == 6
     md = (b / "confirm.md").read_text()
     assert "### Run 0 alone" in md and "2026-12-06T10:00:00" in md
+
+
+def test_s3_gives_every_table_on_the_corrected_references(tmp_path):
+    rows = _six_up()
+    corrected = [dict(r, correct=True, status="correct") if r["label"] == S and r["task_id"] == "t00" else r
+                 for r in rows]
+    b, s3 = _write(tmp_path / "dev-x", rows), _write(tmp_path / "dev-x-s3", corrected)
+    assert cf.main([str(b), "--s3", str(s3)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    tables = data["sensitivity"]["S3"]["tables"]
+    assert tables["hypotheses"]["P"]["k"] == 5 and tables["secondary"]["accuracy"][S]["mean"] == pytest.approx(2 / 7)
+    assert data["hypotheses"]["P"]["k"] == 6                     # the verdicts stay on the frozen references
+    assert "### S3: the tables on the corrected references" in (b / "confirm.md").read_text()
+
+
+def test_cli_refuses_bad_cells_and_interim_with_more_runs(tmp_path):
+    b = _write(tmp_path / "dev-x", _six_up())
+    for argv in ([str(b), "--unresolved", "single:t06"], [str(b), "--unresolved", "single:t06:x"],
+                 [str(b), "--interim", "--runs", "2"]):
+        with pytest.raises(SystemExit) as e:
+            cf.main(argv)
+        assert e.value.code == 2
+
+
+def test_an_underspecified_task_where_a_system_has_no_recall_leaves_h2_and_is_listed():
+    rows = _six_up()
+    rows = [r for r in rows if not (r["label"] == A and r["task_id"] == "t06")]
+    res = cf.analyse(rows, runs=1, crashed=[(A, "t06", 0)])      # a crash has no recall
+    assert res["hypotheses"]["H2"]["left_out"] == ["t06"] and res["hypotheses"]["H2"]["n_tasks"] == 6
+    assert res["hypotheses"]["P"]["n_tasks"] == 7                 # it stays in P, as an incorrect run
+    assert "H2 leaves out (a system has no recall on them): t06" in cf.markdown(res)
