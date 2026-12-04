@@ -1,0 +1,1088 @@
+"""The batch runner (experiments/evaluate.py) on fake runs.
+
+No system runs here. ``command`` is replaced by a small script that plays ``python -m clinforma.run``: it makes a
+run folder the way the orchestrator leaves one, writes (or does not write) a score file, prints a log and exits.
+What a cell does on each attempt comes from a JSON plan keyed ``<label>/<task>/r<run index>``; the classes are
+decided by the real ``clinforma.eval.failures``.
+"""
+
+import hashlib
+import importlib.util
+import json
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from clinforma.eval import provenance
+from clinforma.eval.report import summarize
+from clinforma.paths import REPO_ROOT
+
+FAKE_RUN = r'''
+import json, os, shutil, signal, sys, time
+from datetime import datetime
+from pathlib import Path
+
+plan_file, label, system, task, run_index, attempt, score_out = sys.argv[1:8]
+plan = json.loads(Path(plan_file).read_text())
+steps = plan.get(f"{label}/{task}/r{run_index}") or plan.get("*") or ["complete"]
+step = steps[min(int(attempt), len(steps)) - 1]
+step = {"end": step} if isinstance(step, str) else step
+end = step["end"]
+with open(Path(plan_file).with_name("started.log"), "a") as f:
+    f.write(f"{label}/{task}/r{run_index}/a{attempt}\n")
+print(f"fake run {label} {task} r{run_index} attempt {attempt}: {end}", flush=True)
+time.sleep(step.get("sleep", 0))
+if end == "sigint":                       # Ctrl-C reaches the run: Python dies of SIGINT
+    os.kill(os.getpid(), signal.SIGINT)
+    time.sleep(30)
+if end == "vanish":                       # died before the run folder existed
+    sys.exit(1)
+if end == "spend_cap":
+    print("clinforma.llm.SpendCapReached: MAX_USD 5.0 reached")
+    sys.exit(1)
+
+ENDS = {
+    "complete": ("done", "audit_pass", None),
+    "budget": ("done", "budget", "token cap 600000 reached (601234 tokens)"),
+    "validation": ("failed", "error", "LLMValidationError: planner: no valid reply after 3 attempts: 1 validation error"),
+    "limit": ("failed", "error", "LLMError: giving up after 3 attempts: claude CLI error (success): You've hit your "
+                                 "limit - resets 3pm"),
+    "reject": ("failed", "error", "LLMError: claude CLI error (error_during_execution): Prompt is too long"),
+    "reject2": ("failed", "error", "LLMError: claude CLI error (error_during_execution): Invalid request"),
+    "crash": ("failed", "crash", "KeyError: 'window'"),
+    "unscored": ("done", "audit_pass", None),
+    "killed": ("running", None, None),
+}
+status, stopped, error = ENDS[end]
+run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{system}-{task}-r{run_index}-{os.urandom(2).hex()}"
+run_dir = Path(os.environ["CLINFORMA_RUNS_DIR"]) / run_id
+run_dir.mkdir(parents=True)
+calls, cached = step.get("calls", 4), step.get("cached", 0)
+with open(run_dir / "trace.jsonl", "w") as f:
+    f.write(json.dumps({"kind": "run_start"}) + "\n")
+    for i in range(calls):
+        f.write(json.dumps({"kind": "llm_call", "role": "planner" if i == 0 else "implementer", "cached": i < cached,
+                            "cache_key": os.urandom(8).hex(), "output": {"ok": True}}) + "\n")
+    if end != "killed":
+        f.write(json.dumps({"kind": "run_end", "status": status, "stopped": stopped, "error": error}) + "\n")
+(run_dir / "state.json").write_text(json.dumps({"status": status, "stopped": stopped, "error": error}))
+if end == "killed":
+    os.kill(os.getpid(), signal.SIGKILL)
+if end == "crash":
+    print('Traceback (most recent call last):\n  File "/x/agents/workflow.py", line 10, in run\n    w["window"]\n' + error)
+    sys.exit(1)
+if end == "unscored":
+    print('Traceback (most recent call last):\n  File "/x/eval/scorer.py", line 5, in score_run\nValueError: boom')
+    sys.exit(1)
+outcome = step.get("status", "correct" if end == "complete" else "failed")
+row = {"task_id": task, "system": system, "run_id": run_id, "run_index": int(run_index), "status": outcome,
+       "correct": outcome == "correct", "runs": outcome != "failed", "demo_equal": outcome == "correct",
+       "hidden_equal": outcome == "correct", "jaccard": 1.0, "demo_rows": 81, "demo_positive": 21, "ref_rows": 81,
+       "ref_positive": 21, "hidden_failed": 0, "error": None if outcome != "failed" else "no config",
+       "must_ask": ["outcome.boundary"], "asked": ["outcome.boundary"],
+       "asked_matched": {"outcome.boundary": "outcome.boundary"}, "n_questions": 1, "n_rejected": 0, "recall": 1.0,
+       "precision": 1.0, "audit_n": 7, "audit_agree": 1.0, "pre_audit_correct": True, "repaired": False,
+       "regressed": False, "repair_rounds": 0, "tokens_in": 9000, "tokens_out": 1000, "tokens": 10000, "calls": calls,
+       "usd_list": 0.03, "usd_billed": 0.0, "seconds": 1.5, "llm_seconds": 3.0, "stopped": stopped}
+Path(score_out).parent.mkdir(parents=True, exist_ok=True)
+Path(score_out).write_text(json.dumps(row))
+if step.get("lose_folder"):               # scored, but the run folder is gone when the runner looks
+    shutil.rmtree(run_dir)
+sys.exit(0 if status == "done" else 1)
+'''
+
+# Plays one saved development run again: copies its run folder and writes its score, as clinforma.run would.
+REPLAY_RUN = r'''
+import json, os, shutil, sys
+from pathlib import Path
+
+source, score_out, returncode = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+dest = Path(os.environ["CLINFORMA_RUNS_DIR"]) / source.name
+shutil.copytree(source, dest)
+score = json.loads((source / "score.json").read_text())
+score.pop("details", None)
+score_out.parent.mkdir(parents=True, exist_ok=True)
+score_out.write_text(json.dumps(score))
+print("run folder:", dest)
+sys.exit(returncode)
+'''
+SAVED_RUNS = REPO_ROOT / "results" / "runs"
+
+
+def load_evaluate():
+    spec = importlib.util.spec_from_file_location("evaluate", REPO_ROOT / "experiments" / "evaluate.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["evaluate"] = mod          # dataclasses resolve annotations through sys.modules
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def cell(rec: dict) -> tuple:
+    return (rec.get("label") or rec["system"], rec["task_id"], rec.get("run_index", 0))
+
+
+def jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+
+
+class Lab:
+    """One batch in a tmp folder: fake task folders, the config, the plan for the fake runs."""
+
+    def __init__(self, tmp_path, monkeypatch, capsys, kind="dev", tasks=("t1", "t2"), systems=("single", "fixed")):
+        self.ev = ev = load_evaluate()
+        self.tmp, self.capsys, self.monkeypatch = tmp_path, capsys, monkeypatch
+        self.tasks = tmp_path / "tasks" / kind
+        for t in tasks:
+            (self.tasks / t).mkdir(parents=True)
+            (self.tasks / t / "request.md").write_text(f"Predict {t}.\n")
+        self.plan_file = tmp_path / "plan.json"
+        self.plan({})
+        fake = tmp_path / "fake_run.py"
+        fake.write_text(FAKE_RUN)
+        cli = tmp_path / "claude"
+        cli.write_text('#!/bin/sh\necho "9.9.9 (Fake Code)"\n')
+        cli.chmod(0o755)
+        self.cfg = {"name": "b", "task_set": str(self.tasks), "runs": 1, "workers": 1,
+                    "llm": {"provider": "claude_code", "model": None, "effort": None},
+                    "caps": {"token_cap": 600000, "max_questions": 4, "max_repair_rounds": 3}, "tools": "mcp",
+                    "systems": list(systems)}
+        self.out = tmp_path / "results" / "b"
+        monkeypatch.setattr(ev, "RESULTS", tmp_path / "results")
+        monkeypatch.setattr(ev, "ENV_FILE", tmp_path / "no.env")
+        monkeypatch.setattr(ev, "command", lambda job, cfg, score_out: [
+            sys.executable, str(fake), str(self.plan_file), job.entry.label, job.entry.system, job.task_id,
+            str(job.run_index), str(job.attempt), str(score_out)])
+        real_report = ev.write_report               # the figures are tested in tests/eval/test_report.py
+        monkeypatch.setattr(ev, "write_report", lambda *a, **k: real_report(*a, **{**k, "figures": False}))
+        for key, value in {"CLINFORMA_RUNS_DIR": tmp_path / "runs", "CLINFORMA_CACHE_DIR": tmp_path / "cache",
+                           "CLAUDE_CLI": cli, "LLM_PROVIDER": "claude_code", "LLM_MODEL": "model-x",
+                           "LLM_EFFORT": "low", "DISABLE_AUTOUPDATER": "1"}.items():
+            monkeypatch.setenv(key, str(value))
+        if kind == "heldout":                       # the real checks need the tags of the real repository
+            self.checks(frozen=True, kit=True)
+
+    def plan(self, cells: dict) -> None:
+        self.plan_file.write_text(json.dumps(cells))
+
+    def checks(self, frozen, kit) -> None:
+        """Replace the two git checks: True / False, or an exception to raise."""
+        def answer(value):
+            def check(*args, **kwargs):
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            return check
+        self.monkeypatch.setattr(self.ev.provenance, "frozen_paths_unchanged", answer(frozen))
+        self.monkeypatch.setattr(self.ev.provenance, "kit_unchanged_since", answer(kit))
+
+    def manifest(self) -> str:
+        """Write MANIFEST.sha256 for the task folder as ``shasum -a 256`` would; returns the manifest's digest."""
+        files = sorted(p for p in self.tasks.rglob("*") if p.is_file() and p.name != "MANIFEST.sha256")
+        text = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(self.tasks).as_posix()}\n"
+                       for p in files)
+        (self.tasks / "MANIFEST.sha256").write_text(text)
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def run(self, *argv, **cfg) -> tuple[int, str]:
+        path = self.tmp / "config.yaml"
+        path.write_text(yaml.safe_dump({**self.cfg, **cfg}, sort_keys=False))
+        code = self.ev.main(["--config", str(path), *argv])
+        return code, self.capsys.readouterr().out
+
+    def rows(self, name="b") -> list[dict]:
+        return jsonl(self.tmp / "results" / name / "scores.jsonl")
+
+    def attempts(self, name="b") -> list[dict]:
+        return jsonl(self.tmp / "results" / name / "attempts.jsonl")
+
+    def of(self, label, task, run_index=0, name="b") -> list[dict]:
+        return [a for a in self.attempts(name) if cell(a) == (label, task, run_index)]
+
+    def started(self) -> list[str]:
+        path = self.tmp / "started.log"
+        return path.read_text().split() if path.exists() else []
+
+    def resolved(self, name="b") -> dict:
+        return yaml.safe_load((self.tmp / "results" / name / "config.resolved.yaml").read_text())
+
+    def logs(self, pattern="*") -> list[str]:
+        return sorted(p.name for p in (self.out / "logs").glob(pattern))
+
+
+@pytest.fixture
+def make_lab(tmp_path, monkeypatch, capsys):
+    return lambda **kw: Lab(tmp_path, monkeypatch, capsys, **kw)
+
+
+@pytest.fixture
+def lab(make_lab):
+    return make_lab()
+
+
+# ---------------------------------------------------------------------------------------------- first attempts
+
+def test_first_attempts_score_every_cell_and_leave_one_attempt_record_each(lab):
+    code, out = lab.run(workers=2)
+    assert code == 0
+    assert "4 runs to do: 4 first attempts, 0 reruns (0 cells already scored)" in out
+    rows, attempts = lab.rows(), lab.attempts()
+    grid = [("fixed", "t1", 0), ("fixed", "t2", 0), ("single", "t1", 0), ("single", "t2", 0)]
+    assert sorted(cell(r) for r in rows) == sorted(cell(a) for a in attempts) == grid
+    assert all(r["attempt"] == 1 and r["failure_class"] == "complete" and r["returncode"] == 0 for r in rows)
+    assert all(r["task_set"] == lab.cfg["task_set"] and r["status"] == "correct" for r in rows)
+    assert all(a["attempt"] == 1 and a["class"] == "complete" and a["scored"] is True for a in attempts)
+    assert lab.logs() == ["fixed__t1__r0.a1.log", "fixed__t2__r0.a1.log", "single__t1__r0.a1.log",
+                          "single__t2__r0.a1.log"]
+    assert not (lab.out / "errors.jsonl").exists()                  # crash records no longer go there
+    assert json.loads((lab.out / "summary.json").read_text())["labels"] == ["single", "fixed"]
+    assert "| single | 2 | 2/2 = 100%" in out and "### Per task" in (lab.out / "table.md").read_text()
+
+    code, out = lab.run()                                           # the same command again: nothing is left
+    assert code == 0 and "0 runs to do: 0 first attempts, 0 reruns (4 cells already scored)" in out
+    assert len(lab.started()) == 4 and len(lab.rows()) == 4 and len(lab.resolved()["sessions"]) == 1
+
+
+def test_an_attempt_record_holds_the_cell_the_class_the_run_and_the_log(make_lab):
+    lab = make_lab(tasks=("t1",))
+    lab.plan({"single/t1/r0": [{"end": "complete", "calls": 5, "cached": 3}], "fixed/t1/r0": ["vanish"]})
+    before = datetime.now()
+    code, out = lab.run()
+    assert code == 1
+    kept, lost = lab.attempts()
+    assert {k: kept[k] for k in ("label", "system", "task_id", "run_index", "attempt", "class", "scored",
+                                 "returncode", "session")} == {
+        "label": "single", "system": "single", "task_id": "t1", "run_index": 0, "attempt": 1, "class": "complete",
+        "scored": True, "returncode": 0, "session": 1}
+    assert (lab.tmp / "runs" / kept["run_id"] / "state.json").exists() and kept["run_id"] == lab.rows()[0]["run_id"]
+    assert (kept["calls"], kept["calls_cached"], kept["calls_cached_cross_run"], kept["retries"]) == (5, 3, 3, 0)
+    assert (kept["stopped"], kept["error"], kept["end_role"]) == ("audit_pass", None, "implementer")
+    assert before <= datetime.fromisoformat(kept["started"]) <= datetime.now() and 0 < kept["seconds"] < 60
+    assert Path(kept["log"]) == lab.out / "logs" / "single__t1__r0.a1.log"
+    assert "fake run single t1 r0 attempt 1: complete" in Path(kept["log"]).read_text()
+    assert (lost["class"], lost["scored"], lost["returncode"], lost["run_id"]) == ("infra_missing", False, 1, None)
+    assert lost["calls_cached_cross_run"] is None and lost["calls"] is None and lost["error"] is None
+    assert "interrupted" not in lost and "repeat_of" not in lost
+    assert "single t1 r0: correct" in out and "fixed t1 r0: infra_missing, attempt 1, no score row" in out
+
+
+def test_show_gives_repository_relative_paths(tmp_path):
+    ev = load_evaluate()
+    assert ev.show(ev.ROOT / "results" / "eval" / "dev" / "logs" / "x.a1.log") == "results/eval/dev/logs/x.a1.log"
+    assert ev.show(Path.home() / "llm-cache") == "~/llm-cache"          # no user name in a tracked file
+    assert ev.show("/somewhere/else") == "/somewhere/else"
+
+
+def test_job_order_is_run_index_then_task_then_system(lab):
+    code, _ = lab.run(runs=2)
+    assert code == 0
+    assert lab.started() == ["single/t1/r0/a1", "fixed/t1/r0/a1", "single/t2/r0/a1", "fixed/t2/r0/a1",
+                             "single/t1/r1/a1", "fixed/t1/r1/a1", "single/t2/r1/a1", "fixed/t2/r1/a1"]
+    assert [cell(a) for a in lab.attempts()] == [(s, t, i) for i in (0, 1) for t in ("t1", "t2")
+                                                 for s in ("single", "fixed")]
+
+
+def test_only_systems_and_only_tasks_narrow_the_grid(lab):
+    code, out = lab.run("--only-systems", "fixed", "--only-tasks", "t2")
+    assert code == 0 and lab.started() == ["fixed/t2/r0/a1"]
+    session = lab.resolved()["sessions"][0]
+    assert session["only_systems"] == ["fixed"] and session["only_tasks"] == ["t2"]
+    assert json.loads((lab.out / "summary.json").read_text())["labels"] == ["fixed"]
+
+
+# ---------------------------------------------------------------------------------------------- reruns
+
+def test_an_infrastructure_ending_appends_no_score_row_and_is_run_again(lab):
+    lab.plan({"fixed/t1/r0": ["limit", "complete"]})
+    code, out = lab.run()
+    assert code == 1 and "attempts this session: complete 3, infra 1" in out and "cells: scored 3, rerun 1" in out
+    assert len(lab.rows()) == 3 and ("fixed", "t1", 0) not in {cell(r) for r in lab.rows()}
+    [first] = lab.of("fixed", "t1")
+    assert first["class"] == "infra" and first["scored"] is True and "hit your limit" in first["error"]
+    assert (first["stopped"], first["returncode"], first["end_role"]) == ("error", 1, "implementer")
+    assert (lab.out / "scores" / "fixed__t1__r0.a1.json").exists()      # what the run wrote stays on disk
+
+    code, out = lab.run()
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns (3 cells already scored)" in out
+    [row] = [r for r in lab.rows() if cell(r) == ("fixed", "t1", 0)]
+    assert row["attempt"] == 2 and row["failure_class"] == "complete" and row["run_index"] == 0
+    assert [(a["attempt"], a["class"], a["session"]) for a in lab.of("fixed", "t1")] == [(1, "infra", 1),
+                                                                                         (2, "complete", 2)]
+    assert lab.logs("fixed__t1__r0*") == ["fixed__t1__r0.a1.log", "fixed__t1__r0.a2.log"]   # nothing overwritten
+    assert "attempt 1: limit" in (lab.out / "logs" / "fixed__t1__r0.a1.log").read_text()
+    assert "attempt 2: complete" in (lab.out / "logs" / "fixed__t1__r0.a2.log").read_text()
+    assert lab.started()[4:] == ["fixed/t1/r0/a2"]
+
+
+def test_a_run_that_left_nothing_is_run_again(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    lab.plan({"single/t1/r0": ["vanish", "killed", "complete"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    first, second, third = lab.attempts()
+    assert (first["class"], first["run_id"]) == ("infra_missing", None)
+    # a killed run reports no run id: its folder is found by name and time, and its trace is still read
+    assert second["class"] == "infra_missing" and second["returncode"] == -9 and second["calls"] == 4
+    assert json.loads((lab.tmp / "runs" / second["run_id"] / "state.json").read_text())["status"] == "running"
+    assert third["class"] == "complete" and third["attempt"] == 3 and third["run_id"] != second["run_id"]
+    assert [r["attempt"] for r in lab.rows()] == [3]
+
+
+def test_a_killed_run_is_told_from_an_older_folder_of_the_same_cell(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    lab.plan({"single/t1/r0": [{"end": "killed", "sleep": 1.2}]})
+    # an unscored folder of the same cell that an earlier process left, stamped inside the attempt's time window
+    old = lab.tmp / "runs" / f"{datetime.now() + timedelta(seconds=1):%Y%m%d-%H%M%S}-single-t1-r0-0000"
+    old.mkdir(parents=True)
+    (old / "state.json").write_text(json.dumps({"status": "running"}))
+    lab.run()
+    [a] = lab.attempts()
+    assert a["run_id"] not in (None, old.name) and a["calls"] == 4 and a["class"] == "infra_missing"
+
+
+def test_a_scored_run_whose_folder_is_gone_is_classified_from_its_row(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    lab.plan({"single/t1/r0": [{"end": "complete", "lose_folder": True}]})
+    code, _ = lab.run()
+    [a], [row] = lab.attempts(), lab.rows()
+    assert code == 0 and (a["class"], a["stopped"], a["calls"], a["run_id"]) == ("complete", "audit_pass", None, row["run_id"])
+
+
+def test_a_cell_gets_three_attempts_and_no_more(lab):
+    lab.plan({"fixed/t1/r0": ["limit"]})
+    codes = [lab.run()[0] for _ in range(3)]
+    assert codes == [1, 1, 0]                                   # after the third attempt this command has nothing left
+    assert [(a["attempt"], a["class"]) for a in lab.of("fixed", "t1")] == [(1, "infra"), (2, "infra"), (3, "infra")]
+    assert lab.logs("fixed__t1__r0*") == [f"fixed__t1__r0.a{n}.log" for n in (1, 2, 3)]
+    code, out = lab.run()
+    assert code == 0 and "0 runs to do" in out and "exhausted 1" in out
+    assert len(lab.started()) == 4 + 2 and ("fixed", "t1", 0) not in {cell(r) for r in lab.rows()}
+
+
+def test_the_last_attempt_is_announced(lab):
+    lab.plan({"fixed/t1/r0": ["limit"]})
+    outs = [lab.run()[1] for _ in range(3)]
+    assert "last attempt" not in outs[0] and "last attempt" not in outs[1]
+    assert "1 queued cells are on their last attempt" in outs[2]
+
+
+def test_the_same_error_at_the_same_place_twice_is_a_system_error(lab):
+    lab.plan({"single/t1/r0": ["reject"]})
+    code, _ = lab.run()                 # single/t1 fails first; the three other cells then get fresh replies
+    assert code == 1 and lab.of("single", "t1")[0]["class"] == "infra"
+    code, out = lab.run()
+    assert code == 0
+    [row] = [r for r in lab.rows() if cell(r) == ("single", "t1", 0)]
+    assert (row["attempt"], row["failure_class"], row["status"], row["correct"]) == (2, "system_error", "failed", False)
+    last = lab.attempts()[-1]
+    assert (last["class"], last["repeat_of"], last["attempt"]) == ("system_error", 1, 2)
+    assert "0 runs to do" in lab.run()[1] and len(lab.started()) == 5
+
+
+def test_proof_that_the_provider_worked_can_come_from_the_same_session(lab):
+    lab.plan({"single/t2/r0": ["reject"]})
+    lab.run("--only-tasks", "t2", "--only-systems", "single")       # the failing cell alone
+    assert [a["class"] for a in lab.attempts()] == ["infra"]
+    code, _ = lab.run()                 # t1 runs first and gets fresh replies, then single/t2 fails as before
+    assert lab.started()[1:] == ["single/t1/r0/a1", "fixed/t1/r0/a1", "single/t2/r0/a2", "fixed/t2/r0/a1"]
+    assert [a["class"] for a in lab.of("single", "t2")] == ["infra", "system_error"] and code == 0
+
+
+@pytest.mark.parametrize("steps", [["limit", "limit"], ["reject", "reject2"]])
+def test_a_repeated_outage_or_a_different_error_stays_an_infrastructure_failure(lab, steps):
+    lab.plan({"single/t1/r0": steps})
+    lab.run()
+    code, _ = lab.run()
+    assert code == 1 and [a["class"] for a in lab.of("single", "t1")] == ["infra", "infra"]
+    assert len(lab.rows()) == 3
+
+
+def test_the_same_error_twice_without_proof_that_the_provider_worked_stays_infra(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))          # no other cell ran in between
+    lab.plan({"single/t1/r0": ["reject"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    assert [a["class"] for a in lab.attempts()] == ["infra", "infra", "infra"] and lab.rows() == []
+
+
+def test_budget_and_validation_endings_keep_their_row_with_the_class(lab):
+    lab.plan({"single/t1/r0": ["budget"], "fixed/t1/r0": ["validation"]})
+    code, out = lab.run()
+    assert code == 0 and "attempts this session: complete 2, budget 1, system_error 1" in out
+    by = {cell(r): r for r in lab.rows()}
+    assert by[("single", "t1", 0)]["failure_class"] == "budget" and by[("single", "t1", 0)]["returncode"] == 0
+    assert by[("fixed", "t1", 0)]["failure_class"] == "system_error" and by[("fixed", "t1", 0)]["returncode"] == 1
+    assert by[("fixed", "t1", 0)]["status"] == "failed"
+    assert "0 runs to do" in lab.run()[1]                       # a system error is never run again
+
+
+def test_a_system_crash_is_recorded_once_and_never_run_again(lab):
+    lab.plan({"single/t1/r0": ["crash"]})
+    code, out = lab.run()
+    assert code == 0 and "crash_system 1" in out and "counts as an incorrect run" in out
+    [a] = lab.of("single", "t1")
+    assert (a["class"], a["scored"], a["error"], a["stopped"]) == ("crash_system", False, "KeyError: 'window'", "crash")
+    assert (lab.tmp / "runs" / a["run_id"]).is_dir() and len(lab.rows()) == 3
+    code, out = lab.run()
+    assert code == 0 and "0 runs to do" in out and len(lab.started()) == 4
+
+
+def test_a_run_that_ended_but_was_not_scored_is_not_run_again(lab):
+    lab.plan({"single/t1/r0": ["unscored"]})
+    code, out = lab.run()
+    assert code == 1 and "unscored 1" in out and lab.of("single", "t1")[0]["class"] == "unscored"
+    code, out = lab.run()
+    assert code == 1 and "0 runs to do" in out and len(lab.started()) == 4      # it waits for a re-score
+
+
+def test_a_log_left_by_a_runner_that_died_is_kept_aside(lab):
+    (lab.out / "logs").mkdir(parents=True)
+    (lab.out / "logs" / "single__t1__r0.a1.log").write_text("left by a killed runner\n")
+    lab.run()
+    assert lab.logs("single__t1__r0*") == ["single__t1__r0.a1.log", "single__t1__r0.a1.orphan1.log"]
+    assert (lab.out / "logs" / "single__t1__r0.a1.orphan1.log").read_text() == "left by a killed runner\n"
+    assert "fake run single t1 r0 attempt 1" in (lab.out / "logs" / "single__t1__r0.a1.log").read_text()
+
+
+def test_a_cut_short_last_line_does_not_swallow_the_next_record(lab):
+    lab.out.mkdir(parents=True)
+    (lab.out / "attempts.jsonl").write_text('{"label": "single", "task_id": "t1", "run_in')     # no newline
+    code, _ = lab.run()
+    assert code == 0 and len(lab.ev.load_attempts(lab.out)) == 4
+    assert lab.ev.load_attempts(lab.tmp / "nowhere") == []
+
+
+def test_a_run_that_cannot_be_started_is_an_attempt_without_a_run(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    lab.monkeypatch.setattr(lab.ev, "command", lambda job, cfg, score_out: [str(lab.tmp / "no-such-python"), "-m", "x"])
+    code, out = lab.run()
+    assert code == 1
+    [a] = lab.attempts()
+    assert (a["class"], a["returncode"], a["run_id"], a["scored"]) == ("infra_missing", None, None, False)
+    assert "could not be started: FileNotFoundError" in (lab.out / "logs" / "single__t1__r0.a1.log").read_text()
+
+
+def test_an_attempt_that_cannot_be_recorded_is_reported_and_run_again(lab):
+    real = lab.ev._append
+    lab.monkeypatch.setattr(lab.ev, "_append", lambda path, rec: (_ for _ in ()).throw(OSError(28, "No space left"))
+                            if path.name == "attempts.jsonl" and rec["task_id"] == "t2" else real(path, rec))
+    code, out = lab.run()
+    assert code == 1 and "2 attempts could not be recorded" in out and "No space left" in out
+    assert sorted(cell(a) for a in lab.attempts()) == [("fixed", "t1", 0), ("single", "t1", 0)]
+    assert lab.resolved()["sessions"][0]["stop"] == "runner_error"
+    lab.monkeypatch.setattr(lab.ev, "_append", real)
+    code, out = lab.run()                   # their rows were written before the records: the cells are settled
+    assert code == 0 and "0 runs to do" in out and len(lab.rows()) == 4
+
+
+# ---------------------------------------------------------------------------------------------- stopping
+
+def test_two_infrastructure_endings_in_a_row_stop_the_batch_with_exit_code_2(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3"), systems=("single",))
+    lab.plan({"single/t1/r0": ["limit", "complete"], "single/t2/r0": ["vanish", "complete"]})
+    code, out = lab.run()
+    assert code == 2
+    assert "provider looks unavailable" in out and "same command" in out
+    assert lab.started() == ["single/t1/r0/a1", "single/t2/r0/a1"]          # t3 never started
+    assert lab.rows() == [] and [a["class"] for a in lab.attempts()] == ["infra", "infra_missing"]
+    session = lab.resolved()["sessions"][0]
+    assert session["stop"] == "provider_unavailable" and session["exit_code"] == 2
+
+    code, out = lab.run()                                                    # later, the same command resumes
+    assert code == 0 and "3 runs to do: 1 first attempts, 2 reruns (0 cells already scored)" in out
+    assert sorted((a["task_id"], a["attempt"], a["class"]) for a in lab.attempts()) == [
+        ("t1", 1, "infra"), ("t1", 2, "complete"), ("t2", 1, "infra_missing"), ("t2", 2, "complete"),
+        ("t3", 1, "complete")]
+
+
+def test_infrastructure_endings_that_are_not_in_a_row_do_not_stop_the_batch(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3"), systems=("single",))
+    lab.plan({"single/t1/r0": ["limit"], "single/t3/r0": ["limit"]})
+    code, out = lab.run()
+    assert code == 1 and "provider looks unavailable" not in out and len(lab.started()) == 3
+    assert lab.resolved()["sessions"][0]["stop"] is None
+
+
+def test_the_breaker_counts_endings_in_completion_order_across_workers(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3", "t4"), systems=("single",))
+    lab.plan({"single/t1/r0": ["limit"], "single/t2/r0": [{"end": "complete", "sleep": 1.5}],
+              "single/t3/r0": ["vanish"]})
+    code, out = lab.run(workers=2)
+    assert code == 2
+    # t1 and t3 ended one after the other while t2 was running; t2 was allowed to finish, t4 never started
+    assert [a["task_id"] for a in lab.attempts()] == ["t1", "t3", "t2"]
+    assert "single/t4/r0/a1" not in lab.started() and [r["task_id"] for r in lab.rows()] == ["t2"]
+
+
+def test_max_usd_stops_the_batch(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3"), systems=("single",))
+    lab.plan({"single/t1/r0": ["spend_cap"]})
+    code, out = lab.run()
+    assert code == 1 and "MAX_USD reached" in out and "provider looks unavailable" not in out
+    assert lab.started() == ["single/t1/r0/a1"] and lab.attempts()[0]["class"] == "infra"
+    assert lab.resolved()["sessions"][0]["stop"] == "max_usd"
+
+
+def wait_that_interrupts(lab, times: int):
+    """Stand-in for ``concurrent.futures.wait``: Ctrl-C arrives ``times`` times once the first run has started."""
+    real, left = lab.ev.wait, [times]
+
+    def fake(futures, *args, **kwargs):
+        if left[0]:
+            deadline = time.time() + 20
+            while not lab.started() and time.time() < deadline:
+                time.sleep(0.01)
+            left[0] -= 1
+            raise KeyboardInterrupt
+        return real(futures, *args, **kwargs)
+    lab.monkeypatch.setattr(lab.ev, "wait", fake)
+
+
+def test_ctrl_c_starts_no_new_runs_and_lets_the_running_one_finish(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3"), systems=("single",))
+    lab.plan({"single/t1/r0": [{"end": "complete", "sleep": 0.5}]})
+    wait_that_interrupts(lab, 1)
+    code, out = lab.run()
+    assert code == 1 and "interrupted" in out
+    assert lab.started() == ["single/t1/r0/a1"] and [a["class"] for a in lab.attempts()] == ["complete"]
+    assert lab.resolved()["sessions"][0]["stop"] == "interrupted"
+    assert lab.run()[0] == 0 and len(lab.rows()) == 3
+
+
+def test_a_second_ctrl_c_stops_the_running_run_and_that_attempt_does_not_count(make_lab):
+    lab = make_lab(tasks=("t1", "t2"), systems=("single",))
+    lab.plan({"single/t1/r0": [{"end": "complete", "sleep": 60}, "complete"]})
+    wait_that_interrupts(lab, 2)
+    t0 = time.time()
+    code, out = lab.run()
+    assert code == 1 and time.time() - t0 < 30
+    [a] = lab.attempts()
+    assert (a["class"], a["interrupted"], a["returncode"], a["scored"]) == ("infra_missing", True, -15, False)
+    code, out = lab.run()                                       # no Ctrl-C this time
+    assert code == 0 and "2 runs to do: 1 first attempts, 1 reruns" in out
+    assert [(a["attempt"], a["class"]) for a in lab.of("single", "t1")] == [(1, "infra_missing"), (2, "complete")]
+
+
+def test_an_attempt_interrupted_from_the_keyboard_does_not_use_up_an_attempt(lab):
+    lab.plan({"fixed/t1/r0": ["sigint", "sigint", "sigint", "limit", "limit", "limit", "complete"]})
+    codes = [lab.run()[0] for _ in range(7)]
+    mine = lab.of("fixed", "t1")
+    assert [(a["attempt"], a["class"], a.get("interrupted", False)) for a in mine] == [
+        (1, "infra_missing", True), (2, "infra_missing", True), (3, "infra_missing", True),
+        (4, "infra", False), (5, "infra", False), (6, "infra", False)]
+    assert mine[0]["returncode"] == -2
+    assert codes == [1, 1, 1, 1, 1, 0, 0] and len(lab.started()) == 4 + 5       # three counted attempts, then none
+
+
+def test_interrupted_attempts_do_not_trip_the_breaker(make_lab):
+    lab = make_lab(tasks=("t1", "t2", "t3"), systems=("single",))
+    lab.plan({"single/t1/r0": ["sigint"], "single/t2/r0": ["sigint"]})
+    code, out = lab.run()
+    assert code == 1 and "provider looks unavailable" not in out and len(lab.started()) == 3
+
+
+# ---------------------------------------------------------------------------------------------- --force, --dry-run
+
+def test_force_runs_scored_cells_of_a_development_batch_again(lab):
+    lab.run()
+    code, out = lab.run("--force")
+    assert code == 0 and "4 runs to do" in out
+    assert sorted(r["attempt"] for r in lab.rows()) == [1, 1, 1, 1, 2, 2, 2, 2]
+    assert len(lab.logs()) == 8 and all(a.get("forced") for a in lab.attempts()[4:])
+    assert "0 runs to do" in lab.run()[1]
+
+
+def test_force_is_refused_for_a_heldout_batch(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    code, out = lab.run("--force")
+    assert code == 3 and "--force is refused for a held-out batch" in out
+    assert lab.started() == [] and not lab.out.exists()
+
+
+def test_dry_run_lists_the_jobs_of_a_development_batch_and_writes_nothing(lab):
+    code, out = lab.run("--dry-run")
+    assert code == 0 and "4 runs to do" in out and "  single t1 r0\n" in out and "  fixed t2 r0\n" in out
+    assert lab.started() == [] and not lab.out.exists()
+    lab.plan({"fixed/t1/r0": ["limit"]})
+    lab.run()
+    before = sorted(p.name for p in lab.out.rglob("*"))
+    code, out = lab.run("--dry-run")
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns" in out and "  fixed t1 r0 (attempt 2)\n" in out
+    assert sorted(p.name for p in lab.out.rglob("*")) == before and len(lab.resolved()["sessions"]) == 1
+
+
+def test_dry_run_of_a_heldout_batch_shows_counts_and_the_checks_only(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    digest = lab.manifest()
+    code, out = lab.run("--dry-run")
+    assert code == 0 and "4 runs to do: 4 first attempts, 0 reruns" in out and digest[:12] in out
+    assert "aki_stage2" not in out and "sepsis_onset" not in out and not lab.out.exists() and lab.started() == []
+    (lab.tasks / "aki_stage2" / "request.md").write_text("edited after the freeze\n")
+    code, out = lab.run("--dry-run")
+    assert code == 3 and "1 changed, 0 missing, 0 unlisted" in out and "aki_stage2" not in out
+
+
+# ---------------------------------------------------------------------------------------------- held-out batches
+
+HIDDEN = ("aki_stage2", "sepsis_onset", "hit your limit", "Predict")
+
+
+def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    digest = lab.manifest()
+    lab.plan({"fixed/aki_stage2/r0": ["limit", "complete"]})
+    code, out = lab.run()
+    assert code == 1
+    assert not [word for word in HIDDEN if word in out]
+    assert "complete 3, infra 1" in out and "### Per task" not in out
+    assert "### Per task" not in (lab.out / "table.md").read_text()
+    session = lab.resolved()["sessions"][0]
+    assert session["heldout"] is True and session["manifest_sha256"] == digest
+    assert session["frozen_paths_unchanged"] is True and session["kit_unchanged_since_heldout_freeze"] is True
+    assert session["checks_at_end"] == "same"
+    code, out = lab.run()
+    assert code == 0 and not [word for word in HIDDEN if word in out]
+    assert len(lab.rows()) == 4 and lab.resolved()["sessions"][1]["manifest_sha256"] == digest
+
+
+@pytest.mark.parametrize("breakage, words", [
+    ("manifest", "1 changed, 0 missing, 0 unlisted"),
+    ("no_manifest", "no MANIFEST.sha256"),
+    ("frozen", "differ from git tag system-freeze"),
+    ("kit", "differs from git tag heldout-freeze"),
+    ("no_tag", "unknown revision 'heldout-freeze'"),
+])
+def test_a_heldout_batch_is_refused_when_a_provenance_check_fails(make_lab, breakage, words):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    if breakage == "manifest":
+        (lab.tasks / "aki_stage2" / "request.md").write_text("edited after the freeze\n")
+    elif breakage == "no_manifest":
+        (lab.tasks / "MANIFEST.sha256").unlink()
+    elif breakage == "frozen":
+        lab.checks(frozen=False, kit=True)
+    elif breakage == "kit":
+        lab.checks(frozen=True, kit=False)
+    else:
+        lab.checks(frozen=True, kit=ValueError("git cannot compare the working tree: unknown revision 'heldout-freeze'"))
+    code, out = lab.run()
+    assert code == 3 and "held-out batch refused" in out and words in out
+    assert lab.started() == [] and not lab.out.exists() and "aki_stage2" not in out
+
+
+def test_the_refusal_names_the_changed_system_files(make_lab, monkeypatch):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.checks(frozen=False, kit=True)
+    names = [f"src/clinforma/agents/a{i}.py" for i in range(7)]
+    monkeypatch.setattr(lab.ev.provenance, "changed_paths", lambda rev, paths: names)
+    code, out = lab.run()
+    assert code == 3 and "differ from git tag system-freeze: " + ", ".join(names[:5]) + " and 2 more" in out
+
+
+def test_the_real_checks_run_when_nothing_replaces_them(make_lab, monkeypatch):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    calls = []
+    monkeypatch.setattr(lab.ev.provenance, "frozen_paths_unchanged", lambda tag: calls.append(("frozen", tag)) or True)
+    monkeypatch.setattr(lab.ev.provenance, "kit_unchanged_since", lambda rev: calls.append(("kit", rev)) or True)
+    assert lab.run("--dry-run")[0] == 0
+    assert calls == [("frozen", "system-freeze"), ("kit", "heldout-freeze")]
+
+
+def test_a_heldout_batch_does_not_continue_on_a_changed_task_set(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"fixed/aki_stage2/r0": ["limit", "complete"]})
+    assert lab.run()[0] == 1
+    (lab.tasks / "aki_stage2" / "request.md").write_text("a reference fix after the freeze\n")
+    lab.manifest()                                              # a new, valid manifest: the folder verifies again
+    code, out = lab.run()
+    assert code == 3 and "task set changed" in out and len(lab.started()) == 2 and len(lab.resolved()["sessions"]) == 1
+
+
+def test_a_heldout_batch_checks_its_provenance_again_at_the_end(make_lab, monkeypatch):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",), systems=("single",))
+    lab.manifest()
+    answers = iter([True, False])                               # a frozen file is edited while the batch runs
+    monkeypatch.setattr(lab.ev.provenance, "frozen_paths_unchanged", lambda tag: next(answers))
+    code, out = lab.run()
+    assert code == 0 and "WARNING: the provenance checks" in out and "system-freeze" in out
+    at_end = lab.resolved()["sessions"][0]["checks_at_end"]
+    assert at_end["frozen_paths_unchanged"] is False and len(at_end["problems"]) == 1
+    assert lab.resolved()["sessions"][0]["frozen_paths_unchanged"] is True
+
+
+def test_a_heldout_batch_notes_an_unpinned_cli_and_a_used_cache(make_lab, monkeypatch):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",), systems=("single",))
+    lab.manifest()
+    monkeypatch.delenv("DISABLE_AUTOUPDATER")
+    monkeypatch.setattr(lab.ev.provenance, "git_state", lambda: {"commit": "c" * 40, "dirty": True})
+    (lab.tmp / "cache" / "ab").mkdir(parents=True)
+    (lab.tmp / "cache" / "ab" / "abcd.json").write_text("{}")
+    code, out = lab.run()
+    assert code == 0 and "DISABLE_AUTOUPDATER" in out and "1 entries" in out and "tracked files are modified" in out
+    assert "response cache is not empty" in out
+    session = lab.resolved()["sessions"][0]
+    assert (session["cache_entries_start"], session["git_commit"], session["git_dirty"]) == (1, "c" * 40, True)
+
+
+# ---------------------------------------------------------------------------------------------- config.resolved.yaml
+
+def test_config_resolved_keeps_the_first_content_and_gains_a_session_per_invocation(lab, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-to-be-stored")
+    monkeypatch.setenv("GEMINI_API_KEY", "gm-not-to-be-stored")
+    lab.plan({"fixed/t1/r0": ["limit", "complete"]})
+    code, out1 = lab.run(workers=2)
+    first = lab.resolved()
+    assert {k: first[k] for k in lab.cfg} == {**lab.cfg, "workers": 2}
+    assert datetime.fromisoformat(first["started"]) <= datetime.now()
+    [s] = first["sessions"]
+    assert (s["runs"], s["workers"], s["queued_first"], s["queued_reruns"]) == (1, 2, 4, 0)
+    assert s["llm"] == {label: {"provider": "claude_code", "model": "model-x", "effort": "low"}
+                        for label in ("single", "fixed")}
+    assert s["cli_version_start"] == s["cli_version_end"] == "9.9.9 (Fake Code)"
+    state = provenance.git_state()
+    assert s["git_commit"] == state["commit"] and s["git_dirty"] in (True, False)
+    assert s["cache_dir"] == str(lab.tmp / "cache") and s["cache_dir_from_env"] is True
+    assert s["cache_entries_start"] == 0
+    assert s["attempts"] == {"complete": 3, "infra": 1} and s["stop"] is None and s["exit_code"] == 1
+    assert s["heldout"] is False and "manifest_sha256" not in s
+    assert datetime.fromisoformat(first["started"]) <= datetime.fromisoformat(s["started"]) <= datetime.fromisoformat(s["ended"])
+
+    code, out2 = lab.run(workers=1)
+    second = lab.resolved()
+    assert {k: v for k, v in second.items() if k != "sessions"} == {k: v for k, v in first.items() if k != "sessions"}
+    assert second["sessions"][0] == s and len(second["sessions"]) == 2
+    later = second["sessions"][1]
+    assert (later["workers"], later["queued_first"], later["queued_reruns"], later["exit_code"]) == (1, 0, 1, 0)
+    assert later["attempts"] == {"complete": 1}
+
+    lab.run()                                                   # nothing to run: no session
+    assert len(lab.resolved()["sessions"]) == 2
+    text = (lab.out / "config.resolved.yaml").read_text() + out1 + out2
+    assert "not-to-be-stored" not in text
+    assert not list(lab.out.glob("*.tmp"))
+
+
+def test_resolved_llm_follows_the_config_then_the_environment_like_a_run(monkeypatch):
+    ev = load_evaluate()
+    for key, value in {"LLM_PROVIDER": "claude_code", "LLM_MODEL": "model-x", "LLM_EFFORT": "low",
+                       "GEMINI_MODEL": "gem-y", "GEMINI_THINKING_LEVEL": "high"}.items():
+        monkeypatch.setenv(key, value)
+    entries = ev.parse_systems(["single", {"label": "fixed@gemini", "system": "fixed", "llm": {"provider": "gemini"}},
+                                {"label": "adaptive-hi", "system": "adaptive", "llm": {"effort": "high"}}])
+    cfg = {"llm": {"provider": None, "model": None, "effort": None}}
+    assert ev.resolved_llm(entries, cfg) == {
+        "single": {"provider": "claude_code", "model": "model-x", "effort": "low"},
+        "fixed@gemini": {"provider": "gemini", "model": "gem-y", "effort": "high"},
+        "adaptive-hi": {"provider": "claude_code", "model": "model-x", "effort": "high"}}
+    assert ev.resolved_llm(entries[:1], {"llm": {"model": "model-z"}})["single"]["model"] == "model-z"
+    assert ev.resolved_llm(entries[:1], {})["single"]["provider"] == "claude_code"
+
+
+def test_an_existing_config_resolved_without_sessions_keeps_its_content(lab):
+    lab.out.mkdir(parents=True)
+    old = {**lab.cfg, "started": "2026-12-03T13:21:27.856881"}
+    (lab.out / "config.resolved.yaml").write_text(yaml.safe_dump(old, sort_keys=False))
+    lab.run()
+    now = lab.resolved()
+    assert {k: v for k, v in now.items() if k != "sessions"} == old and len(now["sessions"]) == 1
+
+
+def test_a_config_resolved_that_cannot_be_read_stops_the_command(lab):
+    lab.out.mkdir(parents=True)
+    (lab.out / "config.resolved.yaml").write_text("sessions: [unclosed\n")
+    code, out = lab.run()
+    assert code == 3 and "cannot be read" in out and lab.started() == []
+    assert (lab.out / "config.resolved.yaml").read_text() == "sessions: [unclosed\n"
+
+
+def test_a_changed_config_is_only_a_warning_for_a_development_batch(lab):
+    lab.plan({"fixed/t1/r0": ["limit", "complete"]})
+    lab.run()
+    code, out = lab.run(caps={**lab.cfg["caps"], "token_cap": 1})
+    assert code == 0 and "differs from the first session of this batch: caps" in out and len(lab.rows()) == 4
+
+
+@pytest.mark.parametrize("change", ["caps", "model"])
+def test_a_changed_config_or_model_is_refused_for_a_heldout_batch(make_lab, monkeypatch, change):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"fixed/aki_stage2/r0": ["limit", "complete"]})
+    lab.run()
+    if change == "model":
+        monkeypatch.setenv("LLM_MODEL", "model-y")
+    code, out = lab.run(**({"caps": {**lab.cfg["caps"], "token_cap": 1}} if change == "caps" else {}))
+    assert code == 3 and "held-out batch refused" in out
+    assert ("caps" if change == "caps" else "provider, model or effort of") in out
+    assert len(lab.started()) == 2 and len(lab.resolved()["sessions"]) == 1
+    if change == "caps":                                        # runs and workers may change between sessions
+        assert lab.run(workers=2)[0] == 0
+
+
+def test_a_cache_dir_in_the_env_file_is_reported_because_it_has_no_effect(lab, monkeypatch):
+    (lab.tmp / "no.env").write_text("CLINFORMA_CACHE_DIR=/fresh/cache\nCLINFORMA_RUNS_DIR=/elsewhere\n"
+                                    "GEMINI_API_KEY=gm-not-to-be-printed\n")
+    monkeypatch.delenv("CLINFORMA_CACHE_DIR")
+    monkeypatch.delenv("DISABLE_AUTOUPDATER")
+    code, out = lab.run()
+    assert code == 0 and ".env sets CLINFORMA_CACHE_DIR, which has no effect" in out
+    assert ".env sets CLINFORMA_RUNS_DIR" not in out            # set in the process environment too: that one counts
+    assert "not-to-be-printed" not in out and "/fresh/cache" not in out
+    assert "DISABLE_AUTOUPDATER" not in out                     # a note for held-out batches only
+    session = lab.resolved()["sessions"][0]
+    assert session["cache_dir"] == ".cache/llm" and session["cache_dir_from_env"] is False
+
+
+def test_a_cli_that_changed_during_the_session_is_reported(lab):
+    cli = lab.tmp / "claude"
+    cli.write_text(f'#!/bin/sh\necho x >> "{lab.tmp}/cli_calls"\necho "9.9.$(wc -l < "{lab.tmp}/cli_calls" | tr -d " ")"\n')
+    code, out = lab.run()
+    session = lab.resolved()["sessions"][0]
+    assert (session["cli_version_start"], session["cli_version_end"]) == ("9.9.1", "9.9.2")
+    assert "claude CLI changed during this session: 9.9.1 -> 9.9.2" in out
+    lab.plan({"*": ["complete"]})
+    code, out = lab.run("--force")
+    assert "claude CLI differs from the previous session: 9.9.2 -> 9.9.3" in out
+
+
+# ---------------------------------------------------------------------------------------------- snapshots, --table
+
+def test_raising_runs_snapshots_the_report_of_the_earlier_runs(lab):
+    lab.plan({"fixed/t1/r0": ["limit", "complete"]})
+    lab.run()
+    lab.run()                                                   # a resume at the same number of runs: no snapshot
+    assert not (lab.out / "snapshots").exists() and len(lab.rows()) == 4
+    (lab.out / "fig_correctness.png").write_bytes(b"the figure of one run")
+    kept = ("summary.json", "table.md", "fig_correctness.png", "scores.jsonl", "attempts.jsonl", "config.resolved.yaml")
+    before = {name: (lab.out / name).read_bytes() for name in kept}
+
+    code, out = lab.run("--runs", "3")
+    snap = lab.out / "snapshots" / "runs1"
+    assert code == 0 and "snapshots/runs1" in out
+    assert {name: (snap / name).read_bytes() for name in kept} == before
+    assert json.loads((lab.out / "summary.json").read_text())["systems"]["single"]["n_runs"] == 6
+    assert json.loads((snap / "summary.json").read_text())["systems"]["single"]["n_runs"] == 2
+
+    (snap / "table.md").write_text("kept as it was")
+    lab.run("--runs", "3")                                      # resumed at the same number: nothing new
+    lab.run("--runs", "4")
+    assert sorted(p.name for p in (lab.out / "snapshots").iterdir()) == ["runs1", "runs3"]
+    assert (snap / "table.md").read_text() == "kept as it was"
+    assert json.loads((lab.out / "snapshots" / "runs3" / "summary.json").read_text())["systems"]["single"]["n_runs"] == 6
+
+
+def test_snapshot_never_replaces_an_existing_one(tmp_path):
+    ev = load_evaluate()
+    (tmp_path / "table.md").write_text("first")
+    (tmp_path / "summary.json").write_text("{}")
+    assert ev.snapshot(tmp_path, 1) == tmp_path / "snapshots" / "runs1"
+    (tmp_path / "table.md").write_text("second")
+    assert ev.snapshot(tmp_path, 1) is None
+    assert (tmp_path / "snapshots" / "runs1" / "table.md").read_text() == "first"
+    assert ev.snapshot(tmp_path / "empty", 1) is None and not (tmp_path / "empty").exists()     # nothing to keep
+
+
+def test_a_snapshot_can_be_rebuilt_with_table(lab):
+    lab.run()
+    lab.run("--runs", "2")
+    snap = lab.out / "snapshots" / "runs1"
+    (snap / "summary.json").unlink()
+    assert lab.ev.main(["--table", str(snap)]) == 0
+    assert json.loads((snap / "summary.json").read_text())["labels"] == ["single", "fixed"]
+
+
+def test_table_keeps_the_configured_system_order(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single", "fixed", "adaptive"))      # alphabetical would be adaptive first
+    lab.run()
+    (lab.out / "summary.json").unlink()
+    (lab.out / "table.md").unlink()
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    out = lab.capsys.readouterr().out
+    assert json.loads((lab.out / "summary.json").read_text())["labels"] == ["single", "fixed", "adaptive"]
+    assert out.index("| single |") < out.index("| fixed |") < out.index("| adaptive |")
+    assert "### Per task" in (lab.out / "table.md").read_text()                 # a development batch shows the tasks
+    assert len(lab.started()) == 3 and len(lab.resolved()["sessions"]) == 1     # --table runs nothing
+
+
+def test_table_treats_a_path_through_a_heldout_folder_as_heldout(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.run()
+    assert lab.cfg["task_set"] != "heldout" and {r["task_set"] for r in lab.rows()} == {lab.cfg["task_set"]}
+    assert lab.ev.main(["--table", str(lab.out), "--per-task"]) == 0
+    assert "### Per task" in (lab.out / "table.md").read_text()         # only when asked for
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    assert "### Per task" not in (lab.out / "table.md").read_text()
+    assert "aki_stage2" not in lab.capsys.readouterr().out
+
+
+def test_table_of_a_folder_without_a_resolved_config_reads_the_rows(tmp_path, capsys):
+    ev = load_evaluate()
+    rows = [{**json.loads(line), "task_set": "heldout"} for line in
+            (REPO_ROOT / "results" / "eval" / "dev-m8f" / "scores.jsonl").read_text().splitlines()[:6]]
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    real = ev.write_report
+    ev.write_report = lambda *a, **k: real(*a, **{**k, "figures": False})
+    assert ev.main(["--table", str(tmp_path)]) == 0
+    assert "### Per task" not in (tmp_path / "table.md").read_text() and rows[0]["task_id"] not in capsys.readouterr().out
+    assert ev.main(["--table", str(tmp_path / "missing")]) == 3
+
+
+def test_task_base_and_heldout_task_set():
+    ev = load_evaluate()
+    assert ev.task_base("dev") == ev.ROOT / "eval" / "tasks" / "dev"
+    assert ev.task_base("eval/tasks/dev") == ev.ROOT / "eval" / "tasks" / "dev" and ev.task_base("/x/y") == Path("/x/y")
+    assert ev.heldout_task_set("heldout") and ev.heldout_task_set("eval/tasks/heldout")
+    assert ev.heldout_task_set("/somewhere/heldout/batch2")
+    assert not ev.heldout_task_set("dev") and not ev.heldout_task_set("eval/tasks/dev")
+    assert not ev.heldout_task_set("/somewhere/heldout-like") and not ev.heldout_task_set(None)
+
+
+# ---------------------------------------------------------------------------------------------- after
+
+def test_after_waits_until_the_paired_cell_has_a_score_row(make_lab):
+    lab = make_lab(systems=("adaptive",))
+    lab.plan({"adaptive/t1/r0": ["limit", "complete"]})
+    assert lab.run()[0] == 1                                    # the formal batch: t1 ended on a limit, t2 is scored
+    ablation = {"name": "b-ablation", "after": "b",
+                "systems": [{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}]}
+    code, out = lab.run(**ablation)
+    assert code == 0 and "1 runs wait" in out and "1 runs to do: 1 first attempts, 0 reruns" in out
+    [row] = lab.rows("b-ablation")
+    assert (row["task_id"], row["label"], row["user"]) == ("t2", "adaptive-no-answers", "no-answers")
+    assert lab.run()[0] == 0                                    # the formal rerun settles t1
+    code, out = lab.run(**ablation)
+    assert code == 0 and "runs wait" not in out and sorted(r["task_id"] for r in lab.rows("b-ablation")) == ["t1", "t2"]
+
+
+# ---------------------------------------------------------------------------------------------- saved runs
+
+def replay(lab, rows: list[dict]) -> None:
+    """Make the runner's command play saved development runs again (their folders are not in git)."""
+    if not all((SAVED_RUNS / r["run_id"] / "score.json").exists() for r in rows):
+        pytest.skip("the saved development runs are not on this machine")
+    by_cell = {cell(r): r for r in rows}
+    script = lab.tmp / "replay_run.py"
+    script.write_text(REPLAY_RUN)
+
+    def command(job, cfg, score_out):
+        row = by_cell[(job.entry.label, job.task_id, job.run_index)]
+        return [sys.executable, str(script), str(SAVED_RUNS / row["run_id"]), str(score_out), str(row["returncode"])]
+    lab.monkeypatch.setattr(lab.ev, "command", command)
+
+
+def test_the_runner_reproduces_a_saved_development_batch(make_lab):
+    original = jsonl(REPO_ROOT / "results" / "eval" / "dev-m8f" / "scores.jsonl")
+    lab = make_lab(tasks=sorted({r["task_id"] for r in original}), systems=("single", "fixed", "adaptive"))
+    replay(lab, original)
+    code, out = lab.run(runs=2, workers=3)
+    assert code == 0
+    old, new = {cell(r): r for r in original}, {cell(r): r for r in lab.rows()}
+    assert set(new) == set(old) and len(lab.rows()) == len(original) == 24
+    for key, row in old.items():                        # every field an old row has keeps its value
+        assert {k: new[key][k] for k in row if k != "task_set"} == {k: v for k, v in row.items() if k != "task_set"}
+        assert (new[key]["attempt"], new[key]["failure_class"]) == (1, "complete")
+    attempts = {cell(a): a for a in lab.attempts()}
+    assert all(a["class"] == "complete" and a["calls"] == old[key]["calls"] for key, a in attempts.items())
+    # 29 calls, 14 from the cache: 12 repeat the run's own calls, 2 were written by an earlier process
+    fixed = attempts[("fixed", "meds_dev_hyponatremia", 0)]
+    assert (fixed["calls"], fixed["calls_cached"], fixed["calls_cached_cross_run"]) == (29, 14, 2)
+    summary = json.loads((lab.out / "summary.json").read_text())
+    expected = summarize(original, order=["single", "fixed", "adaptive"])
+    assert summary["labels"] == expected["labels"] == ["single", "fixed", "adaptive"]
+    for label in summary["labels"]:
+        for k in ("n_runs", "n_tasks", "correct", "tokens_median"):
+            assert summary["systems"][label][k] == expected["systems"][label][k]
+    assert lab.resolved()["sessions"][0]["first_attempts_replaying_cache"] > 0 and "replayed model replies" in out
+
+
+def test_the_runner_keeps_a_saved_validation_failure_as_a_system_error(make_lab):
+    [row] = [r for r in jsonl(REPO_ROOT / "results" / "eval" / "dev-ablation" / "scores.jsonl")
+             if r["label"] == "adaptive-no-questions"]
+    lab = make_lab(tasks=(row["task_id"],), systems=({"label": "adaptive-no-questions", "system": "adaptive",
+                                                      "caps": {"max_questions": 0}},))
+    replay(lab, [row])
+    code, out = lab.run()
+    assert code == 0                                    # a system error is a result: the cell is settled
+    [new], [a] = lab.rows(), lab.attempts()
+    assert (new["failure_class"], new["status"], new["returncode"], new["error"]) == ("system_error", "failed", 1, "no config")
+    assert a["class"] == "system_error" and a["end_role"] == "planner" and a["stopped"] == "error"
+    assert a["error"].startswith("LLMValidationError: planner: no valid reply after 3 attempts")
+
+
+def test_an_after_batch_reports_how_many_runs_replayed_the_paired_batch(make_lab, monkeypatch):
+    lab = make_lab(systems=("adaptive",))
+    lab.run()
+    ablation = {"name": "b-ablation", "after": "b",
+                "systems": [{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}]}
+    lab.plan({"adaptive-no-answers/t1/r0": [{"end": "complete", "cached": 2}]})     # t2 replays nothing
+    code, out = lab.run(**ablation)
+    assert code == 0 and "paired with b: 1 of 2 first attempts replayed replies from the response cache" in out
+    assert "response cache differs" not in out
+    assert lab.resolved("b-ablation")["sessions"][0]["first_attempts_replaying_cache"] == 1
+
+
+def test_an_after_batch_on_another_response_cache_is_pointed_out(make_lab, monkeypatch):
+    lab = make_lab(systems=("adaptive",))
+    lab.run()
+    monkeypatch.setenv("CLINFORMA_CACHE_DIR", str(lab.tmp / "another-cache"))
+    code, out = lab.run(name="b-ablation", after="b",
+                        systems=[{"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}])
+    assert code == 0 and "the response cache differs from the one batch b used" in out
+    assert str(lab.tmp / "cache") in out and "paired with b: 0 of 2" in out
+
+
+# ---------------------------------------------------------------------------------------------- planning
+
+def record(label, task, run_index, attempt, cls, **extra) -> dict:
+    return {"label": label, "task_id": task, "run_index": run_index, "attempt": attempt, "class": cls, **extra}
+
+
+def test_plan_jobs_queues_new_cells_and_reruns_in_grid_order():
+    ev = load_evaluate()
+    entries, tasks = ev.parse_systems(["single", "fixed"]), [Path("a"), Path("b")]
+    rows = [{"system": "single", "task_id": "a", "run_index": 0}]              # an old row: no label, no attempt
+    attempts = [record("fixed", "a", 0, 1, "infra"), record("single", "b", 0, 1, "infra"),
+                record("single", "b", 0, 2, "infra"), record("single", "b", 0, 3, "infra_missing"),
+                record("fixed", "b", 0, 1, "crash_system"), record("single", "a", 1, 1, "unscored"),
+                record("fixed", "a", 1, 1, "infra_missing", interrupted=True)]
+    jobs, states = ev.plan_jobs(entries, tasks, 2, rows, attempts)
+    assert states == {("single", "a", 0): "scored", ("fixed", "a", 0): "rerun", ("single", "b", 0): "exhausted",
+                      ("fixed", "b", 0): "crash_system", ("single", "a", 1): "unscored", ("fixed", "a", 1): "rerun",
+                      ("single", "b", 1): "new", ("fixed", "b", 1): "new"}
+    assert list(states) == [(s, t, i) for i in (0, 1) for t in ("a", "b") for s in ("single", "fixed")]
+    assert [(j.entry.label, j.task_id, j.run_index, j.attempt) for j in jobs] == [
+        ("fixed", "a", 0, 2), ("fixed", "a", 1, 2), ("single", "b", 1, 1), ("fixed", "b", 1, 1)]
+    forced, _ = ev.plan_jobs(entries, tasks, 1, rows, attempts, force=True)
+    assert [(j.entry.label, j.task_id, j.attempt) for j in forced] == [("single", "a", 1), ("fixed", "a", 2),
+                                                                      ("single", "b", 4), ("fixed", "b", 2)]
+
+
+def test_exit_code_tells_settled_from_open_and_unavailable():
+    ev = load_evaluate()
+    settled = {("s", "a", 0): "scored", ("s", "b", 0): "crash_system", ("s", "c", 0): "exhausted"}
+    assert ev.exit_code(None, settled) == 0
+    assert ev.exit_code(None, {**settled, ("s", "d", 0): "rerun"}) == 1
+    assert ev.exit_code(None, {**settled, ("s", "d", 0): "new"}) == 1
+    assert ev.exit_code(None, {**settled, ("s", "d", 0): "unscored"}) == 1
+    assert ev.exit_code(None, {**settled, ("s", "d", 0): "new"}, waiting={("s", "d", 0)}) == 0
+    assert ev.exit_code("max_usd", settled) == 1 and ev.exit_code("interrupted", settled) == 1
+    assert ev.exit_code("provider_unavailable", settled) == 2
+
+
+def test_a_bad_command_line_or_config_is_exit_code_3_not_2(lab, capsys):
+    with pytest.raises(SystemExit) as e:
+        lab.ev.main(["--no-such-flag"])
+    assert e.value.code == 3
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as e:
+        lab.ev.main(["--help"])
+    assert e.value.code == 0 and "Exit codes: 0" in capsys.readouterr().out
+    code, out = lab.run(systems=["single", "single"])
+    assert code == 3 and "labels must be unique" in out
+    code, out = lab.run(task_set=str(lab.tmp / "no-such-folder"))
+    assert code == 3 and "no task folder" in out and lab.started() == []

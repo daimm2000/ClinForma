@@ -4,9 +4,47 @@
     python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout
     python experiments/evaluate.py --table results/eval/dev          # rebuild the table only
 
-Each run is its own process (``python -m clinforma.run``), so a crash in one run cannot take down the batch.
-Scored runs are appended to ``results/eval/<name>/scores.jsonl``; re-running resumes and skips them.
-For held-out tasks, stdout shows progress counts and aggregate scores only (CLAUDE.md hard rule 2).
+A cell is one (system label, task, run index). Every attempt of a cell is its own process (``python -m
+clinforma.run``), so a crash in one run cannot take down the batch. Running the same command again resumes.
+
+What an attempt was is decided by code from its run folder and its log (``clinforma.eval.failures``):
+
+- complete, budget, system_error: the score row is appended to scores.jsonl and the cell is settled. A system
+  error (the model's replies failed validation on every retry, or the same provider error came back at the same
+  place while the provider was working) counts as an incorrect run and is never run again.
+- infra, infra_missing: the provider or the machine failed. No score row is written. A resume runs the cell
+  again with the same run index and the response cache on, so the rerun replays the calls that were answered.
+  A cell gets at most three attempts; an attempt that the keyboard interrupted does not count.
+- crash_system: the run died on an error of the system. No score row and no rerun: an incorrect run.
+- unscored: the run ended but its process died before the score was written. No rerun: score the saved state.
+
+Two infrastructure endings in a row (in completion order) stop the batch: no new run starts and the running ones
+finish. An attempt made while the provider is still down uses up one of its cell's three, so resume only when
+the provider works again. A run that reaches MAX_USD stops the batch in the same way.
+
+Files in results/eval/<name>/
+- scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``
+- attempts.jsonl          one line per attempt: cell, attempt number, class, exit status, seconds, run id, log,
+                          start time, how the run ended, and how many of its model calls were replayed from the
+                          response cache of an earlier process (``calls_cached_cross_run``)
+- logs/<label>__<task>__r<i>.a<attempt>.log      what the attempt printed; never overwritten (gitignored)
+- scores/<label>__<task>__r<i>.a<attempt>.json   the score file the attempt wrote
+- config.resolved.yaml    the config of the first session, and ``sessions``: one entry per invocation that ran
+                          jobs (model, claude CLI version at start and end, git commit, response cache, and for
+                          held-out batches the manifest digest and the freeze checks)
+- snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
+- summary.json, table.md, fig_*   the report over all score rows
+
+Exit codes
+- 0  every cell is settled: scored, crash_system, or out of attempts
+- 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD or on Ctrl-C
+- 2  stopped because the provider looks unavailable; the same command resumes later
+- 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
+     from the batch's first session (held-out), a bad config or command line
+
+Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
+match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`` and the task-authoring kit must
+equal git tag ``heldout-freeze``. Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
 """
 
 from __future__ import annotations
@@ -14,11 +52,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -28,11 +70,23 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from clinforma import paths  # noqa: E402
+from clinforma.eval import failures, provenance  # noqa: E402
 from clinforma.eval.report import load_rows, markdown, write_report  # noqa: E402
 from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
+from clinforma.llm import LLMConfig, SpendCapReached  # noqa: E402
 from clinforma.state import SYSTEMS  # noqa: E402
 
 TASK_SETS = {"dev": ROOT / "eval" / "tasks" / "dev", "heldout": ROOT / "eval" / "tasks" / "heldout"}
+RESULTS = ROOT / "results" / "eval"
+ENV_FILE = ROOT / ".env"
+SYSTEM_TAG, HELDOUT_TAG = "system-freeze", "heldout-freeze"
+BREAKER = 2                 # this many infrastructure endings in a row stop the batch
+EXIT_OK, EXIT_INCOMPLETE, EXIT_UNAVAILABLE, EXIT_REFUSED = 0, 1, 2, 3
+# What defines a batch. A later session may change runs and workers, nothing else.
+BATCH_KEYS = ("task_set", "llm", "caps", "tools", "systems", "after")
+SNAPSHOT_FILES = ("summary.json", "table.md", "scores.jsonl", "attempts.jsonl", "config.resolved.yaml")
+CELL_STATES = ("scored", "rerun", "new", "waiting", "crash_system", "exhausted", "unscored")
 
 
 @dataclass
@@ -50,6 +104,7 @@ class Job:
     task_dir: Path
     task_id: str
     run_index: int
+    attempt: int = 1                 # 1 for a cell's first attempt; counts every attempt record of the cell
 
 
 def parse_systems(items: list) -> list[SystemEntry]:
@@ -74,16 +129,22 @@ def split_after(jobs: list[Job], paired_rows: list[dict]) -> tuple[list[Job], li
 
     An ablation entry runs the same system as a formal batch, so its response-cache keys match that batch's
     until the first difference. Running it only after the paired run makes it replay the formal run, never
-    the other way round (config key ``after``).
+    the other way round (config key ``after``). An attempt that ended on an infrastructure failure has no
+    score row, so the ablation also waits until the formal cell's reruns are over.
     """
     scored = {(r["system"], r["task_id"], r.get("run_index", 0)) for r in paired_rows}
     ready = [j for j in jobs if (j.entry.system, j.task_id, j.run_index) in scored]
     return ready, [j for j in jobs if j not in ready]
 
 
-def task_dirs(task_set: str) -> list[Path]:
+def task_base(task_set: str) -> Path:
+    """The folder that holds the task folders of ``task_set``: dev, heldout, or a path."""
     base = TASK_SETS.get(task_set, Path(task_set))
-    base = base if base.is_absolute() else ROOT / base
+    return base if base.is_absolute() else ROOT / base
+
+
+def task_dirs(task_set: str) -> list[Path]:
+    base = task_base(task_set)
     if not base.is_dir():
         raise SystemExit(f"no task folder {base}")
     return sorted(p for p in base.iterdir() if p.is_dir() and (p / "request.md").exists())
@@ -91,6 +152,12 @@ def task_dirs(task_set: str) -> list[Path]:
 
 def is_heldout(path: Path) -> bool:
     return "heldout" in path.resolve().parts
+
+
+def heldout_task_set(task_set: object) -> bool:
+    """True when a config's or a score row's ``task_set`` names held-out tasks: the word, or a path through a
+    folder named heldout."""
+    return isinstance(task_set, str) and bool(task_set) and (task_set == "heldout" or is_heldout(task_base(task_set)))
 
 
 def command(job: Job, cfg: dict, score_out: Path) -> list[str]:
@@ -113,63 +180,621 @@ def command(job: Job, cfg: dict, score_out: Path) -> list[str]:
     return cmd
 
 
+# ---------------------------------------------------------------------------
+# Records on disk
+# ---------------------------------------------------------------------------
+
+def show(path: str | Path) -> str:
+    """A path for messages and records: relative to the repository when inside it, ``~`` for the home folder,
+    so that a tracked file does not carry a user name."""
+    for base, prefix in ((ROOT, ""), (Path.home(), "~/")):
+        try:
+            return prefix + str(Path(path).relative_to(base))
+        except ValueError:
+            continue
+    return str(path)
+
+
+def cell_of(rec: Mapping) -> tuple:
+    """The cell of a score row or an attempt record. Rows from before labels existed fall back to the system."""
+    return (rec.get("label") or rec.get("system"), rec.get("task_id"), rec.get("run_index", 0))
+
+
+def load_attempts(out: str | Path) -> list[dict]:
+    """The attempt records of a batch folder in file order; a line that a killed runner cut short is skipped."""
+    path = Path(out) / "attempts.jsonl"
+    if not path.exists():
+        return []
+    recs = []
+    for line in path.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            recs.append(rec)
+    return recs
+
+
+def _append(path: Path, rec: dict) -> None:
+    """Append one JSON line. A last line cut short by a killed runner is closed first, so that it cannot
+    swallow this record."""
+    line = json.dumps(rec) + "\n"
+    try:
+        with open(path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                line = "\n" + line
+    except OSError:                 # no file yet, or an empty one
+        pass
+    with open(path, "a") as f:
+        f.write(line)
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _keep_aside(path: Path) -> None:
+    """Rename a file that is in the way to ``<name>.orphan<k><suffix>``. A log that already carries the name of
+    the attempt about to start was left by a runner that died before it recorded that attempt."""
+    if path.exists():
+        k = 1
+        while (aside := path.with_name(f"{path.stem}.orphan{k}{path.suffix}")).exists():
+            k += 1
+        path.rename(aside)
+
+
+def read_resolved(out: str | Path) -> dict:
+    """``config.resolved.yaml`` of a batch folder; {} when there is none. A file that cannot be read stops the
+    command, because writing a new one would lose the batch's sessions."""
+    path = Path(out) / "config.resolved.yaml"
+    if not path.exists():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError) as e:
+        raise SystemExit(f"{show(path)} cannot be read ({type(e).__name__}); repair or move it first")
+    return data if isinstance(data, dict) else {}
+
+
+def write_resolved(out: Path, resolved: dict) -> None:
+    """Replace config.resolved.yaml in one step, so that a killed runner leaves the old file or the new one."""
+    tmp = out / "config.resolved.yaml.tmp"
+    tmp.write_text(yaml.safe_dump(resolved, sort_keys=False))
+    os.replace(tmp, out / "config.resolved.yaml")
+
+
+def _counts(counts: Mapping, order: Iterable[str] | None = None) -> str:
+    items = [(k, counts[k]) for k in (order or counts) if counts.get(k)]
+    return ", ".join(f"{k} {v}" for k, v in items) or "none"
+
+
+# ---------------------------------------------------------------------------
+# Which attempts to start
+# ---------------------------------------------------------------------------
+
+def plan_jobs(entries: list[SystemEntry], tasks: list[Path], runs: int, rows: list[dict], attempts: list[dict],
+              force: bool = False) -> tuple[list[Job], dict[tuple, str]]:
+    """The attempts to start now, and where every cell of the grid stands.
+
+    The grid goes run index, then task, then system, so the systems stay interleaved and drift over a batch
+    reaches all of them alike. A cell is queued when it was never attempted (``new``) or when its last attempt
+    may be run again (``rerun``); the other states are those of ``failures.cell_state``. An attempt that the
+    keyboard interrupted does not use up one of the cell's attempts. ``force`` queues every cell.
+    """
+    scored = {cell_of(r) for r in rows}
+    by_cell: dict[tuple, list[dict]] = defaultdict(list)
+    for rec in attempts:
+        by_cell[cell_of(rec)].append(rec)
+    jobs, states = [], {}
+    for i in range(runs):
+        for t in tasks:
+            for e in entries:
+                cell = (e.label, t.name, i)
+                mine = by_cell.get(cell, [])
+                state = failures.cell_state(cell in scored, [r for r in mine if not r.get("interrupted")])
+                states[cell] = "rerun" if state == "new" and mine else state
+                if force or state in ("new", "rerun"):
+                    jobs.append(Job(e, t, t.name, i, attempt=len(mine) + 1))
+    return jobs, states
+
+
+def exit_code(stop: str | None, states: Mapping[tuple, str], waiting: Iterable[tuple] = ()) -> int:
+    """0 when nothing is left for this command to do, 2 when the provider looks unavailable, else 1.
+
+    Cells that wait for their paired run (config key ``after``) are another batch's business and do not count.
+    """
+    if stop == "provider_unavailable":
+        return EXIT_UNAVAILABLE
+    waiting = set(waiting)
+    left = [c for c, s in states.items() if s in ("new", "rerun", "unscored") and c not in waiting]
+    return EXIT_INCOMPLETE if stop or left else EXIT_OK
+
+
+# ---------------------------------------------------------------------------
+# Running attempts
+# ---------------------------------------------------------------------------
+
 class Runner:
-    def __init__(self, cfg: dict, out: Path, heldout: bool):
-        self.cfg, self.out, self.heldout = cfg, out, heldout
+    """Runs the queued attempts, records each one, and decides when the batch must stop."""
+
+    def __init__(self, cfg: dict, out: Path, heldout: bool, attempts: list[dict], session: int, total: int,
+                 forced: bool = False):
+        self.cfg, self.out, self.heldout, self.session, self.total, self.forced = cfg, out, heldout, session, total, forced
+        self.attempts = list(attempts)              # every attempt record of the batch, in file order
+        self.runs = paths.runs_dir()
         self.lock = threading.Lock()
         self.done = 0
-        self.total = 0
-        self.crashed = 0
-        self.stop = threading.Event()
+        self.tally: Counter = Counter()             # classes of this session's attempts
+        self.streak = 0                             # infrastructure endings in a row, in completion order
+        self.stop: str | None = None                # provider_unavailable | max_usd | interrupted
+        self.running: dict[int, subprocess.Popen] = {}
+        self.killed: set[int] = set()
 
     def run(self, job: Job) -> None:
-        if self.stop.is_set():
-            return
-        name = f"{job.entry.label}__{job.task_id}__r{job.run_index}"
-        score_out = self.out / "scores" / f"{name}.json"
-        log = self.out / "logs" / f"{name}.log"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        score_out.unlink(missing_ok=True)
-        env = {**os.environ, "PYTHONPATH": str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", "")}
-        t0 = time.time()
-        with open(log, "w") as lf:
-            rc = subprocess.call(command(job, self.cfg, score_out), cwd=ROOT, env=env, stdout=lf, stderr=subprocess.STDOUT)
-        secs = time.time() - t0
         with self.lock:
-            self.done += 1
-            head = f"[{self.done}/{self.total}]"
-            if score_out.exists():
-                row = json.loads(score_out.read_text())
-                row.update(label=job.entry.label, task_set=self.cfg["task_set"], returncode=rc)
+            if self.stop:
+                return
+        name = f"{job.entry.label}__{job.task_id}__r{job.run_index}.a{job.attempt}"
+        score_out, log = self.out / "scores" / f"{name}.json", self.out / "logs" / f"{name}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        _keep_aside(log)
+        score_out.unlink(missing_ok=True)
+        known = failures.run_folders(self.runs, job.entry.system, job.task_id, job.run_index)
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src") + os.pathsep + os.environ.get("PYTHONPATH", "")}
+        started, t0, pid, rc = datetime.now(), time.monotonic(), None, None
+        with open(log, "x") as lf:
+            try:
+                proc = subprocess.Popen(command(job, self.cfg, score_out), cwd=ROOT, env=env, stdout=lf,
+                                        stderr=subprocess.STDOUT)
+            except OSError as e:
+                lf.write(f"the run could not be started: {type(e).__name__}: {e}\n")
+            else:
+                pid = proc.pid
+                with self.lock:
+                    self.running[pid] = proc
+                rc = proc.wait()
+        self._record(job, rc, pid, started, time.monotonic() - t0, score_out, log, known)
+
+    def _record(self, job: Job, rc: int | None, pid: int | None, started: datetime, seconds: float,
+                score_out: Path, log: Path, known: set[str]) -> None:
+        text = log.read_text(errors="replace")
+        row = _read_json(score_out)
+        if row and row.get("run_id"):
+            run_dir = self.runs / str(row["run_id"])
+        else:           # a run that was not scored does not report its run id
+            run_dir = failures.find_run_dir(self.runs, job.entry.system, job.task_id, job.run_index, started,
+                                            datetime.now(), known)
+        end = failures.read_run_end(run_dir)
+        cls = failures.classify(row, end, text)
+        rec = {"label": job.entry.label, "system": job.entry.system, "task_id": job.task_id,
+               "run_index": job.run_index, "attempt": job.attempt, "class": cls, "scored": row is not None,
+               "returncode": rc, "seconds": round(seconds, 3), "run_id": run_dir.name if run_dir else None,
+               "log": show(log), "started": started.isoformat(), "session": self.session,
+               **failures.attempt_facts(end)}
+        if row and rec["stopped"] is None:
+            rec["stopped"] = row.get("stopped")
+        spend_cap = SpendCapReached.__name__ in text or rec["stopped"] == "spend_cap"
+        with self.lock:
+            self.running.pop(pid, None)
+            if cls in failures.RERUN and (rc == -signal.SIGINT or pid in self.killed):
+                rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
+            if self.forced:
+                rec["forced"] = True
+            if cls == "infra" and row is not None and failures.repeated_system_failure(self.attempts, rec):
+                rec["repeat_of"] = [a for a in self.attempts if cell_of(a) == cell_of(rec)][-1].get("attempt")
+                rec["class"] = cls = "system_error"
+            if cls in failures.KEPT:                # the row first: a row without a record is still a settled cell
+                row.update(label=job.entry.label, task_set=self.cfg["task_set"], returncode=rc,
+                           attempt=job.attempt, failure_class=cls)
                 if job.entry.user:
                     row["user"] = job.entry.user
-                with open(self.out / "scores.jsonl", "a") as f:
-                    f.write(json.dumps(row) + "\n")
-                if self.heldout:
-                    print(f"{head} scored", flush=True)
-                else:
-                    print(f"{head} {job.entry.label} {job.task_id} r{job.run_index}: {row['status']} "
-                          f"(q {row['n_questions']}, {row['tokens'] // 1000}k tok, {row['calls']} calls, "
-                          f"{row['seconds']:.0f}s, stopped {row['stopped']})", flush=True)
-            else:
-                self.crashed += 1
-                text = log.read_text(errors="replace")
-                err = {"label": job.entry.label, "task_id": job.task_id, "run_index": job.run_index, "returncode": rc,
-                       "seconds": round(secs, 1), "log": str(log.relative_to(ROOT)), "at": datetime.now().isoformat()}
-                with open(self.out / "errors.jsonl", "a") as f:
-                    f.write(json.dumps(err) + "\n")
-                if "SpendCapReached" in text:
-                    self.stop.set()
-                    print(f"{head} MAX_USD reached: stopping the batch (no new runs start).", flush=True)
-                elif self.heldout:
-                    print(f"{head} a run crashed (see {self.out.relative_to(ROOT)}/errors.jsonl)", flush=True)
-                else:
-                    print(f"{head} {job.entry.label} {job.task_id} r{job.run_index}: CRASH rc={rc} (log {err['log']})",
-                          flush=True)
+                _append(self.out / "scores.jsonl", row)
+            _append(self.out / "attempts.jsonl", rec)
+            self.attempts.append(rec)
+            self.done += 1
+            self.tally[cls] += 1
+            self._report(job, rec, row)
+            self._breaker(rec, spend_cap)
+
+    def _report(self, job: Job, rec: dict, row: dict | None) -> None:
+        head, cls = f"[{self.done}/{self.total}]", rec["class"]
+        if self.heldout:                            # counts only: no task, no outcome
+            print(f"{head} {_counts(self.tally, failures.CLASSES)}", flush=True)
+        elif cls in failures.KEPT:
+            extra = "" if (cls, job.attempt) == ("complete", 1) else f" [{cls}, attempt {job.attempt}]"
+            print(f"{head} {job.entry.label} {job.task_id} r{job.run_index}: {row.get('status')} "
+                  f"(q {row.get('n_questions')}, {(row.get('tokens') or 0) // 1000}k tok, {row.get('calls')} calls, "
+                  f"{row.get('seconds') or 0:.0f}s, stopped {row.get('stopped')}){extra}", flush=True)
+        else:
+            print(f"{head} {job.entry.label} {job.task_id} r{job.run_index}: {cls}, attempt {job.attempt}, "
+                  f"no score row (log {rec['log']})", flush=True)
+
+    def _breaker(self, rec: dict, spend_cap: bool) -> None:
+        if spend_cap:
+            self._stop("max_usd", "MAX_USD reached: no new runs start.")
+        elif rec.get("interrupted"):
+            pass                                    # says nothing about the provider
+        elif rec["class"] in failures.RERUN:
+            self.streak += 1
+            if self.streak >= BREAKER:
+                self._stop("provider_unavailable", f"The provider looks unavailable: {BREAKER} attempts in a row "
+                           "ended on an infrastructure failure. No new runs start; the running ones finish.")
+        else:
+            self.streak = 0
+
+    def _stop(self, reason: str, message: str) -> None:
+        if not self.stop:
+            self.stop = reason
+            print(message, flush=True)
+
+    def interrupt(self, times: int) -> None:
+        """Ctrl-C. Once: start no new runs. Twice: also end the runs that are still going. More: kill them."""
+        with self.lock:
+            first, self.stop = self.stop is None, self.stop or "interrupted"
+            procs = list(self.running.items()) if times > 1 else []
+            self.killed.update(pid for pid, _ in procs)
+        if first:
+            print("Interrupted: no new runs start; waiting for the running ones to end (Ctrl-C again ends them).",
+                  flush=True)
+        for _, proc in procs:
+            proc.kill() if times > 2 else proc.terminate()
+
+
+def run_all(runner: Runner, jobs: list[Job], workers: int) -> list[BaseException]:
+    """Run the jobs on ``workers`` threads; returns the errors of the runner itself (none is expected).
+
+    Ctrl-C does not end the runner at once. It stops new runs and waits for the running ones, which a terminal's
+    Ctrl-C reaches too, so that every attempt that was started gets its record.
+    """
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    futures = [pool.submit(runner.run, job) for job in jobs]
+    interrupts = 0
+    while True:
+        try:
+            if interrupts:
+                runner.interrupt(interrupts)
+            wait(futures)
+            break
+        except KeyboardInterrupt:
+            interrupts += 1
+    pool.shutdown()
+    return [e for e in (f.exception() for f in futures) if e is not None]
+
+
+# ---------------------------------------------------------------------------
+# Provenance of a session
+# ---------------------------------------------------------------------------
+
+def resolved_llm(entries: list[SystemEntry], cfg: dict) -> dict[str, dict]:
+    """Provider, model and effort each system label runs with: the config, then ``.env`` and the environment,
+    resolved exactly as ``clinforma.run`` does. Nothing secret is part of the result."""
+    out = {}
+    for e in entries:
+        llm = {**(cfg.get("llm") or {}), **e.llm}
+        c = LLMConfig.from_env(**{k: llm.get(k) or None for k in ("provider", "model", "effort")})
+        out[e.label] = {"provider": c.provider, "model": c.model, "effort": c.effort}
+    return out
+
+
+def heldout_checks(base: Path) -> tuple[dict, list[str]]:
+    """What a held-out batch must show before it runs: the facts for the session record, and the reasons to
+    refuse (none when every check passes). The reasons carry counts and tag names, never a task's name."""
+    facts: dict = {"manifest_sha256": None, "frozen_paths_unchanged": None, "kit_unchanged_since_heldout_freeze": None}
+    problems = []
+    try:
+        facts["manifest_sha256"] = provenance.verify_manifest(base)
+    except ValueError as e:
+        problems.append(f"task set: {e}")
+    except OSError as e:
+        problems.append(f"task set: the task folder could not be read ({type(e).__name__})")
+    for key, check, tag, what, where in (
+            ("frozen_paths_unchanged", provenance.frozen_paths_unchanged, SYSTEM_TAG,
+             "the systems' code or prompts differ", provenance.FROZEN_PATHS),
+            ("kit_unchanged_since_heldout_freeze", provenance.kit_unchanged_since, HELDOUT_TAG,
+             "the task-authoring kit differs", provenance.KIT_PATHS)):
+        try:
+            facts[key] = bool(check(tag))
+        except ValueError as e:
+            problems.append(f"git tag {tag}: {e}")
+        else:
+            if not facts[key]:
+                problems.append(f"{what} from git tag {tag}{_changed_files(tag, where)}")
+    return facts, problems
+
+
+def _changed_files(tag: str, where: tuple[str, ...], limit: int = 5) -> str:
+    """The files of the system or of the kit that differ from ``tag``, for a refusal. These are repository files,
+    never task files."""
+    try:
+        names = provenance.changed_paths(tag, where)
+    except ValueError:
+        return ""
+    more = f" and {len(names) - limit} more" if len(names) > limit else ""
+    return f": {', '.join(names[:limit])}{more}" if names else ""
+
+
+def batch_conflicts(resolved: dict, cfg: dict, llm: dict[str, dict]) -> list[str]:
+    """What this invocation would change in a batch that has already run: config keys, or a label's model."""
+    if not resolved:
+        return []
+    changed = [k for k in BATCH_KEYS if resolved.get(k) != cfg.get(k)]
+    sessions = resolved.get("sessions") or []
+    first = (sessions[0].get("llm") or {}) if sessions else {}
+    return changed + [f"the provider, model or effort of {label}" for label, now in llm.items()
+                      if label in first and first[label] != now]
+
+
+def runs_before(resolved: dict) -> int:
+    """The largest ``runs`` an earlier session of the batch used; 0 when there was none."""
+    seen = [resolved.get("runs")] + [s.get("runs") for s in resolved.get("sessions") or []]
+    return max([int(r) for r in seen if isinstance(r, int)], default=0)
+
+
+def snapshot(out: str | Path, runs: int) -> Path | None:
+    """Copy the report as it stands to ``snapshots/runs<runs>/`` unless that folder exists; returns the folder
+    when it was made.
+
+    A resume with more runs rewrites summary.json, table.md and the figures from all rows. The snapshot keeps
+    the numbers that were shown for the first ``runs`` runs, with the rows and the config that rebuild them
+    (``--table <snapshot folder>``).
+    """
+    out = Path(out)
+    dest = out / "snapshots" / f"runs{runs}"
+    if dest.exists() or not (out / "summary.json").is_file():
+        return None
+    dest.mkdir(parents=True)
+    for f in [out / n for n in SNAPSHOT_FILES if (out / n).is_file()] + sorted(out.glob("fig_*")):
+        shutil.copy2(f, dest / f.name)
+    return dest
+
+
+def new_session(cfg: dict, llm: dict[str, dict], jobs: list[Job], heldout: bool, checks: dict,
+                a: argparse.Namespace) -> dict:
+    """The session entry of config.resolved.yaml as it stands before the first job."""
+    cache, git = paths.cache_dir(), provenance.git_state()
+    first = sum(j.attempt == 1 for j in jobs)
+    session = {"started": datetime.now().isoformat(), "ended": None, "runs": int(cfg.get("runs", 1)),
+               "workers": int(cfg.get("workers", 1)), "queued_first": first, "queued_reruns": len(jobs) - first,
+               "llm": llm,
+               "cli_version_start": provenance.cli_version() if _uses_cli(llm) else None, "cli_version_end": None,
+               "git_commit": git["commit"], "git_dirty": git["dirty"], "cache_dir": show(cache),
+               "cache_dir_from_env": "CLINFORMA_CACHE_DIR" in os.environ,
+               "cache_entries_start": sum(1 for _ in cache.glob("*/*.json")) if cache.is_dir() else 0,
+               "heldout": heldout, **checks}
+    for key, value in (("only_systems", a.only_systems), ("only_tasks", a.only_tasks), ("force", a.force)):
+        if value:
+            session[key] = value
+    return session
+
+
+def _uses_cli(llm: dict[str, dict]) -> bool:
+    return any(v["provider"] == "claude_code" for v in llm.values())
+
+
+def session_notes(session: dict, earlier: list[dict], after: str | None = None) -> list[str]:
+    """What the operator should know before the first job: the cache in use, the CLI, and settings that do not
+    do what they seem to. ``after`` names the batch whose runs this one replays (config key ``after``)."""
+    notes = [f"response cache: {session['cache_dir']}, {session['cache_entries_start']} entries at the start"]
+    paired = {s.get("cache_dir") for s in read_resolved(RESULTS / after).get("sessions") or []} if after else set()
+    if paired - {None} and session["cache_dir"] not in paired:
+        notes.append(f"note: the response cache differs from the one batch {after} used ({', '.join(sorted(paired - {None}))}): "
+                     "its runs cannot be replayed from here, so the runs of this batch will not be paired with them")
+    if ENV_FILE.exists():
+        from dotenv import dotenv_values
+
+        in_file = dotenv_values(ENV_FILE)           # only the names are looked at
+        for key in ("CLINFORMA_CACHE_DIR", "CLINFORMA_RUNS_DIR"):
+            if key in in_file and key not in os.environ:
+                notes.append(f"note: .env sets {key}, which has no effect: only the process environment is read "
+                             "for it (clinforma.paths)")
+    if _uses_cli(session["llm"]):
+        now = session["cli_version_start"]
+        notes.append(f"claude CLI: {now or 'not found'}")
+        before = next((s.get("cli_version_end") or s.get("cli_version_start") for s in reversed(earlier)
+                       if s.get("cli_version_start")), None)
+        if before and before != now:
+            notes.append(f"note: the claude CLI differs from the previous session: {before} -> {now}")
+        if session["heldout"] and not os.environ.get("DISABLE_AUTOUPDATER"):
+            notes.append("note: DISABLE_AUTOUPDATER is not set: the claude CLI may update itself during the batch")
+    if session["heldout"] and session["git_dirty"]:
+        notes.append("note: tracked files are modified: the commit alone does not identify this code")
+    if session["heldout"] and not earlier and session["cache_entries_start"]:
+        notes.append("note: the response cache is not empty: replies cached by earlier processes can be replayed "
+                     "(attempts.jsonl counts them per attempt)")
+    return notes
+
+
+def guidance(count: Mapping[str, int], stop: str | None) -> list[str]:
+    """The closing lines: what the cells without a score mean, and what to do next."""
+    lines = []
+    if count.get("crash_system"):
+        lines.append("crash_system: the run died on an error of the system; it has no score row and counts as an "
+                     "incorrect run.")
+    if count.get("exhausted"):
+        lines.append(f"exhausted: {failures.MAX_ATTEMPTS} attempts ended on an infrastructure failure; the cell has no "
+                     "score row.")
+    if count.get("unscored"):
+        lines.append("unscored: the run ended but was not scored; score its saved state. It is never run again.")
+    if stop == "provider_unavailable":
+        lines.append("Stopped early. Run the same command again once the provider works: an attempt made before "
+                     f"that uses up one of a cell's {failures.MAX_ATTEMPTS}.")
+    elif stop == "max_usd":
+        lines.append("Stopped at MAX_USD. Raise it in .env, then run the same command again.")
+    elif stop == "interrupted":
+        lines.append("Stopped: interrupted from the keyboard. Run the same command again to resume.")
+    elif count.get("rerun") or count.get("new"):
+        lines.append("Run the same command again for the cells that are left.")
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# The command line
+# ---------------------------------------------------------------------------
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):      # argparse would exit with 2, which here means "provider unavailable"
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_REFUSED, f"{self.prog}: error: {message}\n")
+
+
+def refuse(title: str, reasons: Iterable[str] = ()) -> int:
+    reasons = list(reasons)
+    print(title + (":" if reasons else ""), flush=True)
+    for reason in reasons:
+        print(f"  - {reason}", flush=True)
+    return EXIT_REFUSED
+
+
+def rebuild_table(d: Path, per_task: bool) -> int:
+    """``--table``: write summary.json, table.md and the figures of a results folder again, and run nothing.
+
+    The system order comes from the folder's config.resolved.yaml. The batch is held-out when its resolved
+    ``task_set``, or the ``task_set`` of a row, names held-out tasks; then the per-task matrix is left out.
+    """
+    if not d.is_dir():
+        return refuse(f"no results folder {show(d)}")
+    rows, resolved = load_rows(d), read_resolved(d)
+    order = [it if isinstance(it, str) else it.get("label") or it.get("system") for it in resolved.get("systems") or []]
+    heldout = heldout_task_set(resolved.get("task_set")) or any(heldout_task_set(r.get("task_set")) for r in rows)
+    summary = write_report(d, order=order or None, per_task=per_task or not heldout)
+    print(markdown(summary, d.name))
+    return EXIT_OK
+
+
+def run_batch(a: argparse.Namespace) -> int:
+    cfg = yaml.safe_load(Path(a.config).read_text())
+    for k, v in (("name", a.name), ("task_set", a.task_set), ("runs", a.runs), ("workers", a.workers)):
+        if v is not None:
+            cfg[k] = v
+    all_entries = parse_systems(cfg["systems"])
+    entries = [e for e in all_entries if not a.only_systems or e.label in a.only_systems]
+    base, tasks = task_base(cfg["task_set"]), task_dirs(cfg["task_set"])
+    heldout = is_heldout(base) or any(is_heldout(t) for t in tasks)
+    if a.only_tasks:
+        tasks = [t for t in tasks if t.name in a.only_tasks]
+    out, runs = RESULTS / cfg["name"], int(cfg.get("runs", 1))
+    if heldout and a.force:
+        return refuse("--force is refused for a held-out batch: a formal run is not redone. Cells that ended on an "
+                      "infrastructure failure are run again by the same command without --force")
+
+    attempts = load_attempts(out)
+    jobs, states = plan_jobs(entries, tasks, runs, load_rows(out), attempts, force=a.force)
+    waiting: set[tuple] = set()
+    if cfg.get("after"):
+        jobs, held_back = split_after(jobs, load_rows(RESULTS / cfg["after"]))
+        waiting = {(j.entry.label, j.task_id, j.run_index) for j in held_back}
+        if held_back:
+            print(f"{len(held_back)} runs wait: their paired run is not yet scored in {show(RESULTS / cfg['after'])} "
+                  "(config key 'after'); run that batch first", flush=True)
+    first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
+    print(f"{len(jobs)} runs to do: {first} first attempts, {len(jobs) - first} reruns "
+          f"({count['scored']} cells already scored) -> {show(out)}", flush=True)
+    if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)):
+        print(f"cells without a score that are not run again: {_counts(count, ('crash_system', 'exhausted', 'unscored'))}",
+              flush=True)
+    used = Counter(cell_of(r) for r in attempts if not r.get("interrupted"))
+    last = sum(used[(j.entry.label, j.task_id, j.run_index)] == failures.MAX_ATTEMPTS - 1 for j in jobs)
+    if last and not a.force:
+        print(f"{last} queued cells are on their last attempt ({failures.MAX_ATTEMPTS} per cell): an attempt made while "
+              "the provider is unavailable is used up", flush=True)
+
+    resolved = read_resolved(out)
+    earlier = resolved.get("sessions") or []
+    try:
+        llm = resolved_llm(entries, cfg)
+    except ValueError as e:
+        return refuse(str(e))
+    conflicts = batch_conflicts(resolved, cfg, llm)
+    checks: dict = {}
+    if heldout:
+        checks, problems = heldout_checks(base)
+        digests = [s["manifest_sha256"] for s in earlier if s.get("manifest_sha256")]
+        if digests and checks["manifest_sha256"] and digests[0] != checks["manifest_sha256"]:
+            problems.append("the task set changed since the first session of this batch (another MANIFEST.sha256); "
+                            "one batch must not mix task versions: use a new --name")
+        problems += [f"{c} differs from the first session of this batch" for c in conflicts]
+        if problems:
+            return refuse("held-out batch refused", problems)
+        print(f"held-out batch: task manifest verified (sha256 {checks['manifest_sha256'][:12]}), system code unchanged "
+              f"since {SYSTEM_TAG}, authoring kit unchanged since {HELDOUT_TAG}", flush=True)
+    elif conflicts:
+        print(f"note: the config differs from the first session of this batch: {', '.join(conflicts)}", flush=True)
+    if a.dry_run:
+        if not heldout:
+            for j in jobs:
+                print(f"  {j.entry.label} {j.task_id} r{j.run_index}" + (f" (attempt {j.attempt})" if j.attempt > 1 else ""))
+        return EXIT_OK
+
+    stop, session = None, None
+    if jobs:
+        out.mkdir(parents=True, exist_ok=True)
+        before = runs_before(resolved)
+        kept = snapshot(out, before) if 0 < before < runs else None
+        if kept:
+            print(f"runs raised from {before} to {runs}: the report so far is kept in {show(kept)}", flush=True)
+        session = new_session(cfg, llm, jobs, heldout, checks, a)
+        resolved = resolved or {**cfg, "started": session["started"]}
+        resolved["sessions"] = earlier + [session]
+        write_resolved(out, resolved)
+        for note in session_notes(session, earlier, cfg.get("after")):
+            print(note, flush=True)
+
+        runner = Runner(cfg, out, heldout, attempts, session=len(earlier) + 1, total=len(jobs), forced=a.force)
+        errors = run_all(runner, jobs, int(cfg.get("workers", 1)))
+        stop = runner.stop
+        if errors:      # a bug or a full disk in the runner itself; the names stay out of a held-out batch's output
+            print(f"{len(errors)} attempts could not be recorded: " + ", ".join(sorted(
+                {type(e).__name__ if heldout else repr(e) for e in errors})), flush=True)
+            stop = stop or "runner_error"
+        _, states = plan_jobs(entries, tasks, runs, load_rows(out), load_attempts(out))
+        mine = [r for r in load_attempts(out) if r.get("session") == len(earlier) + 1]
+        session.update(ended=datetime.now().isoformat(), stop=stop, exit_code=exit_code(stop, states, waiting),
+                       attempts={c: runner.tally[c] for c in failures.CLASSES if runner.tally[c]},
+                       first_attempts=sum(r.get("attempt") == 1 for r in mine),
+                       first_attempts_replaying_cache=sum(
+                           r.get("attempt") == 1 and (r.get("calls_cached_cross_run") or 0) > 0 for r in mine))
+        if _uses_cli(llm):
+            session["cli_version_end"] = provenance.cli_version()
+        if heldout:
+            facts, problems = heldout_checks(base)
+            session["checks_at_end"] = "same" if facts == checks and not problems else {**facts, "problems": problems}
+        write_resolved(out, resolved)
+
+    if out.is_dir():
+        summary = write_report(out, order=[e.label for e in all_entries], per_task=a.per_task or not heldout)
+        print("\n" + markdown(summary, cfg["name"]))
+    if session:
+        print(f"attempts this session: {_counts(session['attempts'])}", flush=True)
+        if session["cli_version_end"] != session["cli_version_start"]:
+            print(f"note: the claude CLI changed during this session: {session['cli_version_start']} -> "
+                  f"{session['cli_version_end']}", flush=True)
+        if cfg.get("after"):                # here a replay is the design: it is what pairs the two batches
+            print(f"paired with {cfg['after']}: {session['first_attempts_replaying_cache']} of {session['first_attempts']} "
+                  "first attempts replayed replies from the response cache", flush=True)
+        elif session["first_attempts_replaying_cache"]:
+            print(f"note: {session['first_attempts_replaying_cache']} first attempts replayed model replies that an "
+                  "earlier process had cached (attempts.jsonl: calls_cached_cross_run)", flush=True)
+        if session.get("checks_at_end", "same") != "same":
+            print("WARNING: the provenance checks of this held-out batch no longer pass at the end of the session: "
+                  + "; ".join(session["checks_at_end"]["problems"] or ["the task manifest changed"]), flush=True)
+    count = Counter("waiting" if c in waiting else s for c, s in states.items())
+    print(f"cells: {_counts(count, CELL_STATES)}", flush=True)
+    for line in guidance(count, stop):
+        print(line, flush=True)
+    return exit_code(stop, states, waiting)
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = _Parser(description=__doc__.splitlines()[0],
+                 epilog="Exit codes: 0 every cell is settled; 1 cells are left or the batch stopped at MAX_USD or on "
+                        "Ctrl-C (run the same command again); 2 the provider looks unavailable (resume later); "
+                        "3 refused before anything ran.")
     ap.add_argument("--config", default=str(ROOT / "experiments" / "config.yaml"))
     ap.add_argument("--name", help="results/eval/<name> (default: the config's name)")
     ap.add_argument("--task-set", help="dev | heldout | a folder of task folders")
@@ -177,64 +802,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int)
     ap.add_argument("--only-systems", nargs="+", help="run only these system labels")
     ap.add_argument("--only-tasks", nargs="+", help="run only these task ids")
-    ap.add_argument("--force", action="store_true", help="redo runs that are already scored")
+    ap.add_argument("--force", action="store_true",
+                    help="run every cell again, also the scored ones (refused for a held-out batch)")
     ap.add_argument("--dry-run", action="store_true", help="list the jobs (counts only for held-out tasks)")
     ap.add_argument("--per-task", action="store_true",
                     help="add the task x system matrix to table.md (always on for dev tasks)")
     ap.add_argument("--table", help="rebuild table.md / summary.json for this results folder and exit")
     a = ap.parse_args(argv)
-
-    if a.table:
-        d = Path(a.table)
-        rows = load_rows(d)
-        heldout = any(r.get("task_set") == "heldout" for r in rows)
-        summary = write_report(d, per_task=a.per_task or not heldout)
-        print(markdown(summary, d.name))
-        return 0
-
-    cfg = yaml.safe_load(Path(a.config).read_text())
-    for k, v in (("name", a.name), ("task_set", a.task_set), ("runs", a.runs), ("workers", a.workers)):
-        if v is not None:
-            cfg[k] = v
-    entries = parse_systems(cfg["systems"])
-    if a.only_systems:
-        entries = [e for e in entries if e.label in a.only_systems]
-    tasks = task_dirs(cfg["task_set"])
-    heldout = any(is_heldout(t) for t in tasks)
-    if a.only_tasks:
-        tasks = [t for t in tasks if t.name in a.only_tasks]
-    out = ROOT / "results" / "eval" / cfg["name"]
-    out.mkdir(parents=True, exist_ok=True)
-
-    done = set()
-    if not a.force:
-        done = {(r.get("label") or r["system"], r["task_id"], r.get("run_index", 0)) for r in load_rows(out)}
-    jobs = [Job(e, t, t.name, i) for i in range(int(cfg.get("runs", 1))) for t in tasks for e in entries
-            if (e.label, t.name, i) not in done]
-    if cfg.get("after"):
-        jobs, waiting = split_after(jobs, load_rows(ROOT / "results" / "eval" / cfg["after"]))
-        if waiting:
-            print(f"{len(waiting)} runs wait: their paired run is not yet scored in results/eval/{cfg['after']} "
-                  "(config key 'after'); run that batch first", flush=True)
-    print(f"{len(jobs)} runs to do ({len(done)} already scored) -> {out.relative_to(ROOT)}", flush=True)
-    if a.dry_run:
-        if not heldout:
-            for j in jobs:
-                print(f"  {j.entry.label} {j.task_id} r{j.run_index}")
-        return 0
-
-    (out / "config.resolved.yaml").write_text(yaml.safe_dump({**cfg, "started": datetime.now().isoformat()},
-                                                              sort_keys=False))
-    runner = Runner(cfg, out, heldout)
-    runner.total = len(jobs)
-    with ThreadPoolExecutor(max_workers=max(1, int(cfg.get("workers", 1)))) as ex:
-        list(ex.map(runner.run, jobs))
-
-    summary = write_report(out, order=[e.label for e in parse_systems(cfg["systems"])], per_task=a.per_task or not heldout)
-    print("\n" + markdown(summary, cfg["name"]))
-    if runner.crashed:
-        print(f"{runner.crashed} run(s) crashed: see {(out / 'errors.jsonl').relative_to(ROOT)}; re-run to retry them.")
-    return 1 if runner.crashed or runner.stop.is_set() else 0
+    try:
+        return rebuild_table(Path(a.table), a.per_task) if a.table else run_batch(a)
+    except SystemExit as e:             # a config that cannot be run (parse_systems, task_dirs, read_resolved)
+        if not isinstance(e.code, str):
+            raise
+        return refuse(e.code)
 
 
 if __name__ == "__main__":

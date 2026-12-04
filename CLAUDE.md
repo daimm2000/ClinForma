@@ -123,7 +123,7 @@ These are targets: create them, then keep this list accurate.
 - Find criteria on codes recorded at discharge that run past the prediction time (also part of `check_task`): `python -m clinforma.eval.timing <config.yaml>`
 - Second reference for a task (authoring kit; another model family writes it from `hidden_spec.yaml` alone, then the rows are compared): `python -m clinforma.eval.second_reference <task_folder>` and `python -m clinforma.eval.compare_refs <task_folder> --other reference_g.yaml`
 - Run one task: `python -m clinforma.run --system {single,fixed,adaptive} --task eval/tasks/dev/<id>`
-- Evaluate: `python experiments/evaluate.py --config experiments/config.yaml` (held-out: add `--name heldout --task-set heldout`; rebuild the table and figures: `--table results/eval/<name>`)
+- Evaluate: `python experiments/evaluate.py --config experiments/config.yaml` (held-out: add `--name heldout --task-set heldout`; rebuild the table and figures: `--table results/eval/<name>`). The same command resumes: a cell that ended on an infrastructure failure is run again, at most 3 attempts, and every attempt is logged in `results/eval/<name>/attempts.jsonl`. Exit codes: 0 done, 1 cells left, 2 provider unavailable (resume later), 3 refused (a held-out provenance check failed, or `--force` on held-out).
 - Ablation of the adaptive system (no answers; only after the formal held-out batch): `python experiments/evaluate.py --config experiments/ablation.yaml`
 - Simulated-user spot-check sample (brief §5.5): `python scripts/sample_questions.py results/eval/<name>`
 - Error analysis (one category per wrong run, from the decision points of its failing hidden patients): `python -m clinforma.eval.errors results/eval/<name>` (held-out batches print counts only)
