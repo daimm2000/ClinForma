@@ -371,9 +371,10 @@ refused on a held-out batch. No run is repeated because of its outcome.
 
 **Scoring on the full data.** The scoring job records only the type of an error. A config that runs on
 the demo data and stops on the full data with a memory, time-limit or file-system error is a failure of
-the job, not of the run: the job is repeated with more memory or time, and the run's outcome is what the
-finished job gives. Any other error means that the config does not run, and the run is failed. If a
-reference does not run on the full data the batch is not scored: this is a defect of the task (§13).
+the job, not of the run: the job is repeated once with four times the memory and time, and the run's
+outcome is what the finished job gives. A config that stops again is counted as not running. Any other
+error means that the config does not run, and the run is failed. If a reference does not run on the full
+data the batch is not scored: this is a defect of the task (§13).
 
 **Settled and unresolved cells.** A cell is *settled* when it has a scored attempt, when it ended in a
 system failure, or when it is unresolved. A cell is *unresolved* when it is still an infrastructure
@@ -447,8 +448,9 @@ Reported whatever they show, with counts and no tests.
 - **Task checks.** Before any system output exists: each reference's numbers of rows and of positive rows
   on the full data; for each must-ask decision, how many hidden and demo
   patients its other answer changes; the discharge-time code check on every reference; the keys that carry
-  each must-ask sentence; agreement of the two references. After the batch: the discharge-time code check
-  on every final config. These print counts only.
+  each must-ask sentence; agreement of the two references, on the demo data and on the full data. Two
+  references that differ on the full data are a defect of the task (§13, before the batch starts). After
+  the batch: the discharge-time code check on every final config. These print counts only.
 - **Other metrics of the brief** (audit quality, row overlap, latency at the median and the 90th
   percentile, list-price dollars) are given in one appendix table, whatever they show.
 
@@ -609,6 +611,10 @@ departs from earlier project documents.
   reference check is closed, and on Dec 12 at the latest (before: on Dec 12). Reason: time to write the
   report. Once every cell is settled no run can be added or repeated, and the reference check is closed
   before any confirmatory table exists, as before; so the time of the lock still cannot follow a result.
+- Dec 4, with the two amendments above, before any held-out run: the two references of a task are also
+  compared on the full data before the batch (§11, task checks), because they can agree on 100 patients
+  and differ beyond them; and a config whose scoring job stops twice for memory or time is counted as not
+  running (§9), so that the rule ends.
 
 ## 17. Limits known in advance
 
