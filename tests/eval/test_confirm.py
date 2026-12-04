@@ -572,6 +572,11 @@ def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
     assert (two.crashed, two.unresolved, two.unscored, two.sessions) == (one.crashed, one.unresolved, one.unscored,
                                                                          one.sessions)
     assert one.crashed == {(S, "t06", 0)} and not one.unresolved and len(two.sessions) == 1
+    # the functions that count crashed cells and attempts skip a note themselves, whatever cell or class it names
+    named = [dict(note, label=S, task_id="t06", run_index=0), dict(note, label=X, task_id="t06", run_index=0,
+                                                                     **{"class": "crash_system"})]
+    assert cf.attempt_cells(attempts + named, rows) == ({(S, "t06", 0)}, set(), set())
+    assert [s["attempts"] for s in cf.attempt_sessions(attempts + named + [note])] == [1]
 
 
 def test_a_cut_short_line_of_the_attempt_log_is_passed_over_and_counted(tmp_path):

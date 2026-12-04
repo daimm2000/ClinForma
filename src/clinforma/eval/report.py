@@ -33,6 +33,7 @@ from collections.abc import Iterable
 from itertools import combinations
 from pathlib import Path
 
+from clinforma.eval.failures import is_attempt, record_cell
 from clinforma.eval.fulldata import PREVIEW_STAMP, check
 from clinforma.eval.rows import cell
 from clinforma.eval.stats import mean, median_iqr, quantile, sign_test, wilson
@@ -53,7 +54,8 @@ def crashed_runs(eval_dir: str | Path, rows: Iterable[dict]) -> list[dict]:
     """The folder's cells that ended in a system crash and have no score row, each as a failed run (plan §9).
 
     A cell counts when its last attempt in ``attempts.jsonl`` that the keyboard did not end has the class
-    ``crash_system``; the runner never reruns such a cell. A line that a killed runner cut short is skipped. The
+    ``crash_system``; the runner never reruns such a cell. A line that a killed runner cut short is skipped, and so
+    is a note that is no attempt (``failures.is_attempt``: the lock of the confirmatory data writes one). The
     record carries the cell, ``status`` failed, ``correct`` false and ``no_row`` true; nothing else of the run is
     known. Sorted by label, task and run index.
     """
@@ -67,8 +69,8 @@ def crashed_runs(eval_dir: str | Path, rows: Iterable[dict]) -> list[dict]:
             rec = json.loads(line)
         except ValueError:
             continue
-        if isinstance(rec, dict) and not rec.get("interrupted"):
-            by[(rec.get("label") or rec.get("system"), rec.get("task_id"), rec.get("run_index", 0))].append(rec)
+        if is_attempt(rec) and not rec.get("interrupted"):
+            by[record_cell(rec)].append(rec)
     out = [{"label": c[0], "system": recs[-1].get("system") or c[0], "task_id": c[1], "run_index": c[2],
             "status": "failed", "correct": False, "failure_class": CRASH, "no_row": True}
            for c, recs in by.items() if c not in have and recs[-1].get("class") == CRASH]

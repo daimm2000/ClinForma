@@ -189,11 +189,12 @@ def attempt_cells(attempts: Iterable[Mapping], rows: Iterable[Mapping]) -> tuple
 
     ``crash_system`` is a system failure: an incorrect run. Any other last class leaves the cell unresolved at the
     lock (an infrastructure failure, or a rerun not made). ``unscored`` cells are unresolved too, and are also
-    returned apart: their saved state should be scored before the analysis.
+    returned apart: their saved state should be scored before the analysis. A note in the log (a record with
+    ``kind``, such as the lock's) is no attempt of any cell and is skipped (``failures.is_attempt``).
     """
     scored = {cell(r) for r in rows}
     last: dict[Cell, str | None] = {}
-    for a in attempts:
+    for a in failures.attempt_records(attempts):
         last[(a.get("label") or a.get("system"), a.get("task_id"), a.get("run_index", 0))] = a.get("class")
     open_ = {c: k for c, k in last.items() if c not in scored}
     crashed = {c for c, k in open_.items() if k == "crash_system"}
@@ -202,9 +203,10 @@ def attempt_cells(attempts: Iterable[Mapping], rows: Iterable[Mapping]) -> tuple
 
 def attempt_sessions(attempts: Iterable[Mapping]) -> list[dict]:
     """The batch's invocations from its attempt log, in order: when each started and ended, and how many attempts
-    of each class it made (plan §2: when R is below 3 the report gives the stops and their classes). Counts only."""
+    of each class it made (plan §2: when R is below 3 the report gives the stops and their classes). Counts only; a
+    note in the log is no attempt (``failures.is_attempt``)."""
     out: dict[str, dict] = {}
-    for a in attempts:
+    for a in failures.attempt_records(attempts):
         key = str(a.get("session") or "unknown")
         s = out.setdefault(key, {"session": key, "first": None, "last": None, "attempts": 0, "classes": {}})
         started = a.get("started")

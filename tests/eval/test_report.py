@@ -150,6 +150,24 @@ def test_a_cell_counts_as_crashed_by_its_last_attempt_and_only_without_a_row(tmp
     assert (single["n_runs"], single["crash_system_cells"], single["correct"]) == (5, 2, 1)
 
 
+def test_a_note_in_the_attempt_log_is_no_attempt_of_any_cell(tmp_path):
+    # the lock of the confirmatory data writes a note into attempts.jsonl (eval/lock.py); a record with "kind" is
+    # no attempt (failures.is_attempt), whatever else it carries, so it neither adds a crashed cell nor hides one
+    from clinforma.eval import failures, lock
+    note = lock._note({"locked_at": "2026-12-10T12:00:00-05:00", "condition": "settled", "R": 1,
+                       "written_at": "2026-12-10T12:00:05-05:00"})
+    assert not failures.is_attempt(note)
+    attempts = [attempt("single", "d", "crash_system"),
+                dict(note, label="single", system="single", task_id="d", run_index=0),     # after d's crash
+                note,
+                dict(note, label="adaptive", system="adaptive", task_id="g", run_index=0, **{"class": "crash_system"})]
+    d = batch(tmp_path / "dev-x", ROWS, attempts)
+    assert [(r["label"], r["task_id"]) for r in crashed_runs(d, ROWS)] == [("single", "d")]
+    summary = write_report(d, order=["single", "adaptive"], figures=False)
+    assert summary["systems"]["single"]["crash_system_cells"] == 1
+    assert summary["systems"]["adaptive"]["crash_system_cells"] == 0 and summary["systems"]["adaptive"]["n_runs"] == 3
+
+
 def test_time_quantiles_use_first_attempt_rows_only():
     # a rerun replays from the response cache the calls its earlier attempt got: its seconds leave them out
     # (a first attempt without a time is not one of the rows behind the quantiles)
