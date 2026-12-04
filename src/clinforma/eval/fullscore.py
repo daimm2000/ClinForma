@@ -113,7 +113,9 @@ read full-data correctness from the new folder unchanged. ``full_equal_alternati
 ``full_equal_alternatives_s1`` are the final config's ``equal_alternatives``: a list when it ran on the full data,
 None when there is none, it did not run, or the scores file has no alternatives for the task (an older export).
 ``fullscore.json`` gives the number of alternatives that did not run on the full data, per task for a development
-batch and in total for a held-out one.
+batch and in total for a held-out one, and the runs whose status changed (``status_changes``: label, task and run
+index; for a held-out batch an empty list, so that the file names no task) and their number
+(``status_changes_count``).
 
 **refs** (development Mac) reads a scores file only and writes ``references.json`` and ``references.md``, whose first
 lines say who may read them (a held-out set's per-task values are for Howie): per task the reference's size (rows,
@@ -1548,6 +1550,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     if heldout:                                  # a total: no task named
         known = [n for n in not_run.values() if n is not None]
         not_run = sum(known) if known else None
+    changes = [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2], "demo": o.get("status"),
+                "full": n["status"]} for o, n in zip(rows, new_rows) if o.get("status") != n["status"]]
     source_variant = ((rescore_info(source) or {}).get("variant") or {}).get("same_minute_free")
     meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "dataset", "export", "s1")}
     info = {
@@ -1569,9 +1573,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
                                         for o, n in zip(rows, new_rows)),
         "changed": {f: n for f in DEMO_FIELDS
                     if (n := sum(f in o and o[f] != nw.get(f) for o, nw in zip(rows, new_rows)))},
-        "status_changes": [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2],
-                            "demo": o.get("status"), "full": n["status"]}
-                           for o, n in zip(rows, new_rows) if o.get("status") != n["status"]],
+        "status_changes": [] if heldout else changes,         # held-out: no task named; counted only
+        "status_changes_count": len(changes),
         "alternatives_not_run": not_run,
     }
     created = _first_missing(out)

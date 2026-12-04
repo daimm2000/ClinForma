@@ -139,8 +139,9 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
   since the export, a config without a score, and a reference that did not run on the full data. It copies
   `lock.json` when the batch has one. `fullscore.json` in the new batch records the scores file's metadata, per
-  system the demo-based status against the full-data status, and the alternatives that did not run (per task
-  for a development batch, in total for a held-out one).
+  system the demo-based status against the full-data status, the alternatives that did not run (per task
+  for a development batch, in total for a held-out one) and the runs whose status changed (listed for a
+  development batch, counted only for a held-out one: the file names no held-out task).
 
 ## When the labels job stops (analysis plan §9, "Scoring on the full data")
 

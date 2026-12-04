@@ -1434,7 +1434,9 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     assert prov["scores"]["dataset"]["dataset_version"] == "3.1:0.5.0" and prov["scores"]["code_commit"] == "def5678"
     assert prov["crosstab"]["fixed"] == {"correct": {"runs_but_wrong": 1, "correct": 1}}
     assert prov["crosstab"]["adaptive"] == {"runs_but_wrong": {"failed": 1}, "failed": {"failed": 1}}
-    assert prov["changed"]["status"] == 2 and prov["status_changes"]
+    assert prov["changed"]["status"] == 2 and prov["status_changes"] and prov["status_changes_count"] == 2
+    assert {(c["label"], c["task_id"], c["run_index"]) for c in prov["status_changes"]} == {
+        ("fixed", PLAIN.name, 0), ("adaptive", PLAIN.name, 0)}
     assert (out / "summary.json").is_file() and (out / "table.md").is_file()
     assert (out / "config.resolved.yaml").read_text() == (batch / "config.resolved.yaml").read_text()
 
@@ -1628,6 +1630,11 @@ def test_apply_on_a_heldout_batch_prints_counts_per_system_only(tmp_path, scored
     shown = capsys.readouterr().out
     assert PLAIN.name not in shown and "r-single" not in shown and "fixed" in shown
     assert "demo" in shown and "full" in shown
+    # fullscore.json names no task either (review A-9): the status changes are counted, not listed
+    prov = (tmp_path / "heldout-x-full" / fs.PROVENANCE).read_text()
+    assert PLAIN.name not in prov and "r-single" not in prov
+    info = json.loads(prov)
+    assert info["status_changes"] == [] and info["status_changes_count"] == 2 and info["heldout"] is True
 
 
 # ---------------------------------------------------------------------------
