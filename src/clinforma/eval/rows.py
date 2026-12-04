@@ -30,6 +30,9 @@ Cell = tuple[str, str, int]
 RESCORE_INFO = "rescore.json"
 """The file ``eval/rescore.py`` leaves in a batch folder it wrote."""
 
+_WARNED: set[tuple[Path, int]] = set()
+"""(scores file, duplicate rows dropped) pairs that this process has already reported on stderr."""
+
 
 def scores_path(path: str | Path) -> Path:
     """The scores file of a batch folder (a path to the file itself is returned as it is)."""
@@ -69,11 +72,26 @@ def duplicates(path: str | Path) -> list[Cell]:
     return [c for c, n in seen.items() if n > 1]
 
 
+def _warn_dropped(scores: Path, dropped: int) -> None:
+    """Say on stderr how many duplicate rows of a scores file were dropped: once per file and count in a process.
+
+    One command often loads a batch several times (the rows, then the report built from them), and the same
+    line each time reads like several problems. A load that drops another number of rows is reported again.
+    """
+    key = (scores.resolve(), dropped)
+    if key in _WARNED:
+        return
+    _WARNED.add(key)
+    print(f"warning: {scores}: {dropped} duplicate row(s) dropped (same system, task and run index); "
+          "the last row of each is kept", file=sys.stderr)
+
+
 def load_rows(path: str | Path) -> list[dict]:
     """One row per (label or system, task, run index): the last one in file order.
 
-    When earlier rows of a cell were dropped, one line on stderr says how many. It gives the count only, because
-    the cells name tasks and a held-out batch may show aggregate numbers only (``duplicates`` lists the cells).
+    When earlier rows of a cell were dropped, one line on stderr says how many (once, however often the same
+    file is loaded in a process). It gives the count only, because the cells name tasks and a held-out batch may
+    show aggregate numbers only (``duplicates`` lists the cells).
     """
     rows = read_rows(path)
     last: dict[Cell, dict] = {}
@@ -82,8 +100,7 @@ def load_rows(path: str | Path) -> list[dict]:
         last[cell(r)] = r
     dropped = len(rows) - len(last)
     if dropped:
-        print(f"warning: {scores_path(path)}: {dropped} duplicate row(s) dropped (same system, task and run index); "
-              "the last row of each is kept", file=sys.stderr)
+        _warn_dropped(scores_path(path), dropped)
     return list(last.values())
 
 

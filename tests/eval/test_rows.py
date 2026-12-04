@@ -44,6 +44,19 @@ def test_load_rows_keeps_the_last_row_of_each_cell_and_warns_once_with_the_count
     assert rows.duplicates(batch) == [("single", "a", 0)]
 
 
+def test_load_rows_says_it_once_when_one_command_loads_a_batch_several_times(tmp_path, capsys):
+    batch = write(tmp_path / "b", [row("single", "a", tokens=1), row("single", "a", tokens=2)])
+    assert rows.load_rows(batch) == report.load_rows(batch) == rows.load_rows(batch / "scores.jsonl")
+    assert capsys.readouterr().err.count("1 duplicate") == 1      # the rows, then the report built from them
+    with (batch / "scores.jsonl").open("a") as f:                 # the batch runner redoes the run once more
+        f.write(json.dumps(row("single", "a", tokens=3)) + "\n")
+    assert rows.load_rows(batch) == [row("single", "a", tokens=3)]
+    assert "2 duplicate" in capsys.readouterr().err               # another count is news
+    other = write(tmp_path / "c", [row("single", "a"), row("single", "a")])
+    assert len(rows.load_rows(other)) == 1
+    assert capsys.readouterr().err.count("1 duplicate") == 1      # and so is another batch
+
+
 def test_load_rows_is_silent_without_duplicates_and_empty_without_a_file(tmp_path, capsys):
     batch = write(tmp_path / "b", [row("single", "a"), row("single", "a", label="single-noq")])
     assert len(rows.load_rows(batch)) == 2 and rows.duplicates(batch) == []
