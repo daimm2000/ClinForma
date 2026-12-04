@@ -292,6 +292,13 @@ class Lab:
         return code, self.capsys.readouterr().out
 
 
+@pytest.fixture(autouse=True)
+def before_dec_12(monkeypatch):
+    """The clock of the lock, which the runner reads for Dec 12, 23:59 (``lock.LATEST``), at a time before it, so that
+    no test depends on the day it runs. A test moves it with ``monkeypatch.setattr(lock, "clock", ...)``."""
+    monkeypatch.setattr(lock, "clock", lambda: lock.parse_time("2026-12-06T10:00"))
+
+
 @pytest.fixture
 def make_lab(tmp_path, monkeypatch, capsys):
     return lambda **kw: Lab(tmp_path, monkeypatch, capsys, **kw)
@@ -1347,7 +1354,7 @@ def test_a_locked_batch_runs_reruns_and_scores_nothing_more(lab):
     assert (lab.out / "attempts.jsonl").read_text().startswith(before) and note["kind"] == "lock"
     for argv in ((), ("--dry-run",), ("--runs", "3")):
         code, out = lab.run(*argv)
-        assert code == 3 and "is locked (lock.json, 2026-12-13T00:00:00-05:00)" in out and "analysis plan §2" in out
+        assert code == 3 and "is locked (lock.json, 2026-12-12T23:59:00-05:00)" in out and "analysis plan §2" in out
     code, out = lab.score()
     assert code == 3 and "is locked" in out
     assert len(lab.started()) == 4 and len(lab.attempts()) == 5 and len(lab.rows()) == 3
@@ -1388,6 +1395,48 @@ def test_no_report_skips_the_report_of_a_development_batch(lab):
     assert "single t1 r0: correct" in out and "cells: scored 4" in out       # a development batch hides nothing else
     code, out = lab.run()
     assert "| System |" in out and (lab.out / "table.md").exists()
+
+
+# ---------------------------------------------------------------------------------------------- Dec 12, 23:59
+
+AFTER_DEC_12 = lock.parse_time("2026-12-13T00:00")
+
+
+def test_a_heldout_batch_starts_no_attempt_after_dec_12_2359(make_lab, monkeypatch):
+    """The confirmatory data are locked on Dec 12, 23:59 at the latest, and nothing is run or rerun after the lock
+    (analysis plan §2): after it the runner refuses a held-out batch, a dry run too, and says why and what comes next.
+    A run that ended unscored before it is still scored from its saved state: the lock waits for that scoring."""
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"single/aki_stage2/r0": ["unscored"]})
+    assert lab.run()[0] == 1                                    # before it: one cell ended unscored
+    started, attempts = lab.started(), lab.attempts()
+    monkeypatch.setattr(lock, "clock", lambda: AFTER_DEC_12)
+    for argv in ((), ("--dry-run",), ("--runs", "3")):
+        code, out = lab.run(*argv)
+        assert code == 3 and "Dec 12, 23:59 (New York) has passed" in out and "analysis plan §2" in out
+        assert f"python -m clinforma.eval.lock {lab.ev.show(lab.out)}" in out and "--score-unscored" in out
+        assert not [word for word in HIDDEN if word in out]
+    assert lab.started() == started and lab.attempts() == attempts
+    code, out = lab.score()                                     # scoring runs nothing
+    assert code == 0 and len(lab.rows()) == 2
+
+
+def test_a_session_that_reaches_dec_12_2359_starts_no_new_run(make_lab, monkeypatch):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    early = lock.parse_time("2026-12-12T23:00")
+    monkeypatch.setattr(lock, "clock", lambda: early if not lab.started() else AFTER_DEC_12)   # once a run has started
+    code, out = lab.run()                                       # one worker: the next run would start after it
+    assert code == 1 and len(lab.started()) == 1 and len(lab.attempts()) == 1
+    assert "Dec 12, 23:59 (New York) has passed" in out and "no new runs start" in out
+    assert "python -m clinforma.eval.lock" in out and "Run the same command again" not in out
+    assert lab.resolved()["sessions"][-1]["stop"] == "deadline" and not [word for word in HIDDEN if word in out]
+
+
+def test_a_development_batch_has_no_dec_12_deadline(lab, monkeypatch):
+    monkeypatch.setattr(lock, "clock", lambda: AFTER_DEC_12)
+    assert lab.run()[0] == 0 and len(lab.started()) == 4
 
 
 def test_no_report_on_a_heldout_batch_shows_settled_counts_only(make_lab):

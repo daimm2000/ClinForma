@@ -437,6 +437,45 @@ def test_export_of_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, 
     assert "beyond R = 2" in capsys.readouterr().err and not (tmp_path / "e3").exists()
 
 
+LOCKED_AT_LATEST = {"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline", "R": 2}
+
+
+def with_a_late_rerun(folder: Path) -> None:
+    """The fixed run at run index 1 becomes a rerun (attempt 2) that started before Dec 12, 23:59 and ended after
+    it; every other row is a first attempt that ended on Dec 6. The attempt log says so."""
+    rows = [dict(r, attempt=2 if (r["label"], r["run_index"]) == ("fixed", 1) else 1) for r in read_rows(folder)]
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    early = {"started": "2026-12-06T10:00:00-05:00", "seconds": 5.0}
+    records = [{"label": r["label"], "task_id": r["task_id"], "run_index": r["run_index"], "attempt": 1,
+                "class": "infra" if r["attempt"] == 2 else "complete", **early} for r in rows]
+    records.append({"label": "fixed", "task_id": PLAIN.name, "run_index": 1, "attempt": 2, "class": "complete",
+                    "started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0})
+    (folder / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in records))
+
+
+def test_export_and_apply_leave_out_an_attempt_that_ended_after_the_lock(tmp_path, runs, capsys):
+    # a lock made after Dec 12, 23:59 is recorded then; an attempt that ended later is outside the confirmatory data
+    # (lock.after_lock), with its row, as the run indices at R or above are
+    held = three_runs(tmp_path)
+    with_a_late_rerun(held)
+    (held / "lock.json").write_text(json.dumps(LOCKED_AT_LATEST))
+    assert fs.main(["export", str(held), "--out", str(tmp_path / "e")]) == 0
+    m = json.loads((tmp_path / "e" / "manifest.json").read_text())
+    assert m["run_limit"] == 2 and len(m["runs"]) == 5 and ("fixed", 1) not in {
+        (r["label"], r["run_index"]) for r in m["runs"]}
+    held2, scores = _all_runs_scored(tmp_path / "b", runs)
+    with_a_late_rerun(held2)
+    (held2 / "lock.json").write_text(json.dumps(LOCKED_AT_LATEST))
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held2), "--scores", str(scores), "--out", str(out)]) == 0
+    assert ("fixed", 1) not in {(r["label"], r["run_index"]) for r in read_rows(out)} and len(read_rows(out)) == 5
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert (info["rows"], info["left_out"], info["left_out_after_lock"]) == (5, 3, 1)
+    copied = [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()]
+    assert len(copied) == 6 and all(a["attempt"] == 1 for a in copied)       # the late rerun stays behind
+    assert "1 row of an attempt that ended after the time of the lock left out" in capsys.readouterr().out
+
+
 DEV_TASKS = sorted(p.name for p in DEV.iterdir() if (p / "request.md").is_file())
 SECOND_SAME = REF + "# the second reference, written apart: the reference's rows\n"
 

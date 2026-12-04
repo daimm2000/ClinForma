@@ -76,10 +76,12 @@ Files in results/eval/<name>/
 
 Exit codes
 - 0  every cell is settled: scored, crash_system, or out of attempts
-- 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD or on Ctrl-C
+- 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD, on Ctrl-C, or (held-out)
+     when Dec 12, 23:59 (New York) passed during the session
 - 2  stopped because the provider looks unavailable; the same command resumes later
 - 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
-     from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
+     from the batch's first session (held-out), a held-out batch after Dec 12, 23:59 (New York; also with
+     ``--dry-run``), a held-out batch folder with a task set that is not held-out,
      another runner at work on the batch folder, a batch folder with ``lock.json`` (also with ``--dry-run`` and
      ``--score-unscored``), ``--table`` on a held-out folder that is not scored on the full data (without
      ``--demo-preview``), ``--table`` on a held-out folder that holds run index 1 or 2 and has no ``lock.json``
@@ -117,6 +119,12 @@ refused while a runner is at work on the folder, whose rows and attempts are the
 
 The lock (``python -m clinforma.eval.lock <folder>``, analysis plan §2): once ``lock.json`` is in a batch folder,
 nothing is run, rerun or scored in it any more. A run, a ``--dry-run`` and ``--score-unscored`` are refused.
+The confirmatory data are locked on Dec 12, 23:59 (New York, ``lock.LATEST``) at the latest, whether ``lock.json``
+is written by then or not: after it no attempt of a held-out batch starts. A new session is refused (``--dry-run``
+too), and a session that reaches it starts no new run (the running ones finish; an attempt that ends after it is
+outside the confirmatory data, and the lock leaves it out). ``--score-unscored`` still scores a run that ended
+unscored: it runs nothing, and the lock waits for it. The time is the lock's clock (``lock.clock``). A development
+batch has no such date.
 """
 
 from __future__ import annotations
@@ -147,6 +155,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from clinforma import paths  # noqa: E402
 from clinforma.eval import failures, fulldata, provenance  # noqa: E402
+from clinforma.eval import lock as data_lock  # noqa: E402  (its clock, which the tests replace, and LATEST)
 from clinforma.eval.lock import (  # noqa: E402
     MAX_RUNS,
     RUNNER_LOCK,
@@ -548,6 +557,7 @@ class Runner:
                  forced: bool = False, lock_fd: int | None = None, blind: bool = False):
         self.cfg, self.out, self.heldout, self.session, self.total, self.forced = cfg, out, heldout, session, total, forced
         self.blind = blind                          # show how many attempts settled their cell, and nothing else
+        self.deadline = data_lock.LATEST if heldout else None   # Dec 12, 23:59: no attempt starts after it (plan §2)
         self.inherit = () if lock_fd is None else (lock_fd,)    # every run holds the batch folder's lock (BatchLock)
         self.attempts = list(attempts)              # every attempt record of the batch, in file order
         self.runs = paths.runs_dir()
@@ -555,13 +565,17 @@ class Runner:
         self.done = 0
         self.tally: Counter = Counter()             # classes of this session's attempts
         self.streak = 0                             # infrastructure endings in a row, in completion order
-        self.stop: str | None = None                # provider_unavailable | max_usd | interrupted
+        self.stop: str | None = None                # provider_unavailable | max_usd | interrupted | deadline
         self.running: dict[int, subprocess.Popen] = {}
         self.killed: set[int] = set()
 
     def run(self, job: Job) -> None:
         with self.lock:
             if self.stop:
+                return
+            if self.deadline is not None and past_deadline():
+                self._stop("deadline", f"{DEADLINE}: no new runs start; the running ones finish, and an attempt that "
+                           "ends after it is outside the confirmatory data.")
                 return
         name = f"{job.entry.label}__{job.task_id}__r{job.run_index}.a{job.attempt}"
         score_out, log = self.out / "scores" / f"{name}.json", self.out / "logs" / f"{name}.log"
@@ -890,6 +904,10 @@ def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool
         lines.append("Stopped at MAX_USD. Raise it in .env, then run the same command again.")
     elif stop == "interrupted":
         lines.append("Stopped: interrupted from the keyboard. Run the same command again to resume.")
+    elif stop == "deadline":
+        lines.append("Stopped: Dec 12, 23:59 (New York) has passed, and no attempt starts after it (analysis plan "
+                     f"§2). Lock the batch: python -m clinforma.eval.lock {where} --reference-check <folder of "
+                     "scripts/reference_check.py>")
     elif count.get("rerun") or count.get("new"):
         lines.append("Run the same command again for the cells that are left.")
     return lines
@@ -965,14 +983,14 @@ def _rebuild_table(d: Path, per_task: bool, demo_preview: bool) -> int:
 
 
 def beyond_r(d: Path, r: int, n: int) -> str:
-    """The refusal of ``--table`` on a locked folder that holds cells at run index R or above (``lock.beyond_lock``):
-    those cells are not used (analysis plan §2), and the report would count them. ``rescore --runs R`` writes the
-    copy without them. Counts and folders only, so it is shown for any batch."""
+    """The refusal of ``--table`` on a locked folder that holds cells at run index R or above, or attempts that ended
+    after the time of the lock (``lock.beyond_lock``): neither is used (analysis plan §2), and the report would count
+    them. ``rescore --runs R`` writes the copy without them. Counts and folders only, so it is shown for any batch."""
     b = show(d)
     return (f"refused: {b}/lock.json gives R = {r}: cells with a run index of {r} or more are not used (analysis plan "
-            f"§2), and this folder holds {n} score row(s) or attempt(s) at those run indices, which its table would "
-            f"count. A copy with the run indices below {r} alone: python -m clinforma.eval.rescore {b} --out {b}-r "
-            f"--runs {r}; the full-data scoring and --table start from that folder.")
+            f"§2), nor are attempts that ended after the time of the lock, and this folder holds {n} score row(s) or "
+            f"attempt(s) of those, which its table would count. A copy without them: python -m clinforma.eval.rescore "
+            f"{b} --out {b}-r --runs {r}; the full-data scoring and --table start from that folder.")
 
 
 BUSY = ("another runner is working on {out}, or a run that it started is still going: wait until it has ended, "
@@ -1003,6 +1021,26 @@ def heldout_no_report(out: Path, resolved: Mapping, beyond: bool) -> str:
 
 LOCKED = ("{out} is locked ({lock}, {at}): the confirmatory data are fixed, and nothing is run, rerun or scored after "
           "the lock (analysis plan §2)")
+
+
+DEADLINE = ("Dec 12, 23:59 (New York) has passed: the confirmatory data are locked by then at the latest, and nothing "
+            "is run or rerun after the lock (analysis plan §2)")
+
+
+def past_deadline() -> bool:
+    """True once Dec 12, 23:59 (New York, ``lock.LATEST``) has passed by the clock of the lock (``lock.clock``):
+    no attempt of a held-out batch starts after it."""
+    return data_lock.clock() > data_lock.LATEST
+
+
+def deadline_refusal(out: Path) -> str:
+    """Why a held-out batch starts no attempt after Dec 12, 23:59, and what comes next: folders and commands only."""
+    b = show(out)
+    return (f"refused: {DEADLINE}. No attempt of the held-out batch {b} starts, and no plan of attempts is made. Lock "
+            f"it: python -m clinforma.eval.lock {b} --reference-check <folder of scripts/reference_check.py>; the lock "
+            "is then recorded at Dec 12, 23:59, and an attempt that ended after it is outside the confirmatory data. "
+            "A run that ended unscored before it is still scored from its saved state, which runs nothing: python "
+            f"experiments/evaluate.py --score-unscored {b}")
 
 
 def locked_refusal(out: Path) -> int | None:
@@ -1038,6 +1076,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     refused = locked_refusal(out)       # also for --dry-run: after the lock no plan of attempts is made
     if refused is not None:
         return refused
+    if heldout and past_deadline():     # the lock is on Dec 12, 23:59 at the latest, written or not (plan §2)
+        return refuse(deadline_refusal(out))
     resolved, rows = read_resolved(out), load_rows(out)
     if batch_is_heldout(resolved, rows) and not heldout:
         # without this, development rows would be appended to the held-out scores and the per-task matrix,

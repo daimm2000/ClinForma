@@ -645,7 +645,8 @@ def export_limit(batch: Path, rows: list[dict], heldout: bool, runs: int | None)
 def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> dict:
     """Write the configs of a batch's runs (run indices below the limit) and the references of its tasks into the
     new folder ``out``; return the manifest. The limit is ``export_limit``'s: ``run_limit``, checked against the
-    lock of the confirmatory data, or R once the batch is locked."""
+    lock of the confirmatory data, or R once the batch is locked. A run whose attempt ended after the time of the
+    lock is left out (``lock.after_lock``: outside the confirmatory data)."""
     batch, out = Path(batch), Path(out)
     rows = load_rows(batch)
     if not rows:
@@ -657,6 +658,7 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
     run_limit = export_limit(batch, rows, heldout, run_limit)
     if run_limit is not None:
         rows = [r for r in rows if r.get("run_index", 0) < run_limit]
+    rows = data_lock.without_after_lock(batch, rows)       # ended after the time of the lock: not confirmatory data
     runs, tasks, texts = _collect(rows, root)
     manifest = {
         "format": FORMAT,
@@ -1564,6 +1566,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
     heldout = _batch_heldout(all_rows, source, out, root) or bool(manifest.get("heldout"))
     limit, limit_rule = apply_limit(source, all_rows, heldout, manifest.get("run_limit"))
     rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
+    below = len(rows)
+    rows = data_lock.without_after_lock(source, rows)      # ended after the time of the lock: not confirmatory data
     if not rows:
         raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
 
@@ -1619,7 +1623,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "run_limit_rule": limit_rule,
         "source_rows": len(all_rows),
         "duplicate_rows_dropped": len(read_rows(source)) - len(all_rows),
-        "left_out": len(all_rows) - len(rows),
+        "left_out": len(all_rows) - below,
+        "left_out_after_lock": below - len(rows),
         "rows": len(new_rows),
         "crosstab": _crosstab((cell(o)[0], o.get("status"), n["status"]) for o, n in zip(rows, new_rows)),
         "crosstab_pre_audit": _crosstab((cell(o)[0], o.get("pre_audit_status"), n["pre_audit_status"])
@@ -1646,7 +1651,7 @@ def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: i
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     for name in RUNNER_LOGS:
-        records = [r for r in runner_records(source, name) if keep(r)]
+        records = data_lock.without_after_lock(source, [r for r in runner_records(source, name) if keep(r)])
         if records:
             (out / name).write_text("".join(json.dumps(r) + "\n" for r in records))
     config = _batch_config(source)
@@ -1678,6 +1683,10 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     if info["left_out"]:
         print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out "
               f"({info.get('run_limit_rule') or LIMIT_EXPORT})")
+    late = info.get("left_out_after_lock")
+    if late:
+        print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
+              "left out: outside the confirmatory data (analysis plan §2; lock.json)")
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)

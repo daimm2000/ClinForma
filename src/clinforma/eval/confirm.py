@@ -1215,11 +1215,17 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
     they are read. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
-    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted."""
+    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted.
+    Once the folder is locked, the attempts that ended after the time of the lock are not read, nor are their rows
+    (``lock.after_lock``: outside the confirmatory data); a cell whose rerun ended later had it outstanding at the
+    lock, and is unresolved."""
     keep = (lambda c: c[2] < 1) if interim else (lambda c: True)
-    rows = [r for r in load_rows(batch) if cell(r)[0] in labels and keep(cell(r))]
     records, skipped = data_lock.read_log(batch)
-    attempts = [a for a in failures.attempt_records(records) if keep((None, None, a.get("run_index", 0)))]
+    late = data_lock.after_lock(batch, records)
+    rows = [r for r in load_rows(batch)
+            if cell(r)[0] in labels and keep(cell(r)) and data_lock.attempt_key(r) not in late]
+    attempts = [a for a in failures.attempt_records(records)
+                if keep((None, None, a.get("run_index", 0))) and data_lock.attempt_key(a) not in late]
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}

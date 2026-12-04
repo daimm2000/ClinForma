@@ -24,8 +24,10 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   whose first key says it is for Howie's eyes, ``rows.for_howie_json``), and how many runs the batch runner
   attempted that have no score row (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from``
   (``--runs`` or ``lock.json``), and ``left_out_runs``, how many rows of the kept labels it left out (None for a
-  held-out batch, whose later rows are not counted); ``source_rows`` then counts the rows below the limit. The
-  error analysis reads it to analyse the new batch the way it was scored;
+  held-out batch, whose later rows are not counted); ``source_rows`` then counts the rows below the limit. Once the
+  batch is locked, the rows of the attempts that ended after the time of the lock are left out too, with the
+  runner's records of those attempts (``lock.after_lock``: outside the confirmatory data), and
+  ``left_out_after_lock`` counts them. The error analysis reads it to analyse the new batch the way it was scored;
 - ``attempts.jsonl``, the batch runner's line per attempt, and ``errors.jsonl``, the crash log of batches run before
   attempts.jsonl existed (a line per crashed run), when the batch has them (with ``--only-labels``, the lines of
   those labels, and every note such as the lock's). A run that crashed has no score row, so without them the new
@@ -463,6 +465,8 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     limit, limit_from = run_limit(source, rows, heldout, runs)
     labelled = len(kept)
     rows, kept = _below(rows, limit), _below(kept, limit)
+    below = len(kept)
+    rows, kept = data_lock.without_after_lock(source, rows), data_lock.without_after_lock(source, kept)
     if not kept:
         raise RescoreError(f"no row to rescore has a run index below {limit}")
     missing = missing_task_folders(kept, root)
@@ -483,13 +487,15 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
         "duplicate_rows": len(kept) - len({cell(r) for r in kept}),
         "runs": limit,
         "runs_from": limit_from,
-        "left_out_runs": None if heldout else labelled - len(kept),
+        "left_out_runs": None if heldout else labelled - below,
+        "left_out_after_lock": below - len(kept),
     }
     created = _first_missing(out)
     try:
         with library_messages_silenced(heldout):
             res = rescore_rows(kept, task_root=root, exclude_demo_spans=spans if same_minute_free else None)
-            logs = {name: _below(runner_records(source, name, only_labels), limit) for name in RUNNER_LOGS}
+            logs = {name: data_lock.without_after_lock(source, _below(runner_records(source, name, only_labels), limit))
+                    for name in RUNNER_LOGS}
             verdicts = res.verdict_changes()       # they name held-out tasks: a number here, the list in logs/
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
                         changed=res.changed(), changed_by_label=res.changed_by_label(),
@@ -556,6 +562,11 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
                                                         if info.get("left_out_runs") is None else
                                                         f"{_n(info['left_out_runs'], 'row')} at run index {n} or above "
                                                         "left out"))
+    late = info.get("left_out_after_lock")
+    if late:
+        print(f"{_n(late, 'row')} of {'an attempt' if late == 1 else 'attempts'} that ended after the time of the lock "
+              "left out: outside the confirmatory data (analysis plan §2; lock.json), with the runner's records of "
+              f"{'it' if late == 1 else 'them'}")
     if info["variant"]["same_minute_free"]:
         spans = info["variant"]["excluded_demo_spans"]
         subjects = len({sp["subject_id"] for sp in spans})

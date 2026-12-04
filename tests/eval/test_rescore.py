@@ -556,6 +556,33 @@ def test_after_the_lock_a_rescoring_keeps_the_run_indices_below_r(tmp_path, runs
     assert (tmp_path / "heldout-y-r1" / "table.md").exists()
 
 
+EARLY = {"started": "2026-12-06T10:00:00-05:00", "seconds": 5.0}
+LATE = {"started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0}      # started before Dec 12, 23:59, ended after
+
+
+def test_the_attempts_that_ended_after_the_lock_stay_behind_with_their_rows(tmp_path, runs, capsys):
+    """A lock made after Dec 12, 23:59 is recorded then, and an attempt that ended later is outside the confirmatory
+    data (lock.after_lock): the rescoring leaves its row and its record behind, and counts the rows."""
+    src = write_batch(tmp_path / "heldout-y", [old_row("r-gone-1", "single", attempt=1),
+                                              old_row("r-gone-2", "fixed", attempt=2)])
+    records = [dict(attempt("single", 0, "complete"), **EARLY), dict(attempt("fixed", 0, "infra"), **EARLY),
+               dict(attempt("fixed", 0, "complete", n=2), **LATE)]
+    (src / "attempts.jsonl").write_text(lines(records + [LOCK_NOTE]))
+    (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
+                                               "R": 1}))
+    out = tmp_path / "heldout-y-r"
+    assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
+    printed = capsys.readouterr().out
+    assert "1 row of an attempt that ended after the time of the lock left out" in printed
+    assert [r["run_id"] for r in read_rows(out)] == ["r-gone-1"]
+    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == records[:2] + [LOCK_NOTE]
+    info = json.loads((out / "rescore.json").read_text())
+    assert (info["left_out_after_lock"], info["source_rows"], info["rows"]) == (1, 1, 1)
+    plain = write_batch(tmp_path / "dev-y", [old_row("r-gone-1", "single", attempt=1)])      # no lock: nothing left
+    info, _ = rescore.rescore_batch(plain, tmp_path / "dev-y-r", figures=False)
+    assert info["left_out_after_lock"] == 0
+
+
 def test_runs_keeps_the_run_indices_below_it_in_a_development_batch(tmp_path, runs, capsys):
     src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single"), old_row("r-gone-2", "fixed", run_index=1),
                                             old_row("r-gone-3", "fixed", run_index=2)])

@@ -579,6 +579,24 @@ def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
     assert [s["attempts"] for s in cf.attempt_sessions(attempts + named + [note])] == [1]
 
 
+def test_an_attempt_that_ended_after_the_lock_and_its_row_are_not_read(tmp_path):
+    """A lock made after Dec 12, 23:59 is recorded then; a rerun that ended later is outside the confirmatory data
+    (lock.after_lock), with its row: its cell had a rerun outstanding at the lock, so it is unresolved (plan §9)."""
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    late_row = dict(next(r for r in _six_up() if r["label"] == S and r["task_id"] == "t06"), attempt=2)
+    attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "infra",
+                 "started": "2026-12-06T10:00:00-05:00", "seconds": 5.0},
+                {"label": S, "task_id": "t06", "run_index": 0, "attempt": 2, "class": "complete",
+                 "started": "2026-12-12T23:50:00-05:00", "seconds": 1200.0}]
+    b = _write(tmp_path / "dev-x", rows + [late_row], attempts=attempts)
+    assert (S, "t06", 0) in {cf.cell(r) for r in cf.read_batch(b).rows}       # no lock: every row
+    (b / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
+                                             "R": 1}))
+    inputs = cf.read_batch(b)
+    assert (S, "t06", 0) not in {cf.cell(r) for r in inputs.rows} and inputs.unresolved == {(S, "t06", 0)}
+    assert [s["attempts"] for s in inputs.sessions] == [1]
+
+
 def test_a_cut_short_line_of_the_attempt_log_is_passed_over_and_counted(tmp_path):
     """A killed runner can cut the last line of attempts.jsonl short: it is passed over, as the batch runner passes it
     over (``lock.read_log``), and the files say how many lines were."""

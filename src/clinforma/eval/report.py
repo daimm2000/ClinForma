@@ -61,19 +61,21 @@ def crashed_runs(eval_dir: str | Path, rows: Iterable[dict]) -> list[dict]:
     ``crash_system``; the runner never reruns such a cell. A line that a killed runner cut short is skipped, and so
     is a note that is no attempt (``failures.is_attempt``: the lock of the confirmatory data writes one). The
     record carries the cell, ``status`` failed, ``correct`` false and ``no_row`` true; nothing else of the run is
-    known. Sorted by label, task and run index.
+    known. Sorted by label, task and run index. Once the folder is locked, an attempt that ended after the time of
+    the lock is no attempt here (``lock.after_lock``: outside the confirmatory data).
     """
     path = Path(eval_dir) / ATTEMPTS
     if not path.is_file():
         return []
     have = {cell(r) for r in rows}
+    late = data_lock.after_lock(eval_dir)
     by: dict[tuple, list[dict]] = defaultdict(list)
     for line in path.read_text().splitlines():
         try:
             rec = json.loads(line)
         except ValueError:
             continue
-        if is_attempt(rec) and not rec.get("interrupted"):
+        if is_attempt(rec) and not rec.get("interrupted") and data_lock.attempt_key(rec) not in late:
             by[record_cell(rec)].append(rec)
     out = [{"label": c[0], "system": recs[-1].get("system") or c[0], "task_id": c[1], "run_index": c[2],
             "status": "failed", "correct": False, "failure_class": CRASH, "no_row": True}

@@ -135,6 +135,16 @@ def test_a_crashed_cell_without_a_row_counts_as_failed_in_its_systems_denominato
     assert crashed_runs(tmp_path / "no-attempts", ROWS) == []
 
 
+def test_a_crash_that_ended_after_the_time_of_the_lock_is_not_counted(tmp_path):
+    # a lock made after Dec 12, 23:59 is recorded then; an attempt that ended later is outside the confirmatory data
+    late = attempt("single", "d", "crash_system", started="2026-12-12T23:50:00-05:00", seconds=1200.0)
+    d = batch(tmp_path / "dev-x", ROWS, [late])
+    assert [(r["label"], r["task_id"]) for r in crashed_runs(d, ROWS)] == [("single", "d")]
+    (d / "lock.json").write_text(json.dumps({"locked_at": "2026-12-12T23:59:00-05:00", "condition": "deadline",
+                                             "R": 3}))
+    assert crashed_runs(d, ROWS) == []
+
+
 def test_a_cell_counts_as_crashed_by_its_last_attempt_and_only_without_a_row(tmp_path):
     # plan §9 and C4: the last attempt the keyboard did not end decides; a cell with a score row is that row
     no_index = {"label": "single", "system": "single", "task_id": "e", "attempt": 1, "class": "crash_system"}
