@@ -573,3 +573,11 @@ def test_the_figure_sets_each_task_s_adaptive_runs_beside_the_fixed_ones(tmp_pat
     assert ad.figure_data({**desc, "paired": {"pairs": [], "fixed_label": None, "candidates": [], "totals": {}}}) == []
     assert ad.write_figure({**desc, "paired": {"pairs": [], "fixed_label": None, "candidates": [], "totals": {}}},
                            tmp_path / "none.png", None) is None
+
+
+def test_runs_1_keeps_a_heldout_batch_before_its_lock_within_the_rule(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "heldout-w-full", batch_runs(0) + batch_runs(1), full=True)
+    assert ad.main([str(batch), "--runs", "1"]) == 0
+    md, js = (batch / ad.ADAPTIVITY_MD).read_text(), json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    assert "warning:" not in capsys.readouterr().err
+    assert not md.startswith(ad.PROCESS_STAMP) and js["process_warnings"] == [] and js["n_rows"] == 5

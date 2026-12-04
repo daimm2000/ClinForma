@@ -35,8 +35,9 @@ unless ``--demo-preview`` is given. A held-out batch prints counts only until it
 or code (``counts_only``), and draws no figure; an error then shows only its type. Once ``lock.json`` gives R, run
 indices R and above are left out (``lock.confirmatory_rows``); ``--runs N`` leaves out run indices N and above. The
 lock is a process rule: a held-out batch with run indices above 0 and no lock is analysed all the same, with a
-warning on stderr and ``PROCESS_STAMP`` with the reason on its outputs (``process_warnings``). The outputs name the
-version of this analysis and the commit that produced them (``produced_by``).
+warning on stderr and ``PROCESS_STAMP`` with the reason on its outputs and figure (``process_warnings``; ``--runs 1``
+keeps to run 0 and needs neither). The outputs name the version of this analysis and the commit that produced them
+(``produced_by``).
 """
 
 from __future__ import annotations
@@ -874,11 +875,11 @@ def counts_only(desc: dict) -> dict:
     return out
 
 
-def process_warnings(batch: Path, heldout: bool, rows: list[dict]) -> list[str]:
+def process_warnings(batch: Path, heldout: bool, rows: list[dict], runs: int | None = None) -> list[str]:
     """The process rules this batch is built against (each warns and stamps the output; none refuses): the lock
-    of the confirmatory data (plan §2, ``lock.needs_lock``)."""
+    of the confirmatory data (plan §2, ``lock.needs_lock``), unless ``--runs 1`` keeps the output to run 0."""
     out = []
-    if data_lock.needs_lock(batch, heldout, rows):
+    if data_lock.needs_lock(batch, heldout, rows) and (runs is None or runs > 1):
         out.append("The lock (analysis plan §2): " + data_lock.lock_first(batch) + " Built anyway: this output "
                    "includes the run indices above 0.")
     return out
@@ -1279,7 +1280,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_REFUSED
     counts = heldout and not fulldata.scored_on_full_data(batch, rows)
-    warnings = process_warnings(batch, heldout, rows)
+    warnings = process_warnings(batch, heldout, rows, args.runs)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     fig_stamp = "\n".join(x for x in (stamp, PROCESS_STAMP if warnings else None) if x) or None
