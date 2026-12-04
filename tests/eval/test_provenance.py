@@ -1,8 +1,10 @@
 """Provenance checks on throwaway folders and git repositories."""
 
+import ast
 import hashlib
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -210,6 +212,60 @@ def test_git_state_gives_the_commit_and_whether_tracked_files_are_modified(tmp_p
     (root / "README.md").write_text("edited\n")
     assert provenance.git_state(root) == {"commit": head, "dirty": True}
     assert provenance.git_state(tmp_path) == {"commit": None, "dirty": None}
+
+
+# What a batch's attempt executes: ``python -m clinforma.run`` and the tool server that it starts as a process of its
+# own (``python -m clinforma.mcp_server``, so no import leads to it).
+ENTRY_POINTS = ("clinforma.run", "clinforma.mcp_server")
+# Evaluation code that run.py calls once the system has ended, to score the run: it decides no answer of a system.
+SCORING_ONLY = ("clinforma.eval.scorer",)
+
+
+def _module_file(name: str):
+    path = REPO_ROOT / "src" / Path(*name.split("."))
+    for candidate in (path / "__init__.py", path.with_suffix(".py")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _clinforma_imports(path, name: str) -> set[str]:
+    """The clinforma modules (and their packages) that a module imports, at the top or inside a function."""
+    package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = package.split(".")[:len(package.split(".")) - node.level + 1]
+                base = ".".join(parts + ([base] if base else []))
+            found.add(base)
+            found |= {f"{base}.{a.name}" for a in node.names if _module_file(f"{base}.{a.name}")}
+    found = {m for m in found if m == "clinforma" or m.startswith("clinforma.")}
+    return found | {".".join(m.split(".")[:i]) for m in found for i in range(1, m.count(".") + 1)}
+
+
+def test_every_module_that_a_run_executes_is_frozen_or_part_of_the_kit():
+    # the run CLI, the MCP server, the trace, the paths and the simulated user were outside the check (review
+    # finding 1/10): a change to any of them changes what is evaluated, and the batch said "system code unchanged"
+    for rel in ("src/clinforma/mcp_server.py", "src/clinforma/run.py", "src/clinforma/trace.py",
+                "src/clinforma/paths.py", "src/clinforma/eval/simulated_user.py"):
+        assert rel in provenance.FROZEN_PATHS and (REPO_ROOT / rel).is_file(), rel
+    seen, todo = set(), list(ENTRY_POINTS)
+    while todo:
+        name = todo.pop()
+        path = _module_file(name)
+        if name in seen or path is None:
+            continue
+        seen.add(name)
+        if name not in SCORING_ONLY:
+            todo += sorted(_clinforma_imports(path, name) - seen)
+    assert {"clinforma.orchestrator", "clinforma.tools.aces_runner", "clinforma.eval.simulated_user"} <= seen
+    files = sorted(_module_file(name).relative_to(REPO_ROOT).as_posix() for name in seen - set(SCORING_ONLY))
+    checked = provenance.FROZEN_PATHS + provenance.KIT_PATHS
+    assert [f for f in files if not any(f == p or f.startswith(p + "/") for p in checked)] == []
 
 
 def test_the_path_lists_exist_and_the_check_agrees_with_git_on_this_checkout():

@@ -17,10 +17,16 @@ from pathlib import Path, PurePosixPath
 from clinforma.llm import LLMConfig
 from clinforma.paths import REPO_ROOT
 
-# The three compared systems (frozen at git tag ``system-freeze``). A change here changes what is being evaluated.
+# The three compared systems (frozen at git tag ``system-freeze``). A change here changes what is being evaluated:
+# the systems themselves, and what an attempt runs them with: the run CLI (``python -m clinforma.run``), the MCP
+# server it starts for the tools, the trace and paths modules, the packages' __init__ files and the simulated user
+# that answers the systems' questions. Every module that these import is here or in ``KIT_PATHS``
+# (tests/eval/test_provenance.py), apart from the scorer, which run.py calls once the system has ended.
 FROZEN_PATHS = ("src/clinforma/agents", "src/clinforma/prompts", "src/clinforma/llm.py",
                 "src/clinforma/orchestrator.py", "src/clinforma/state.py", "src/clinforma/audit.py",
-                "src/clinforma/tools", "src/clinforma/spec.py")
+                "src/clinforma/tools", "src/clinforma/spec.py", "src/clinforma/__init__.py",
+                "src/clinforma/mcp_server.py", "src/clinforma/run.py", "src/clinforma/trace.py",
+                "src/clinforma/paths.py", "src/clinforma/eval/__init__.py", "src/clinforma/eval/simulated_user.py")
 # The task-authoring kit: the held-out tasks were checked with it, and compare.py and decisions.py also decide
 # how a run is scored. A change here after the tasks are frozen changes what a score means.
 KIT_PATHS = ("src/clinforma/eval/check_task.py", "src/clinforma/eval/timing.py", "src/clinforma/eval/mutation.py",
