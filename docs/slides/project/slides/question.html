@@ -1,25 +1,33 @@
-<section id="question" data-transition="fade">
+<section id="question" data-transition="fade" style="gap:32px">
 <div class="head">
 <p class="eyebrow">01 · PROBLEM</p>
-<h2>Research question and hypotheses</h2>
+<h2>The gap, our question and hypotheses</h2>
 </div>
-<div class="stack">
-<p class="rq">Does selectively involving the relevant specialty agents make turning clinical requests into executable EHR tasks more correct and more efficient?</p>
-<div class="row3">
-<div class="card col"><p class="hyp-id">H1</p><p class="hyp-text">ClinForma is correct on more held-out tasks than a single agent with self-repair.</p></div>
-<div class="card col"><p class="hyp-id">H2</p><p class="hyp-text">The adaptive graph matches the fixed workflow (every specialist) at lower cost.</p></div>
-<div class="card col"><p class="hyp-id">H3</p><p class="hyp-text">The auditor repairs configs that run but are wrong, and rarely breaks correct ones.</p></div>
+<div class="split" style="gap:56px">
+<div class="gap-col">
+<p class="label">WHAT CURRENT TOOLS LEAVE OUT</p>
+<p class="claim">A config can run without errors and still encode the wrong task.</p>
+<div class="prior-row"><p class="prior-n">ACES</p><p class="prior-t">runs a task config on MEDS data; someone still has to write it</p></div>
+<div class="prior-row"><p class="prior-n">ClinQueryAgent</p><p class="prior-t">turns population-health questions into database queries</p></div>
+<div class="prior-row"><p class="prior-n">SCARE</p><p class="prior-t">spotting and fixing ambiguous EHR questions is still hard for current models</p></div>
+<div class="prior-row"><p class="prior-n">Language models</p><p class="prior-t">read clinical language and know the codes, but guess silently</p></div>
 </div>
-<div class="row3">
-<div class="fact col"><p class="label">USERS</p><p class="body">Researchers who build datasets for clinical prediction studies.</p></div>
-<div class="fact col"><p class="label">SCOPE</p><p class="body">MIMIC-IV demo in MEDS; ACES configs; one pretrained model, no fine-tuning.</p></div>
-<div class="fact col"><p class="label">FAIR COMPARISON</p><p class="body">Same model, tools, token cap and question cap; <span class="ph">[N]</span> held-out tasks frozen in advance.</p></div>
+<div class="rq-col">
+<p class="label">RESEARCH QUESTION</p>
+<p class="rq-text">Does selectively involving the relevant specialty agents make turning clinical requests into executable EHR tasks more correct and more efficient?</p>
+<p class="label">HYPOTHESES, WRITTEN BEFORE ANY HELD-OUT RUN</p>
+<div class="hyp-row"><p class="hyp-id">H1</p><p class="hyp-text">An independent auditor lowers the rate of configs that run but are wrong.</p></div>
+<div class="hyp-row"><p class="hyp-id">H2</p><p class="hyp-text">Both multi-agent systems ask about more of the decisions that matter than the single agent.</p></div>
+<div class="hyp-row"><p class="hyp-id">H3</p><p class="hyp-text">The adaptive graph is about as correct as the fixed workflow and uses fewer tokens.</p></div>
 </div>
 </div>
+<p class="scope"><b>Users:</b> researchers who build labelled cohorts for prediction studies · <b>Scope:</b> MIMIC-IV demo in MEDS, ACES configs, one pretrained model, no fine-tuning · <b>Fair test:</b> same model, tools, token cap and question cap; <span class="ph">[N]</span> held-out tasks frozen in advance</p>
 <div class="foot"><p class="foot-text">ClinForma · Problem</p><p class="foot-text pn"></p></div>
-<aside>Our users are researchers who build datasets for clinical prediction studies. The research question: does selectively involving the relevant specialty agents make this translation more correct and more efficient?
+<aside>Execution is not the missing piece. ACES already runs a task config, but someone has to write it. ClinQueryAgent turns population-health questions into database queries. SCARE shows that spotting ambiguous EHR questions is still hard for current models. Language models fit this job, because they read clinical language and know the coding systems, but they guess silently. So ClinForma pairs them with code that checks, and with questions to the user.
 
-Three hypotheses. H1: ClinForma is correct on more held-out tasks than a single agent that can repair itself. H2: the adaptive graph, which calls only the specialists a request needs, matches the fixed workflow that calls all of them, at lower cost. H3: the independent auditor repairs configs that run but are wrong, and rarely breaks correct ones.
+Our research question, from the proposal: does selectively involving the relevant specialty agents make this translation more correct and more efficient?
 
-Scope: the public MIMIC-IV demo, 100 patients, in MEDS format; ACES configs; one pretrained model, no fine-tuning. Every system gets the same model, tools, token cap and question cap, so we test the structure, not a bigger budget. The held-out tasks were written and frozen before any system ran on them.</aside>
+We wrote three hypotheses before any held-out run. H1: an independent auditor lowers the rate of configs that run but are wrong. H2: both multi-agent systems ask about more of the decisions that matter than the single agent; we measure this as clarification recall. H3: the adaptive graph is about as correct as the fixed workflow and uses fewer tokens.
+
+Our users are researchers who build labelled cohorts. Every system gets the same model, tools, token cap and question cap, and the [N] held-out tasks were frozen before any system ran on them.</aside>
 </section>

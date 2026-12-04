@@ -48,7 +48,9 @@
 <div class="foot"><p class="foot-text">ClinForma · Contributions</p><p class="foot-text pn"></p></div>
 <aside>Here is the system. Dark boxes are language-model agents; grey boxes are plain code.
 
-Triage reads the request, lists the open decisions and picks the specialists. The planner and the chosen specialists propose fields of a shared task spec, and their questions reach the user through ask_user. Then two things happen in parallel: the implementer writes the ACES config, and the auditor writes test patients from the spec without ever seeing the config. The audit run compares rows, patient by patient.
+Triage reads the request, lists the open decisions and picks the specialists. The planner and the chosen specialists propose fields of a shared task spec, and their questions reach the user through ask_user. Then two things happen in parallel: the implementer writes the ACES config, and the auditor writes test patients from the spec. The audit run compares rows, patient by patient. When a patient fails, a review decides what kind of failure it is, and code routes the repair: a config bug to the implementer, a spec ambiguity to the field’s owner, who may ask the user, and an expectation error back to the auditor.
 
-When a patient fails, a review decides what kind of failure it is, and code routes the repair: a config bug goes to the implementer, a spec ambiguity to the field’s owner, who may ask the user, and an expectation error back to the auditor. Every arrow that decides something, such as who may write a field, which question is asked, or whether the audit passed, is code.</aside>
+Three design choices, each for a reason. One: every field of the spec has one owner, code enforces who may write it, and the user’s answers are never overwritten, so every decision is visible and owned. Two: a question must carry a patient whose label differs between the two options, and there are at most four, so the user only sees questions that change labels. Three: the auditor writes its patients from the spec and never sees the config, so a config that runs but is wrong is caught before it is accepted.
+
+Now the same request, live. If the network fails I switch to a saved run, and the screen will say REPLAY.</aside>
 </section>

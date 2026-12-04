@@ -31,7 +31,7 @@ AUDITED = ("fixed", "adaptive")  # the systems with the independent auditor
 WIDTH = 856  # chart column on the slides: 1664 - 760 (table column) - 48 (gap)
 BAR = 24  # bar thickness cap
 NOTES = {"correctness": "Share of tasks correct per system. Lines: Wilson 95% intervals.",
-         "questions-cost": "Lines: interquartile range of the tokens per task."}
+         "questions-cost": "Recall: the share of the open decisions a task needs that the system asked about. Lines: interquartile range of the tokens per task."}
 
 
 def pct(x: float) -> str:
@@ -92,10 +92,10 @@ def fill_sheet(summary: dict, title: str = "") -> str:
     def corr(lab: str) -> str:
         return f"{sy[lab]['correct']}/{sy[lab]['n_runs']}" if lab in sy else "n/a"
 
-    out += ["## question, evaluation, limitations", "", f"- [N]: {tasks}", ""]
+    out += ["## question, evaluation, takeaways (limits row); backup: limitations, use", "", f"- [N]: {tasks}", ""]
     if "adaptive" in sy:
         a = sy["adaptive"]
-        out += ["## use (adaptive graph)", "",
+        out += ["## correctness gain line, questions-cost IN USE strip (adaptive graph); backup: use", "",
                 f"- [k/N] adaptive: {corr('adaptive')} · single agent: {corr('single')}",
                 f"- [tokens]: {ktok(a['tokens_median'])} · [$]: ${a['usd_list_mean']:.2f} · "
                 f"[s]: {a['seconds_p50']:.0f} s", ""]
@@ -119,7 +119,7 @@ def fill_sheet(summary: dict, title: str = "") -> str:
         out.append(f"| {_name(lab)} | {pct(s['recall'])} | {pct(s['precision'])} | {ktok(s['tokens_median'])} "
                    f"| ${s['usd_list_mean']:.2f} |")
     if "adaptive" in sy and "fixed" in sy:
-        out += ["", f"- H2, adaptive vs fixed: correct {corr('adaptive')} vs {corr('fixed')}; median tokens "
+        out += ["", f"- H3, adaptive vs fixed: correct {corr('adaptive')} vs {corr('fixed')}; median tokens "
                     f"{ktok(sy['adaptive']['tokens_median'])} vs {ktok(sy['fixed']['tokens_median'])}"]
     out.append("")
 

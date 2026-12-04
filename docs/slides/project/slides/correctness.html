@@ -15,14 +15,15 @@
 <tr><td class="rowh">Fixed workflow</td><td class="cell-ph">[k/N]</td><td class="cell-ph">[lo–hi]</td><td class="cell-ph">[n]</td><td class="cell-ph">[n]</td></tr>
 <tr><td class="rowh">Adaptive graph</td><td class="cell-ph">[k/N]</td><td class="cell-ph">[lo–hi]</td><td class="cell-ph">[n]</td><td class="cell-ph">[n]</td></tr>
 </table>
-<p class="body">Exact sign test, on tasks where exactly one system is correct: adaptive vs single <span class="ph">[p]</span>; fixed vs single <span class="ph">[p]</span>.</p>
-<p class="claim">H1: <span class="ph">[supported or not, in one sentence]</span></p>
+<p class="claim">Gain over the single agent: adaptive <span class="ph">[k/N]</span> vs <span class="ph">[k/N]</span> correct; sign test p&nbsp;=&nbsp;<span class="ph">[p]</span></p>
+<p class="claim">H3, correctness: adaptive <span class="ph">[k/N]</span> vs fixed <span class="ph">[k/N]</span>; p&nbsp;=&nbsp;<span class="ph">[p]</span></p>
+<p class="small">Exact sign test on the tasks where exactly one of the two systems is correct. Fixed vs single: p = <span class="ph">[p]</span>.</p>
 </div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>The main result. [Say what the numbers mean, for example: the adaptive graph got k of N held-out tasks exactly right; the fixed workflow k; the single agent k.]
+<aside>The main result. [Say what the numbers mean: the adaptive graph got k of N held-out tasks exactly right, the fixed workflow k, the single agent k.] Runs but wrong is the column H1 is about: configs that executed and still encoded the wrong task.
 
-With [N] tasks and one run each, the intervals are wide, so read the paired comparison: on the tasks where exactly one system is correct, the exact sign test gives [p] for adaptive against single. [Say whether that supports H1.]
+With [N] tasks and one run each, the intervals are wide, so read the paired comparison. On the tasks where exactly one of two systems is correct, the exact sign test gives p = [p] for adaptive against the single agent; that is the gain over the baseline. For H3, adaptive against fixed gives p = [p]; a tie is a legitimate result, so say it is a tie if it is one.
 
 Fill this slide from results/eval/heldout after the formal run; never show dev numbers here.</aside>
 </section>

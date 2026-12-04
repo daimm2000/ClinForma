@@ -213,3 +213,29 @@ p { font-size: 30px; line-height: 1.4; color: var(--soft); }
 .chart-tick { font-size: 24px; line-height: 1.2; color: var(--muted); text-align: center; }
 .chart-title { font-size: 24px; line-height: 1.2; font-weight: 600; color: var(--ink); }
 .chart-note { font-size: 24px; line-height: 1.35; color: var(--muted); }
+
+/* Nine-slide talk (Dec 3): merged problem slide, gap + question, evaluation with the systems strip */
+.open { font-size: 24px; line-height: 1.35; color: var(--soft); }
+.open b { color: var(--ink); font-weight: 600; }
+.terms-row { display: flex; gap: 32px; border-top: 2px solid var(--line); padding-top: 16px; }
+.term-inline { flex: 1; font-size: 24px; line-height: 1.35; color: var(--soft); }
+.term-inline b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+.gap-col { width: 700px; display: flex; flex-direction: column; gap: 16px; }
+.rq-col { flex: 1; display: flex; flex-direction: column; gap: 16px; }
+.prior-row { display: flex; flex-direction: column; gap: 2px; border-top: 2px solid var(--line); padding-top: 10px; }
+.prior-n { font-size: 24px; line-height: 1.3; font-weight: 600; color: var(--ink); }
+.prior-t { font-size: 24px; line-height: 1.35; color: var(--soft); }
+.rq-text { font-size: 30px; line-height: 1.4; color: var(--ink); }
+.hyp-row { display: flex; gap: 24px; align-items: baseline; border-top: 2px solid var(--line); padding-top: 10px; }
+.hyp-row .hyp-id { width: 48px; flex: none; }
+.scope { font-size: 24px; line-height: 1.35; color: var(--soft); }
+.scope b { color: var(--ink); font-weight: 600; }
+.sys3 { display: flex; gap: 40px; }
+.sys-col { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.sys-n { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 30px; font-weight: 600; line-height: 1.2; color: var(--ink); }
+.sys-tag { font-family: 'JetBrains Mono', 'Courier New', monospace; font-size: 24px; font-weight: 600; letter-spacing: 1px; color: var(--muted); margin-left: 8px; }
+.sys-d { font-size: 24px; line-height: 1.35; color: var(--soft); }
+.small-ink { font-size: 24px; line-height: 1.35; color: var(--ink); }
+.use-row { display: flex; gap: 40px; }
+.lim-dark { font-size: 24px; line-height: 1.4; color: var(--night-soft); width: 1664px; }
+.lim-dark b { color: var(--night-text); font-weight: 600; }

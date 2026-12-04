@@ -1,26 +1,31 @@
-<section id="evaluation" data-transition="fade">
+<section id="evaluation" data-transition="fade" style="gap:28px">
 <div class="head">
 <p class="eyebrow">03 · EVALUATION</p>
 <h2>How we evaluate</h2>
 </div>
-<div class="split">
-<div class="stack">
-<div class="block"><p class="label">TASKS</p><p class="body">4 dev tasks to build the system. <span class="ph">[N]</span> held-out tasks, drafted in an isolated session and frozen before any system ran on them; the system was frozen first.</p></div>
-<div class="block"><p class="label">EACH TASK</p><p class="body">A request, a reference spec and ACES config, and hidden boundary patients, such as a readmission at exactly day 30. A mutation check shows the patients catch small config changes.</p></div>
-<div class="block"><p class="label">SIMULATED USER</p><p class="body">Answers each question from the reference spec, in one plain sentence.</p></div>
+<div class="sys3">
+<div class="sys-col"><div class="sysbar-fill fill-single"></div><p class="sys-n">Single agent <span class="sys-tag">baseline</span></p><p class="sys-d">One agent with every tool asks, writes its own test patients and repairs its own config.</p></div>
+<div class="sys-col"><div class="sysbar-fill fill-fixed"></div><p class="sys-n">Fixed workflow</p><p class="sys-d">Planner and all 5 specialists in order; independent auditor; every specialist reviews each repair.</p></div>
+<div class="sys-col"><div class="sysbar-fill fill-adaptive"></div><p class="sys-n">Adaptive graph</p><p class="sys-d">Triage picks the specialists; independent auditor; a review labels each failure and code routes the repair.</p></div>
 </div>
-<div class="card" style="width:680px">
+<p class="budget">Same for all three: claude-sonnet-5-5 at effort low · MCP tools · 600,000 tokens per task · 4 questions · 3 repair rounds</p>
+<div class="split" style="gap:48px">
+<div class="stack" style="gap:20px; justify-content:flex-start">
+<div class="block"><p class="label">TASKS</p><p class="small-ink">4 dev tasks to build the system; <span class="ph">[N]</span> held-out tasks, drafted in an isolated session and frozen before any system ran on them.</p></div>
+<div class="block"><p class="label">EACH TASK</p><p class="small-ink">A request, a reference spec and ACES config, and hidden boundary patients, such as a readmission at exactly day 30; a mutation check shows they catch small config changes. A simulated user answers from the reference spec.</p></div>
+</div>
+<div class="card" style="width:780px; gap:12px">
 <p class="label">PRIMARY METRIC</p>
 <h3>Whole-task correctness</h3>
-<p class="body ink">The same rows (patient, prediction time, label) as the reference, on the MIMIC-IV demo and on every hidden patient.</p>
-<p class="small" style="margin-top:auto">Also: clarification recall and precision, repaired and regressed configs, tokens, calls and time.</p>
-<p class="small">Uncertainty: Wilson 95% intervals; exact sign test on paired tasks.</p>
+<p class="small-ink">The same rows (patient, prediction time, label) as the reference, on the MIMIC-IV demo and on every hidden patient.</p>
+<p class="small" style="margin-top:auto">Also: clarification recall and precision, repaired and regressed configs, tokens and time.</p>
+<p class="small">Wilson 95% intervals; exact sign test, paired by task.</p>
 </div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>How we evaluate. We used four dev tasks to build the system. The [N] held-out tasks were drafted in a separate, isolated session, reviewed and frozen before any system ran on them, and the system itself was frozen before that.
+<aside>We compare three systems. The single agent is the baseline: one agent with every tool, which asks its own questions, writes its own test patients and repairs its own config. The fixed workflow calls the planner and all five specialists in a fixed order, the independent auditor tests the config, and every specialist reviews each repair. The adaptive graph calls only the specialists triage picks, and code routes each repair by the kind of failure. All three share the same model, tools, token cap, question cap and repair cap, so a difference comes from the structure, not from a bigger budget.
 
-Each task has a request, a reference spec and ACES config, and hidden boundary patients, such as a readmission at exactly day 30. A mutation check shows that those patients catch small changes to the config. A simulated user answers questions from the reference spec, one plain sentence per decision.
+We built the system on four dev tasks. The [N] held-out tasks were drafted in a separate, isolated session and frozen before any system ran on them; the system was frozen first. Each task has a request, a reference spec and config, and hidden boundary patients such as a readmission at exactly day 30, and a mutation check shows those patients catch small config changes. A simulated user answers from the reference spec.
 
-Correct means every row matches the reference: on the real demo data and on every hidden patient. A task that is right on the demo but wrong on day 30 counts as wrong. We also report clarification recall and precision, repaired and regressed configs, and cost, with Wilson intervals and a paired sign test.</aside>
+Correct means every row matches the reference, on the real demo data and on every hidden patient: a task that is right on the demo but wrong on day 30 counts as wrong. We report Wilson intervals and a paired sign test.</aside>
 </section>

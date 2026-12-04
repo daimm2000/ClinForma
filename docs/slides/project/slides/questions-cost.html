@@ -1,12 +1,12 @@
 <section id="questions-cost" data-transition="fade">
 <div class="head">
 <p class="eyebrow">03 · EVALUATION</p>
-<h2>Questions asked and tokens spent</h2>
+<h2>Questions, cost and use</h2>
 </div>
 <div class="res">
 <div class="frame res-chart">
 <p class="label">CHART AFTER THE FORMAL RUN</p>
-<p class="body center">Clarification recall and precision, and median tokens with their interquartile range, per system</p>
+<p class="body center">Clarification recall (the share of the open decisions a task needs that the system asked about) and median tokens with their interquartile range, per system</p>
 </div>
 <div class="res-side">
 <table class="tbl">
@@ -15,14 +15,19 @@
 <tr><td class="rowh">Fixed workflow</td><td class="cell-ph">[%]</td><td class="cell-ph">[%]</td><td class="cell-ph">[k]</td><td class="cell-ph">[$]</td></tr>
 <tr><td class="rowh">Adaptive graph</td><td class="cell-ph">[%]</td><td class="cell-ph">[%]</td><td class="cell-ph">[k]</td><td class="cell-ph">[$]</td></tr>
 </table>
-<p class="body">Recall: the share of the decisions a task needs that the system asked about.</p>
-<p class="claim">H2, adaptive vs fixed: correct <span class="ph">[k/N]</span> vs <span class="ph">[k/N]</span>; median tokens <span class="ph">[k]</span> vs <span class="ph">[k]</span>.</p>
+<p class="claim">H2: recall fixed <span class="ph">[%]</span> and adaptive <span class="ph">[%]</span> vs single <span class="ph">[%]</span></p>
+<p class="claim">H3, tokens: adaptive <span class="ph">[k]</span> vs fixed <span class="ph">[k]</span> (median)</p>
 </div>
+</div>
+<div class="use-row">
+<div class="fact col"><p class="label">IN USE</p><p class="small-ink">Adaptive: median <span class="ph">[s]</span> s and about <span class="ph">[$]</span> per task at list price.</p></div>
+<div class="fact col"><p class="label">OUTPUT</p><p class="small-ink">A plain ACES config; the same file runs on full MIMIC-IV built with the same ETL (MIMIC_IV_MEDS 0.5.0).</p></div>
+<div class="fact col"><p class="label">EXTEND</p><p class="small-ink">A new specialty is one prompt file; the tools are served over MCP; at most 4 questions, each with a patient.</p></div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>Where does the difference come from? A correct task needs the right questions. Clarification recall is the share of the decisions a task needs that the system asked about; precision is the share of its questions that were about such decisions.
+<aside>Where does the difference come from? A correct task needs the right questions. Recall is the share of the decisions a task needs that the system asked about; precision is the share of its questions that were about such decisions.
 
-[Check against the held-out numbers before saying, for example, that the single agent asks fewer of the right questions and guesses more.]
+H2 says both multi-agent systems have higher recall than the single agent: here fixed [%] and adaptive [%], against [%]. [Check against the held-out numbers before saying, for example, that the single agent asks fewer of the right questions and guesses more.] H3, the token part: the adaptive graph used a median of [k] tokens per task, the fixed workflow [k], because it skips the specialists a request does not need.
 
-For H2, compare adaptive and fixed: correctness [k of N] against [k of N], and median tokens [k] against [k]. The adaptive graph skips the specialists a request does not need, which is where the savings come from.</aside>
+In use: an adaptive run took a median of [s] seconds, about [$] at API list price. The output is a plain ACES config, so the same file runs on full MIMIC-IV built with the same ETL version; we have not run that yet, it is for the report. A new specialty is one prompt file, and the tools are served over MCP, so any MCP client can use them.</aside>
 </section>

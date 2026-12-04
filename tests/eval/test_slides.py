@@ -57,7 +57,7 @@ def test_fill_sheet_has_every_slide_value():
     assert "| Single agent | 1/3 | 6–79% | 1 | 1 |" in md
     assert "- adaptive vs single: p = 1.000 (only adaptive correct on 1 task, only single on 0; 3 tasks in all)" in md
     assert "| Adaptive graph | 100% | 50% | 80k | $0.20 |" in md
-    assert "- H2, adaptive vs fixed: correct 2/3 vs 2/3; median tokens 80k vs 120k" in md
+    assert "- H3, adaptive vs fixed: correct 2/3 vs 2/3; median tokens 80k vs 120k" in md
     assert ("- repaired 2/3 · regressed 1/3 · correct before the audit 3/6, after it 4/6" in md)
 
 

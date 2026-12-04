@@ -1,55 +1,60 @@
-<section id="patients" data-transition="fade">
+<section id="patients" data-transition="fade" style="gap:28px">
 <div class="head">
 <p class="eyebrow">01 · PROBLEM</p>
-<h2>Two patients, two reasonable answers</h2>
+<h2>One request, many open decisions</h2>
 </div>
-<div class="diagram" style="height:500px">
-<svg aria-label="Two patient timelines. Patient A is discharged on day 0 and readmitted on exactly day 30. Patient B is discharged on day 0 and dies at home on day 10. A shaded band marks the 30-day outcome window after discharge." style="position:absolute; left:0; top:0" width="1664" height="500" viewBox="0 0 1664 500">
-<rect x="280" y="108" width="660" height="44" rx="6" fill="#EBD3E3"/>
-<line x1="240" y1="130" x2="1000" y2="130" stroke="#5F6673" stroke-width="3" stroke-linecap="round"/>
-<line x1="280" y1="152" x2="280" y2="164" stroke="#5F6673" stroke-width="2"/>
-<line x1="500" y1="152" x2="500" y2="164" stroke="#5F6673" stroke-width="2"/>
-<line x1="720" y1="152" x2="720" y2="164" stroke="#5F6673" stroke-width="2"/>
-<line x1="940" y1="152" x2="940" y2="164" stroke="#5F6673" stroke-width="2"/>
-<circle cx="280" cy="130" r="12" fill="#171A21" stroke="#F6F5F1" stroke-width="4"/>
-<circle cx="940" cy="130" r="12" fill="#8E2A6E" stroke="#F6F5F1" stroke-width="4"/>
-<rect x="280" y="368" width="660" height="44" rx="6" fill="#EBD3E3"/>
-<line x1="240" y1="390" x2="500" y2="390" stroke="#5F6673" stroke-width="3" stroke-linecap="round"/>
-<line x1="500" y1="390" x2="1000" y2="390" stroke="#5F6673" stroke-width="3" stroke-dasharray="10 10"/>
-<line x1="280" y1="412" x2="280" y2="424" stroke="#5F6673" stroke-width="2"/>
-<line x1="500" y1="412" x2="500" y2="424" stroke="#5F6673" stroke-width="2"/>
-<line x1="720" y1="412" x2="720" y2="424" stroke="#5F6673" stroke-width="2"/>
-<line x1="940" y1="412" x2="940" y2="424" stroke="#5F6673" stroke-width="2"/>
-<circle cx="280" cy="390" r="12" fill="#171A21" stroke="#F6F5F1" stroke-width="4"/>
-<circle cx="500" cy="390" r="11" fill="#F6F5F1" stroke="#171A21" stroke-width="4"/>
+<div class="block" style="gap:12px">
+<p class="request">“Predict 30-day readmission among adults with heart failure.”</p>
+<p class="open"><b>Left open:</b> which codes mean heart failure · every admission or each patient’s first · readmitted on exactly day 30 · dies at home before day 30 · stays that end in death</p>
+</div>
+<div class="diagram" style="height:330px">
+<svg aria-label="Two patient timelines on a shared day axis. Patient A is discharged on day 0 and readmitted on exactly day 30. Patient B is discharged on day 0 and dies at home on day 10. A shaded band marks the 30-day outcome window after discharge." style="position:absolute; left:0; top:0" width="1664" height="330" viewBox="0 0 1664 330">
+<rect x="280" y="78" width="660" height="44" rx="6" fill="#EBD3E3"/>
+<line x1="240" y1="100" x2="1000" y2="100" stroke="#5F6673" stroke-width="3" stroke-linecap="round"/>
+<circle cx="280" cy="100" r="12" fill="#171A21" stroke="#F6F5F1" stroke-width="4"/>
+<circle cx="940" cy="100" r="12" fill="#8E2A6E" stroke="#F6F5F1" stroke-width="4"/>
+<rect x="280" y="208" width="660" height="44" rx="6" fill="#EBD3E3"/>
+<line x1="240" y1="230" x2="500" y2="230" stroke="#5F6673" stroke-width="3" stroke-linecap="round"/>
+<line x1="500" y1="230" x2="1000" y2="230" stroke="#5F6673" stroke-width="3" stroke-dasharray="10 10"/>
+<line x1="280" y1="252" x2="280" y2="264" stroke="#5F6673" stroke-width="2"/>
+<line x1="500" y1="252" x2="500" y2="264" stroke="#5F6673" stroke-width="2"/>
+<line x1="720" y1="252" x2="720" y2="264" stroke="#5F6673" stroke-width="2"/>
+<line x1="940" y1="252" x2="940" y2="264" stroke="#5F6673" stroke-width="2"/>
+<circle cx="280" cy="230" r="12" fill="#171A21" stroke="#F6F5F1" stroke-width="4"/>
+<circle cx="500" cy="230" r="11" fill="#F6F5F1" stroke="#171A21" stroke-width="4"/>
 </svg>
-<p class="pt-name" style="position:absolute; left:0; top:112px; width:200px">Patient A</p>
-<p class="pt-name" style="position:absolute; left:0; top:372px; width:200px">Patient B</p>
-<p class="win" style="position:absolute; left:460px; top:66px; width:300px">30-day outcome window</p>
-<p class="ev" style="position:absolute; left:200px; top:74px; width:160px">discharged</p>
-<p class="ev" style="position:absolute; left:840px; top:40px; width:200px">readmitted on exactly day 30</p>
-<p class="ev" style="position:absolute; left:200px; top:334px; width:160px">discharged</p>
-<p class="ev" style="position:absolute; left:400px; top:300px; width:200px">dies at home on day 10</p>
-<p class="tick" style="position:absolute; left:230px; top:170px; width:100px">day 0</p>
-<p class="tick" style="position:absolute; left:450px; top:170px; width:100px">day 10</p>
-<p class="tick" style="position:absolute; left:670px; top:170px; width:100px">day 20</p>
-<p class="tick" style="position:absolute; left:890px; top:170px; width:100px">day 30</p>
-<p class="tick" style="position:absolute; left:230px; top:430px; width:100px">day 0</p>
-<p class="tick" style="position:absolute; left:450px; top:430px; width:100px">day 10</p>
-<p class="tick" style="position:absolute; left:670px; top:430px; width:100px">day 20</p>
-<p class="tick" style="position:absolute; left:890px; top:430px; width:100px">day 30</p>
-<div class="outcome" style="position:absolute; left:1080px; top:56px; width:584px">
+<p class="pt-name" style="position:absolute; left:0; top:82px; width:200px">Patient A</p>
+<p class="pt-name" style="position:absolute; left:0; top:212px; width:200px">Patient B</p>
+<p class="win" style="position:absolute; left:460px; top:44px; width:300px">30-day outcome window</p>
+<p class="ev" style="position:absolute; left:200px; top:44px; width:160px">discharged</p>
+<p class="ev" style="position:absolute; left:760px; top:44px; width:360px">readmitted on exactly day 30</p>
+<p class="ev" style="position:absolute; left:200px; top:174px; width:160px">discharged</p>
+<p class="ev" style="position:absolute; left:360px; top:174px; width:280px">dies at home on day 10</p>
+<p class="tick" style="position:absolute; left:230px; top:270px; width:100px">day 0</p>
+<p class="tick" style="position:absolute; left:450px; top:270px; width:100px">day 10</p>
+<p class="tick" style="position:absolute; left:670px; top:270px; width:100px">day 20</p>
+<p class="tick" style="position:absolute; left:890px; top:270px; width:100px">day 30</p>
+<div class="outcome" style="position:absolute; left:1144px; top:16px; width:520px">
 <p class="outcome-q">Does day 30 count?</p>
 <p class="outcome-a">If day 30 counts → <b>positive</b></p>
 <p class="outcome-a">If only before day 30 → <b>negative</b></p>
 </div>
-<div class="outcome" style="position:absolute; left:1080px; top:316px; width:584px">
-<p class="outcome-q">Dies before day 30, never readmitted:</p>
+<div class="outcome" style="position:absolute; left:1144px; top:176px; width:520px">
+<p class="outcome-q">Dies at home on day 10:</p>
 <p class="outcome-a">Keep the sample → <b>negative</b></p>
 <p class="outcome-a">Leave it out → <b>no row at all</b></p>
 </div>
 </div>
-<p class="body" style="width:1400px">Both definitions are reasonable, and the request does not choose. A system that guesses gets these patients wrong whenever its guess differs from what the user meant.</p>
+<div class="terms-row">
+<p class="term-inline"><b>MEDS</b> EHR data as timestamped events per patient</p>
+<p class="term-inline"><b>ACES</b> configs that extract a cohort and its labels from MEDS data</p>
+<p class="term-inline"><b>Cohort</b> the patients and time points a task uses</p>
+<p class="term-inline"><b>Prediction time</b> when the model predicts; only earlier data may be used</p>
+</div>
 <div class="foot"><p class="foot-text">ClinForma · Problem</p><p class="foot-text pn"></p></div>
-<aside>Here is what that means for single patients. Patient A is discharged and back in the hospital exactly 30 days later. Is that a readmission within 30 days? Both answers are reasonable. Patient B dies at home on day 10 and is never readmitted. Is that a negative, or is the sample left out because we never saw the full 30 days? The request doesn’t say. A system that guesses gets these patients wrong whenever its guess differs from what the user meant, and a model trained on the result learns from wrong labels.</aside>
+<aside>Take one request: predict 30-day readmission among adults with heart failure. It sounds complete, but it leaves at least five decisions open: which codes mean heart failure, whether every admission is a sample or only each patient’s first, whether a readmission on exactly day 30 counts, what happens to a patient who dies at home before day 30, and whether stays that end in death are in the cohort at all.
+
+Here is what that means for single patients. Patient A is back in the hospital exactly 30 days after discharge: positive if day 30 counts, negative if not. Patient B dies at home on day 10 and is never readmitted: a negative if we keep the sample, no row at all if we leave it out. Both answers are reasonable, and the request does not choose. A config built on a guess still runs without errors, and a model trained on it learns from wrong labels.
+
+Four terms at the bottom: MEDS is the data format, ACES the config language, the cohort is the patients and time points a task uses, and the prediction time is when the model predicts.</aside>
 </section>

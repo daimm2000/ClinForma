@@ -1,41 +1,53 @@
 {
   "v": 5,
-  "createdOnFiles": {"v": 1, "at": "2026-12-03T19:03:14Z"},
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-03T19:03:14Z"
+  },
   "lists": "css",
-  "format": {"v": 1, "shared": ["project/deck.css"]},
+  "format": {
+    "v": 1,
+    "shared": [
+      "project/deck.css"
+    ]
+  },
   "title": "ClinForma: Dec 7 presentation (draft)",
   "cover": "cover",
   "order": [
     "cover",
-    "decisions",
     "patients",
-    "gap",
     "question",
     "architecture",
-    "design",
-    "demo",
-    "use",
     "evaluation",
-    "systems",
     "correctness",
     "questions-cost",
     "auditor",
-    "cases",
+    "takeaways",
+    "systems",
+    "design",
     "limitations",
-    "takeaways"
+    "cases",
+    "use",
+    "demo",
+    "decisions",
+    "gap"
   ],
   "sections": {
     "problem": {
-      "description": "Problem: one request leaves label-changing decisions open, and a config that runs can still encode the wrong task.",
+      "description": "Problem: one request leaves label-changing decisions open, and a config can run and still encode the wrong task.",
       "start": "cover"
     },
     "contributions": {
-      "description": "Contributions: how ClinForma proposes, asks and audits, the live demo, and what it costs.",
+      "description": "Contributions: agents propose and code decides; then the live demo.",
       "start": "architecture"
     },
     "evaluation": {
-      "description": "Evaluation: held-out correctness, questions and cost, the auditor, case studies and limitations.",
+      "description": "Evaluation: held-out correctness, questions and cost, the auditor, limits and takeaways.",
       "start": "evaluation"
+    },
+    "backup": {
+      "description": "Backup slides for questions, not presented.",
+      "start": "systems"
     }
   },
   "faces": {

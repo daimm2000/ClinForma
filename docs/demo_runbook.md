@@ -11,7 +11,7 @@ the replay and the recording are fallbacks, and each is labelled as such on scre
 - For quick rehearsals, tick **Reuse cached LLM replies (rehearsal)** in the sidebar: a run you have already
   made then plays back from the cache in a few seconds. Untick it for the real demo.
 
-## 30 minutes before the slot
+## 30 minutes before the slot (2:30 pm)
 
 ```bash
 cd ClinForma
@@ -32,26 +32,46 @@ streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptiv
 Keep the live app in the front browser tab and the replay in a second tab. Close other apps; turn off
 notifications.
 
-## The script (about 5 minutes)
+## The script (3:30 live, inside a 4-minute block after slide 4)
 
 The request is preloaded: "Predict 30-day readmission among adults with heart failure." The system is
-`adaptive` (sidebar). Press **Run**. A live run takes about 1–2 minutes; talk through each section as it fills.
+`adaptive` (sidebar) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:04. Model time
+is about 1 minute (53–76 s in Dec 3 runs); the run waits at each question until you click, so the human
+answers add to that. Phase times below come from the saved UI run (9 calls, 73 s of model time).
 
-1. **Triage** (section 1). "Triage reads the request and lists which decisions it leaves open. It calls the
-   cardiology specialist for heart failure and skips the others, with a reason for each."
-2. **Questions** (section 2). "These are the only questions the user sees, at most four. Each comes with a
-   concrete patient whose label differs between the two answers. Here: readmitted exactly on day 30, positive
-   or not?" Answer as the clinician would (for the scripted story: day 30 counts; every stay is a sample;
-   death at home before day 30 is a negative; include the combination heart-failure codes).
-3. **Spec** (section 3). "Every field shows who decided it: the request, the user, the planner or a
-   specialist. Code enforces who may write which field."
-4. **Config** (section 4). "The implementer turns the spec into an ACES config. It must run on the demo
-   data before anyone tests it."
-5. **Audit** (section 5). "The auditor wrote these patients from the spec, without seeing the config. If a
-   patient fails, a review step decides whether the config, the spec or the expectation is wrong, and code
-   sends it to the right agent. Then every patient runs again." Point at the round that failed and the round
-   that passed.
-6. **Result** (section 6). "The final cohort on the demo data: rows, positives, and the cost of the run."
+- **0:00–0:10, triage call.** Name the request from slide 2. Point at the sidebar: claude-sonnet-5-5 at effort
+  low, tools over MCP, caps of 4 questions, 600,000 tokens and 3 repair rounds. The step tracker's "Now:" line
+  shows each model call.
+- **About 0:10, section 1, Triage.** "Triage lists the decisions the request leaves open and calls the
+  specialists it needs, with a reason for each one it calls or skips." (In the saved run: cardiology called;
+  critical care, lab, nephrology and pharmacy skipped.)
+- **0:10–0:40, proposals (about 30 s of waiting).** Design choice 1: "Each field of the spec has one owner;
+  code enforces who may write it and never overwrites the user's answers. The agents propose; code decides."
+- **About 0:40–1:45, section 2, Questions.** Design choice 2 on the first card (about 25 s): "Two options, a
+  concrete patient, and the label that patient gets under each. Code rejects any question without such a
+  patient, and there are at most four." Then about 13 s per card; tie the censoring card to patient B and
+  the day-30 card to patient A. Answer with the scripted story: every stay is a sample; include the
+  combination heart-failure codes; death at home before day 30 is a negative; day 30 counts. Read the options
+  in the card itself: the buttons cut them at 60 characters.
+- **1:45–2:15, sections 3 and 4.** "Every field shows who decided it." The config appears about 8 s after the
+  last answer, with the rows and positives it gives on the demo data. While the auditor finishes, design
+  choice 3: "The auditor wrote its patients from the spec, in parallel, and never saw this config." One
+  reliability sentence: "Preflight runs before every demo, Retry resumes from the completed calls, and a
+  replay is labelled as one."
+- **About 2:15–2:30, sections 5 and 6, Audit and Result.** Open the failed round, read the FAIL row
+  (expected against produced) and the failure-review table (the verdict and where code sent it); then the
+  round that passed. Result: samples, positives, prevalence, calls, tokens and time.
+- **2:30–3:30, walkthrough.** Scroll back to one question card and to the spec's "decided by" column. Close
+  with "one request, four questions, about a minute of model time, and a config tested on synthetic boundary
+  patients". If round 1 passed, say: "All passed the first time; slide 8 shows a config the audit caught."
+  Never quote the replay's numbers during a live run.
+
+**Time box.** If no audit round is on screen by 3:06:50, switch to the replay, press **Show all**, narrate
+sections 5 and 6 in 30 s, and be back on the slides by 3:07:50.
+
+**Only if the 2:35 pm check run took over 2 minutes of model time:** press **Run** at about 2:59 during
+setup and let it wait at the first question, then start the demo at section 1 and say that the run was
+started at the top of the slot. (Starting earlier saves nothing more: the run waits for the answers.)
 
 ## When something goes wrong
 
