@@ -29,13 +29,14 @@ or fail, and retries.
 
 Our research question, from the project proposal, is whether selectively involving the relevant specialty
 agents makes the translation of clinical research requests into executable EHR tasks more correct and more
-efficient. We wrote three hypotheses before any held-out run:
+efficient. We fixed four claims in an analysis plan before any held-out run:
 \begin{itemize}
-\item[H1] An independent auditor lowers the rate of configurations that run but are wrong.
-\item[H2] Both multi-agent systems ask about more of the decisions that matter (higher clarification recall)
-than a single agent does.
-\item[H3] The adaptive system is about as correct as a fixed workflow that consults every specialist, and it
-uses fewer tokens.
+\item[P] The adaptive system is correct more often than the single agent. This is the primary claim.
+\item[H1] The independent auditor lowers the rate of configurations that run but are wrong.
+\item[H2] Both multi-agent systems receive more must-ask answers (key-matched) than the single agent: answers to
+the decisions that the request leaves open and that change some label.
+\item[H3] The adaptive system uses fewer tokens than a fixed workflow that consults every specialist, and it is
+not worse in correctness by 20 points or more.
 \end{itemize}
 
 This report makes four contributions:
@@ -48,7 +49,8 @@ that finds details the patients do not test, and a deterministic simulated user 
 three with the same model, tools, token cap and question cap, on \ph{N} held-out tasks written in an isolated
 session and frozen before any system ran on them (Section~\ref{sec:results}).
 \item Open code, with the tools served over the Model Context Protocol (MCP)~\cite{mcp2024announce}, a live
-demo, and scripts for a downstream experiment on full MIMIC-IV~\cite{johnson2023mimiciv}.
+demo, and scripts that score every run on full MIMIC-IV~\cite{johnson2023mimiciv} and run a downstream
+experiment there, without patient-level data reaching a language model.
 \end{itemize}
 Throughout, we keep measured results apart from features that we built but did not evaluate.
 

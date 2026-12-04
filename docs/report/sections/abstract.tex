@@ -9,7 +9,8 @@ patient's label, and every question must carry such a patient. An auditing agent
 their expected labels from the specification before it sees the configuration, and code routes each failure to
 the agent that can fix it. We compare ClinForma with a single agent that repairs its own work and with a fixed
 workflow that consults every specialist, all with the same model, tools and budgets, on \ph{N} held-out tasks
-that were written in an isolated session and frozen before any system ran on them. \ph{Results: whole-task
-correctness per system with 95\% intervals; clarification recall; median tokens.} \ph{One sentence on what the
+that were written in an isolated session and frozen before any system ran on them. The systems see only the
+100-patient MIMIC-IV demo; every run is scored on full MIMIC-IV and on hidden boundary patients. \ph{Results:
+whole-task correctness per system with 95\% intervals; must-ask answers received (key-matched); median tokens.} \ph{One sentence on what the
 results mean, including the auditor's effect.}
 \end{abstract}

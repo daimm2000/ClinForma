@@ -1,15 +1,24 @@
-"""The case-study renderer works on a saved run, with and without a score."""
-from clinforma.eval.case_study import case_study_md, load_run, main
+"""The case-study renderer works on a saved run, with and without a score, and takes the run's status from a batch."""
+import json
+import shutil
+
+import pytest
+
+from clinforma.eval import fulldata
+from clinforma.eval.case_study import HELDOUT_LINE, case_study_md, load_run, main
 from clinforma.paths import REPO_ROOT
 
 REPLAY = REPO_ROOT / "demo" / "replays" / "hf_adaptive"
+RUN_ID = "20261203-125108-adaptive-adhoc-r320268-985c"
+STAMPED = fulldata.PREVIEW_STAMP + "\n\n"
 
 
 def test_case_study_of_the_saved_demo_run(capsys, tmp_path):
     state, events, score = load_run(REPLAY)
-    assert score is None
+    assert score is None and state.run_id == RUN_ID
     md = case_study_md(state, events, title="HF demo")
-    assert md.startswith("## HF demo\n")
+    assert md.startswith(STAMPED + "## HF demo\n")                 # no batch: a demo preview (analysis plan §3)
+    assert f"Run `{RUN_ID}`: **done**, not scored (demo preview; stopped: audit_pass)." in md
     for part in ("**Request.** Predict 30-day readmission", "**Triage.** Open decisions:", "**Questions asked.**",
                  "| 1 | planner | `cohort.sampling` |", "**Spec: who decided what.**", "- Round 1: 7/8 patients pass.",
                  "  - Patient #4 (cohort.inclusion.adult):", "- Round 2: 8/8 patients pass."):
@@ -17,6 +26,7 @@ def test_case_study_of_the_saved_demo_run(capsys, tmp_path):
     out = tmp_path / "cs.md"
     main([str(REPLAY), "--out", str(out)])
     assert out.read_text() == capsys.readouterr().out.rstrip("\n") + "\n"
+    assert out.read_text().startswith(STAMPED)
 
 
 def test_case_study_score_section_hides_details_unless_asked():
@@ -27,4 +37,126 @@ def test_case_study_score_section_hides_details_unless_asked():
              "calls": 9, "seconds": 70, "details": {"hidden_diffs": {"9000001": "secret"}}}
     md = case_study_md(state, events, score)
     assert "**correct**" in md and "81 rows, 21 positive (reference 81, 21)" in md and "secret" not in md
+    assert "(must-ask answers received (key-matched): 1.0; precision: 1.0)" in md       # plan §14's name
+    # no batch: the run's own score, made on the demo data, and it says so
+    assert "- On the demo data and the hidden patients, before the audit the config was right; repair rounds: 1." in md
     assert "secret" in case_study_md(state, events, score, details=True)
+
+
+# ---------------------------------------------------------------------------------------------- --batch
+
+ROW = {"run_id": RUN_ID, "system": "adaptive", "label": "adaptive", "task_id": "hf_demo", "task_set": "dev",
+       "run_index": 0, "status": "runs_but_wrong", "correct": False, "runs": True}
+FULL = {"full_variant": "strict", "full_runs": True, "full_equal": False, "full_n_only_reference": "1-9",
+        "full_n_only_config": 0, "full_n_label_differs": 12, "demo_status": "correct"}
+
+
+def batch(folder, rows, full=False):
+    folder.mkdir()
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if full:
+        (folder / fulldata.PROVENANCE).write_text("{}")
+    return folder
+
+
+def test_the_status_comes_from_the_row_of_a_preview_batch(tmp_path, capsys):
+    other = dict(ROW, run_id="another-run", status="correct", correct=True)
+    d = batch(tmp_path / "dev-x", [other, ROW])
+    main([str(REPLAY), "--batch", str(d)])
+    md = capsys.readouterr().out
+    assert md.startswith(STAMPED) and HELDOUT_LINE not in md
+    assert f"Run `{RUN_ID}`: **runs_but_wrong** on the demo data and the hidden patients (demo preview;" in md
+    failed = batch(tmp_path / "dev-y", [dict(ROW, status="correct", correct=True, failure_class="system_error")])
+    main([str(REPLAY), "--batch", str(failed)])
+    assert "**failed (system failure)**" in capsys.readouterr().out          # analysis plan §9
+
+
+def test_a_batch_scored_on_the_full_data_gives_the_full_data_status_and_no_stamp(tmp_path, capsys):
+    d = batch(tmp_path / "dev-full", [dict(ROW, **FULL)], full=True)
+    main([str(REPLAY), "--batch", str(d), "--title", "HF"])
+    md = capsys.readouterr().out
+    assert md.startswith("## HF\n") and "DEMO PREVIEW" not in md and "demo preview" not in md
+    assert f"Run `{RUN_ID}`: **runs_but_wrong** on full MIMIC-IV and the hidden patients (stopped:" in md
+    assert ("- Full MIMIC-IV (strict): the final config runs: True; rows equal to the reference's: False; rows only "
+            "the reference has: 1-9, only the config: 0, same key with another label: 12.") in md
+    assert "on the demo data: correct" in md
+
+
+def test_the_full_data_line_bands_small_counts_and_gives_the_counts_of_the_row_s_variant(tmp_path, capsys):
+    # a count from 1 to 9 is shown as "1-9" whatever the row holds (a disclosure control); a row scored under s1
+    # gives its s1 verdict and counts
+    strict = batch(tmp_path / "dev-strict", [dict(ROW, **dict(FULL, full_n_only_reference=3))], full=True)
+    main([str(REPLAY), "--batch", str(strict)])
+    assert "rows only the reference has: 1-9, only the config: 0, same key with another label: 12." in \
+        capsys.readouterr().out
+    s1 = dict(ROW, **dict(FULL, full_variant="s1", full_equal_s1=True, full_n_only_reference_s1=0,
+                          full_n_only_config_s1=5, full_n_label_differs_s1=40))
+    main([str(REPLAY), "--batch", str(batch(tmp_path / "dev-s1", [s1], full=True))])
+    assert ("- Full MIMIC-IV (s1): the final config runs: True; rows equal to the reference's: True; rows only the "
+            "reference has: 0, only the config: 1-9, same key with another label: 40.") in capsys.readouterr().out
+
+
+AUDITED = {"audited": True, "pre_audit_status": "runs_but_wrong", "pre_audit_correct": False, "repaired": True,
+           "regressed": False, "repair_rounds": 1}
+
+
+def scored_copy(tmp_path, **score):
+    """The saved run with a score.json of its own, made on the demo data."""
+    run = tmp_path / "run"
+    shutil.copytree(REPLAY, run)
+    (run / "score.json").write_text(json.dumps({"status": "correct", "demo_rows": 81, "demo_positive": 21,
+                                                "ref_rows": 81, "ref_positive": 21, "demo_equal": True,
+                                                "hidden_failed": 0, "repair_rounds": 1, **score}))
+    return run
+
+
+def test_the_audit_line_of_a_full_data_batch_is_the_full_data_s_and_the_demo_s_is_labelled(tmp_path, capsys):
+    # review C-B: right on the demo data before the audit, wrong on the full data before it and repaired (the
+    # repaired case of plan §13 is picked by the full-data fields), and the case study must not say "right"
+    run = scored_copy(tmp_path, pre_audit_correct=True)
+    row = {**ROW, **FULL, **AUDITED, "status": "correct", "correct": True, "full_equal": True,
+           "demo_pre_audit_status": "correct", "demo_status": "correct"}
+    d = batch(tmp_path / "dev-full", [row], full=True)
+    main([str(run), "--batch", str(d)])
+    md = capsys.readouterr().out
+    assert ("- The audit, on full MIMIC-IV and the hidden patients: before it the config was runs but wrong, after it "
+            "correct (repaired); repair rounds: 1. On the demo data: correct before it, correct after it.") in md
+    assert "the config was right" not in md and "Before the audit" not in md
+    assert "- Demo data: 81 rows, 21 positive (reference 81, 21); rows equal: True." in md
+
+
+def test_the_audit_line_of_a_preview_batch_is_the_row_s(tmp_path, capsys):
+    run = scored_copy(tmp_path, pre_audit_correct=True)          # an older score.json: the row is what counts
+    d = batch(tmp_path / "dev-x", [{**ROW, **AUDITED, "repaired": False}])
+    main([str(run), "--batch", str(d)])
+    md = capsys.readouterr().out
+    assert ("- The audit, on the demo data and the hidden patients: before it the config was runs but wrong, after "
+            "it runs but wrong; repair rounds: 1.") in md
+    assert "the config was right" not in md
+    never = batch(tmp_path / "dev-y", [dict(ROW, audited=False, pre_audit_status="runs_but_wrong")])
+    main([str(REPLAY), "--batch", str(never)])                   # no score.json: the row still gives the line
+    assert "- Not audited: the final config is the config it had before any audit." in capsys.readouterr().out
+
+
+def test_a_heldout_batch_not_scored_on_the_full_data_is_refused_unless_a_preview_is_asked_for(tmp_path, capsys):
+    d = batch(tmp_path / "heldout-x", [dict(ROW, task_set="heldout")])
+    with pytest.raises(SystemExit):
+        main([str(REPLAY), "--batch", str(d)])
+    err = capsys.readouterr().err
+    assert "fullscore apply" in err and fulldata.PREVIEW_OPTION in err
+    out = tmp_path / "cs.md"
+    main([str(REPLAY), "--batch", str(d), fulldata.PREVIEW_OPTION, "--out", str(out)])
+    assert capsys.readouterr().out.rstrip("\n") + "\n" == out.read_text()
+    md = out.read_text()
+    assert md.startswith(HELDOUT_LINE + "\n\n" + STAMPED) and HELDOUT_LINE.startswith("For Howie's eyes:")
+    full = batch(tmp_path / "heldout-full", [dict(ROW, task_set="heldout", **FULL)], full=True)
+    main([str(REPLAY), "--batch", str(full)])
+    md = capsys.readouterr().out
+    assert md.startswith(HELDOUT_LINE + "\n\n## ") and "DEMO PREVIEW" not in md
+
+
+def test_a_batch_without_the_run_is_an_error(tmp_path, capsys):
+    d = batch(tmp_path / "dev-x", [dict(ROW, run_id="another-run")])
+    with pytest.raises(SystemExit):
+        main([str(REPLAY), "--batch", str(d)])
+    assert "has no score row of run" in capsys.readouterr().err

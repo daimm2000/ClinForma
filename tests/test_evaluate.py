@@ -1101,10 +1101,11 @@ def summary_of(lab, name="b") -> dict:
 
 def test_the_report_says_which_planned_cells_the_table_does_not_count(lab):
     # single/t2 dies in system code: no score row. fixed/t1 ends on a validation failure after a config that scores
-    # correct: a system_error row with correct true. Under the analysis plan (§9) both are incorrect runs.
+    # correct: a system_error row with correct true. Under the analysis plan (§9) both are incorrect runs, and the
+    # table counts them so (report.py).
     lab.plan({"single/t2/r0": ["crash"], "fixed/t1/r0": [{"end": "validation", "status": "correct"}]})
     code, out = lab.run()
-    assert code == 0 and "| single | 1 | 1/1 = 100%" in out and "| fixed | 2 | 2/2 = 100%" in out      # rows only
+    assert code == 0 and "| single | 2 | 1/2 = 50%" in out and "| fixed | 2 | 1/2 = 50%" in out
     summary = summary_of(lab)
     assert set(summary) == {"preview", "labels", "systems", "paired", "cells"} and summary["systems"]["fixed"]["n_runs"] == 2
     assert summary["cells"] == {"runs": 1, "tasks": 2, "rows_not_planned": 0, "labels": {

@@ -3,11 +3,17 @@
 Static PNGs for the slides and the report; the table (table.md) is their table view. Each system keeps one
 colour in every figure (fixed order, never by rank), and every mark is also named by its axis label, so
 colour never carries identity alone.
+
+``write_figures`` calls ``fulldata.check`` on the folder first (analysis plan §3): a folder that is not scored on the
+full data is a demo preview, and every figure of a preview carries ``fulldata.PREVIEW_STAMP`` above everything else
+in it, inside the saved image. A held-out folder that is not scored on the full data is refused unless the caller
+passes ``demo_preview=True`` (``report.write_report`` passes its own flag).
 """
 
 from __future__ import annotations
 
 import math
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -15,12 +21,15 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
+from clinforma.eval.fulldata import check  # noqa: E402
+
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 FIXED_SLOT = {"single": 0, "fixed": 1, "adaptive": 2}
 STATUS = [("correct", "Correct", "#0aac23", "#ffffff"), ("runs_but_wrong", "Runs but wrong", "#fbb315", "#0b0b0b"),
           ("failed", "Failed", "#dc3c3d", "#ffffff")]
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 PRETTY = {"single": "Single agent", "fixed": "Fixed workflow", "adaptive": "Adaptive (ClinForma)"}
+STAMP_INK = "#dc3c3d"
 
 plt.rcParams.update({
     "font.family": "sans-serif",
@@ -52,13 +61,20 @@ def _clean(ax, xgrid: bool = True) -> None:
         ax.set_axisbelow(True)
 
 
+def _stamp(fig, stamp: str | None) -> None:
+    """The preview stamp above everything else in the figure; the tight bounding box of ``_save`` keeps it."""
+    if stamp:
+        fig.text(0.0, 1.0 + 0.04 * 6.4 / fig.get_size_inches()[1], textwrap.fill(stamp, 96), ha="left",
+                 va="bottom", fontsize=8.5, fontweight="bold", color=STAMP_INK)
+
+
 def _save(fig, path: Path) -> None:
     """The PNG (slides, README) and a PDF copy with embedded fonts (the report)."""
     fig.savefig(path)
     fig.savefig(Path(path).with_suffix(".pdf"))
 
 
-def fig_accuracy(summary: dict, path: Path, title: str = "") -> Path:
+def fig_accuracy(summary: dict, path: Path, title: str = "", stamp: str | None = None) -> Path:
     labels = summary["labels"]
     col = colors(labels)
     fig, ax = plt.subplots(figsize=(6.4, 0.55 * len(labels) + 1.2))
@@ -78,12 +94,13 @@ def fig_accuracy(summary: dict, path: Path, title: str = "") -> Path:
     ax.set_xlabel("Whole-task correctness (dot) with 95% Wilson interval")
     ax.set_title(title or "Whole-task correctness", loc="left")
     _clean(ax)
+    _stamp(fig, stamp)
     _save(fig, path)
     plt.close(fig)
     return path
 
 
-def fig_outcomes(summary: dict, path: Path, title: str = "") -> Path:
+def fig_outcomes(summary: dict, path: Path, title: str = "", stamp: str | None = None) -> Path:
     labels = summary["labels"]
     fig, ax = plt.subplots(figsize=(6.4, 0.55 * len(labels) + 1.4))
     for i, lab in enumerate(labels):
@@ -110,12 +127,13 @@ def fig_outcomes(summary: dict, path: Path, title: str = "") -> Path:
               frameon=False, labelcolor=INK2)
     ax.set_title(title or "Outcome of each run", loc="left")
     _clean(ax, xgrid=False)
+    _stamp(fig, stamp)
     _save(fig, path)
     plt.close(fig)
     return path
 
 
-def fig_questions_cost(summary: dict, path: Path, title: str = "") -> Path:
+def fig_questions_cost(summary: dict, path: Path, title: str = "", stamp: str | None = None) -> Path:
     labels = summary["labels"]
     col = colors(labels)
     fig, axes = plt.subplots(1, 3, figsize=(9.6, 0.5 * len(labels) + 1.5), sharey=True)
@@ -156,15 +174,18 @@ def fig_questions_cost(summary: dict, path: Path, title: str = "") -> Path:
     if title:
         fig.suptitle(title, x=0.01, ha="left", fontweight="bold")
     fig.tight_layout()
+    _stamp(fig, stamp)
     _save(fig, path)
     plt.close(fig)
     return path
 
 
-def write_figures(eval_dir: str | Path, summary: dict, title: str = "") -> list[Path]:
+def write_figures(eval_dir: str | Path, summary: dict, title: str = "", demo_preview: bool = False) -> list[Path]:
+    """The three figures of the table, next to it; a preview's carry the stamp (module docstring)."""
     d = Path(eval_dir)
+    stamp = check(d, demo_preview=demo_preview)
     if not summary.get("labels"):
         return []
-    return [fig_accuracy(summary, d / "fig_correctness.png", title and f"{title}: whole-task correctness"),
-            fig_outcomes(summary, d / "fig_outcomes.png", title and f"{title}: outcome of each run"),
-            fig_questions_cost(summary, d / "fig_questions_cost.png", title)]
+    return [fig_accuracy(summary, d / "fig_correctness.png", title and f"{title}: whole-task correctness", stamp),
+            fig_outcomes(summary, d / "fig_outcomes.png", title and f"{title}: outcome of each run", stamp),
+            fig_questions_cost(summary, d / "fig_questions_cost.png", title, stamp)]

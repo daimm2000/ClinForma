@@ -24,17 +24,31 @@ A patient that stands for several decision points (it shows several, or it is ta
 of them only if none of them is already implicated by a failing patient that stands for it alone; otherwise that
 key explains the patient. Keys implicated only through such shared patients are listed as ``shared``.
 
-A wrong run's category is the first that applies: ``failed`` (no config, or one that does not run),
-``missed_question``, ``asked_unmatched``, ``answer_not_applied``, ``answer_withheld``, ``settled_wrong``,
+A wrong run's category is the first that applies: ``failed`` (no config, one that does not run, or a run that ended
+in a system failure, which plan §9 counts as incorrect whatever its last config earned), ``missed_question``,
+``asked_unmatched``, ``answer_not_applied``, ``answer_withheld``, ``settled_wrong``, ``full_data_only`` (wrong only
+beyond the hidden patients: every hidden patient passes and the rows on the full data differ from the reference's),
 ``demo_only`` (every hidden patient passes but the demo rows differ from the reference's: a code set or criterion
 the hidden patients do not probe), ``other``.
 
-    python -m clinforma.eval.errors results/eval/<name> [--per-run] [--allow-missing]
+Which correctness a row holds (plan §3). A row of a folder that ``fullscore apply`` wrote carries ``full_equal``: its
+status is the full data's, and so is its "runs" (a config that runs on the demo and not on the full data failed).
+On such a row a run that runs and passes every hidden patient is wrong only on the full data: ``full_data_only``;
+``demo_only`` is for folders scored on the demo data. The record of a full-data row also carries ``full_variant``
+and the banded counts of its rows on the full data under that variant (``full_n_only_reference``,
+``full_n_only_config``, ``full_n_label_differs``; a count from 1 to 9 is the string "1-9"), and ``demo_status``,
+the status the demo data gave: the status this analysis finds again is the demo's, so the stale-row check compares
+it with that one.
 
-writes ``error_analysis.jsonl`` (one line per wrong run) and ``error_analysis.md`` next to the batch's
-``scores.jsonl``. It never writes ``errors.jsonl`` or ``errors.md``: ``errors.jsonl`` is the batch runner's crash
-log. (Batches analysed before these two outputs were renamed still hold an older copy of this analysis under the
-old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``). Each final config is
+    python -m clinforma.eval.errors results/eval/<name> [--per-run] [--allow-missing] [--demo-preview]
+
+writes ``error_analysis.md`` and ``error_counts.json`` next to the batch's ``scores.jsonl``, and for a development
+batch also ``error_analysis.jsonl`` (one line per wrong run). ``error_counts.json`` is the aggregate: the wrong runs
+per run index, system and category, the failing decision points with their causes, and the notes; it names no task
+and no run, and it is what the slides read (``eval/slides.py``). It never writes ``errors.jsonl`` or ``errors.md``:
+``errors.jsonl`` is the batch runner's crash log. (Batches analysed before these outputs were renamed still hold an
+older copy of this analysis under the old names.) The batch is read one row per run, the last attempt of each
+(``eval/rows.py``). Each final config is
 evaluated against the task folder as it is now; when that gives a run another status than its score row holds, a
 note says how many such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored
 batch is analysed the way it was scored: with the task folders and the demo spans its ``rescore.json`` names.
@@ -44,9 +58,19 @@ it stops and writes nothing. ``--allow-missing`` goes on instead: the wrong runs
 and each of the others is counted under a category of its own, ``no_saved_state``, with a note that says how many
 there are. A system's wrong runs then still add up, and no run is given a cause that was not looked at.
 
-For a held-out batch (and for a batch that was rescored as one) it prints the counts per category only, and
-``error_analysis.md`` leaves out the per-run table, unless ``--per-run`` is given (CLAUDE.md hard rule 2).
-``error_analysis.jsonl`` names every wrong run, as ``scores.jsonl`` does.
+A held-out batch (and a batch that was rescored as one) gives counts only (CLAUDE.md hard rule 2): it prints the
+counts per category, and what it writes into the batch folder, which may be committed, names no task and no run
+(``error_analysis.md`` without the per-run table, and ``error_counts.json``). Every wrong run with its task, and
+for a full-data row its banded counts, is written only with ``--per-run``, which also prints it, and only into the
+batch folder's ``logs/`` (``error_analysis.jsonl`` and ``error_analysis.md`` there), which git ignores
+(``results/eval/*/logs/``); what it prints and that ``.md`` start with ``HELDOUT_LINE``: they are for Howie's
+eyes.
+
+The folder goes through ``fulldata.check`` first. A held-out folder that is not scored on the full data is refused
+(the message names the commands that score it), unless ``--demo-preview`` is given. A preview (that, or a
+development batch on the demo data) starts what it prints and ``error_analysis.md`` with ``fulldata.PREVIEW_STAMP``
+(after ``HELDOUT_LINE`` where there is one), and ``error_counts.json`` and every record in
+``error_analysis.jsonl`` start with ``preview``: the stamp, or None on the full data.
 """
 
 from __future__ import annotations
@@ -59,6 +83,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from clinforma.eval.check_task import TaskFolder, load_task
+from clinforma.eval.fulldata import FULL_FIELD, PREVIEW_OPTION, DemoPreviewRefused, check
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
 from clinforma.eval.scorer import (
     Span,
@@ -72,12 +97,14 @@ from clinforma.paths import REPO_ROOT, runs_dir
 
 NO_STATE = "no_saved_state"
 """The category of a wrong run that could not be analysed (``--allow-missing``): it says nothing about the config."""
+FULL_ONLY = "full_data_only"
+"""The category of a run on the full data that runs, passes every hidden patient and is wrong (plan §3, §11)."""
 CATEGORIES = ("failed", "missed_question", "asked_unmatched", "answer_not_applied", "answer_withheld", "settled_wrong",
-              "demo_only", "other", NO_STATE)
+              FULL_ONLY, "demo_only", "other", NO_STATE)
 CAUSES = ("missed_question", "asked_unmatched", "answer_not_applied", "answer_withheld", "settled_wrong")
 
 DESCRIPTIONS = {
-    "failed": "no config, or a config that does not run",
+    "failed": "no config, a config that does not run, or a run that ended in a system failure (plan §9)",
     "missed_question": "a decision the request left open got no answer, and every question the run asked was "
                        "matched to another decision (or it asked none)",
     "asked_unmatched": "a decision the request left open got no answer, and the run asked at least one question "
@@ -85,6 +112,8 @@ DESCRIPTIONS = {
     "answer_not_applied": "the run got the decision's answer, but the config does not follow it",
     "answer_withheld": "the system asked, but the simulated user gave no answer (no-answers ablation)",
     "settled_wrong": "a decision the request settled (or the usual one) is wrong in the config",
+    FULL_ONLY: "wrong only beyond the hidden patients: every hidden patient passes, but the rows on the full data "
+               "differ from the reference's",
     "demo_only": "every hidden patient passes, but the demo rows differ (code sets or criteria)",
     "other": "hidden rows differ outside the tagged patients",
     NO_STATE: "the run has no saved state, so its final config was not analysed (--allow-missing)",
@@ -92,6 +121,19 @@ DESCRIPTIONS = {
 
 ANALYSIS_JSONL = "error_analysis.jsonl"
 ANALYSIS_MD = "error_analysis.md"
+COUNTS_JSON = "error_counts.json"
+"""The aggregate of the analysis (``counts_record``); every batch gets it, and the slides read it."""
+LOGS = "logs"
+"""The batch folder's ``logs/``, which git ignores (``results/eval/*/logs/``): the only place where the per-run
+analysis of a held-out batch is written (``--per-run``)."""
+HELDOUT_LINE = ("For Howie's eyes: every wrong run of a held-out batch, with its task (CLAUDE.md hard rule 2). It is "
+                "written only into the batch folder's logs/, which git ignores; error_counts.json and error_analysis.md "
+                "in the batch folder give the counts.")
+FULL_COUNTS = ("full_n_only_reference", "full_n_only_config", "full_n_label_differs")
+"""The banded counts of a full-data row that its record carries: rows only the reference has, rows only the config
+has, and shared keys with another label (``fullscore`` compare)."""
+SMALL = "1-9"
+SYSTEM_ERROR = "system_error"
 
 
 class AnalysisError(Exception):
@@ -151,15 +193,47 @@ def failing_keys(task: TaskFolder, failing: list[int],
     return implicated_keys(failing, patient_keys(task, showing))
 
 
-def run_category(runs: bool, causes: dict[str, str], hidden_equal: bool | None, demo_equal: bool | None) -> str:
+def band(n: int | str | None) -> int | str | None:
+    """A count as the full-data scores give it: from 1 to 9 as the string "1-9", else as it is."""
+    return SMALL if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 9 else n
+
+
+def run_category(runs: bool, causes: dict[str, str], hidden_equal: bool | None, demo_equal: bool | None,
+                 full_equal: bool | None = None) -> str:
+    """The first category that applies (module docstring). ``full_equal`` is the full-data verdict of a row that
+    ``fullscore apply`` wrote (None on a folder scored on the demo data): then the demo rows decide nothing."""
     if not runs:
         return "failed"
     for c in CAUSES:
         if c in causes.values():
             return c
-    if hidden_equal and demo_equal is False:
+    if hidden_equal and full_equal is False:
+        return FULL_ONLY
+    if hidden_equal and demo_equal is False and full_equal is None:
         return "demo_only"
     return "other"
+
+
+def full_fields(row: dict) -> dict:
+    """What the record of a full-data row carries from it (module docstring); {} for a row scored on the demo data.
+    The counts are those of the variant the row was scored under (``full_variant``: strict, or s1)."""
+    if FULL_FIELD not in row:
+        return {}
+    sfx = "_s1" if row.get("full_variant") == "s1" else ""
+    return {"full_variant": row.get("full_variant"), "demo_status": row.get("demo_status"),
+            **{k: band(row.get(k + sfx)) for k in FULL_COUNTS}}
+
+
+def _full_equal(row: dict) -> bool | None:
+    """The row's full-data verdict under its variant; None for a row scored on the demo data."""
+    if FULL_FIELD not in row:
+        return None
+    return row.get("full_equal_s1") if row.get("full_variant") == "s1" else row.get(FULL_FIELD)
+
+
+def system_failure(row: dict) -> bool:
+    """The run ended in a system failure: incorrect, whatever its last config earned (plan §9)."""
+    return row.get("failure_class") == SYSTEM_ERROR
 
 
 def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
@@ -170,7 +244,9 @@ def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
     default is the strict metric.
     """
     ev = evaluate_config(prepare(task, exclude_demo_spans), final_config)
-    failing, shared = failing_keys(task, [int(sid) for sid in ev.hidden_diffs]) if ev.runs else (set(), set())
+    # on a full-data row a config that runs on the demo but not on the full data failed (module docstring)
+    runs = ev.runs and not (FULL_FIELD in row and row.get("runs") is False) and not system_failure(row)
+    failing, shared = failing_keys(task, [int(sid) for sid in ev.hidden_diffs]) if runs else (set(), set())
     matched = row.get("asked_matched") or {}
     # Asked "in that sense" follows the keys, not the answers: without the logged answers ``question_credit``
     # credits what the simulated user with the hidden spec would have said, and ``answered`` then tells a
@@ -179,13 +255,13 @@ def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
     asked = {v for v in matched.values() if v} | set(credit["asked_received"])
     answered = row.get("user", "hidden-spec") == "hidden-spec"
     causes = key_causes(failing, {m.key for m in task.must_ask}, asked, answered,
-                        unmatched=credit["n_unmatched"] > 0) if ev.runs else {}
+                        unmatched=credit["n_unmatched"] > 0) if runs else {}
     return {
         "run_id": row["run_id"], "system": row.get("label") or row["system"], "task_id": row["task_id"],
         "task_set": row.get("task_set"), "run_index": row.get("run_index", 0), "status": row["status"],
-        "category": run_category(ev.runs, causes, ev.hidden_equal, ev.demo_equal),
+        "category": run_category(runs, causes, ev.hidden_equal, ev.demo_equal, _full_equal(row)),
         "causes": causes, "shared": sorted(shared), "hidden_failed": ev.hidden_failed, "demo_equal": ev.demo_equal,
-        "unmatched_questions": credit["n_unmatched"], "status_now": ev.status,
+        "unmatched_questions": credit["n_unmatched"], "status_now": ev.status, **full_fields(row),
     }
 
 
@@ -196,7 +272,7 @@ def unanalysed(row: dict) -> dict:
         "run_id": row.get("run_id"), "system": row.get("label") or row["system"], "task_id": row["task_id"],
         "task_set": row.get("task_set"), "run_index": row.get("run_index", 0), "status": row["status"],
         "category": NO_STATE, "causes": {}, "shared": [], "hidden_failed": None, "demo_equal": None,
-        "unmatched_questions": None, "status_now": None,
+        "unmatched_questions": None, "status_now": None, **full_fields(row),
     }
 
 
@@ -244,8 +320,10 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
     Raises AnalysisError when the saved state of a wrong run is gone: its final config is what gets analysed, and
     an analysis that left such runs out would understate a system's wrong runs. With ``allow_missing`` such a run
     gets the record of ``unanalysed`` instead, so it is still counted.
+
+    A wrong run is one whose status is not correct, or one that ended in a system failure (plan §9).
     """
-    wrong = [r for r in rows if r["status"] != "correct"]
+    wrong = [r for r in rows if r["status"] != "correct" or system_failure(r)]
     lost = sum(not _state_file(r).is_file() for r in wrong)
     if lost and not allow_missing:
         raise AnalysisError(f"{lost} of the {len(wrong)} wrong runs have no saved state under {runs_dir()}; "
@@ -285,7 +363,8 @@ def stale_note(records: list[dict]) -> str | None:
     folders as they are now. After a task folder or the scorer is corrected the two can disagree, and the counts
     then mix two states of the evaluation until the batch is rescored.
     """
-    n = sum(r.get("status_now") not in (None, r["status"]) for r in records)    # None: not evaluated again
+    # None: not evaluated again. A full-data row's status is the full data's; the analysis finds the demo's again.
+    n = sum(r.get("status_now") not in (None, r.get("demo_status") or r["status"]) for r in records)
     if not n:
         return None
     return (f"{n} of the {len(records)} wrong runs get a different status from the current scorer and task folders "
@@ -302,15 +381,49 @@ def missing_note(records: list[dict]) -> str | None:
             f"other categories describe the remaining {len(records) - n} only.")
 
 
-def markdown(records: list[dict], title: str, per_run: bool) -> str:
+def counts_record(records: list[dict], batch: str, heldout: bool, stamp: str | None) -> dict:
+    """``error_counts.json``: the analysis as counts, which name no task and no run, so a held-out batch may
+    commit them (CLAUDE.md hard rule 2). ``preview`` comes first (the stamp, or None on the full data); then the
+    batch's name, whether it is held-out, the number of wrong runs, ``counts[run index][system][category]`` (run
+    indices as strings, a row without one is run 0; categories in the order of ``CATEGORIES``), the failing
+    decision points with their cause and number of runs (most first), and the notes (``stale_note``,
+    ``missing_note``). The slides read it (``eval/slides.py``)."""
+    by: dict[int, dict[str, Counter]] = {}
+    for rec in records:
+        by.setdefault(int(rec.get("run_index") or 0), {}).setdefault(rec["system"], Counter())[rec["category"]] += 1
+    keys = Counter((k, cause) for rec in records for k, cause in rec["causes"].items())
+    return {
+        "preview": stamp, "batch": batch, "heldout": heldout, "n_wrong": len(records),
+        "counts": {str(ri): {s: {c: cnt[c] for c in CATEGORIES if cnt[c]} for s, cnt in sorted(by[ri].items())}
+                   for ri in sorted(by)},
+        "decision_points": [{"key": k, "cause": cause, "runs": n}
+                            for (k, cause), n in sorted(keys.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "notes": [note for note in (stale_note(records), missing_note(records)) if note],
+    }
+
+
+def _counts_cell(rec: dict) -> str:
+    """The banded counts of a full-data record: only the reference / only the config / another label."""
+    return " / ".join("–" if rec.get(k) is None else str(rec[k]) for k in FULL_COUNTS)
+
+
+def markdown(records: list[dict], title: str, per_run: bool, stamp: str | None = None) -> str:
+    """The counts per category, the failing decision points and, with ``per_run``, one line per wrong run.
+    ``stamp`` (``fulldata.PREVIEW_STAMP`` for a preview) goes first."""
+    head = [stamp, ""] if stamp else []
     if not records:
-        return f"## Errors: {title}\n\nNo wrong run in this batch.\n"
+        return "\n".join(head + [f"## Errors: {title}", "", "No wrong run in this batch."]) + "\n"
     by = counts(records)
     used = [c for c in CATEGORIES if any(c in cnt for cnt in by.values())]
-    lines = [f"## Errors: {title}", "",
+    full = any("full_variant" in r for r in records)
+    lines = head + [f"## Errors: {title}", "",
              "One category per wrong run, from the decision points its failing hidden patients stand for: the "
              "must-ask decisions they show, and their tags for the other decisions (`python -m clinforma.eval.errors`).",
-             "",
+             ""]
+    if full:
+        lines += ["The rows hold correctness on full MIMIC-IV and the hidden patients (`fullscore apply`): a run that "
+                  f"runs, passes every hidden patient and is wrong is `{FULL_ONLY}`.", ""]
+    lines += [
              "| System | Wrong runs | " + " | ".join(used) + " |",
              "|---|---|" + "---|" * len(used)]
     for system in sorted(by):
@@ -323,11 +436,15 @@ def markdown(records: list[dict], title: str, per_run: bool) -> str:
                   "| Decision point | Cause | Runs |", "|---|---|---|"]
         lines += [f"| `{k}` | {cause} | {n} |" for (k, cause), n in sorted(keys.items(), key=lambda kv: (-kv[1], kv[0]))]
     if per_run:
-        lines += ["", "| System | Task | Run | Category | Failing decision points |", "|---|---|---|---|---|"]
+        extra = (" Rows on the full data: only the reference / only the config / another label |", "---|") if full \
+            else ("", "")
+        lines += ["", "| System | Task | Run | Category | Failing decision points |" + extra[0],
+                  "|---|---|---|---|---|" + extra[1]]
         for rec in sorted(records, key=lambda r: (r["system"], r["task_id"], r["run_index"])):
             ks = ", ".join(f"`{k}` ({c}{', shared' if k in rec.get('shared', ()) else ''})"
                            for k, c in rec["causes"].items()) or "-"
-            lines.append(f"| {rec['system']} | {rec['task_id']} | {rec['run_index']} | {rec['category']} | {ks} |")
+            lines.append(f"| {rec['system']} | {rec['task_id']} | {rec['run_index']} | {rec['category']} | {ks} |"
+                         + (f" {_counts_cell(rec)} |" if full else ""))
     lines += [line for note in (stale_note(records), missing_note(records)) if note for line in ("", "Note: " + note)]
     return "\n".join(lines) + "\n"
 
@@ -336,16 +453,24 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.errors", description=__doc__.split("\n\n")[0])
     ap.add_argument("batch", help="a batch folder, e.g. results/eval/heldout")
     ap.add_argument("--per-run", action="store_true",
-                    help="list every wrong run (default for dev batches; held-out batches give counts only)")
+                    help="list every wrong run (default for dev batches; held-out batches give counts only, and with "
+                         "this option write the list only into the batch folder's logs/, for Howie's eyes)")
     ap.add_argument("--allow-missing", action="store_true",
                     help="analyse the wrong runs that have a saved state and count the others as no_saved_state "
                          "(default: stop when a wrong run has none)")
+    ap.add_argument(PREVIEW_OPTION, action="store_true",
+                    help="let a held-out folder that is not scored on the full data through, as a demo preview: "
+                         "everything written then says so (analysis plan §3)")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
     rows = load_rows(batch)
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))   # as the rescoring saw it
+    try:
+        stamp = check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
+    except DemoPreviewRefused as e:
+        ap.error(str(e))
     per_run = args.per_run or not heldout
     try:
         with library_messages_silenced(not per_run):
@@ -361,17 +486,32 @@ def main(argv: list[str] | None = None) -> int:
     for note in (stale_note(records), missing_note(records)):
         if note:
             print("warning: " + note, file=sys.stderr)
-    (batch / ANALYSIS_JSONL).write_text("".join(json.dumps(r) + "\n" for r in records))
-    md = markdown(records, batch.name, per_run)
+    per_run_lines = "".join(json.dumps({"preview": stamp, **r}) + "\n" for r in records)
+    md = markdown(records, batch.name, not heldout, stamp)       # the batch folder's: per run for a dev batch only
+    written = [batch / ANALYSIS_MD, batch / COUNTS_JSON]
+    if not heldout:
+        (batch / ANALYSIS_JSONL).write_text(per_run_lines)
+        written.append(batch / ANALYSIS_JSONL)
     (batch / ANALYSIS_MD).write_text(md)
-    if per_run or not records:
+    (batch / COUNTS_JSON).write_text(json.dumps(counts_record(records, batch.name, heldout, stamp), indent=1) + "\n")
+    if heldout and args.per_run:          # asked for: every wrong run, for Howie's eyes, where git does not look
+        shown = f"{HELDOUT_LINE}\n\n" + markdown(records, batch.name, True, stamp)
+        logs = batch / LOGS
+        logs.mkdir(exist_ok=True)
+        (logs / ANALYSIS_JSONL).write_text(per_run_lines)
+        (logs / ANALYSIS_MD).write_text(shown)
+        written += [logs / ANALYSIS_MD, logs / ANALYSIS_JSONL]
+        print(shown, end="")
+    elif not heldout or not records:
         print(md, end="")
     else:
+        if stamp:
+            print(stamp)
         for system, cnt in sorted(counts(records).items()):
             print(system, {c: cnt[c] for c in CATEGORIES if c in cnt})
         if missing_note(records):
             print(missing_note(records))
-    print(f"wrote {batch / ANALYSIS_MD} and {batch / ANALYSIS_JSONL}")
+    print("wrote " + ", ".join(str(p) for p in written))
     return 0
 
 
