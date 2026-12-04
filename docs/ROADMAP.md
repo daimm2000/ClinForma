@@ -42,7 +42,7 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 08:30 | Where |
+| Thing | State on Dec 4, 08:15 | Where |
 |---|---|---|
 | Systems | frozen | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
