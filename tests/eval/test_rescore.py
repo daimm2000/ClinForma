@@ -514,9 +514,10 @@ def test_same_minute_free_flips_a_run_that_was_wrong_only_by_its_structure(tmp_p
 
 @pytest.mark.demo_data
 def test_rescoring_the_development_batches_reproduces_their_rows():
-    """Every Score field of all 113 development rows comes back as it was scored, with two intended exceptions:
-    the pre-audit fields of runs that were never audited (finding M3), and an audit agreement that was 0.0
-    because the reference could not run on the audit patients (finding M7)."""
+    """Every Score field of all 113 development rows comes back as it was scored, with three intended exceptions:
+    the pre-audit fields of runs that were never audited (finding M3), an audit agreement that was 0.0
+    because the reference could not run on the audit patients (finding M7), and the recall of the run whose
+    user withheld every answer (plan §3: received is read from the logged answers)."""
     if not runs_dir().is_dir():
         pytest.skip("no saved runs (results/runs)")
     differing, unexpected, total = Counter(), [], Counter()
@@ -530,7 +531,8 @@ def test_rescoring_the_development_batches_reproduces_their_rows():
             differing[(name, c.field)] += 1
             never_audited = c.field in ("pre_audit_correct", "repaired", "regressed") and new[c.cell]["audited"] is False
             could_not_run = c.field == "audit_agree" and c.old == 0.0 and c.new is None
-            if not (never_audited or could_not_run):
+            withheld = c.field == "recall" and new[c.cell].get("user") == "no-answers" and c.new == 0.0
+            if not (never_audited or could_not_run or withheld):
                 unexpected.append((name, c))
         total["rows"] += len(old)
         for k in ("calls", "calls_cached", "calls_cached_within_run", "tokens_replayed_within_run"):
@@ -539,7 +541,7 @@ def test_rescoring_the_development_batches_reproduces_their_rows():
         assert all(r["tokens_spent"] == r["tokens"] - r["tokens_replayed_within_run"] for r in res.rows)
     assert total["rows"] == 113 and unexpected == []
     assert dict(differing) == {("dev-ablation", "pre_audit_correct"): 1, ("dev-ablation", "repaired"): 1,
-                               ("dev-ablation", "regressed"): 1}
+                               ("dev-ablation", "regressed"): 1, ("dev-ablation", "recall"): 1}
     # finding M8's figures, from the same traces
     assert (total["calls_cached_within_run"], total["tokens_replayed_within_run"]) == (20, 214_314)
     assert (total[("dev-m8f", "calls")], total[("dev-m8f", "calls_cached")]) == (230, 67)

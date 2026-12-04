@@ -143,6 +143,9 @@ def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
     probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
     failing, shared = implicated_keys([int(sid) for sid in ev.hidden_diffs], probes) if ev.runs else (set(), set())
     matched = row.get("asked_matched") or {}
+    # Asked "in that sense" follows the keys, not the answers: without the logged answers ``question_credit``
+    # credits what the simulated user with the hidden spec would have said, and ``answered`` then tells a
+    # withheld answer apart (the recall in the score row reads the logged answers instead).
     credit = question_credit(task, row.get("asked") or list(matched), matched)
     asked = {v for v in matched.values() if v} | set(credit["asked_received"])
     answered = row.get("user", "hidden-spec") == "hidden-spec"

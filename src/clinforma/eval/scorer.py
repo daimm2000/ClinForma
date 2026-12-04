@@ -11,9 +11,11 @@ A score row also records what is needed to check the claims made about a batch f
 - why the run itself stopped (``run_error``), apart from why its config failed (``error``);
 - whether the run was audited at all, and how its config stood before the audit (``audited``,
   ``pre_audit_status``): a run that was never audited returns its pre-audit config, so it is neither
-  repaired nor regressed;
+  repaired nor regressed; an audited run whose first audited config was not saved counts as failed before the
+  audit (plan §3);
 - how its questions were credited (``asked_received``, ``recall_one_key``, ``n_carrier_credits``,
-  ``n_unmatched``);
+  ``n_unmatched``). A must-ask decision counts as received when an answer the run logged contains the decision's
+  sentence (plan §3), so a run whose user withheld every answer has recall 0;
 - the tokens per role, and what the run's trace says about the response cache (``calls_cached*``,
   ``tokens_replayed_within_run``, ``tokens_spent``): a prompt repeated inside a run is answered from the cache
   and metered again, although nothing was spent on it.
@@ -40,10 +42,11 @@ from typing import Literal
 import polars as pl
 from pydantic import BaseModel, Field
 
+from clinforma.agents.questions import NO_PREFERENCE
 from clinforma.audit import run_audit
 from clinforma.eval.check_task import TaskFolder
 from clinforma.eval.compare import compare_rows, jaccard, per_patient_diffs, row_counter
-from clinforma.eval.decisions import answers_must_ask, received_must_ask
+from clinforma.eval.decisions import answers_must_ask, carries
 from clinforma.paths import demo_data_path, runs_dir
 from clinforma.spec import match_key
 from clinforma.state import RunState
@@ -229,9 +232,9 @@ class Score(BaseModel):
     recall: float | None = None
     precision: float | None = None
     n_unmatched: int | None = None          # questions whose key matched no hidden-spec key ("No preference")
-    asked_received: list[str] | None = None  # the must-ask keys that ``recall`` credits
-    recall_one_key: float | None = None     # the older rule: share of must-ask keys that a question matched itself
-    n_carrier_credits: int | None = None    # must-ask keys credited only through another key with the same sentence
+    asked_received: list[str] | None = None  # the must-ask keys whose sentence an answer contained (``recall``)
+    recall_one_key: float | None = None     # share of must-ask keys received through a question under the key itself
+    n_carrier_credits: int | None = None    # must-ask keys received only through another key with the same sentence
     # audit quality
     audit_n: int | None = None
     audit_agree: float | None = None        # None when the reference could not run on the audit patients
@@ -264,34 +267,72 @@ class Score(BaseModel):
     details: dict = Field(default_factory=dict)
 
 
-def clarification(task: TaskFolder, asked: list[str]) -> tuple[dict[str, str | None], float | None, float | None]:
+def informative_answers(task: TaskFolder, asked: list[str]) -> list[str]:
+    """The answers the simulated user with the task's hidden spec gives to questions under these keys
+    (``eval/simulated_user.py``): the note of the matched hidden-spec key, else "No preference"."""
+    hidden = task.hidden_spec
+    out = []
+    for k in asked:
+        m = match_key(k, hidden.aliases())
+        out.append(hidden.fields[m].note if m else NO_PREFERENCE)
+    return out
+
+
+def received_in_answers(task: TaskFolder, answers: list[str]) -> list[str]:
+    """The must-ask keys whose sentence (the key's note in the hidden spec) one of the answers contains, in
+    ``must_ask`` order (plan §3: received is read from the logged answers)."""
+    hidden = task.hidden_spec
+    return [m.key for m in task.must_ask
+            if m.key in hidden.fields and any(carries(a, hidden.fields[m.key].note) for a in answers)]
+
+
+def _answers(task: TaskFolder, asked: list[str], answers: list[str] | None) -> list[str]:
+    if answers is None:
+        return informative_answers(task, asked)
+    if len(answers) != len(asked):
+        raise ValueError(f"{len(asked)} questions but {len(answers)} answers")
+    return list(answers)
+
+
+def clarification(task: TaskFolder, asked: list[str], answers: list[str] | None = None
+                  ) -> tuple[dict[str, str | None], float | None, float | None]:
     """Matched hidden key per asked key, recall and precision.
 
-    A must-ask decision counts as asked when a question matched a hidden-spec key whose note carries that
-    decision's note sentence: the key itself, or another key under which the author filed the same sentence
-    (``eval/decisions.py``). A question counts as needed when the answer it received carries a must-ask
-    decision. With one key per decision this is the brief's definition (§5.4).
+    ``answers`` are the answers the run received, one per question in ``asked`` (``AskedQuestion.answer``).
+    A must-ask decision counts as received when one of them contains the decision's sentence (its note in the
+    hidden spec), whichever key the question was filed under (plan §3). A run whose user withheld the answers
+    therefore has recall 0. Without ``answers`` the questions are taken as answered by the simulated user with
+    the task's hidden spec, which gives the key-based rule: a question under a key that carries the sentence
+    (``eval/decisions.py``) receives it.
+
+    Precision stays a property of the questions (brief §5.4): a question counts as needed when its key matched
+    a hidden-spec key whose note carries a must-ask decision, whatever answer it got.
     """
     hidden = task.hidden_spec
     matched = {k: match_key(k, hidden.aliases()) for k in asked}
     must = [m.key for m in task.must_ask]
-    recall = (len(received_must_ask(hidden, must, list(matched.values()))) / len(must)) if must else None
+    received = received_in_answers(task, _answers(task, asked, answers))
+    recall = len(received) / len(must) if must else None
     precision = (sum(1 for k in asked if answers_must_ask(hidden, must, matched[k])) / len(asked)) if asked else None
     return matched, recall, precision
 
 
-def question_credit(task: TaskFolder, asked: list[str], matched: dict[str, str | None]) -> dict:
+def question_credit(task: TaskFolder, asked: list[str], matched: dict[str, str | None],
+                    answers: list[str] | None = None) -> dict:
     """How the questions were credited, as Score fields.
 
-    ``asked_received`` lists the must-ask keys behind ``recall``. ``recall_one_key`` is the older rule, under
-    which only a question that matched the must-ask key itself counted; ``n_carrier_credits`` counts the keys
-    the two rules disagree on. ``n_unmatched`` counts the questions whose key matched nothing in the hidden
-    spec: the simulated user answered those with "No preference", whatever they were about.
+    ``asked_received`` lists the must-ask keys behind ``recall``: those whose sentence an answer contains.
+    ``recall_one_key`` counts a must-ask key only when a question whose key matched that key itself received
+    its sentence; ``n_carrier_credits`` counts the keys received only through another key that carries the
+    sentence. ``n_unmatched`` counts the questions whose key matched nothing in the hidden spec: the simulated
+    user answered those with "No preference", whatever they were about. ``answers`` as in ``clarification``.
     """
     must = [m.key for m in task.must_ask]
-    hit = {k for k in matched.values() if k}
-    received = received_must_ask(task.hidden_spec, must, list(matched.values()))
-    exact = [k for k in must if k in hit]
+    answers = _answers(task, asked, answers)
+    received = received_in_answers(task, answers)
+    hidden = task.hidden_spec
+    exact = [k for k in must if k in hidden.fields and any(
+        matched.get(q) == k and carries(a, hidden.fields[k].note) for q, a in zip(asked, answers))]
     return {
         "n_unmatched": sum(1 for k in asked if matched.get(k) is None),
         "asked_received": received,
@@ -423,7 +464,8 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_subjects: Iterable
     te = prepare(task, exclude_demo_subjects)
     fin = evaluate_config(te, state.final_config)
     asked = [q.draft.key for q in state.questions]
-    matched, recall, precision = clarification(task, asked)
+    answers = [q.answer for q in state.questions]
+    matched, recall, precision = clarification(task, asked, answers)
 
     audit_n = audit_agree = None
     if state.audit_patients:
@@ -433,11 +475,17 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_subjects: Iterable
         # When the reference cannot run on the patients nothing was compared: missing, not 0% agreement.
         audit_agree = round(rep.n_passed / rep.n_patients, 4) if rep.ok and rep.n_patients else None
 
-    # Without an audit the system returns the config it had, so that config is also its pre-audit config.
+    # Without an audit the system returns the config it had, so that config is also its pre-audit config. An
+    # audited run whose first audited config was not saved counts as failed before the audit (plan §3).
     audited = bool(state.audit_reports) or state.pre_audit_config is not None
     first = first_audited_config(state)
-    pre = fin if not audited else (evaluate_config(te, first) if first is not None else None)
-    pre_ok = pre.correct if pre is not None else None
+    if not audited:
+        pre = fin
+    elif first is not None:
+        pre = evaluate_config(te, first)
+    else:
+        pre = ConfigEval(runs=False, error="the first audited config was not saved")
+    pre_ok = pre.correct
 
     tot = (state.usage or {}).get("total", {})
     return Score(
@@ -449,11 +497,10 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_subjects: Iterable
         demo_subjects_excluded=len(te.excluded),
         must_ask=[m.key for m in task.must_ask], asked=asked, asked_matched=matched,
         n_questions=len(asked), n_rejected=len(state.rejected_questions), recall=recall, precision=precision,
-        **question_credit(task, asked, matched),
+        **question_credit(task, asked, matched, answers),
         audit_n=audit_n, audit_agree=audit_agree, pre_audit_correct=pre_ok,
-        repaired=(not pre_ok) and fin.correct if pre is not None else None,
-        regressed=pre_ok and not fin.correct if pre is not None else None,
-        repair_rounds=state.repair_rounds, audited=audited, pre_audit_status=pre.status if pre is not None else None,
+        repaired=(not pre_ok) and fin.correct, regressed=pre_ok and not fin.correct,
+        repair_rounds=state.repair_rounds, audited=audited, pre_audit_status=pre.status,
         tokens_in=tot.get("input_tokens", 0), tokens_out=tot.get("output_tokens", 0), tokens=tot.get("tokens", 0),
         calls=tot.get("calls", 0), usd_list=tot.get("usd_list", 0.0), usd_billed=tot.get("usd_billed", 0.0),
         seconds=round(state.seconds, 2), llm_seconds=round(tot.get("seconds", 0.0), 2), stopped=state.stopped,

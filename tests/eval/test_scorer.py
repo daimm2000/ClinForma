@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from clinforma.agents.profiles import load_profiles
-from clinforma.agents.questions import AskedQuestion, RejectedQuestion
+from clinforma.agents.questions import NO_PREFERENCE, AskedQuestion, RejectedQuestion
 from clinforma.agents.schemas import AuditPatient, QuestionDraft
 from clinforma.audit import AuditReport
 from clinforma.eval.check_task import load_task
@@ -19,9 +19,11 @@ from clinforma.eval.scorer import (
     clarification,
     evaluate_config,
     first_audited_config,
+    informative_answers,
     n_specialists,
     prepare,
     question_credit,
+    received_in_answers,
     role_tokens,
     same_minute_subjects,
     score_run,
@@ -89,7 +91,8 @@ def test_failed(task, config):
 @pytest.mark.demo_data
 def test_audit_quality_and_repair(task, wrong_config):
     st = state(task, task.reference_yaml, pre_audit_config=wrong_config, audit_patients=hidden_as_audit(task),
-               questions=[asked("outcome.boundary"), asked("cohort.sampling")],
+               questions=[answered(k, task.hidden_spec.fields[k].note if k in task.hidden_spec.fields
+                                   else NO_PREFERENCE) for k in ("outcome.boundary", "cohort.sampling")],
                rejected_questions=[RejectedQuestion(draft={}, asked_by="x", reason="same label")])
     s = score_run(task, st)
     assert s.audit_n == len(task.timelines.patients) and s.audit_agree == 1.0
@@ -155,10 +158,13 @@ def test_when_no_audit_round_could_run_the_first_audited_config_is_the_pre_audit
     s = score_run(task, state(task, task.reference_yaml, configs=configs, audit_reports=[could_not_run] * 2))
     assert s.audited is True and s.pre_audit_status == "runs_but_wrong"
     assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, True, False)
-    # audit reports, but no config carries one: there is nothing to compare the final config with
+    # audit reports, but no config carries one: the first audited config was not saved, so it counts as failed
+    # before the audit (plan §3)
     s = score_run(task, state(task, task.reference_yaml, audit_reports=[could_not_run]))
-    assert s.audited is True and s.pre_audit_status is None
-    assert (s.pre_audit_correct, s.repaired, s.regressed) == (None, None, None)
+    assert s.audited is True and s.pre_audit_status == "failed"
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, True, False)
+    s = score_run(task, state(task, wrong_config, audit_reports=[could_not_run]))
+    assert (s.pre_audit_status, s.pre_audit_correct, s.repaired, s.regressed) == ("failed", False, False, False)
 
 
 @pytest.mark.demo_data
@@ -205,6 +211,50 @@ def test_question_credit_tells_exact_matches_from_carrier_credits(tmp_path):
         "n_unmatched": 0, "asked_received": [], "recall_one_key": 0.0, "n_carrier_credits": 0}
     nothing_open = dataclasses.replace(task, must_ask=[])
     assert question_credit(nothing_open, keys, matched)["recall_one_key"] is None
+
+
+def answered(key, answer):
+    q = asked(key)
+    return q.model_copy(update={"answer": answer})
+
+
+def test_recall_is_read_from_the_answers_the_run_received(tmp_path):
+    """Plan §3: a decision counts as received when an answer the run got contains its sentence."""
+    task = _icu_with_the_gap_under_two_keys(tmp_path)             # must-ask: timing.gap, cohort.sampling
+    gap, sampling = (task.hidden_spec.fields[k].note for k in ("timing.gap", "cohort.sampling"))
+    keys = ["cohort.exclusion.early_death_or_discharge", "cohort.sampling", "codes.vasopressors"]
+    informative = [gap, sampling, NO_PREFERENCE]                  # what the simulated user with the hidden spec says
+    assert informative_answers(task, keys) == informative
+    assert clarification(task, keys, informative) == clarification(task, keys)
+    # the no-answers user: same questions, same keys matched, nothing received
+    withheld = [NO_PREFERENCE] * 3
+    matched, recall, precision = clarification(task, keys, withheld)
+    assert matched["cohort.sampling"] == "cohort.sampling" and recall == 0.0
+    assert precision == clarification(task, keys)[2] == pytest.approx(2 / 3)    # precision is about the questions
+    assert question_credit(task, keys, matched, withheld) == {
+        "n_unmatched": 1, "asked_received": [], "recall_one_key": 0.0, "n_carrier_credits": 0}
+    # a sentence received under its own key counts for the one-key rule; one received under a carrier does not
+    assert question_credit(task, keys, matched, [gap, sampling, NO_PREFERENCE]) == {
+        "n_unmatched": 1, "asked_received": ["timing.gap", "cohort.sampling"], "recall_one_key": 0.5,
+        "n_carrier_credits": 1}
+    # the answer text decides, not the key: an answer that carries the sentence inside a longer reply counts
+    longer = [NO_PREFERENCE, "Yes. " + sampling + " Thanks.", NO_PREFERENCE]
+    assert question_credit(task, keys, matched, longer)["asked_received"] == ["cohort.sampling"]
+    assert received_in_answers(task, [gap.upper().rstrip(".")]) == ["timing.gap"]    # case and final stop ignored
+    with pytest.raises(ValueError):
+        clarification(task, keys, [gap])                          # one answer per question
+
+
+@pytest.mark.demo_data
+def test_score_run_reads_the_logged_answers(task):
+    notes = {k: f.note for k, f in task.hidden_spec.fields.items()}
+    keys = [m.key for m in task.must_ask]
+    told = state(task, None, questions=[answered(k, notes[k]) for k in keys])
+    withheld = state(task, None, questions=[answered(k, NO_PREFERENCE) for k in keys])
+    s, w = score_run(task, told), score_run(task, withheld)
+    assert (s.recall, s.recall_one_key, s.asked_received, s.n_carrier_credits) == (1.0, 1.0, keys, 0)
+    assert (w.recall, w.recall_one_key, w.asked_received, w.n_carrier_credits) == (0.0, 0.0, [], 0)
+    assert w.asked_matched == s.asked_matched and w.precision == s.precision == 1.0 and w.n_unmatched == 0
 
 
 # ---------------------------------------------------------------------------
