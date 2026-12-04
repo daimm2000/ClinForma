@@ -15,8 +15,8 @@ from clinforma.eval.rows import load_rows
 from clinforma.eval.slides import (BANNED, BAR, BY_HAND, KEYS, WORD_JOINER, Inputs, SlidesError, _bar, _nice, _wrong,
                                    chart_correctness,
                                    chart_questions_cost, ci, claim_row, clean, correctness_row, errors_line, fill_html,
-                                   fill_sheet, main, read_inputs, say_h1, say_h2, say_p, unmatched_counts, values,
-                                   write_into, claim_rows)
+                                   fill_sheet, main, questions_cost_rows, read_inputs, say_h1, say_h2, say_p,
+                                   system_failures_line, unmatched_counts, values, write_into, claim_rows)
 from clinforma.paths import REPO_ROOT
 
 DECK = REPO_ROOT / "docs" / "slides" / "project"
@@ -263,6 +263,34 @@ def test_the_task_count_gives_the_reason_a_task_is_left_out(inp):
     v = values(Inputs(inp.folder, conf, inp.desc, inp.summary, inp.errors))
     assert v["tasks.counting"] == ("7 tasks count; 1 left out, where a system's run 0 is unresolved or unscored "
                                    "(analysis plan §9)")
+
+
+def test_the_values_count_failed_runs_left_out_tasks_and_first_attempt_times(inp):
+    # plan §9: a failed run is wrong, and a left-out task is one of the tasks; the time is the median over first
+    # attempts (summary.json), and runs without an unmatched count are said
+    conf, desc, summary = (json.loads(json.dumps(x)) for x in (inp.conf, inp.desc, inp.summary))
+    conf.update(n_tasks=7, n_left_out=1)
+    conf["secondary"]["accuracy"]["fixed"].update(runs_but_wrong=1, failed=1, system_failures=1)
+    desc["gate"]["adaptive"]["before_after"]["failed"] = {"correct": 1, "runs_but_wrong": 0, "failed": 2}
+    desc["gate"]["adaptive"]["repaired"] += 1
+    desc["clarification"]["single"]["unmatched"]["missing"] = 2
+    summary["systems"]["adaptive"]["seconds_p50"] = 99.0
+    v = values(Inputs(inp.folder, conf, desc, summary, inp.errors))
+    assert (v["tasks.total"], v["tasks.count"]) == ("8", "7")
+    assert v["ma.wrong"] == "4"                  # fixed: 1 ran but was wrong and 1 failed; adaptive: 2 and 0
+    assert v["gate.repaired"] == "2 of 8"        # wrong before: 5 ran but were wrong, 3 failed
+    assert v["use.seconds"] == "99 s"
+    assert "Fixed workflow 1" in system_failures_line(conf) and "Single agent 0" in system_failures_line(conf)
+    assert questions_cost_rows(conf, desc)[1][0][2] == "8 of 16 (2 runs not recorded)"
+
+
+def test_a_deck_filled_again_from_the_full_data_loses_the_preview_line(inp, tmp_path):
+    slides = deck_copy(tmp_path)
+    write_into(slides, Inputs(inp.folder, inp.conf, inp.desc, inp.summary, inp.errors, fulldata.PREVIEW_STAMP))
+    assert all('data-fill="preview"' in (slides / f"{sid}.html").read_text() for sid in FILLED)
+    write_into(slides, inp)
+    for p in slides.glob("*.html"):
+        assert 'data-fill="preview"' not in p.read_text() and fulldata.PREVIEW_STAMP not in p.read_text(), p.name
 
 
 def test_the_use_slide_compares_no_systems():

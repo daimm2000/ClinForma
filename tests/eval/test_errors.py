@@ -105,6 +105,12 @@ def test_full_data_only_comes_after_the_causes_and_before_demo_only():
     assert errors.run_category(True, {}, False, True, full_equal=False) == "other"
     assert errors.run_category(False, {}, None, None, full_equal=False) == "failed"
     assert errors.run_category(True, {}, True, False) == "demo_only"            # a demo-scored folder, as before
+    # on a full-data folder the demo rows decide nothing, also when the full rows are equal (a system failure)
+    assert errors.run_category(True, {}, True, False, full_equal=True) == "other"
+    # the full-data verdict is the one of the row's variant (fullscore --s1 scores with full_equal_s1)
+    s1 = {"full_equal": False, "full_equal_s1": True, "full_variant": "s1"}
+    assert errors._full_equal(s1) is True and errors._full_equal(dict(s1, full_variant="strict")) is False
+    assert errors._full_equal({"status": "runs_but_wrong"}) is None             # a row scored on the demo data
 
 
 def test_banded_counts_keep_one_to_nine_as_a_range():

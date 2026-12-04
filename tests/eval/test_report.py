@@ -135,13 +135,29 @@ def test_a_crashed_cell_without_a_row_counts_as_failed_in_its_systems_denominato
     assert crashed_runs(tmp_path / "no-attempts", ROWS) == []
 
 
+def test_a_cell_counts_as_crashed_by_its_last_attempt_and_only_without_a_row(tmp_path):
+    # plan §9 and C4: the last attempt the keyboard did not end decides; a cell with a score row is that row
+    no_index = {"label": "single", "system": "single", "task_id": "e", "attempt": 1, "class": "crash_system"}
+    attempts = [attempt("single", "h", "infra"), attempt("single", "h", "crash_system", 2),       # crashed at last
+                attempt("single", "i", "crash_system"), attempt("single", "i", "infra", 2),      # may be rerun
+                attempt("single", "b", "crash_system"),                    # single b has a row: the row counts
+                {"label": "single", "system": "single", "task_id": "c", "class": "crash_system"},   # run 0, has a row
+                no_index]                                                  # a record without run_index is run 0
+    d = batch(tmp_path / "dev-x", ROWS, attempts)
+    assert [(r["label"], r["task_id"], r["run_index"]) for r in crashed_runs(d, ROWS)] == [
+        ("single", "e", 0), ("single", "h", 0)]
+    single = write_report(d, order=["single", "adaptive"], figures=False)["systems"]["single"]
+    assert (single["n_runs"], single["crash_system_cells"], single["correct"]) == (5, 2, 1)
+
+
 def test_time_quantiles_use_first_attempt_rows_only():
     # a rerun replays from the response cache the calls its earlier attempt got: its seconds leave them out
+    # (a first attempt without a time is not one of the rows behind the quantiles)
     rows = [row("single", t, "correct", seconds=s, attempt=n)
-            for t, s, n in (("a", 10.0, 1), ("b", 20.0, 1), ("c", 30.0, None), ("d", 1000.0, 2))]
+            for t, s, n in (("a", 10.0, 1), ("b", 20.0, 1), ("c", 30.0, None), ("d", 1000.0, 2), ("e", None, 1))]
     s = summarize(rows)["systems"]["single"]
     assert (s["seconds_p50"], s["seconds_p90"]) == (20.0, pytest.approx(28.0))
-    assert (s["time_rows"], s["rows_from_reruns"], s["n_runs"]) == (3, 1, 4)
+    assert (s["time_rows"], s["rows_from_reruns"], s["n_runs"]) == (3, 1, 5)
     md = markdown(summarize(rows))
     assert "| Time p50 / p90 (s), first attempts |" in table_lines(md)[0]
     assert "Time p50 / p90 use first-attempt rows only (1 row from a rerun left out)" in md

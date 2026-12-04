@@ -82,6 +82,20 @@ def test_a_batch_scored_on_the_full_data_gives_the_full_data_status_and_no_stamp
     assert "on the demo data: correct" in md
 
 
+def test_the_full_data_line_bands_small_counts_and_gives_the_counts_of_the_row_s_variant(tmp_path, capsys):
+    # a count from 1 to 9 is shown as "1-9" whatever the row holds (a disclosure control); a row scored under s1
+    # gives its s1 verdict and counts
+    strict = batch(tmp_path / "dev-strict", [dict(ROW, **dict(FULL, full_n_only_reference=3))], full=True)
+    main([str(REPLAY), "--batch", str(strict)])
+    assert "rows only the reference has: 1-9, only the config: 0, same key with another label: 12." in \
+        capsys.readouterr().out
+    s1 = dict(ROW, **dict(FULL, full_variant="s1", full_equal_s1=True, full_n_only_reference_s1=0,
+                          full_n_only_config_s1=5, full_n_label_differs_s1=40))
+    main([str(REPLAY), "--batch", str(batch(tmp_path / "dev-s1", [s1], full=True))])
+    assert ("- Full MIMIC-IV (s1): the final config runs: True; rows equal to the reference's: True; rows only the "
+            "reference has: 0, only the config: 1-9, same key with another label: 40.") in capsys.readouterr().out
+
+
 AUDITED = {"audited": True, "pre_audit_status": "runs_but_wrong", "pre_audit_correct": False, "repaired": True,
            "regressed": False, "repair_rounds": 1}
 
