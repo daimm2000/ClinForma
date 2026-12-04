@@ -615,6 +615,10 @@ departs from earlier project documents.
   compared on the full data before the batch (§11, task checks), because they can agree on 100 patients
   and differ beyond them; and a config whose scoring job stops twice for memory or time is counted as not
   running (§9), so that the rule ends.
+- Dec 4, after the full data were built and before any held-out run: the code tables of the demo and of
+  the full data were compared (code strings only). §17 states what was found. The message to the
+  authoring session for its last round, not yet sent at that time, got these facts, so that no reference
+  depends on a spelling that only the demo has.
 
 ## 17. Limits known in advance
 
@@ -633,5 +637,11 @@ departs from earlier project documents.
   demo data happen to contain them; a reference can still miss codes that only the full data have.
 - Equality on the full data is strict: one differing row makes a run wrong. The overlap table (§11) shows
   how far the wrong runs are from the reference.
-- The demo data are MIMIC-IV 2.2 and the full data MIMIC-IV 3.1, built with one ETL version.
+- The demo data are MIMIC-IV 2.2 and the full data MIMIC-IV 3.1, built with one ETL version. Of the
+  demo's 11,292 codes, 96 do not occur in the full data: the unit of fluid-output events and of the
+  amounts of infusions is written `ml` in the demo and `mL` in the full data, and two language values and
+  one transfer code differ. A config that uses one of these codes as the demo writes it selects nothing
+  on the full data. The task authors were told before the freeze; the systems could not know. Results
+  recorded without a unit (`UNK`, `N/A`) exist in the full data for about one lab item in nine and are
+  rare or absent in the demo.
 - Fifteen tasks: §7 says what can and cannot be shown.
