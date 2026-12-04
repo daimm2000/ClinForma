@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from clinforma.eval import rescore
+from clinforma.eval import fulldata, rescore
 from clinforma.eval.check_task import load_task
 from clinforma.eval.rows import cell, read_rows
 from clinforma.eval.scorer import Score
@@ -229,7 +229,11 @@ def test_main_rescores_every_row_into_a_new_folder(batch, tmp_path, capsys, monk
     assert summary["labels"] == ["single", "fixed", "adaptive"]            # the order of the batch config
     assert summary["systems"]["adaptive"]["correct"] == 1
     assert "### Per task" in (out / "table.md").read_text()
+    # demo-based verdicts: the report is a preview (analysis plan §3), and says so first
+    assert summary["preview"] == fulldata.PREVIEW_STAMP and list(summary)[0] == "preview"
+    assert (out / "table.md").read_text().startswith(fulldata.PREVIEW_STAMP)
     printed = capsys.readouterr()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP)
     assert "rescored 2 of 3 rows" in printed.out and "status 1, correct 1, hidden_equal 1" in printed.out
     assert "adaptive readmission_30d_plain r0: status runs_but_wrong -> correct" in printed.out
     assert "1 row" in printed.err and "copied unchanged" in printed.err
@@ -262,12 +266,23 @@ def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch
     printed = capsys.readouterr()
     assert PLAIN.name not in printed.out + printed.err and "runs_but_wrong -> correct" not in printed.out
     assert "a_quoted_predicate" not in caplog.text                        # nor does a library message quote a config
-    assert "rescored 2 of 3 rows" in printed.out and "must_ask 2" in printed.out and "| adaptive |" in printed.out
+    assert "rescored 2 of 3 rows" in printed.out and "must_ask 2" in printed.out
+    # held-out results are reported on the full data: no demo-based report, and the way to the full data
+    assert "| adaptive |" not in printed.out and not (out / "table.md").exists() and not (out / "summary.json").exists()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP) and "no report" in printed.out
+    assert f"fullscore export {out}" in printed.out and f"fullscore apply {out}" in printed.out
     new = read_rows(out)
     assert new[0]["must_ask"] == [must[0]["key"]] and new[0]["task_set"] == "heldout"   # the folder under --task-root
     info = json.loads((out / "rescore.json").read_text())
     assert info["heldout"] is True and Path(info["task_root"]) == root.resolve() and info["changed"]["must_ask"] == 2
-    assert "### Per task" not in (out / "table.md").read_text()
+    assert info["report"] is False
+    preview = tmp_path / "eval" / "formal-r2"                              # asked for: a stamped preview, no figure
+    assert rescore.main([str(src), "--out", str(preview), "--task-root", str(root), "--demo-preview"]) == 0
+    printed = capsys.readouterr()
+    assert "| adaptive |" in printed.out and PLAIN.name not in printed.out + printed.err
+    table = (preview / "table.md").read_text()
+    assert table.startswith(fulldata.PREVIEW_STAMP) and "### Per task" not in table
+    assert not list(preview.glob("fig_*")) and json.loads((preview / "rescore.json").read_text())["report"] is True
 
 
 @pytest.mark.demo_data
@@ -353,15 +368,15 @@ def test_a_report_that_fails_leaves_no_half_written_folder_and_the_same_command_
         raise error
 
     monkeypatch.setattr(rescore, "write_report", fail_after_writing)
-    for out in (new, empty):
+    for out in (new, empty):                                      # a held-out report only as a preview
         with pytest.raises(raised):
-            rescore.rescore_batch(src, out, figures=False)
+            rescore.rescore_batch(src, out, figures=False, demo_preview=True)
     assert not new.exists() and not new.parent.exists()           # what the call made is gone
     assert empty.is_dir() and not any(empty.iterdir())            # a folder that was there is empty again
     assert snapshot(src) == before
     monkeypatch.setattr(rescore, "write_report", real)
     for out in (new, empty):
-        info, _ = rescore.rescore_batch(src, out, figures=False)
+        info, _ = rescore.rescore_batch(src, out, figures=False, demo_preview=True)
         assert (info["rows"], info["missing_run"]) == (1, 1)
         assert {"scores.jsonl", "rescore.json", "summary.json", "table.md"} <= {p.name for p in out.iterdir()}
 

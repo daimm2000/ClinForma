@@ -1,7 +1,7 @@
 """The confirmatory analysis of a batch (docs/analysis_plan.md §2-§9 and §14).
 
     python -m clinforma.eval.confirm BATCH [--runs R] [--interim] [--out DIR] [--s1 DIR] [--s3 DIR]
-        [--unresolved LABEL:TASK:RUN ...] [--labels SINGLE FIXED ADAPTIVE] [--list]
+        [--unresolved LABEL:TASK:RUN ...] [--labels SINGLE FIXED ADAPTIVE] [--list] [--demo-preview]
 
 It reads the batch's score rows (``rows.load_rows``), and when they exist its ``attempts.jsonl`` (the batch
 runner's record of every attempt) and ``coverage.jsonl`` (patient-grounded coverage, one object per scored run).
@@ -34,6 +34,13 @@ The four members (plan §4, §5)
 
 Held-out batches (``rows.is_heldout``) show counts and aggregate results only, on stdout and in both files: no
 task id, no per-task value. ``--list`` writes the task lists into the files (never to stdout).
+
+Which correctness the rows hold (``fulldata.check``, plan §3): correctness is reported on full MIMIC-IV. A folder
+that ``fullscore apply`` wrote holds it, and its results carry no stamp. Any other folder holds correctness on the
+demo data and the hidden patients: a held-out one is refused (exit 3, and the message names the commands that score
+it on the full data) unless ``--demo-preview`` is given, and for any such folder ``confirm.json`` gets ``"preview"``
+as its first key, ``confirm.md`` and stdout start with ``fulldata.PREVIEW_STAMP``. The ``--s1`` and ``--s3`` batches
+are checked the same way: one preview among them makes the whole analysis a preview.
 """
 
 from __future__ import annotations
@@ -49,10 +56,12 @@ from fractions import Fraction
 from pathlib import Path
 
 from clinforma.eval import analysis as an
-from clinforma.eval.rows import Cell, cell, is_heldout, load_rows
+from clinforma.eval import fulldata
+from clinforma.eval.rows import Cell, cell, is_heldout, load_rows, stamped, stamped_json
 from clinforma.eval.stats import quantile
 
 SYSTEMS = ("single", "fixed", "adaptive")
+EXIT_REFUSED = 3                    # refused before anything was written (a held-out batch without full-data scores)
 SYSTEM_FAILURE_CLASSES = ("system_error", "crash_system")
 CORRECT, RBW, FAILED = "correct", "runs_but_wrong", "failed"
 STATUSES = (CORRECT, RBW, FAILED)
@@ -1128,8 +1137,13 @@ def _parse_cell(text: str) -> Cell:
 
 def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False, out: str | Path | None = None,
             s1: str | Path | None = None, s3: str | Path | None = None, labels: Sequence[str] = SYSTEMS,
-            unresolved: Iterable[Cell] = (), list_tasks: bool = False) -> tuple[dict, bool, Path]:
-    """Read the batch, run the analysis and write confirm(.json, .md). Returns (result, held-out, folder)."""
+            unresolved: Iterable[Cell] = (), list_tasks: bool = False,
+            demo_preview: bool = False) -> tuple[dict, bool, Path]:
+    """Read the batch, run the analysis and write confirm(.json, .md). Returns (result, held-out, folder).
+
+    Raises ``fulldata.DemoPreviewRefused`` before anything is written when the batch, or the ``s1`` or ``s3`` batch,
+    is a held-out folder without full-data scores and ``demo_preview`` is not set (plan §3).
+    """
     batch = Path(batch)
     inputs = read_batch(batch, labels, interim, unresolved)
     if not inputs.rows:
@@ -1141,6 +1155,10 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
         if folder is not None:
             others[name] = read_batch(folder, labels, interim)
             heldout = heldout or is_heldout(others[name].rows, folder)
+    stamp = fulldata.check(batch, inputs.rows, heldout=heldout, demo_preview=demo_preview)
+    for name, folder in (("s1", s1), ("s3", s3)):
+        if folder is not None:
+            stamp = fulldata.check(folder, others[name].rows, heldout=heldout, demo_preview=demo_preview) or stamp
     res = analyse(inputs.rows, labels=labels, runs=runs, crashed=inputs.crashed, unresolved=inputs.unresolved,
                   unscored=inputs.unscored, coverage=cov, interim=interim, s1_rows=others.get("s1"),
                   s3_rows=others.get("s3"))
@@ -1149,11 +1167,12 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
            "attempt_log": inputs.sessions}
     if heldout and not list_tasks:
         res = redact(res)
+    res = stamped_json(res, stamp)
     folder = Path(out) if out else batch
     folder.mkdir(parents=True, exist_ok=True)
     stem = "confirm_interim" if interim else "confirm"
     (folder / f"{stem}.json").write_text(json.dumps(jsonable(res), indent=1) + "\n")
-    (folder / f"{stem}.md").write_text(markdown(res, batch.name))
+    (folder / f"{stem}.md").write_text(stamped(markdown(res, batch.name), stamp))
     return res, heldout, folder
 
 
@@ -1187,6 +1206,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="the labels of the three systems in the batch")
     ap.add_argument("--list", action="store_true", dest="list_tasks",
                     help="held-out batch: write the task lists into the files (never to stdout)")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="analyse a held-out folder that is not scored on the full data, as a preview: everything "
+                         "written and printed then starts with the preview stamp (analysis plan §3)")
     args = ap.parse_args(argv)
     if args.interim and args.runs not in (None, 1):
         ap.error("--interim uses run 0 only")
@@ -1194,7 +1216,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         res, heldout, folder = confirm(batch, runs=args.runs, interim=args.interim, out=args.out, s1=args.s1,
                                        s3=args.s3, labels=args.labels, unresolved=args.unresolved,
-                                       list_tasks=args.list_tasks)
+                                       list_tasks=args.list_tasks, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:      # names folders and commands only, so it is shown for any batch
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
     except Exception as e:
         rows = load_rows(batch) if batch.is_dir() else []
         if is_heldout(rows, batch):
@@ -1203,6 +1228,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         raise
     lines = summary_lines(res)
+    if res.get("preview"):
+        print(res["preview"] + "\n")
     print("\n".join(f"{INTERIM}: {line}" for line in lines) if args.interim else "\n".join(lines))
     stem = "confirm_interim" if args.interim else "confirm"
     print(f"wrote {stem}.json and {stem}.md to {folder}")

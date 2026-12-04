@@ -1,6 +1,6 @@
 """The descriptive tables of a batch (docs/analysis_plan.md §11): counts, no tests.
 
-    python -m clinforma.eval.describe results/eval/<name> [--coverage FILE] [--no-aces]
+    python -m clinforma.eval.describe results/eval/<name> [--coverage FILE] [--no-aces] [--demo-preview]
 
 writes ``describe.json`` and ``describe.md`` into the batch folder and prints the Markdown. One function per table:
 
@@ -40,6 +40,12 @@ names.
 For a held-out batch the Markdown, the JSON and what is printed hold aggregate tables only: task ids may appear, but
 no key names, questions, requests or patients (CLAUDE.md hard rule 2). ``--no-aces`` skips the two parts that run
 ACES (the reference's size on the demo data, and the per-decision table).
+
+Correctness is the folder's (``fulldata.check``, plan §3): in a folder that ``fullscore apply`` wrote, every status
+here is the full data's, and nothing is stamped. Any other folder holds correctness on the demo data and the hidden
+patients: a held-out one is refused (exit 3; the message names the commands that score it on the full data) unless
+``--demo-preview`` is given, and for any such folder ``describe.json`` gets ``"preview"`` as its first key and
+``describe.md`` (which is also what is printed) starts with ``fulldata.PREVIEW_STAMP``.
 """
 
 from __future__ import annotations
@@ -57,9 +63,11 @@ from pathlib import Path
 
 import yaml
 
+from clinforma.eval import fulldata
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import Cell, cell, is_heldout, library_messages_silenced, load_rows, rescore_info
+from clinforma.eval.rows import (Cell, cell, is_heldout, library_messages_silenced, load_rows, rescore_info, stamped,
+                                 stamped_json)
 from clinforma.eval.stats import quantile
 from clinforma.paths import runs_dir
 from clinforma.audit import AuditReport
@@ -67,6 +75,7 @@ from clinforma.state import Caps, RunState
 
 DESCRIBE_JSON = "describe.json"
 DESCRIBE_MD = "describe.md"
+EXIT_REFUSED = 3                    # refused before anything was described or written
 COVERAGE = "coverage.jsonl"
 """Package 3's file in the batch folder (``python -m clinforma.eval.coverage``): one line per scored run. Read here:
 ``label``, ``task_id``, ``run_index``, ``patient_recall``, ``patient_recall_h2``, ``n_unscorable``,
@@ -1107,12 +1116,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--coverage", metavar="FILE", help=f"package 3's per-run coverage (default: BATCH/{COVERAGE})")
     ap.add_argument("--no-aces", action="store_true",
                     help="skip what runs ACES: the reference's size on the demo data and the per-decision table")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="describe a held-out folder that is not scored on the full data, as a preview: the files "
+                         "and the output then start with the preview stamp (analysis plan §3)")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
         ap.error(f"no scores.jsonl in {batch}")
     rows = load_rows(batch)
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
+    try:
+        stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:          # names folders and commands only
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
     try:
         with library_messages_silenced(heldout):
             desc = describe_batch(batch, args.coverage, aces=not args.no_aces)
@@ -1124,8 +1141,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if heldout:
         desc = _heldout_safe(desc)
+    desc = stamped_json(desc, stamp)
     (batch / DESCRIBE_JSON).write_text(json.dumps(desc, indent=1, default=str) + "\n")
-    md = markdown(desc)
+    md = stamped(markdown(desc), stamp)
     (batch / DESCRIBE_MD).write_text(md)
     print(md, end="")
     print(f"wrote {batch / DESCRIBE_MD} and {batch / DESCRIBE_JSON}")

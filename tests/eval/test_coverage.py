@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from clinforma.agents.questions import NO_PREFERENCE
-from clinforma.eval import coverage
+from clinforma.eval import coverage, fulldata
 from clinforma.eval.check_task import load_task
 from clinforma.eval.scorer import Span
 from clinforma.paths import REPO_ROOT
@@ -272,9 +272,11 @@ def test_main_writes_one_line_per_run_and_shows_a_heldout_batch_as_counts(tmp_pa
             _row(system="fixed", run_id="r2", status="runs_but_wrong", task_set=str(tasks))]
     for name, shown in (("dev-x", True), ("heldout-x", False)):
         batch = _batch(tmp_path / name, rows)
-        assert coverage.main([str(batch)]) == 0
+        assert coverage.main([str(batch)] + ([] if shown else ["--demo-preview"])) == 0
         out = capsys.readouterr()
         recs = [json.loads(line) for line in (batch / coverage.OUTPUT).read_text().splitlines()]
+        assert out.out.startswith(fulldata.PREVIEW_STAMP)          # demo-based statuses: a preview (plan §3)
+        assert all(list(r)[0] == "preview" and r["preview"] == fulldata.PREVIEW_STAMP for r in recs)
         assert [r["run_id"] for r in recs] == ["r1", "r2"]
         assert recs[0]["covered"] == ["outcome.boundary"] and recs[1]["n_unscorable"] == 1
         printed = out.out + out.err
@@ -356,3 +358,21 @@ def test_a_rescored_batch_is_read_with_the_task_folders_and_spans_it_was_scored_
     elsewhere = real(tasks / HF.name, [Span(demo_shown[0], datetime(1900, 1, 1), datetime(1900, 1, 2))])
     assert elsewhere.shows == strict.shows
     capsys.readouterr()
+
+
+def test_a_heldout_batch_without_full_data_scores_is_refused_before_any_analysis(tmp_path, runs, capsys):
+    batch = _batch(tmp_path / "heldout-x", [_row(run_id="r1", task_set="heldout")])
+    assert coverage.main([str(batch)]) == 3                     # no saved state needed: nothing is analysed
+    err = capsys.readouterr().err
+    assert "fullscore export" in err and "--demo-preview" in err and HF.name not in err
+    assert not (batch / coverage.OUTPUT).exists()
+
+
+@pytest.mark.demo_data
+def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path, runs, capsys):
+    _save(runs, "r1", _state([_q("outcome.boundary", DAY30, _note("outcome.boundary"))]))
+    batch = _batch(tmp_path / "dev-x-full", [_row(run_id="r1", full_equal=True)])
+    (batch / fulldata.PROVENANCE).write_text("{}")
+    assert coverage.main([str(batch)]) == 0
+    assert fulldata.PREVIEW_STAMP not in capsys.readouterr().out
+    assert "preview" not in json.loads((batch / coverage.OUTPUT).read_text())

@@ -1,6 +1,6 @@
 """Patient-grounded recall, and the key-matching sensitivity analysis S2 (analysis plan §3, §5 H2, §8 S2).
 
-    python -m clinforma.eval.coverage results/eval/<name> [--task-root DIR] [--allow-missing]
+    python -m clinforma.eval.coverage results/eval/<name> [--task-root DIR] [--allow-missing] [--demo-preview]
 
 writes ``coverage.jsonl`` into the batch folder: one JSON object per scored run (``eval/rows.py``: the last attempt
 of each cell), read from the run's saved state (``results/runs/<run_id>/state.json``). No model is called.
@@ -53,6 +53,12 @@ it gets wrong.
 For a held-out batch the file is the same, and the terminal shows counts per system only (CLAUDE.md hard rule 2).
 When a run's saved state is missing the command stops and writes nothing; ``--allow-missing`` writes a record for it
 whose values are all None (``state_missing``) and counts it.
+
+S2a and S2b read the status of the run's score row, so the records are only as final as the folder's correctness
+(``fulldata.check``, plan §3). In a folder that ``fullscore apply`` wrote it is the full data's. Any other folder holds
+the demo data's: a held-out one is refused (exit 3; the message names the commands that score it on the full data)
+unless ``--demo-preview`` is given, and for any such folder every record gets ``"preview"`` as its first key and the
+terminal output starts with ``fulldata.PREVIEW_STAMP``.
 """
 
 from __future__ import annotations
@@ -70,11 +76,12 @@ from pathlib import Path
 
 import yaml
 
+from clinforma.eval import fulldata
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
 from clinforma.eval.decisions import carriers, carries
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
+from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info, stamped, stamped_json
 from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import demo_data_path, runs_dir
 from clinforma.spec import match_key
@@ -86,6 +93,7 @@ QUESTION_SUBJECT = 9_600_001
 """The subject id an example patient is built under (each patient gets its own file)."""
 SYSTEMS = ("single", "fixed", "adaptive")
 NON_DEFAULT = "non-default"
+EXIT_REFUSED = 3                    # refused before anything was analysed or written
 
 
 class CoverageError(Exception):
@@ -469,6 +477,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (default: as the batch was scored)")
     ap.add_argument("--allow-missing", action="store_true",
                     help="write a record that claims nothing for a run without a saved state (default: stop)")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="analyse a held-out folder that is not scored on the full data, as a preview: every record "
+                         "and the terminal output then start with the preview stamp (analysis plan §3)")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
@@ -480,6 +491,11 @@ def main(argv: list[str] | None = None) -> int:
     counts_only = (is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
                    or any("heldout" in folder_of(r, root).resolve().parts for r in rows))
     try:
+        stamp = fulldata.check(batch, rows, heldout=counts_only, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:          # names folders and commands only
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
         with library_messages_silenced(True):        # ACES warnings quote configs; failures still raise
             records = coverage_rows(rows, root, spans, allow_missing=args.allow_missing)
     except CoverageError as e:
@@ -490,8 +506,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch",
               file=sys.stderr)                    # the message could quote a held-out task
         return 1
-    (batch / OUTPUT).write_text("".join(json.dumps(r) + "\n" for r in records))
-    print(summary(records, counts_only), end="")
+    (batch / OUTPUT).write_text("".join(json.dumps(stamped_json(r, stamp)) + "\n" for r in records))
+    print(stamped(summary(records, counts_only), stamp), end="")
     folders = {folder_of(r, root) for r, rec in zip(rows, records) if not rec["state_missing"]}
     n = sum(len(task_coverage(f, spans).defaults_missing) for f in folders)     # cached: no ACES run
     if n:

@@ -6,7 +6,7 @@ import pytest
 
 from clinforma.agents.profiles import load_profiles
 from clinforma.audit import AuditReport
-from clinforma.eval import describe
+from clinforma.eval import describe, fulldata
 from clinforma.eval.describe import Run, TaskInfo
 from clinforma.eval.rescore import rescore_batch
 from clinforma.eval.rows import read_rows
@@ -531,6 +531,8 @@ def test_describe_cli_on_a_development_batch(m8f, capsys):
         assert heading in md
     assert "`timing.gap`" in md and "not computed (no `coverage.jsonl`" in md
     assert desc["outcome"]["fixed"]["correct"] == 6 and not desc["heldout"]
+    assert md.startswith(fulldata.PREVIEW_STAMP)                  # demo-based statuses: a preview (plan §3)
+    assert list(desc)[0] == "preview" and desc["preview"] == fulldata.PREVIEW_STAMP
 
 
 @pytest.mark.demo_data
@@ -588,8 +590,13 @@ def test_a_heldout_batch_shows_no_key_question_request_or_patient(m8f, tmp_path,
     rows = [dict(r, task_set=str(root)) for r in read_rows(m8f)]
     (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     shutil.copyfile(m8f / "config.resolved.yaml", batch / "config.resolved.yaml")
-    assert describe.main([str(batch)]) == 0
+    assert describe.main([str(batch)]) == 3                     # demo-based: refused without --demo-preview
+    refusal = capsys.readouterr()
+    assert "fullscore export" in refusal.err and "hf_readmission_30d" not in refusal.out + refusal.err
+    assert not (batch / describe.DESCRIBE_MD).exists()
+    assert describe.main([str(batch), "--demo-preview"]) == 0
     printed = capsys.readouterr()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP)
     md = (batch / describe.DESCRIBE_MD).read_text()
     text = md + (batch / describe.DESCRIBE_JSON).read_text() + printed.out + printed.err
     assert "Held-out batch: aggregate tables only." in md and "hf_readmission_30d" in md

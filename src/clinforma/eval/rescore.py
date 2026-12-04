@@ -1,7 +1,7 @@
 """Rescore a batch from its saved runs, with the scoring code and the task folders as they are now.
 
     python -m clinforma.eval.rescore results/eval/<name> --out results/eval/<name>-<tag>
-        [--task-root DIR] [--same-minute-free] [--only-labels LABEL ...]
+        [--task-root DIR] [--same-minute-free] [--only-labels LABEL ...] [--demo-preview]
 
 A batch's ``scores.jsonl`` is written while its runs happen, by the scorer and the task folders of that day. When a
 reference config, a hidden patient or the scorer is corrected afterwards, the runs themselves stay valid (a system
@@ -23,7 +23,12 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
 - ``attempts.jsonl`` and ``errors.jsonl``: the batch runner's own lines about its attempts and its crashed runs,
   when the batch has them (with ``--only-labels``, the lines of those labels). A run that crashed has no score
   row, so without them the new folder could not tell that the run was ever tried;
-- ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows.
+- ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows. The new
+  rows hold correctness on the demo data and the hidden patients, which is a development preview (plan §3;
+  ``fulldata.check``): ``table.md`` and stdout start with ``fulldata.PREVIEW_STAMP`` and ``summary.json`` gets
+  ``"preview"`` first. For a held-out batch no report is written unless ``--demo-preview`` is given (then without
+  figures, which cannot carry the stamp); stdout names the commands that score the new folder on the full data
+  (``eval/fullscore.py``). ``rescore.json`` records whether a report was written (``report``).
 
 Options:
 
@@ -56,10 +61,12 @@ from pathlib import Path
 
 import yaml
 
+from clinforma.eval import fulldata
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import task_folder
 from clinforma.eval.report import write_report
-from clinforma.eval.rows import RESCORE_INFO, Cell, cell, is_heldout, library_messages_silenced, read_rows
+from clinforma.eval.rows import (RESCORE_INFO, Cell, cell, is_heldout, library_messages_silenced, read_rows,
+                                 stamp_report)
 from clinforma.eval.scorer import Score, Span, same_minute_spans, score_run
 from clinforma.orchestrator import git_commit
 from clinforma.paths import REPO_ROOT, runs_dir
@@ -294,9 +301,9 @@ def _batch_config(source: Path) -> dict | None:
 
 
 def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
-           logs: dict[str, list[dict]] | None = None) -> None:
+           logs: dict[str, list[dict]] | None = None, stamp: str | None = None) -> None:
     """The new batch folder: rows, the batch runner's logs, the batch config, what the rescoring did, and the
-    report."""
+    report when ``info["report"]`` says so (stamped with ``stamp``)."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res.rows))
     for name, records in (logs or {}).items():
@@ -309,7 +316,9 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
     elif (source / "config.resolved.yaml").is_file():
         shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
     (out / RESCORE_INFO).write_text(json.dumps(info, indent=1) + "\n")
-    write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
+    if info.get("report", True):
+        write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
+        stamp_report(out, stamp)
 
 
 def _first_missing(folder: Path) -> Path | None:
@@ -343,9 +352,12 @@ def _discard(out: Path, created: Path | None) -> None:
 
 def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path | None = None,
                   same_minute_free: bool = False, only_labels: list[str] | None = None,
-                  figures: bool = True) -> tuple[dict, Rescored]:
+                  figures: bool = True, demo_preview: bool = False) -> tuple[dict, Rescored]:
     """Rescore the batch in ``source`` into the new folder ``out``; returns the content of rescore.json and the
     rescoring itself.
+
+    The new rows hold demo-based correctness, so the report is a preview (``fulldata.check`` on ``out``): stamped,
+    and for a held-out batch written only with ``demo_preview`` (and then without figures).
 
     Everything that can be checked is checked before the first row is scored, and nothing is written until every
     row is scored, so a rescoring that is refused or fails on a row leaves no folder behind. When the writing
@@ -384,8 +396,10 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
                         changed=res.changed(), changed_by_label=res.changed_by_label(),
                         verdict_changes=res.verdict_changes(),
                         runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
+            stamp, report = report_stamp(out, res.rows, heldout, demo_preview)
+            info["report"] = report
             try:
-                _write(source, out, res, info, figures, logs)
+                _write(source, out, res, info, figures and not heldout, logs, stamp)
             except BaseException:                              # an interrupt too: a half-built folder blocks the retry
                 _discard(out, created)
                 raise
@@ -396,12 +410,35 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     return info, res
 
 
+def report_stamp(out: Path, rows: list[dict], heldout: bool, demo_preview: bool) -> tuple[str | None, bool]:
+    """(the stamp of the new folder's report, whether a report is written): ``fulldata.check`` on the new folder.
+    A rescoring writes no ``fullscore.json``, so its rows are a preview; a held-out one gets no report unless
+    ``demo_preview``."""
+    try:
+        return fulldata.check(out, rows, heldout=heldout, demo_preview=demo_preview), True
+    except fulldata.DemoPreviewRefused:
+        return fulldata.PREVIEW_STAMP, False
+
+
+def next_steps(out: Path) -> str:
+    """What turns a rescored held-out folder into a result: scoring it on the full data (plan §3)."""
+    shown = _shown(out)
+    return (f"no report is written: held-out results are reported on full MIMIC-IV, not on the demo data (analysis "
+            f"plan §3). Score the new folder on the full data: python -m clinforma.eval.fullscore export {shown} --out "
+            f"results/fullscore/{out.name}; labels and compare on the cluster (scripts/downstream/README.md, "
+            f"\"Full-data scoring\"); then python -m clinforma.eval.fullscore apply {shown} --scores <scores file> "
+            f"--out {shown}-full. A preview report on the demo data: python experiments/evaluate.py --table {shown} "
+            f"{fulldata.PREVIEW_OPTION}")
+
+
 def _counts(changed: dict[str, int]) -> str:
     return ", ".join(f"{f} {n}" for f, n in changed.items())
 
 
 def _print_result(info: dict, res: Rescored, out: Path) -> None:
-    """What changed: counts for every batch, and the changed rows themselves for a development batch."""
+    """What changed: counts for every batch, and the changed rows themselves for a development batch. The new rows
+    are demo-based, so the output starts with the preview stamp."""
+    print(fulldata.PREVIEW_STAMP + "\n")
     print(f"rescored {info['rescored']} of {_n(info['rows'], 'row')} from {info['source']} into {_shown(out)}")
     if info["left_out"]:
         print(f"{_n(info['left_out'], 'row')} of other labels left out (--only-labels)")
@@ -427,6 +464,10 @@ def _print_result(info: dict, res: Rescored, out: Path) -> None:
         print("changed rows:")
         for (label, task_id, run_index), changes in by_cell.items():
             print(f"  {label} {task_id} r{run_index}: " + ", ".join(f"{c.field} {c.old} -> {c.new}" for c in changes))
+    if not info.get("report", True):
+        print("\n" + next_steps(out))
+        print(f"wrote scores.jsonl and rescore.json to {_shown(out)}")
+        return
     print("\n" + (out / "table.md").read_text())
     print(f"wrote scores.jsonl, rescore.json, summary.json and table.md to {_shown(out)}")
 
@@ -442,10 +483,14 @@ def main(argv: list[str] | None = None) -> int:
                          "out of the demo comparison")
     ap.add_argument("--only-labels", nargs="+", metavar="LABEL",
                     help="keep and rescore only the rows of these system labels")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="held-out batch: write the report of the new rows as a preview on the demo data (stamped, no "
+                         "figures); without it a held-out rescoring writes no report (analysis plan §3)")
     args = ap.parse_args(argv)
     try:
         info, res = rescore_batch(args.batch, args.out, task_root=args.task_root,
-                                  same_minute_free=args.same_minute_free, only_labels=args.only_labels)
+                                  same_minute_free=args.same_minute_free, only_labels=args.only_labels,
+                                  demo_preview=args.demo_preview)
     except RescoreError as e:
         ap.error(str(e))
     except Withheld as e:

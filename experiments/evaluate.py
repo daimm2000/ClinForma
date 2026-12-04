@@ -2,7 +2,7 @@
 
     python experiments/evaluate.py --config experiments/config.yaml
     python experiments/evaluate.py --config experiments/config.yaml --name heldout --task-set heldout
-    python experiments/evaluate.py --table results/eval/dev          # rebuild the table only
+    python experiments/evaluate.py --table results/eval/dev          # rebuild the table only (--demo-preview: below)
     python experiments/evaluate.py --score-unscored results/eval/dev # score the runs that ended unscored
 
 A cell is one (system label, task, run index). Every attempt of a cell is its own process (``python -m
@@ -51,7 +51,10 @@ Files in results/eval/<name>/
                           which summary.json repeats as ``cells.runs``. ``scored_later``: one entry per
                           ``--score-unscored`` call that scored a cell (time, cells, git commit, held-out checks)
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
-- summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report.
+- summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report. The
+                          rows hold correctness on the 100 demo patients and the hidden patients, a development
+                          preview (analysis plan §3): table.md and the printed table start with
+                          ``fulldata.PREVIEW_STAMP`` and summary.json gets ``"preview"`` as its first key.
                           The table counts score rows only, so the runner adds what it leaves out: summary.json
                           gets ``cells`` (the batch's ``runs`` and number of tasks, and per label the planned
                           cells by state, its system_error rows, those of them scored correct, and its rows from
@@ -67,21 +70,30 @@ Exit codes
 - 2  stopped because the provider looks unavailable; the same command resumes later
 - 3  refused before anything ran: --force on a held-out batch, a failed provenance check, a config that differs
      from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
-     another runner at work on the batch folder, ``--table`` without ``--after-lock`` on a held-out batch that
-     was extended, a bad config or command line
+     another runner at work on the batch folder, ``--table`` on a held-out folder that is not scored on the full
+     data (without ``--demo-preview``), ``--table`` without ``--after-lock`` on a held-out batch that was
+     extended, a bad config or command line
 ``--score-unscored`` exits with 0 when no unscored cell is left, 1 when one is, 3 when it was refused.
 
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
 match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`` and the task-authoring kit must
 equal git tag ``heldout-freeze``. Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
 
-No report (``--no-report``; automatic for a held-out batch from the first session that names more ``runs`` than
-its first session had, for example ``--runs 3`` after run index 0): the session builds no summary.json, table.md
-or figure and prints no table. A held-out batch then shows only how many attempts and cells are settled, because
-the analysis plan (§2) keeps the later run indices unseen until the confirmatory data are locked. The report of
-the earlier runs is in ``snapshots/``. ``--table <folder>`` on such a batch is refused: the command is typed out
-of habit, and it would build the table of all runs. ``--table <folder> --after-lock`` builds the tables once,
-after the lock.
+No report (``--no-report``; automatic for every session of a held-out batch): the session builds no summary.json,
+table.md or figure and prints no table. A held-out batch then shows only how many attempts and cells are settled.
+Its rows hold correctness on the demo data, and held-out results are reported on full MIMIC-IV (analysis plan §3),
+so the session ends with the commands that score the batch on the full data (``fulldata.refusal``: rescore,
+``fullscore`` export, labels, compare and apply); the report is built from the folder that ``fullscore apply``
+writes (``--table <name>-full``). From the first session that names more ``runs`` than the first session had (for
+example ``--runs 3`` after run index 0), the analysis plan (§2) also keeps the later run indices unseen until the
+confirmatory data are locked.
+
+``--table <folder>`` (``fulldata.check``): a folder that ``fullscore apply`` wrote gets its report as it is. Any
+other folder holds demo-based correctness: a held-out one is refused unless ``--demo-preview`` is given, and for
+any such folder the report is stamped as above (a held-out preview gets no figure, which cannot carry the stamp).
+On a held-out batch that went beyond the runs of its first session ``--table`` is also refused before the lock:
+the command is typed out of habit, and it would build the table of all runs. ``--table <folder> --after-lock``
+builds the tables once, after the lock.
 """
 
 from __future__ import annotations
@@ -111,8 +123,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from clinforma import paths  # noqa: E402
-from clinforma.eval import failures, provenance  # noqa: E402
+from clinforma.eval import failures, fulldata, provenance  # noqa: E402
 from clinforma.eval.report import load_rows, markdown, write_report  # noqa: E402
+from clinforma.eval.rows import stamp_report, stamped  # noqa: E402
 from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
 from clinforma.llm import LLMConfig, SpendCapReached  # noqa: E402
 from clinforma.state import SYSTEMS, RunState  # noqa: E402
@@ -938,28 +951,37 @@ def refuse(title: str, reasons: Iterable[str] = ()) -> int:
     return EXIT_REFUSED
 
 
-def rebuild_table(d: Path, per_task: bool, after_lock: bool = False) -> int:
+def rebuild_table(d: Path, per_task: bool, after_lock: bool = False, demo_preview: bool = False) -> int:
     """``--table``: write summary.json, table.md and the figures of a results folder again, and run nothing.
 
     The system order and the heading (the batch's name, which for a snapshot is not the folder's) come from the
     folder's config.resolved.yaml. For a held-out batch (``batch_is_heldout``) the per-task matrix is left out.
-    A held-out batch that was extended beyond the runs of its first session gets its table only with
-    ``after_lock``: until the confirmatory data are locked, no table may include the later run indices (analysis
-    plan §2), and this command is typed out of habit.
+    Which correctness the folder holds decides the rest (``fulldata.check``, analysis plan §3): a folder that
+    ``fullscore apply`` wrote gets its report unstamped; a held-out folder that is not scored on the full data is
+    refused unless ``demo_preview``; any other report is stamped as a preview, and a held-out preview gets no
+    figure (a figure cannot carry the stamp). A held-out batch that was extended beyond the runs of its first
+    session gets its table only with ``after_lock``: until the confirmatory data are locked, no table may include
+    the later run indices (analysis plan §2), and this command is typed out of habit.
     """
     if not d.is_dir():
         return refuse(f"no results folder {show(d)}")
     rows, resolved = load_rows(d), read_resolved(d)
     order = [it if isinstance(it, str) else it.get("label") or it.get("system") for it in resolved.get("systems") or []]
     heldout = batch_is_heldout(resolved, rows)
+    try:
+        stamp = fulldata.check(d, rows, heldout=heldout, demo_preview=demo_preview)
+    except fulldata.DemoPreviewRefused as e:
+        return refuse(f"refused: {e}")
     if heldout and extended(resolved, 0) and not after_lock:
         return refuse(f"{show(d)} holds a held-out batch that went beyond the {first_runs(resolved)} run(s) of its first "
                       "session. A table over the later runs may be built only after the confirmatory data are locked "
                       "(analysis plan §2): add --after-lock then. The report of the first session's runs is in "
                       f"{show(d / 'snapshots')}")
     title = str(resolved.get("name") or d.name)
-    summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title)
-    print(markdown(summary, title))
+    summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title,
+                           figures=not (heldout and stamp))
+    stamp_report(d, stamp)
+    print(stamped(markdown(summary, title), stamp))
     for note in write_cells(d, resolved_grid(resolved), resolved.get("after")):
         print(note, flush=True)
     return EXIT_OK
@@ -967,6 +989,18 @@ def rebuild_table(d: Path, per_task: bool, after_lock: bool = False) -> int:
 
 BUSY = ("another runner is working on {out}, or a run that it started is still going: wait until it has ended, "
         "then run the same command again")
+
+
+def heldout_no_report(out: Path, resolved: Mapping, beyond: bool) -> str:
+    """Why a session of a held-out batch builds and prints no report, and what turns its rows into one: the rows hold
+    correctness on the demo data, and held-out results are reported on full MIMIC-IV (analysis plan §3); beyond the
+    runs of its first session the later run indices also stay unseen until the confirmatory data are locked (§2)."""
+    text = "No report is built or printed for a held-out batch. " + fulldata.refusal(show(out))
+    if beyond:
+        text += (f" This batch also goes beyond the {first_runs(resolved)} run(s) of its first session: the later runs "
+                 "stay unseen until the confirmatory data are locked (analysis plan §2), and a table over them is "
+                 "built once, after the lock (--table <folder> --after-lock).")
+    return text
 
 
 def run_batch(a: argparse.Namespace) -> int:
@@ -1009,10 +1043,11 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         if held_back:
             print(f"{len(held_back)} runs wait: their paired run is not yet scored in {show(RESULTS / cfg['after'])} "
                   "(config key 'after'); run that batch first", flush=True)
-    # No report: asked for, or a held-out batch beyond the runs of its first session (analysis plan §2).
+    # No report: asked for, or a held-out batch, whose rows hold demo-based correctness (analysis plan §3) and,
+    # beyond the runs of its first session, run indices that stay unseen until the lock (analysis plan §2).
     beyond = heldout and extended(resolved, runs)
-    no_report = a.no_report or beyond
-    blind = no_report and heldout
+    no_report = a.no_report or heldout
+    blind = heldout
     first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
     done = (f"{sum(count[s] for s in SETTLED_STATES)} cells already settled" if blind     # scored or crashed: one number
             else f"{count['scored']} cells already scored")
@@ -1094,18 +1129,16 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             session["checks_at_end"] = "same" if facts == checks and not problems else {**facts, "problems": problems}
         write_resolved(out, resolved)
 
-    if no_report:
-        table = f"python experiments/evaluate.py --table {show(out)}"
-        if not beyond:
-            print(f"\nNo report is built or printed (--no-report). To build it: {table}", flush=True)
-        else:
-            print(f"\nNo report is built or printed: this held-out batch goes beyond the {first_runs(resolved)} run(s) "
-                  "of its first session, and the later runs stay unseen until the confirmatory data are locked "
-                  f"(analysis plan §2). The report of the first session's runs is in {show(out / 'snapshots')}. "
-                  f"After the lock: {table} --after-lock", flush=True)
+    if no_report and not heldout:
+        print(f"\nNo report is built or printed (--no-report). To build it: "
+              f"python experiments/evaluate.py --table {show(out)}", flush=True)
+    elif no_report:
+        print("\n" + heldout_no_report(out, resolved, beyond), flush=True)
     elif out.is_dir():
         summary = write_report(out, order=[e.label for e in all_entries], per_task=a.per_task or not heldout)
-        print("\n" + markdown(summary, cfg["name"]))
+        stamp = fulldata.check(out, load_rows(out), demo_preview=True)     # a session's rows are demo-based
+        stamp_report(out, stamp)
+        print("\n" + stamped(markdown(summary, cfg["name"]), stamp))
         grid = (all_entries, all_tasks, max(runs, runs_before(resolved)))
         for note in write_cells(out, grid, cfg.get("after")):
             print(note, flush=True)
@@ -1290,6 +1323,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--after-lock", action="store_true",
                     help="with --table: the confirmatory data are locked, so the table of a held-out batch that went "
                          "beyond the runs of its first session may be built")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="with --table: build the report of a held-out folder that is not scored on the full data, "
+                         "as a preview (stamped, no figures; analysis plan §3)")
     ap.add_argument("--score-unscored", metavar="FOLDER",
                     help="score the saved state of every unscored cell of this results folder (a run that ended, "
                          "but whose process died before its score was written) and exit; no system runs")
@@ -1303,7 +1339,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.score_unscored:
             return score_unscored(Path(a.score_unscored))
-        return rebuild_table(Path(a.table), a.per_task, a.after_lock) if a.table else run_batch(a)
+        if a.table:
+            return rebuild_table(Path(a.table), a.per_task, a.after_lock, a.demo_preview)
+        return run_batch(a)
     except SystemExit as e:             # a config that cannot be run (parse_systems, task_dirs, read_resolved)
         if not isinstance(e.code, str):
             raise

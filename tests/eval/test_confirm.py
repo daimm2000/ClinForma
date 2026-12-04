@@ -9,6 +9,7 @@ import pytest
 
 from clinforma.eval import analysis as an
 from clinforma.eval import confirm as cf
+from clinforma.eval import fulldata
 
 S, X, A = "single", "fixed", "adaptive"
 
@@ -429,7 +430,7 @@ def test_cli_heldout_batch_shows_counts_only(tmp_path, capsys):
     rows = [r for r in rows if not (r["label"] == S and r["task_id"] == "secret06")]
     b = _write(tmp_path / "heldout", rows, attempts=[
         {"label": S, "task_id": "secret06", "run_index": 0, "attempt": 1, "class": "infra"}])
-    assert cf.main([str(b), "--out", str(tmp_path / "o")]) == 0
+    assert cf.main([str(b), "--out", str(tmp_path / "o"), "--demo-preview"]) == 0
     text = capsys.readouterr().out + (tmp_path / "o" / "confirm.md").read_text() + \
         (tmp_path / "o" / "confirm.json").read_text()
     assert "secret" not in text                                   # no task id anywhere
@@ -540,3 +541,52 @@ def test_an_underspecified_task_where_a_system_has_no_recall_leaves_h2_and_is_li
     assert res["hypotheses"]["H2"]["left_out"] == ["t06"] and res["hypotheses"]["H2"]["n_tasks"] == 6
     assert res["hypotheses"]["P"]["n_tasks"] == 7                 # it stays in P, as an incorrect run
     assert "H2 leaves out (a system has no recall on them): t06" in cf.markdown(res)
+
+
+# --- demo preview or full data (fulldata.check) --------------------------------------------------------------
+
+def _full(rows):
+    """Rows as ``fullscore apply`` writes them: every row has ``full_equal``."""
+    return [dict(r, full_equal=r["correct"], demo_status=r["status"], demo_correct=r["correct"]) for r in rows]
+
+
+def test_a_development_batch_is_a_preview_and_says_so_first_everywhere(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x", _six_up())
+    assert cf.main([str(b)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(fulldata.PREVIEW_STAMP)
+    assert (b / "confirm.md").read_text().startswith(fulldata.PREVIEW_STAMP)
+    data = json.loads((b / "confirm.json").read_text())
+    assert list(data)[0] == "preview" and data["preview"] == fulldata.PREVIEW_STAMP
+    assert data["hypotheses"]["P"]["p_exact"] == "1/32"          # the analysis itself is the same
+
+
+def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x-full", _full(_six_up()))
+    (b / fulldata.PROVENANCE).write_text("{}")
+    assert cf.main([str(b)]) == 0
+    out = capsys.readouterr().out
+    assert fulldata.PREVIEW_STAMP not in out + (b / "confirm.md").read_text()
+    assert "preview" not in json.loads((b / "confirm.json").read_text())
+
+
+def test_a_heldout_batch_without_full_data_scores_is_refused_unless_previewed(tmp_path, capsys):
+    rows = [dict(r, task_set="heldout") for r in _six_up(prefix="secret")]
+    b = _write(tmp_path / "heldout", rows)
+    assert cf.main([str(b), "--interim"]) == 3
+    printed = capsys.readouterr()
+    assert "fullscore export" in printed.err and "--demo-preview" in printed.err and "secret" not in printed.err
+    assert not (b / "confirm_interim.json").exists() and not (b / "confirm_interim.md").exists()
+    assert cf.main([str(b), "--interim", "--demo-preview"]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP)
+    assert (b / "confirm_interim.md").read_text().startswith(fulldata.PREVIEW_STAMP)
+
+
+def test_an_s1_or_s3_batch_on_the_demo_data_makes_the_analysis_a_preview(tmp_path, capsys):
+    b = _write(tmp_path / "dev-x-full", _full(_six_up()))
+    (b / fulldata.PROVENANCE).write_text("{}")
+    s1 = _write(tmp_path / "dev-x-s1", _six_up())                 # rescored on the demo data, not applied
+    assert cf.main([str(b), "--s1", str(s1)]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP)
+    held = _write(tmp_path / "heldout-s1", [dict(r, task_set="heldout") for r in _six_up()])
+    assert cf.main([str(b), "--s1", str(held), "--interim"]) == 3   # a held-out S1 batch without full data

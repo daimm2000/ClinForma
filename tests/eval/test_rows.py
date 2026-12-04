@@ -136,3 +136,37 @@ def test_rescore_info_is_what_a_rescoring_recorded_about_its_batch(tmp_path):
     assert rows.RESCORE_INFO == "rescore.json" and rows.rescore_info(tmp_path) == info
     (tmp_path / rows.RESCORE_INFO).write_text("[]")
     assert rows.rescore_info(tmp_path) is None
+
+
+# ---------------------------------------------------------------------------------------------- the preview stamp
+
+STAMP = "DEMO PREVIEW, not a result: a test stamp."
+
+
+def test_stamped_puts_the_stamp_first_and_leaves_a_full_data_output_alone():
+    assert rows.stamped("| System |\n", STAMP) == f"{STAMP}\n\n| System |\n"
+    assert rows.stamped("| System |\n", STAMP).startswith(STAMP)
+    assert rows.stamped("| System |\n", None) == "| System |\n"
+
+
+def test_stamped_json_gives_the_preview_key_first():
+    obj = {"labels": ["single"], "preview": "an old stamp"}
+    got = rows.stamped_json(obj, STAMP)
+    assert list(got) == ["preview", "labels"] and got["preview"] == STAMP
+    assert rows.stamped_json({"labels": []}, None) == {"labels": []} and rows.PREVIEW_KEY == "preview"
+
+
+def test_stamp_report_stamps_the_table_and_the_summary_that_write_report_wrote(tmp_path):
+    batch = write(tmp_path / "dev-x", [row("single", "a", correct=True, runs=True, tokens=1, calls=1, seconds=1.0)])
+    report.write_report(batch, figures=False)
+    table, summary = (batch / "table.md").read_text(), json.loads((batch / "summary.json").read_text())
+    rows.stamp_report(batch, None)                                # a full-data folder: nothing changes
+    assert (batch / "table.md").read_text() == table
+    rows.stamp_report(batch, STAMP)
+    assert (batch / "table.md").read_text() == f"{STAMP}\n\n{table}"
+    stamped = json.loads((batch / "summary.json").read_text())
+    assert list(stamped)[0] == "preview" and stamped["preview"] == STAMP and stamped["systems"] == summary["systems"]
+    rows.stamp_report(batch, STAMP)                               # twice: still one stamp
+    assert (batch / "table.md").read_text().count(STAMP) == 1
+    rows.stamp_report(tmp_path / "empty", STAMP)                  # no report: nothing to stamp, nothing written
+    assert not (tmp_path / "empty").exists()
