@@ -422,6 +422,31 @@ def test_a_crashed_cell_whose_state_cannot_be_scored_here_is_warned_of_by_counts
     assert not (plain / cf.CRASH_SCORES).exists()
 
 
+def test_the_warning_of_a_crashed_cell_without_a_state_here_holds_for_a_cell_in_a_dropped_pair(tmp_path, monkeypatch,
+                                                                                               capsys):
+    """Every reader of the folder gives the warning as the folder is read, before any selection, so it does not say
+    that the cell counts: a crashed cell in a dropped task and run index pair is not counted (confirm.md says so), and
+    only where an analysis keeps such a cell (S4 may put its pair back) does it count as failed before and after the
+    audit, without a recall."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = [r for r in _six_up() if (r["label"], r["task_id"]) not in {(A, "t00"), (S, "t00")}]
+    attempts = [{"label": A, "system": A, "task_id": "t00", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "gone-a"},                                          # its saved state is not here
+                {"label": S, "system": S, "task_id": "t00", "run_index": 0, "attempt": 1, "class": "infra"}]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    capsys.readouterr()
+    res, _, _ = cf.confirm(b)
+    err = capsys.readouterr().err
+    assert res["dropped"] == [["t00", 0, [S]]] and res["crashed_dropped"] == {S: 0, X: 0, A: 1}
+    assert res["crashed_without_row"] == {S: 0, X: 0, A: 0} and res["system_failures"] == {S: 0, X: 0, A: 0}
+    md = (b / "confirm.md").read_text()
+    assert "1 crashed cell falls in a dropped task and run index pair and is not counted" in md
+    assert "1 crashed cell has no stored row in crash_scores.jsonl" in err and "(1 not found under " in err
+    assert "counted as failed" not in err                                   # true of a kept cell only
+    assert ("Where the analysis keeps such a cell, it counts as failed before and after the audit, without a "
+            "recall.") in err
+
+
 def test_a_full_data_folder_never_takes_a_crash_row_scored_on_the_demo_data(tmp_path, monkeypatch):
     """A stored crash row is used only in a folder scored as it was: a folder scored on the full data never takes the
     status before the audit that the demo data gave (``before_audit``), as it never scores one on them."""

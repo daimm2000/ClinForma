@@ -1475,8 +1475,10 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
     (``stored_crash_rows``) of a folder scored as it was (``before_audit``) instead of scoring the state again. A
     crashed cell at a run index of R or more is not used, and is neither scored nor stored. A cell without a run id
     has no state; one whose state is not here, or cannot be scored, stays a crashed cell without a row
-    (``_missing_run``), and stderr says how many (``_warn_crash``, counts only). The scoring's library messages are
-    silenced, as for a held-out batch."""
+    (``_missing_run``), and stderr says how many (``_warn_crash``, counts only). The warning comes as the folder is
+    read, before any selection, so it says what such a cell counts as only where an analysis keeps it: one in a
+    dropped task and run index pair is not counted (``analyse``: ``crashed_dropped``) unless S4 puts its pair back.
+    The scoring's library messages are silenced, as for a held-out batch."""
     crashed = sorted((c for c in set(crashed) if 0 <= c[2] < runs), key=lambda c: (str(c[0]), str(c[1]), c[2]))
     if not crashed:
         return [], set()
@@ -1527,8 +1529,9 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
         _warn_crash(batch, f"{_count(n, 'crashed cell')} {'has' if n == 1 else 'have'} no stored row in "
                            f"{CRASH_SCORES}, and {'its saved state' if n == 1 else 'their saved states'} cannot be "
                            f"scored here ({missing} not found under {data_lock.show(runs_dir())}, {len(not_scored)} "
-                           "that could not be scored): counted as failed before and after the audit, without a "
-                           "recall. A read of the folder where the saved states are scores and stores them.")
+                           "that could not be scored). Where the analysis keeps such a cell, it counts as failed "
+                           "before and after the audit, without a recall. A read of the folder where the saved "
+                           "states are scores and stores them.")
     return out, not_scored
 
 
