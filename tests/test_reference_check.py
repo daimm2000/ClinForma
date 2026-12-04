@@ -894,6 +894,47 @@ def test_apply_stops_when_a_hidden_patient_that_did_not_differ_would_change(judg
     assert "did not differ" in capsys.readouterr().err
 
 
+# hf with creatinine results as triggers too: each trigger of a stay ends at its discharge, so the hidden patient
+# with a creatinine result (9000101) gets two rows at one prediction time, which timelines.yaml cannot hold
+TWO_ROWS = HF_REF.replace("predicates:\n", "predicates:\n  admission_or_creatinine:\n    code: {regex: "
+                          "\"^(HOSPITAL_ADMISSION//.*|LAB//RESULT//50912//mg/dL)$\"}\n").replace(
+    "trigger: admission", "trigger: admission_or_creatinine")
+assert TWO_ROWS.count("admission_or_creatinine") == 2
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("name", ["dev-x", "heldout-x"])
+def test_apply_skips_a_task_it_cannot_correct_with_a_warning_and_keeps_the_other_corrections(tmp_path, runs, capsys,
+                                                                                            name):
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    _batch(tmp_path, runs, [REF, BOUNDARY, BOUNDARY], task_set=str(tasks), name=name)
+    batch = _batch(tmp_path, runs, [TWO_ROWS, TWO_ROWS, HF_REF], task=HF, task_set=str(tasks), name=name)
+    out = tmp_path / "check"
+    assert rc.main([str(batch), "--out", str(out), "--demo-preview"]) == 0
+    key = _key(out)
+    assert sorted(key["tasks"]) == [HF.name, PLAIN.name] and key["heldout"] is ("heldout" in name)
+    _answer(out, key, {HF.name: "systems", PLAIN.name: "systems"})
+    copy = tmp_path / "corrected"
+    capsys.readouterr()
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
+    printed = capsys.readouterr()
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert [c["task_id"] for c in corrections["corrected"]] == [PLAIN.name]
+    assert [c["task_id"] for c in corrections["skipped"]] == [HF.name] and corrections["left"] == []
+    assert "two rows at one prediction time" in corrections["skipped"][0]["why"]
+    before, after = _files(tasks), _task_files(copy)
+    assert set(after) == set(before)
+    assert {p for p in before if after[p] != before[p]} == {Path(PLAIN.name) / "reference.yaml",
+                                                             Path(PLAIN.name) / "timelines.yaml"}
+    assert "warning" in printed.err and "two rows at one prediction time" in printed.err
+    assert "tasks corrected: 1 of 2" in printed.out and "not corrected" in printed.out
+    if "heldout" in name:                       # a count, no task named
+        assert "1 task(s)" in printed.err and HF.name not in printed.err + printed.out
+    else:
+        assert HF.name in printed.err
+
+
 @pytest.mark.demo_data
 def test_apply_refuses_bad_answers_and_places_it_may_not_write(judged, tmp_path, capsys):
     tasks, out, key = judged

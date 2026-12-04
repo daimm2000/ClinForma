@@ -99,8 +99,11 @@ not lie inside ``eval/tasks/heldout``, ``eval/tasks/dev`` or the task set itself
 files only: ``reference.yaml`` becomes the agreeing config, and in ``timelines.yaml`` the expected rows of the hidden
 patients on which the labellings differed become that config's rows (when none differed, the file stays as it was
 written). It checks in code, before anything is written, that the config gives every other hidden patient its
-expected rows, so those rows stay as they were. ``alternatives/`` and every other file are copied unchanged, so the
-recall measures and S2 stay those of the frozen references (§8, S3). Every check runs before the copy is written.
+expected rows, so those rows stay as they were. A task whose config gives a hidden patient two rows at one prediction
+time cannot be corrected, since ``timelines.yaml`` holds one row per patient and prediction time: it is left as it
+is, with a warning (for a held-out batch a count, no task named), ``corrections.json`` lists it under ``skipped``,
+and the other corrections are made. ``alternatives/`` and every other file are copied unchanged, so the recall
+measures and S2 stay those of the frozen references (§8, S3). Every check runs before the copy is written.
 ``corrections.json`` next to the answers lists the tasks corrected and the tasks left, with the answers per item, and
 the trigger of the check; after a stamped check (on the demo data, or on scores of another build) it starts with the
 same stamp, and so does the terminal output. A ``key.json`` that records no trigger was written before this script
@@ -188,6 +191,13 @@ def with_line(stamp: str | None, line: str) -> str:
 
 class CheckError(Exception):
     """The check cannot go on. The message names no task or patient, so it is shown for any batch."""
+
+
+class TwoRowsAtOneTime(CheckError):
+    """The config of a task to correct gives a hidden patient two rows at one prediction time, which
+    ``timelines.yaml`` cannot hold: ``--apply`` leaves that task as it is, with a warning, and makes the others."""
+
+    WHY = "its config gives a hidden patient two rows at one prediction time, which timelines.yaml cannot hold"
 
 
 # ------------------------------------------------------------------------------------------------ rows
@@ -940,8 +950,9 @@ def corrected_timelines(folder: Path, entry: dict) -> tuple[str, list[int]]:
     """The corrected ``timelines.yaml`` of a task and the hidden patients whose expected rows it changes.
 
     The agreeing config is run on the task's hidden patients. It must change exactly the hidden patients that
-    differed at the check: every other hidden patient keeps its expected rows. Raises CheckError otherwise, or when a
-    changed patient would get two rows at one prediction time (``timelines.yaml`` cannot hold that).
+    differed at the check: every other hidden patient keeps its expected rows. Raises CheckError otherwise, and
+    TwoRowsAtOneTime when a changed patient would get two rows at one prediction time (``timelines.yaml`` cannot
+    hold that).
     """
     task = load_task(folder)
     with tempfile.TemporaryDirectory(prefix="clinforma_refcheck_") as tmp:
@@ -970,8 +981,7 @@ def corrected_timelines(folder: Path, entry: dict) -> tuple[str, list[int]]:
               for sid in changed}
     for sid, rs in target.items():
         if len({t for t, _ in rs}) < len(rs):
-            raise CheckError("the config of a task to correct gives a hidden patient two rows at one prediction time, "
-                             "which timelines.yaml cannot hold; nothing was written")
+            raise TwoRowsAtOneTime(f"a task to correct is left as it is: {TwoRowsAtOneTime.WHY}")
     text = (folder / "timelines.yaml").read_text()
     out = rewrite_expected(text, target) if target else text     # no patient changes: the file stays as written
     # nothing but the expected rows of the changed patients may differ, and those must be the config's rows
@@ -1022,8 +1032,15 @@ def apply(answers_path: Path, copy_to: Path) -> int:
         raise CheckError(f"--copy-to {copy_to} exists and is not empty; give a new folder")
     if not source.is_dir():
         raise CheckError(f"the task set {source} named in key.json is not there")
+    heldout = key.get("heldout", True)
     corrected, left = decide(key, answers)
-    rewritten = {t: corrected_timelines(source / t, key["tasks"][t]) for t in corrected}   # every check first
+    rewritten, skipped = {}, []
+    for t in corrected:                                             # every check first
+        try:
+            rewritten[t] = corrected_timelines(source / t, key["tasks"][t])
+        except TwoRowsAtOneTime:                # this task cannot be corrected; the others can
+            skipped.append(t)
+    corrected = [t for t in corrected if t not in skipped]
     copy_to.mkdir(parents=True, exist_ok=True)
     for child in sorted(source.iterdir()):
         if child.is_dir():
@@ -1049,20 +1066,32 @@ def apply(answers_path: Path, copy_to: Path) -> int:
                        "hidden_patients_changed": rewritten[t][1], "decided_by": decided_by(t),
                        "answers": answers_of(t)} for t in corrected],
         "left": [{"task_id": t, "decided_by": decided_by(t), "answers": answers_of(t)} for t in left],
+        "skipped": [{"task_id": t, "config_label": key["tasks"][t]["config_label"], "why": TwoRowsAtOneTime.WHY,
+                     "decided_by": decided_by(t), "answers": answers_of(t)} for t in skipped],
     }
     corrections = json.dumps(stamped_json(record, stamp), indent=1) + "\n"
     for folder in (answers_path.parent, copy_to):          # in the copy, rescore --task-root and S3 find it
         (folder / "corrections.json").write_text(corrections)
+    if skipped and heldout:                    # a count: no held-out task named
+        print(f"warning: {len(skipped)} task(s) that the answers call for are not corrected: for each, "
+              f"{TwoRowsAtOneTime.WHY}; corrections.json lists them under \"skipped\"", file=sys.stderr)
+    for t in skipped if not heldout else []:
+        print(f"warning: {t} is not corrected, although the answers call for it: {TwoRowsAtOneTime.WHY}",
+              file=sys.stderr)
     n_sys = sum(1 for i, a in answers.items() if a == _other(items[i]["reference"]))
     n_ref = sum(1 for i, a in answers.items() if a == items[i]["reference"])
     lines = [f"tasks corrected: {len(corrected)} of {len(key['tasks'])} looked at; items: {len(items)} (the systems' "
              f"side picked on {n_sys}, the reference's on {n_ref}, unsure or unanswered {len(items) - n_sys - n_ref})"]
-    if not key.get("heldout", True):
+    if skipped:
+        lines.append(f"tasks not corrected although the answers call for it: {len(skipped)} (see the warning)")
+    if not heldout:
         for t in corrected:
             lines.append(f"- corrected: {t} (reference.yaml from {key['tasks'][t]['config_label']}; hidden patients "
                          f"changed: {', '.join(map(str, rewritten[t][1])) or 'none'})")
         for t in left:
             lines.append(f"- left: {t}")
+        for t in skipped:
+            lines.append(f"- not corrected: {t} ({TwoRowsAtOneTime.WHY})")
     lines.append(f"wrote the task set to {copy_to} (with corrections.json in it), and "
                  f"{answers_path.parent / 'corrections.json'}")
     print(stamped("\n".join(lines), stamp))
