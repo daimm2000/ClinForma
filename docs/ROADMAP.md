@@ -1,6 +1,6 @@
 # ClinForma roadmap, Dec 4 to Dec 15
 
-Written on Fri Dec 4, 2026 (02:45 EST) by the planning session, at Howie's request, for the sessions that
+Written on Fri Dec 4, 2026 (02:20 EST) by the planning session, at Howie's request, for the sessions that
 carry the work out. It says what is decided, where things stand, what to do in which order, how to tell
 that a step is done, and when to stop and ask.
 
@@ -42,7 +42,7 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 02:45 | Where |
+| Thing | State on Dec 4, 02:20 | Where |
 |---|---|---|
 | Systems | frozen | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
@@ -365,7 +365,7 @@ report's results, discussion and limits.
 
 ## 8. What only Howie can do
 
-1. Now: paste the held-out message into the authoring session (W4.1). Since Dec 4, 02:40 it has a step
+1. Now: paste the held-out message into the authoring session (W4.1). Since Dec 4, 02:15 it has a step
    3e with what the full data's code table shows.
 2. By Sat Dec 5, 12:00: read `review.md` and `AUTHORING_LOG.md`, say "审完了", paste the freeze message,
    relay the four facts.

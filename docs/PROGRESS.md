@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end of every milestone
 **The plan for Dec 4 to Dec 15 is `docs/ROADMAP.md`** (decisions in force, critical path, work packages W1 to W14, review gates, risks); read it after this file.
 Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-04, 02:50)
+## Status (2026-12-04, 02:20)
 
 | Milestone | State |
 |---|---|
