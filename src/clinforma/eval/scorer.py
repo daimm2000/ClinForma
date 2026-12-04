@@ -25,6 +25,10 @@ prediction time lies in one of the given spans are left out of both the referenc
 before they are compared (``same_minute_spans`` gives the spans of one known artifact). The subject's other rows
 stay. The default leaves no row out; that strict metric is the primary one.
 
+A row also records the hidden patients' result of the final config and of the pre-audit config on its own
+(``hidden_runs``, ``hidden_pass``, ``pre_audit_hidden_runs``, ``pre_audit_hidden_pass``), apart from the demo's:
+full-data scoring (``eval/fullscore.py``) replaces the demo comparison and keeps the hidden patients.
+
 ``Score.details`` holds per-patient diffs on the hidden patients. Batch runs on held-out tasks
 must print only aggregate numbers (CLAUDE.md hard rule 2).
 """
@@ -114,11 +118,15 @@ def without_spans(rows: Counter, spans: Iterable[Span]) -> Counter:
     return Counter({k: n for k, n in rows.items() if not any(sp.holds(k[0], k[1]) for sp in spans)})
 
 
-def same_minute_spans(data_path: str | Path | None = None) -> list[Span]:
+def same_minute_spans(data_path: str | Path | pl.DataFrame | None = None) -> list[Span]:
     """The spans of S1 (plan §8): for every subject with a hospital discharge and a hospital admission at the same
     minute, or an ICU discharge and an ICU admission at the same minute, the time from the admission of the stay
     that ends at that minute to the discharge of the stay that starts at it (default: the demo data, where public
     subject 10002930 has one such minute, 2197-04-08 19:37, between two hospital stays).
+
+    ``data_path`` is a MEDS parquet file, or the events of one (a frame with ``subject_id``, ``time`` and
+    ``code``), such as one shard of a sharded dataset: a subject's events all lie in one shard, so the spans of a
+    dataset are those of its shards together.
 
     ACES merges events that share a timestamp. For such a transfer an admission-triggered config and a
     discharge-triggered config of the same task then emit different rows for the two stays, so a correct run can
@@ -130,7 +138,10 @@ def same_minute_spans(data_path: str | Path | None = None) -> list[Span]:
     it ends at the first discharge of that kind after the minute; without one, the span stops at the minute
     itself. Spans come sorted by subject and time.
     """
-    events = pl.read_parquet(Path(data_path) if data_path else demo_data_path(), columns=["subject_id", "time", "code"])
+    if isinstance(data_path, pl.DataFrame):
+        events = data_path.select("subject_id", "time", "code")
+    else:
+        events = pl.read_parquet(Path(data_path) if data_path else demo_data_path(), columns=["subject_id", "time", "code"])
     events = events.filter(pl.col("time").is_not_null()).with_columns(pl.col("time").dt.truncate("1m").alias("minute"))
     out: set[Span] = set()
     for kind, leave, enter in SAME_MINUTE_PAIRS:
@@ -192,6 +203,8 @@ class ConfigEval(BaseModel):
     demo_positive: int | None = None
     hidden_failed: int | None = None
     demo_rows_excluded: int | None = None   # the config's demo rows that the excluded spans removed
+    hidden_runs: bool | None = None         # it ran on the hidden patients, whatever it did on the demo (None: no config)
+    hidden_pass: bool | None = None         # ... and gave every hidden patient its expected rows (None: it did not run)
     hidden_diffs: dict[int, str] = Field(default_factory=dict)
 
     @property
@@ -201,6 +214,17 @@ class ConfigEval(BaseModel):
     @property
     def status(self) -> Status:
         return "correct" if self.correct else ("runs_but_wrong" if self.runs else "failed")
+
+
+def _run(config_yaml: str, data_path: str | Path) -> tuple[pl.DataFrame | None, str | None]:
+    """A config's rows on one dataset, or None and the error (ACES's message; any other failure prefixed by its
+    type)."""
+    try:
+        return run_aces_df(config_yaml, data_path), None
+    except AcesError as e:
+        return None, str(e)[:500]
+    except Exception as e:  # anything else is also a failed config
+        return None, f"{type(e).__name__}: {e}"[:500]
 
 
 def evaluate_config(te: TaskEval, config_yaml: str | None,
@@ -220,23 +244,29 @@ def evaluate_config(te: TaskEval, config_yaml: str | None,
     ck = hash(config_yaml)  # one TaskEval holds one set of excluded spans, so its cache is that variant's alone
     if ck in te._cache:
         return te._cache[ck]
-    try:
-        demo = run_aces_df(config_yaml, demo_data_path())
-        hidden = run_aces_df(config_yaml, te.hidden_path)
-    except AcesError as e:
-        out = ConfigEval(runs=False, error=str(e)[:500])
-    except Exception as e:  # anything else is also a failed config
-        out = ConfigEval(runs=False, error=f"{type(e).__name__}: {e}"[:500])
-    else:
-        all_demo = row_counter(demo)
-        dc = without_spans(all_demo, te.excluded)
+    demo, demo_error = _run(config_yaml, demo_data_path())
+    # The hidden patients run even when the demo fails, so that their result stands on its own (``hidden_runs``,
+    # ``hidden_pass``); every other field keeps its meaning: the config runs only when both ran, and the error
+    # kept is the demo's, else the hidden patients'.
+    hidden, hidden_error = _run(config_yaml, te.hidden_path)
+    hidden_pass = diffs = None
+    if hidden is not None:
         diffs = per_patient_diffs(hidden, te.task.timelines)
         stray = {k: n for k, n in row_counter(hidden).items()
                  if k[0] not in {p.subject_id for p in te.task.timelines.patients}}
+        hidden_pass = not diffs and not stray
+    if demo is None or hidden is None:
+        out = ConfigEval(runs=False, error=demo_error or hidden_error, hidden_runs=hidden is not None,
+                         hidden_pass=hidden_pass)
+    else:
+        all_demo = row_counter(demo)
+        dc = without_spans(all_demo, te.excluded)
         out = ConfigEval(
             runs=True,
             demo_equal=compare_rows(dc, te.ref_demo).equal,
-            hidden_equal=not diffs and not stray,
+            hidden_equal=hidden_pass,
+            hidden_runs=True,
+            hidden_pass=hidden_pass,
             jaccard=round(jaccard(dc, te.ref_demo), 4),
             demo_rows=sum(dc.values()),
             demo_positive=sum(n for (_, _, lab), n in dc.items() if lab),
@@ -300,6 +330,8 @@ class Score(BaseModel):
     ref_rows: int = 0
     ref_positive: int = 0
     hidden_failed: int | None = None
+    hidden_runs: bool | None = None         # the final config ran on the hidden patients, whatever the demo did
+    hidden_pass: bool | None = None         # ... and gave every one its expected rows (None: it did not run there)
     error: str | None = None                # why the final config failed, else why the run stopped
     run_error: str | None = None            # why the run itself stopped (the state's error), whatever the config did
     demo_spans_excluded: int = 0            # S1 spans whose demo rows both row sets lost (0: the strict metric)
@@ -326,6 +358,8 @@ class Score(BaseModel):
     repair_rounds: int = 0
     audited: bool | None = None             # False: no audit or self-test ran, so the final config is the pre-audit one
     pre_audit_status: Status | None = None
+    pre_audit_hidden_runs: bool | None = None   # the pre-audit config's ``hidden_runs`` (None also: it was not saved)
+    pre_audit_hidden_pass: bool | None = None   # the pre-audit config's ``hidden_pass``
     # cost
     tokens_in: int = 0
     tokens_out: int = 0
@@ -434,6 +468,12 @@ def first_audited_config(state: RunState) -> str | None:
     if state.pre_audit_config is not None:
         return state.pre_audit_config
     return next((c.yaml for c in state.configs if c.audit is not None), None)
+
+
+def was_audited(state: RunState) -> bool:
+    """Whether an audit or a self-test ran on the run's config: without one, the final config is also the
+    pre-audit config."""
+    return bool(state.audit_reports) or state.pre_audit_config is not None
 
 
 def role_tokens(usage: dict) -> dict[str, int]:
@@ -570,7 +610,7 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Sp
 
     # Without an audit the system returns the config it had, so that config is also its pre-audit config. An
     # audited run whose first audited config was not saved counts as failed before the audit (plan §3).
-    audited = bool(state.audit_reports) or state.pre_audit_config is not None
+    audited = was_audited(state)
     first = first_audited_config(state)
     if not audited:
         pre = fin
@@ -585,6 +625,7 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Sp
         task_id=task.task_id, system=state.system, run_id=state.run_id, run_index=state.run_index,
         status=fin.status, correct=fin.correct, runs=fin.runs, demo_equal=fin.demo_equal, hidden_equal=fin.hidden_equal,
         jaccard=fin.jaccard, demo_rows=fin.demo_rows, demo_positive=fin.demo_positive,
+        hidden_runs=fin.hidden_runs, hidden_pass=fin.hidden_pass,
         ref_rows=sum(te.ref_demo.values()), ref_positive=sum(n for (_, _, lab), n in te.ref_demo.items() if lab),
         hidden_failed=fin.hidden_failed, error=fin.error or state.error, run_error=state.error,
         demo_spans_excluded=len(te.excluded), ref_rows_excluded=te.ref_rows_excluded,
@@ -595,6 +636,7 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Sp
         audit_n=audit_n, audit_agree=audit_agree, pre_audit_correct=pre_ok,
         repaired=(not pre_ok) and fin.correct, regressed=pre_ok and not fin.correct,
         repair_rounds=state.repair_rounds, audited=audited, pre_audit_status=pre.status,
+        pre_audit_hidden_runs=pre.hidden_runs, pre_audit_hidden_pass=pre.hidden_pass,
         tokens_in=tot.get("input_tokens", 0), tokens_out=tot.get("output_tokens", 0), tokens=tot.get("tokens", 0),
         calls=tot.get("calls", 0), usd_list=tot.get("usd_list", 0.0), usd_billed=tot.get("usd_billed", 0.0),
         seconds=round(state.seconds, 2), llm_seconds=round(tot.get("seconds", 0.0), 2), stopped=state.stopped,
