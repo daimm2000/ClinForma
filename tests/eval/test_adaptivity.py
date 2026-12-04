@@ -155,13 +155,20 @@ def test_each_question_is_credited_to_its_asker_with_the_must_ask_decision_its_a
             ] == [(None, None)]
 
 
-def test_a_question_asked_after_an_audit_review_belongs_to_that_repair_round():
+def audit(rnd):
+    return {"kind": "audit", "by": "auditor", "round": rnd}
+
+
+def test_a_question_asked_after_an_audit_round_belongs_to_the_repair_round_that_follows_it():
     qs = [asked("outcome.boundary", "planner"), asked("codes.heart_failure", "cardiology")]
-    trace = [answer("planner", "outcome.boundary"), {"kind": "audit", "round": 1},
+    trace = [answer("planner", "outcome.boundary"), audit(1),
              {"kind": "review", "by": "auditor", "round": 1, "verdicts": []},
-             answer("cardiology", "codes.heart_failure"), {"kind": "audit", "round": 2}]
+             answer("cardiology", "codes.heart_failure"), audit(2)]
     st = mk_state("adaptive", questions=qs, repair_rounds=1)
     assert [q["round"] for q in ad.run_questions(st, HF, trace)] == [0, 1]
+    # a trace written before the review was recorded still has its audit rounds
+    old = [e for e in trace if e["kind"] != "review"]
+    assert [q["round"] for q in ad.run_questions(st, HF, old)] == [0, 1]
     # without its trace an adaptive run with a repair round cannot say when it asked
     assert [q["round"] for q in ad.run_questions(st, HF, None)] == [None, None]
     # nor when the trace does not hold every answer
@@ -186,7 +193,7 @@ def test_the_audit_record_of_an_adaptive_run():
     reports = [AuditReport(ok=True, n_patients=6, n_passed=2), AuditReport(ok=False, error="broke", n_patients=6),
                AuditReport(ok=True, n_patients=6, n_passed=6)]
     qs = [asked("outcome.boundary", "planner"), asked("codes.heart_failure", "cardiology")]
-    trace = [answer("planner", "outcome.boundary"),
+    trace = [answer("planner", "outcome.boundary"), audit(1),
              {"kind": "review", "by": "auditor", "round": 1, "verdicts": [
                  {"patient": 0, "category": "config_bug", "key": "outcome.window", "sent_to": "implementer"},
                  {"patient": 2, "category": "spec_ambiguity", "key": "codes.heart_failure",
@@ -195,7 +202,7 @@ def test_the_audit_record_of_an_adaptive_run():
                   "sent_to": "planner (owner of the field)"},
                  {"patient": 4, "category": "expectation_error", "key": "outcome.censoring",
                   "sent_to": "auditor (expectation corrected)"}]},
-             answer("cardiology", "codes.heart_failure")]
+             answer("cardiology", "codes.heart_failure"), audit(2), audit(3)]
     st = mk_state("adaptive", questions=qs, reports=reports, repair_rounds=2)
     a = ad.audit_facts(st, trace, ad.run_questions(st, HF, trace))
     assert (a["rounds"], a["rounds_not_run"], a["failing"], a["recorded"]) == (3, 1, 4, True)
@@ -210,7 +217,7 @@ def test_the_audit_record_of_an_adaptive_run():
 
 def test_the_audit_record_of_a_fixed_run_holds_the_specialists_reviews():
     st = mk_state("fixed", reports=[AuditReport(ok=True, n_patients=5, n_passed=4)] * 2, repair_rounds=1)
-    trace = [{"kind": "review", "by": "specialists", "round": 1,
+    trace = [audit(1), {"kind": "review", "by": "specialists", "round": 1,
               "issues": [{"by": "lab", "key": "codes.sodium", "problem": "x"}, {"by": "nephrology", "key": None,
                                                                               "problem": "y"}]}]
     a = ad.audit_facts(st, trace, [])
@@ -223,6 +230,19 @@ def test_without_a_trace_the_reviews_of_a_repaired_run_are_not_recorded():
     st = mk_state("adaptive", reports=[AuditReport(ok=True, n_patients=5, n_passed=4)] * 2, repair_rounds=1)
     a = ad.audit_facts(st, None, [])
     assert a["recorded"] is False and a["verdicts"] is None and a["consultations"] is None
+    # nor with a trace written before the reviews were recorded (December 3, before 13:21)
+    qs = [asked("outcome.boundary", "planner")]
+    st.questions = qs
+    trace = [audit(1), answer("planner", "outcome.boundary"), audit(2)]
+    c = ad.audit_facts(st, trace, ad.run_questions(st, HF, trace))
+    assert c["recorded"] is False and c["verdicts"] is None and c["review_rounds"] is None
+    assert [q["key"] for q in c["repair_questions"]] == ["outcome.boundary"]       # the audit rounds still say when
+    # a round whose config failed on the patients has no review to record
+    broke = mk_state("adaptive", reports=[AuditReport(ok=False, error="x", n_patients=5),
+                                          AuditReport(ok=True, n_patients=5, n_passed=5)], repair_rounds=1)
+    assert ad.audit_facts(broke, [audit(1), audit(2)], [])["recorded"] is True
+    fixed = mk_state("fixed", reports=[AuditReport(ok=False, error="x", n_patients=5)] * 2, repair_rounds=1)
+    assert ad.audit_facts(fixed, [audit(1), audit(2)], [])["recorded"] is False     # the fixed workflow reviews always
     clean = mk_state("adaptive", reports=[AuditReport(ok=True, n_patients=5, n_passed=5)])
     b = ad.audit_facts(clean, None, [])                     # nothing to review: no trace needed
     assert b["recorded"] is True and b["verdicts"] == [] and b["consultations"] == []

@@ -227,10 +227,12 @@ def called_specialists(state: RunState | None) -> list[str] | None:
 
 
 def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | None]:
-    """For each question of the state: 0 when it was asked before the first audit review, else the repair round
-    whose review preceded it. The fixed workflow asks only before the audit, and so does an adaptive run without a
-    repair round; otherwise the rounds come from the trace, whose answers must be the state's questions in order
-    (None for every question when they are not, or without a trace). None for the single agent."""
+    """For each question of the state: 0 when it was asked before the first audit round, else the repair round that
+    followed the audit round before it (audit round r is followed by repair round r: its review, the consultation
+    of the owners and their questions). The fixed workflow asks only before the audit, and so does an adaptive run
+    without a repair round; otherwise the rounds come from the trace's audit records, which every trace has, and
+    its answers, which must be the state's questions in order (None for every question when they are not, or
+    without a trace). None for the single agent."""
     n = len(state.questions)
     if state.system == "single":
         return [None] * n
@@ -240,8 +242,8 @@ def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | No
         return [None] * n
     rnd, got = 0, []
     for e in trace:
-        if e.get("kind") == "review" and e.get("by") == "auditor":
-            rnd = e.get("round") if isinstance(e.get("round"), int) else rnd
+        if e.get("kind") == "audit" and e.get("by", "auditor") == "auditor":
+            rnd += 1
         elif e.get("kind") == "answer":
             got.append((e.get("asked_by"), e.get("key"), rnd))
     if [(b, k) for b, k, _ in got] != [(q.asked_by, q.draft.key) for q in state.questions]:
@@ -300,6 +302,20 @@ def _route(sent_to: object) -> tuple[str, str | None]:
     return NOT_RECORDED, None
 
 
+def expected_reviews(state: RunState) -> set[tuple[str, int]]:
+    """The reviews a run's trace records, as (who reviewed, repair round): in the adaptive graph the auditor reviews
+    the failures of each repair round whose audit round ran (``workflow.run_adaptive``; a config that failed on the
+    patients goes back to the implementer unreviewed); in the fixed workflow the specialists review the config in
+    every repair round (``workflow.run_fixed``). Traces written before the reviews were recorded (December 3, before
+    13:21) have none."""
+    reports = state.audit_reports
+    if state.system == "adaptive":
+        return {("auditor", r) for r in range(1, state.repair_rounds + 1) if r <= len(reports) and reports[r - 1].ok}
+    if state.system == "fixed":
+        return {("specialists", r) for r in range(1, state.repair_rounds + 1)}
+    return set()
+
+
 def audit_facts(state: RunState | None, trace: list[dict] | None, questions: list[dict] | None) -> dict | None:
     """What the audit did in one run (section c).
 
@@ -307,20 +323,23 @@ def audit_facts(state: RunState | None, trace: list[dict] | None, questions: lis
     patient results over the rounds that ran; from the trace's review records: the auditor's ``verdicts`` (round,
     class, where it was sent: implementer, auditor, planner or specialist, and whether the owner it was sent to
     asked the user in that round), the ``consultations`` (one per owner and round) and the specialists' review
-    ``issues`` of the fixed workflow; ``repair_questions``, the questions asked in a repair round. A run with a
-    repair round and no trace has these as None (``recorded`` False); a run without a repair round needs no trace."""
+    ``issues`` of the fixed workflow; ``repair_questions``, the questions asked in a repair round
+    (``_question_rounds``). A run whose trace lacks a review it should hold (``expected_reviews``: no trace, or one
+    written before the reviews were recorded) has the review fields as None (``recorded`` False); a run without a
+    review needs no trace."""
     if state is None:
         return None
     reports = state.audit_reports
     ran = [r for r in reports if r.ok]
-    recorded = trace is not None or state.repair_rounds == 0
+    reviews = [e for e in trace or [] if e.get("kind") == "review"]
+    expected = expected_reviews(state)
+    recorded = not expected or (trace is not None and expected <= {(e.get("by"), e.get("round")) for e in reviews})
     rounds_known = questions is not None and all(q["round"] is not None for q in questions)
 
     def asked(rnd: int, owner: str) -> bool | None:
         return any(q["round"] == rnd and q["by"] == owner for q in questions) if rounds_known else None
 
     verdicts = consultations = issues = None
-    reviews = [e for e in trace or [] if e.get("kind") == "review"]
     if recorded:
         verdicts, consultations, issues = [], [], []
         for e in reviews:
