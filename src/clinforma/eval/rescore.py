@@ -1,7 +1,7 @@
 """Rescore a batch from its saved runs, with the scoring code and the task folders as they are now.
 
     python -m clinforma.eval.rescore results/eval/<name> --out results/eval/<name>-<tag>
-        [--task-root DIR] [--same-minute-free] [--only-labels LABEL ...] [--demo-preview]
+        [--task-root DIR] [--same-minute-free] [--only-labels LABEL ...] [--runs N] [--demo-preview]
 
 A batch's ``scores.jsonl`` is written while its runs happen, by the scorer and the task folders of that day. When a
 reference config, a hidden patient or the scorer is corrected afterwards, the runs themselves stay valid (a system
@@ -14,12 +14,16 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   plus the keys the batch runner added (``label``, ``task_set``, ``returncode``, ``user``, and any other key that
   is not a Score field). A row whose run folder is gone cannot be rescored and is copied as it was;
 - ``config.resolved.yaml``: a copy of the batch's (with ``--only-labels``, its ``systems`` list keeps only those
-  labels, so the runs the new batch plans are the runs it holds);
+  labels, and with a run limit its ``runs`` and every session's are at most the limit, so the runs the new batch
+  plans are the runs it holds);
 - ``rescore.json``: where the rows came from, how they were scored (the task root and the variant, with the
   spans it left out), how many were rescored or copied, for every Score field the source rows already had, in
   how many rows its value changed, the rows whose status changed (``verdict_changes``: label, task, run index,
   old and new status), and how many runs the batch runner attempted that have no score row
-  (``runs_without_row``). The error analysis reads it to analyse the new batch the way it was scored;
+  (``runs_without_row``). With a run limit: ``runs`` (the limit), ``runs_from`` (``--runs`` or ``lock.json``),
+  and ``left_out_runs``, how many rows of the kept labels it left out (None for a held-out batch, whose later rows
+  are not counted); ``source_rows`` then counts the rows below the limit. The error analysis reads it to analyse
+  the new batch the way it was scored;
 - ``attempts.jsonl``, the batch runner's line per attempt, and ``errors.jsonl``, the crash log of batches run before
   attempts.jsonl existed (a line per crashed run), when the batch has them (with ``--only-labels``, the lines of
   those labels, and every note such as the lock's). A run that crashed has no score row, so without them the new
@@ -31,10 +35,9 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   ``fulldata.check``): ``table.md`` and stdout start with ``fulldata.PREVIEW_STAMP`` and ``summary.json`` gets
   ``"preview"`` first. For a held-out batch no report is written unless ``--demo-preview`` is given (then without
   figures, which cannot carry the stamp); stdout names the commands that score the new folder on the full data
-  (``eval/fullscore.py``). A held-out batch that holds run index 1 or 2 gets no report before the lock of its
-  confirmatory data either, ``--demo-preview`` or not (``lock.needs_lock``; plan §2: until the lock no table or
-  figure that includes those run indices is built). ``rescore.json`` records whether a report was written
-  (``report``) and whether it waits for the lock (``report_waits_for_lock``).
+  (``eval/fullscore.py``). ``rescore.json`` records whether a report was written (``report``) and whether it waits
+  for the lock (``report_waits_for_lock``; with the run limit below no rescoring that the lock would hold back is
+  made, so this is False).
 
 Options:
 
@@ -49,6 +52,11 @@ Options:
   ``demo_rows_excluded``).
 - ``--only-labels`` keeps and rescores the rows of these system labels only. The other rows are left out of the
   new batch, so every row in it is scored by the same code against the same task folders.
+- ``--runs N`` keeps the rows, and the runner's records, of run indices below N (``run_limit``; plan §2). Once the
+  batch is locked, cells with a run index of R or more are not used: the limit is R of ``lock.json`` by default,
+  and more than R is refused. Before the lock the score rows of run index 1 and 2 of a held-out batch are not
+  read, so a held-out batch that holds them is rescored only with ``--runs 1`` (run index 0, the talk data); a
+  ``lock.json`` that gives no R counts as no lock.
 
 For a held-out batch only counts are printed: no task, no row, no library warning and no error message
 (CLAUDE.md hard rule 2).
@@ -307,6 +315,52 @@ def _rows_to_rescore(source: Path, only_labels: list[str] | None) -> tuple[list[
     return rows, [r for r in rows if cell(r)[0] in only_labels]
 
 
+def run_limit(source: Path, rows: list[dict], heldout: bool, runs: int | None) -> tuple[int | None, str | None]:
+    """(the run indices the rescoring keeps: those below the limit, None for all; where the limit comes from).
+
+    By the lock of the confirmatory data (plan §2, ``eval/lock.py``). Once ``lock.json`` gives R, cells with a run
+    index of R or more are not used: the limit is R, or ``runs`` when it asks for fewer, and more is refused.
+    Before the lock the score rows of run index 1 and 2 of a held-out batch are not read, so a held-out source that
+    holds them (a score row or an attempt, ``lock.later_runs``) is refused unless ``runs`` is 1. A ``lock.json``
+    that cannot be read or gives no R counts as no lock (``lock.lock_r``). Raises RescoreError."""
+    if runs is not None and runs < 1:
+        raise RescoreError(f"--runs {runs}: give 1 or more (the run indices below it are kept)")
+    r = data_lock.lock_r(source)
+    if r is not None:
+        if runs is not None and runs > r:
+            raise RescoreError(f"--runs {runs} goes beyond R = {r} of the lock ({data_lock.LOCK}): cells with a run "
+                               f"index of {r} or more are not used (analysis plan §2)")
+        return (r, "lock.json") if runs is None else (runs, "--runs")
+    if heldout and runs != 1 and data_lock.later_runs(source, rows):
+        raise RescoreError(data_lock.lock_first(source) + " Until then a rescoring keeps run index 0 alone: --runs 1.")
+    return runs, ("--runs" if runs is not None else None)
+
+
+def _below(records: list[dict], limit: int | None) -> list[dict]:
+    """The rows or runner records with a run index below ``limit`` (all when it is None); a note in the attempt log
+    (``failures.is_attempt``) is about the whole batch and is kept."""
+    if limit is None:
+        return records
+    return [r for r in records if not failures.is_attempt(r) or _run_index(r) < limit]
+
+
+def _run_index(rec: dict) -> int:
+    value = rec.get("run_index", 0)
+    return value if isinstance(value, int) else 0
+
+
+def config_capped(config: dict, runs: int) -> dict:
+    """The batch config of a copy that keeps the run indices below ``runs``: its ``runs`` and every session's at most
+    ``runs``, so that the grid the copy plans (``evaluate.py``, ``resolved_grid``) is the grid it holds."""
+    out = dict(config)
+    if isinstance(out.get("runs"), int):
+        out["runs"] = min(out["runs"], runs)
+    if isinstance(out.get("sessions"), list):
+        out["sessions"] = [{**x, "runs": min(x["runs"], runs)} if isinstance(x, dict) and isinstance(x.get("runs"), int)
+                           else x for x in out["sessions"]]
+    return out
+
+
 def _batch_config(source: Path) -> dict | None:
     path = source / "config.resolved.yaml"
     config = yaml.safe_load(path.read_text()) if path.is_file() else None
@@ -325,6 +379,9 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
     config = _batch_config(source)
     if config is not None and info["only_labels"] is not None:
         config = config_for(config, info["only_labels"])
+    if config is not None and info.get("runs") is not None:
+        config = config_capped(config, info["runs"])
+    if config is not None and config != _batch_config(source):
         (out / "config.resolved.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     elif (source / "config.resolved.yaml").is_file():
         shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
@@ -367,13 +424,15 @@ def _discard(out: Path, created: Path | None) -> None:
 
 def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path | None = None,
                   same_minute_free: bool = False, only_labels: list[str] | None = None,
-                  figures: bool = True, demo_preview: bool = False) -> tuple[dict, Rescored]:
+                  figures: bool = True, demo_preview: bool = False, runs: int | None = None) -> tuple[dict, Rescored]:
     """Rescore the batch in ``source`` into the new folder ``out``; returns the content of rescore.json and the
     rescoring itself.
 
     The new rows hold demo-based correctness, so the report is a preview (``fulldata.check`` on ``out``): stamped,
-    and for a held-out batch written only with ``demo_preview`` (and then without figures), and only when the batch
-    holds run index 0 alone or its confirmatory data are locked (``lock.needs_lock``, plan §2).
+    and for a held-out batch written only with ``demo_preview`` (and then without figures). ``runs`` keeps the run
+    indices below it (``run_limit``, plan §2: R of the lock by default and never more; before the lock 1 for a
+    held-out batch that holds later run indices, which is refused otherwise); the rows and runner records above it
+    stay behind, so the new folder of a held-out batch holds run index 0 alone or the confirmatory data.
 
     Everything that can be checked is checked before the first row is scored, and nothing is written until every
     row is scored, so a rescoring that is refused or fails on a row leaves no folder behind. When the writing
@@ -386,6 +445,11 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     _check_folders(source, out)
     rows, kept = _rows_to_rescore(source, only_labels)
     heldout = counts_only(rows, source, out, root)
+    limit, limit_from = run_limit(source, rows, heldout, runs)
+    labelled = len(kept)
+    rows, kept = _below(rows, limit), _below(kept, limit)
+    if not kept:
+        raise RescoreError(f"no row to rescore has a run index below {limit}")
     missing = missing_task_folders(kept, root)
     if missing:
         where = "; say where the tasks are with --task-root" if heldout else ": " + ", ".join(map(str, missing))
@@ -402,18 +466,22 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
         "source_rows": len(rows),
         "left_out": len(rows) - len(kept),
         "duplicate_rows": len(kept) - len({cell(r) for r in kept}),
+        "runs": limit,
+        "runs_from": limit_from,
+        "left_out_runs": None if heldout else labelled - len(kept),
     }
     created = _first_missing(out)
     try:
         with library_messages_silenced(heldout):
             res = rescore_rows(kept, task_root=root, exclude_demo_spans=spans if same_minute_free else None)
-            logs = {name: runner_records(source, name, only_labels) for name in RUNNER_LOGS}
+            logs = {name: _below(runner_records(source, name, only_labels), limit) for name in RUNNER_LOGS}
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
                         changed=res.changed(), changed_by_label=res.changed_by_label(),
                         verdict_changes=res.verdict_changes(),
                         runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
             stamp, report = report_stamp(out, res.rows, heldout, demo_preview)
-            waits = data_lock.needs_lock(source, heldout, rows)
+            waits = heldout and data_lock.lock_r(source) is None and any(
+                _run_index(r) > 0 for r in kept + failures.attempt_records([x for v in logs.values() for x in v]))
             info["report"] = report and not waits
             info["report_waits_for_lock"] = waits
             try:
@@ -460,6 +528,12 @@ def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = No
     print(f"rescored {info['rescored']} of {_n(info['rows'], 'row')} from {info['source']} into {_shown(out)}")
     if info["left_out"]:
         print(f"{_n(info['left_out'], 'row')} of other labels left out (--only-labels)")
+    if info.get("runs") is not None:
+        n, how = info["runs"], ("R of the lock" if info.get("runs_from") == "lock.json" else f"--runs {info['runs']}")
+        print(f"run indices below {n} only ({how}): " + (f"the rows at run index {n} or above are left out"
+                                                        if info.get("left_out_runs") is None else
+                                                        f"{_n(info['left_out_runs'], 'row')} at run index {n} or above "
+                                                        "left out"))
     if info["variant"]["same_minute_free"]:
         spans = info["variant"]["excluded_demo_spans"]
         subjects = len({sp["subject_id"] for sp in spans})
@@ -503,6 +577,9 @@ def main(argv: list[str] | None = None) -> int:
                          "out of the demo comparison")
     ap.add_argument("--only-labels", nargs="+", metavar="LABEL",
                     help="keep and rescore only the rows of these system labels")
+    ap.add_argument("--runs", type=int, metavar="N",
+                    help="keep the run indices below N (default: all; R of lock.json once the batch is locked, and no "
+                         "more). Before the lock a held-out batch with run index 1 or 2 needs --runs 1 (plan §2)")
     ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
                     help="held-out batch: write the report of the new rows as a preview on the demo data (stamped, no "
                          "figures); without it a held-out rescoring writes no report (analysis plan §3)")
@@ -510,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         info, res = rescore_batch(args.batch, args.out, task_root=args.task_root,
                                   same_minute_free=args.same_minute_free, only_labels=args.only_labels,
-                                  demo_preview=args.demo_preview)
+                                  demo_preview=args.demo_preview, runs=args.runs)
     except RescoreError as e:
         ap.error(str(e))
     except Withheld as e:
