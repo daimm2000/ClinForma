@@ -18,7 +18,8 @@ data is refused unless ``--demo-preview`` is given.
 The audit line follows the status. With a row it gives the row's status before and after the audit, with the data
 it was found on (``fullscore apply`` puts the full data's there and keeps the demo's as ``demo_pre_audit_status``
 and ``demo_status``, which the line adds): plan §13 picks the repaired case by the full-data fields. Without a row it
-comes from ``score.json`` and says that it is the demo data's; the row lines of ``score.json`` say "demo data" too.
+comes from ``score.json`` and says that it is the demo data's. The line on the config's rows always comes from
+``score.json`` and begins "Demo data".
 
 A case study shows one run in full, its task included. For a held-out batch its first line says that it is for
 Howie's eyes (CLAUDE.md hard rule 2); the cases shown in the talk and the report are chosen by the rule of plan §13.
