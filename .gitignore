@@ -39,4 +39,5 @@ results/eval/*/.runner.lock
 # Held-out outputs for Howie, and the export of a held-out batch: out of git until run 0 is scored (PROGRESS, Decisions, Dec 4)
 results/eval/heldout-refs/
 results/eval/*/describe_tasks.md
+results/eval/*/adaptivity_tasks.md
 results/fullscore/heldout*/

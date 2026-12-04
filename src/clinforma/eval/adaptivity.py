@@ -1,8 +1,9 @@
 """When the adaptive graph helps: a descriptive analysis of one batch (the proposal's research question).
 
-    python -m clinforma.eval.adaptivity results/eval/<name> [--runs N] [--demo-preview]
+    python -m clinforma.eval.adaptivity results/eval/<name> [--runs N] [--demo-preview] [--per-task]
 
-writes ``adaptivity.json`` and ``adaptivity.md`` into the batch folder and prints the Markdown. The proposal asks
+writes ``adaptivity.json``, ``adaptivity.md`` and ``fig_adaptivity.png`` (with a PDF copy) into the batch folder and
+prints the Markdown. The proposal asks
 whether selectively involving the relevant specialty agents makes the translation more correct and more efficient,
 and names three adaptive aspects: which specialists take part, what they exchange, and when audit feedback asks
 for further consultation. One table each, then two that set the adaptive graph beside the fixed workflow:
@@ -25,19 +26,25 @@ for further consultation. One table each, then two that set the adaptive graph b
 
 Descriptive only: counts and no test (analysis plan §11). Everything comes from the score rows, the runs' saved
 states and traces (``results/runs/<run_id>``), the task folders, and ``coverage.jsonl`` when the folder has it.
+Tokens are on one measure for every system (``token_measure``): spent (plan §3) when every score row holds it, else
+metered; the tables and the figure name it.
 
 Correctness is the one every other table uses (``fulldata.check``, plan §3): in a folder that ``fullscore apply``
 wrote, every status is the full data's and nothing is stamped. Any other folder holds correctness on the demo data
 and the hidden patients: its outputs start with ``fulldata.PREVIEW_STAMP`` (``"preview"`` is the JSON's first
 key), and a held-out one is refused (exit 3; the message names the commands that score it on the full data)
-unless ``--demo-preview`` is given. A held-out batch prints counts only until it is scored on the full data
-(CLAUDE.md hard rule 2): the preview of one gives the totals per system and role and names no task, key, question
-or code (``counts_only``), and draws no figure; an error then shows only its type. Once ``lock.json`` gives R, run
-indices R and above are left out (``lock.confirmatory_rows``); ``--runs N`` leaves out run indices N and above. The
-lock is a process rule: a held-out batch with run indices above 0 and no lock is analysed all the same, with a
-warning on stderr and ``PROCESS_STAMP`` with the reason on its outputs and figure (``process_warnings``; ``--runs 1``
-keeps to run 0 and needs neither). The outputs name the version of this analysis and the commit that produced them
-(``produced_by``).
+unless ``--demo-preview`` is given.
+
+A held-out batch, scored on the full data or not, gets aggregate outputs only, as describe gives them (CLAUDE.md
+hard rule 2): adaptivity.md, adaptivity.json and what is printed hold the totals per system and role and name no
+task, key, question or code, nor a value per task (``counts_only``), and the figure is over all tasks; an error
+then shows only its type. ``--per-task`` writes the analysis with its per-task tables into ``adaptivity_tasks.md``
+(``TASKS_MD``), whose first line says that it is for Howie's eyes only (``rows.FOR_HOWIE``); git ignores it, and
+nothing of it is printed. Once ``lock.json`` gives R, run indices R and above are left out
+(``lock.confirmatory_rows``); ``--runs N`` leaves out run indices N and above. The lock is a process rule: a
+held-out batch with run indices above 0 and no lock is analysed all the same, with a warning on stderr and
+``PROCESS_STAMP`` with the reason on its outputs and figure (``process_warnings``; ``--runs 1`` keeps to run 0 and
+needs neither). The outputs name the version of this analysis and the commit that produced them (``produced_by``).
 """
 
 from __future__ import annotations
@@ -60,7 +67,8 @@ from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import scored_against
 from clinforma.eval.provenance import git_state
-from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info, stamped, stamped_json
+from clinforma.eval.rows import (FOR_HOWIE, for_howie, is_heldout, library_messages_silenced, load_rows, rescore_info,
+                                 stamped, stamped_json)
 from clinforma.eval.scorer import SPECIALIST_ROLE, received_in_answers, role_tokens, trace_file
 from clinforma.paths import REPO_ROOT
 from clinforma.spec import default_owner, is_valid_key, match_key, parse_key
@@ -785,12 +793,27 @@ def _side(f: RunFacts) -> dict:
             "received": f.received, "covered": f.covered, "tokens": f.tokens if f.counted else None}
 
 
+def pair_summary(pairs: list[dict]) -> dict:
+    """Over paired runs (the pairs of ``paired_table``): how many, how many runs of each side are correct, and each
+    side's mean tokens per run over the pairs in which both runs have a token value (``token_pairs``; None when no
+    pair has). The totals of section e and the figure both take them from here."""
+    both = [p for p in pairs if p["adaptive"]["tokens"] is not None and p["fixed"]["tokens"] is not None]
+    out = {"pairs": len(pairs)}
+    for side in ("adaptive", "fixed"):
+        out[f"{side}_correct"] = sum(p[side]["correct"] for p in pairs)
+    out["token_pairs"] = len(both)
+    for side in ("adaptive", "fixed"):
+        out[f"{side}_tokens_per_run"] = sum(p[side]["tokens"] for p in both) / len(both) if both else None
+    return out
+
+
 def paired_table(facts: list[RunFacts], labels: list[str]) -> dict:
     """Section e. Each adaptive run beside the fixed run of the same task and run index: correct on the scoring
     data, specialists called, questions, must-ask answers received (key-matched), decisions asked about (by example
     patient, when ``coverage.jsonl`` holds the run) and tokens; ``differs`` names what differs (correctness,
     received, covered). ``candidates``: the tasks with a pair that differs in correctness or in the decisions asked
-    about, the candidates for when the adaptive graph helps (or hurts)."""
+    about, the candidates for when the adaptive graph helps (or hurts). The totals hold ``pair_summary``: the
+    correct runs of each side and their mean tokens."""
     fixed = next(iter(_labels_of(facts, labels, "fixed")), None)
     pairs_out, candidates, totals = [], [], {}
     for lab in _labels_of(facts, labels, "adaptive") if fixed else []:
@@ -822,7 +845,8 @@ def paired_table(facts: list[RunFacts], labels: list[str]) -> dict:
                                "received_only_fixed": only("fixed", "adaptive", "received"),
                                "covered_only_adaptive": only("adaptive", "fixed", "covered"),
                                "covered_only_fixed": only("fixed", "adaptive", "covered")})
-        totals[lab] = {"pairs": len(mine), "unpaired": unpaired,
+        summary = pair_summary(mine)
+        totals[lab] = {"pairs": summary.pop("pairs"), "unpaired": unpaired, **summary,
                        "adaptive_only_correct": sum(p["adaptive"]["correct"] and not p["fixed"]["correct"]
                                                     for p in mine),
                        "fixed_only_correct": sum(p["fixed"]["correct"] and not p["adaptive"]["correct"] for p in mine),
@@ -842,6 +866,10 @@ FORMAT = "clinforma-adaptivity/1"
 (``produced_by``); a change to what a table counts gives it a new number."""
 ADAPTIVITY_JSON = "adaptivity.json"
 ADAPTIVITY_MD = "adaptivity.md"
+TASKS_MD = "adaptivity_tasks.md"
+"""Held-out batch, ``--per-task``: the analysis with the per-task tables that adaptivity.md, adaptivity.json and the
+figure leave out, for Howie's eyes only: its first line is ``rows.FOR_HOWIE``, git ignores it, and none of it is
+printed (as describe's ``describe_tasks.md``)."""
 FIGURE = "fig_adaptivity.png"
 EXIT_REFUSED = 3                    # refused before anything was read or written (fulldata.check)
 PROCESS_STAMP = ("PROCESS WARNING: built although a process rule asks to wait (a process rule warns and stamps its "
@@ -915,9 +943,10 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
 
 
 def counts_only(desc: dict) -> dict:
-    """The analysis as a held-out batch that is not scored on the full data shows it (CLAUDE.md hard rule 2; a
-    held-out batch prints counts only until run 0 is scored): the totals per system and per role, and no task, key,
-    question or code. A copy: ``desc`` is not changed."""
+    """The analysis as a held-out batch shows it, scored on the full data or not (CLAUDE.md hard rule 2, as
+    describe's ``_heldout_safe``): the totals per system and per role, and no task, key, question or code, nor a
+    value per task. The per-task tables go to ``adaptivity_tasks.md`` (``TASKS_MD``), for Howie's eyes only. A
+    copy: ``desc`` is not changed."""
     out = {k: v for k, v in desc.items() if k not in ("relevance", "tasks_not_found")}
     out["counts_only"] = True
     out["n_tasks_not_found"] = len(desc.get("tasks_not_found") or [])
@@ -984,6 +1013,14 @@ def _pairs_cell(t: dict) -> str:
     return f"{t['pairs']} ({'; '.join(notes)})" if notes else str(t["pairs"])
 
 
+def _pair_tokens_cell(t: dict) -> str:
+    """Each side's mean tokens per run over the pairs in which both runs have a token value (``pair_summary``), and
+    over how many pairs when that is not all of them."""
+    n, k = t["pairs"], t["token_pairs"]
+    cell = f"{ds._num(t['adaptive_tokens_per_run'], '{:,.0f}')} / {ds._num(t['fixed_tokens_per_run'], '{:,.0f}')}"
+    return cell + (f" (over {k} of {n} pairs)" if k != n else "")
+
+
 def _decisions_cell(e: dict) -> str:
     """The must-ask answers a task's adaptive runs got only through the skipped specialists, over the pairs whose
     answers are known, and how many pairs' answers are not (``skip_table``)."""
@@ -1005,8 +1042,9 @@ def _intro(desc: dict) -> list[str]:
            "more consultation (c). Then what skipping cost (d), and the adaptive and fixed runs side by side (e). "
            "Descriptive only: counts, no test (analysis plan §11). " + data]
     if desc.get("counts_only"):
-        out[0] += (" Held-out batch not scored on the full data: counts only (CLAUDE.md hard rule 2): no task, key, "
-                   "question or code is named, and no value is given per task.")
+        out[0] += (" Held-out batch: aggregate tables only, as describe gives them (CLAUDE.md hard rule 2): no task, "
+                   "key, question or code is named, no value is given per task, and the figure is over all tasks. "
+                   f"The per-task tables are for Howie's eyes only: `--per-task` writes them into {TASKS_MD}.")
     notes = []
     r, beyond = desc.get("lock_r"), desc.get("rows_beyond_lock") or 0
     if r is not None:
@@ -1212,11 +1250,18 @@ def _paired_md(desc: dict, counts: bool) -> list[str]:
            "in no pair; the totals say how many.", ""]
     if not pt["totals"]:
         return out + ["No fixed and adaptive runs to pair.", ""]
-    rows = [[lab, _pairs_cell(t), t["adaptive_only_correct"], t["fixed_only_correct"], t["differ_in_received"],
-             t["differ_in_covered"], t["candidate_tasks"]] for lab, t in pt["totals"].items()]
-    out += ds._table(["Adaptive label", "Pairs", "Only the adaptive run correct", "Only the fixed run correct",
-                      "Differ in must-ask answers received", "Differ in decisions asked about (by example patient)",
-                      "Candidate tasks"], rows)
+    measure = desc["token_measure"]
+    rows = [[lab, _pairs_cell(t), f"{t['adaptive_correct']} / {t['fixed_correct']}", t["adaptive_only_correct"],
+             t["fixed_only_correct"], t["differ_in_received"], t["differ_in_covered"], t["candidate_tasks"],
+             _pair_tokens_cell(t)] for lab, t in pt["totals"].items()]
+    out += ds._table(["Adaptive label", "Pairs", "Correct: adaptive / fixed", "Only the adaptive run correct",
+                      "Only the fixed run correct", "Differ in must-ask answers received",
+                      "Differ in decisions asked about (by example patient)", "Candidate tasks",
+                      f"Tokens per run: adaptive / fixed ({measure}; mean over the pairs with both)"], rows)
+    if desc.get("figure") and not desc.get("figure_per_task", True):
+        out += [f"Figure: `{desc['figure']}` (and a PDF copy): over all tasks, the share of paired runs correct and "
+                "the tokens per run, the fixed workflow (circle) beside the adaptive graph (diamond); the totals above "
+                "are its table view.", ""]
     if counts:
         return out
     rows = []
@@ -1225,10 +1270,10 @@ def _paired_md(desc: dict, counts: bool) -> list[str]:
         rows.append([p["task_id"], f"r{p['run_index']}", a["status"], _names(a["called"]), _count(a["questions"]),
                      _names(a["received"]), ds._num(a["tokens"], "{:,}"), f["status"], _count(f["questions"]),
                      _names(f["received"]), ds._num(f["tokens"], "{:,}"), ", ".join(p["differs"]) or "–"])
-    tokens = f"Tokens ({desc['token_measure']})"
+    tokens = f"Tokens ({measure})"
     out += ds._table(["Task", "Run", "Adaptive", "Specialists called", "Questions", "Must-ask answers received",
                       tokens, "Fixed", "Questions", "Must-ask answers received", tokens, "Differs"], rows)
-    if desc.get("figure"):
+    if desc.get("figure") and desc.get("figure_per_task", True):
         out += [f"Figure: `{desc['figure']}` (and a PDF copy): per task, the share of paired runs correct and the "
                 "tokens per run, the fixed workflow (circle) beside the adaptive graph (diamond); the table above is "
                 "its table view.", ""]
@@ -1250,10 +1295,17 @@ def _paired_md(desc: dict, counts: bool) -> list[str]:
     return out + [""]
 
 
-def markdown(desc: dict) -> str:
-    """``adaptivity.md``: what is printed, behind the process warnings; ``main`` puts the preview stamp first."""
+def markdown(desc: dict, tasks_file: bool = False) -> str:
+    """``adaptivity.md``: what is printed, behind the process warnings; ``main`` puts the preview stamp first. With
+    ``tasks_file``, ``adaptivity_tasks.md`` of a held-out batch: the same analysis with its per-task tables (``desc``
+    before ``counts_only``), for Howie's eyes only (``main`` puts ``rows.FOR_HOWIE`` on its first line)."""
     counts = bool(desc.get("counts_only"))
-    out = [f"# When the adaptive graph helps: {desc['batch']}", ""] + _intro(desc)
+    if tasks_file:
+        out = [f"# When the adaptive graph helps, per task: {desc['batch']}", "",
+               f"The per-task tables of a held-out batch, which {ADAPTIVITY_MD}, {ADAPTIVITY_JSON} and the figure "
+               "leave out (CLAUDE.md hard rule 2), with the totals they give.", ""] + _intro(desc)
+    else:
+        out = [f"# When the adaptive graph helps: {desc['batch']}", ""] + _intro(desc)
     out += _selection_md(desc, counts) + _exchange_md(desc) + _audit_md(desc, counts)
     out += _skipping_md(desc, counts) + _paired_md(desc, counts)
     by = desc.get("produced_by") or {}
@@ -1270,38 +1322,44 @@ def markdown(desc: dict) -> str:
 # The figure
 # ---------------------------------------------------------------------------
 
-def figure_data(desc: dict) -> list[dict]:
+def figure_data(desc: dict, per_task: bool = True) -> list[dict]:
     """Per task, over the pairs of section e (the adaptive label ``adaptive``, else the first one paired): the share
     of the adaptive and of the fixed runs that are correct, and their mean tokens over the pairs where both runs
-    have a token value (None when no pair has). The tasks where the adaptive graph does better come first: by the
-    difference in the share correct, then by the ratio of the tokens."""
+    have a token value (None when no pair has; ``pair_summary``). The tasks where the adaptive graph does better
+    come first: by the difference in the share correct, then by the ratio of the tokens. With ``per_task`` False,
+    one row over all the label's pairs (``task_id`` None, ``tasks`` how many): a held-out batch's figure gives no
+    value per task, and the totals of section e are its table view."""
     pairs = desc["paired"]["pairs"]
     labels = list(dict.fromkeys(p["label"] for p in pairs))
     if not labels:
         return []
     lab = "adaptive" if "adaptive" in labels else labels[0]
+    mine = [p for p in pairs if p["label"] == lab]
+    groups = ({t: [p for p in mine if p["task_id"] == t] for t in sorted({p["task_id"] for p in mine})} if per_task
+              else {None: mine})
     out = []
-    for task_id in sorted({p["task_id"] for p in pairs if p["label"] == lab}):
-        tp = [p for p in pairs if p["label"] == lab and p["task_id"] == task_id]
-        both = [p for p in tp if p["adaptive"]["tokens"] is not None and p["fixed"]["tokens"] is not None]
-        row = {"label": lab, "task_id": task_id, "pairs": len(tp), "token_pairs": len(both)}
+    for task_id, tp in groups.items():
+        s = pair_summary(tp)
+        row = {"label": lab, "task_id": task_id, "tasks": len({p["task_id"] for p in tp}), "pairs": s["pairs"],
+               "token_pairs": s["token_pairs"]}
         for side in ("adaptive", "fixed"):
-            row[f"{side}_correct"] = sum(p[side]["correct"] for p in tp) / len(tp)
-            row[f"{side}_tokens"] = sum(p[side]["tokens"] for p in both) / len(both) if both else None
+            row[f"{side}_correct"] = s[f"{side}_correct"] / s["pairs"]
+            row[f"{side}_tokens"] = s[f"{side}_tokens_per_run"]
         out.append(row)
 
     def ratio(r: dict) -> float:
         return r["adaptive_tokens"] / r["fixed_tokens"] if r["token_pairs"] and r["fixed_tokens"] else float("inf")
 
-    return sorted(out, key=lambda r: (r["fixed_correct"] - r["adaptive_correct"], ratio(r), r["task_id"]))
+    return sorted(out, key=lambda r: (r["fixed_correct"] - r["adaptive_correct"], ratio(r), r["task_id"] or ""))
 
 
-def write_figure(desc: dict, path: Path, stamp: str | None) -> Path | None:
+def write_figure(desc: dict, path: Path, stamp: str | None, per_task: bool = True) -> Path | None:
     """``fig_adaptivity.png`` (and a PDF copy): per task, the share of paired runs correct and the tokens per run
     (on the batch's one measure, which the panel names), the fixed workflow (circle) beside the adaptive graph
     (diamond), in the colours every result figure gives the two systems (``figures.colors``), with ``stamp`` above
-    everything (``figures._stamp``). None when there is no pair. The tables of section e are its table view."""
-    rows = figure_data(desc)
+    everything (``figures._stamp``). None when there is no pair. The tables of section e are its table view. With
+    ``per_task`` False (a held-out batch), one row over all tasks, which names none (``figure_data``)."""
+    rows = figure_data(desc, per_task)
     if not rows:
         return None
     from clinforma.eval import figures as figs
@@ -1335,12 +1393,15 @@ def write_figure(desc: dict, path: Path, stamp: str | None) -> Path | None:
         ax.set_title(name, loc="left", fontsize=10)
         ax.set_ylim(-0.6, n - 0.4)
         figs._clean(ax)
-    axes[0].set_yticks(ys, [f"{r['task_id']} (n={r['pairs']})" for r in rows])
+    def name(r: dict) -> str:
+        return (r["task_id"] if per_task else f"all {r['tasks']} tasks") + f" (n={r['pairs']})"
+
+    axes[0].set_yticks(ys, [name(r) for r in rows])
     handles = [plt.Line2D([], [], linestyle="none", marker=m, markersize=7, markerfacecolor=col[x],
                           markeredgecolor="white", label=figs.pretty(x)) for x, m in ((fixed, "o"), (lab, "D"))]
     fig.legend(handles=handles, loc="outside upper right", ncol=2, frameon=False, fontsize=9)
-    fig.suptitle(f"Adaptive graph and fixed workflow per task ({desc['batch']})", x=0.01, ha="left",
-                 fontweight="bold", fontsize=11)
+    fig.suptitle(f"Adaptive graph and fixed workflow {'per task' if per_task else 'over all tasks'} "
+                 f"({desc['batch']})", x=0.01, ha="left", fontweight="bold", fontsize=11)
     figs._stamp(fig, stamp)
     figs._save(fig, path)
     plt.close(fig)
@@ -1356,8 +1417,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("batch", help="a batch folder, e.g. results/eval/<name>")
     ap.add_argument("--runs", type=int, metavar="N", help="only run indices below N")
     ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
-                    help="analyse a held-out folder that is not scored on the full data, as a preview: counts only, "
-                         "and the files and the output start with the preview stamp (analysis plan §3)")
+                    help="analyse a held-out folder that is not scored on the full data, as a preview: the files and "
+                         "the output start with the preview stamp (analysis plan §3)")
+    ap.add_argument("--per-task", action="store_true",
+                    help=f"held-out batch: also write {TASKS_MD}, the analysis with its per-task tables, for Howie's "
+                         "eyes only (gitignored); nothing of it is printed")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
@@ -1371,29 +1435,34 @@ def main(argv: list[str] | None = None) -> int:
     except fulldata.DemoPreviewRefused as e:          # names folders and commands only
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_REFUSED
-    counts = heldout and not fulldata.scored_on_full_data(batch, rows)
     warnings = process_warnings(batch, heldout, rows, args.runs)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     fig_stamp = "\n".join(x for x in (stamp, PROCESS_STAMP if warnings else None) if x) or None
-    try:
+    try:                                  # a held-out batch: aggregate outputs, and an error shows only its type
         with library_messages_silenced(heldout):
             desc = adaptivity_batch(batch, args.runs)
-            figure = None if counts else write_figure(desc, batch / FIGURE, fig_stamp)
+            figure = write_figure(desc, batch / FIGURE, fig_stamp, per_task=not heldout)
+            every = {"process_warnings": warnings, **desc, "figure": figure.name if figure else None,
+                     "figure_per_task": not heldout}
+            shown = stamped_json(counts_only(every) if heldout else every, stamp)
+            md = stamped(markdown(shown), stamp)
+            howie = for_howie(stamped(markdown(every, tasks_file=True), stamp)) if heldout and args.per_task else None
     except Exception as e:
         if not heldout:
             raise
         print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch",
               file=sys.stderr)
         return 1
-    desc = {"process_warnings": warnings, **(counts_only(desc) if counts else desc),
-            "figure": figure.name if figure else None}
-    desc = stamped_json(desc, stamp)
-    (batch / ADAPTIVITY_JSON).write_text(json.dumps(desc, indent=1, default=str) + "\n")
-    md = stamped(markdown(desc), stamp)
+    (batch / ADAPTIVITY_JSON).write_text(json.dumps(shown, indent=1, default=str) + "\n")
     (batch / ADAPTIVITY_MD).write_text(md)
     print(md, end="")
     print(f"wrote {batch / ADAPTIVITY_MD} and {batch / ADAPTIVITY_JSON}" + (f" and {figure}" if figure else ""))
+    if howie is not None:               # names held-out tasks, keys and codes: for Howie's eyes only, not printed
+        (batch / TASKS_MD).write_text(howie)
+        print(f"wrote {batch / TASKS_MD}: the per-task tables, for Howie's eyes only (not printed)")
+    elif args.per_task:
+        print(f"--per-task: {ADAPTIVITY_MD} of a development batch gives the per-task tables itself")
     return 0
 
 

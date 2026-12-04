@@ -455,8 +455,11 @@ def test_the_paired_table_lists_the_tasks_where_adaptive_and_fixed_differ():
     (cand,) = pt["candidates"]
     assert (cand["task_id"], cand["adaptive_only_correct"], cand["fixed_only_correct"]) == (hf, 1, 0)
     assert cand["received_only_fixed"] == ["outcome.censoring"] and cand["received_only_adaptive"] == []
-    assert pt["totals"]["adaptive"] == {"pairs": 3, "unpaired": 0, "adaptive_only_correct": 1, "fixed_only_correct": 0,
-                                        "differ_in_received": 1, "differ_in_covered": 0, "candidate_tasks": 1}
+    assert pt["totals"]["adaptive"] == {"pairs": 3, "unpaired": 0, "adaptive_correct": 3, "fixed_correct": 2,
+                                        "token_pairs": 3, "adaptive_tokens_per_run": 120.0,
+                                        "fixed_tokens_per_run": 120.0, "adaptive_only_correct": 1,
+                                        "fixed_only_correct": 0, "differ_in_received": 1, "differ_in_covered": 0,
+                                        "candidate_tasks": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -464,10 +467,12 @@ def test_the_paired_table_lists_the_tasks_where_adaptive_and_fixed_differ():
 # ---------------------------------------------------------------------------
 
 import json  # noqa: E402
+import subprocess  # noqa: E402
 
 from clinforma.eval import fulldata  # noqa: E402
 
-SECRET_WORDS = ("hf_readmission_30d", "readmission_30d_plain", "outcome.boundary", "codes.heart_failure")
+SECRET_WORDS = ("hf_readmission_30d", "readmission_30d_plain", "outcome.boundary", "codes.heart_failure",
+                "DIAGNOSIS//ICD")                    # task ids, must-ask keys, a code of hf's reference
 
 
 def batch_runs(idx=0):
@@ -586,22 +591,60 @@ def test_a_heldout_batch_not_scored_on_the_full_data_is_refused_and_its_preview_
     batch = write_batch(tmp_path, monkeypatch, "heldout-x", batch_runs())
     assert ad.main([str(batch)]) == ad.EXIT_REFUSED
     assert not (batch / ad.ADAPTIVITY_MD).exists() and "refused" in capsys.readouterr().err
+    texts, stamps = spy_figure(monkeypatch)
     assert ad.main([str(batch), "--demo-preview"]) == 0
     md, text = (batch / ad.ADAPTIVITY_MD).read_text(), (batch / ad.ADAPTIVITY_JSON).read_text()
     out = capsys.readouterr()
+    (figure,) = texts
     for word in SECRET_WORDS:
-        assert word not in md and word not in text and word not in out.out + out.err
+        assert word not in md + text + out.out + out.err + figure
     assert md.startswith(fulldata.PREVIEW_STAMP) and json.loads(text)["counts_only"] is True
-    assert "counts only" in md and "| adaptive |" in md
-    assert not (batch / ad.FIGURE).exists() and json.loads(text)["figure"] is None     # a figure is per task
+    assert "aggregate tables only" in md and "| adaptive |" in md
+    # the figure is over all tasks (a figure per task would give a value per task), stamped as a preview
+    assert json.loads(text)["figure"] == ad.FIGURE and json.loads(text)["figure_per_task"] is False
+    assert "all 2 tasks (n=2)" in figure and stamps == [fulldata.PREVIEW_STAMP]
+    assert not (batch / ad.TASKS_MD).exists()
 
 
-def test_a_heldout_batch_scored_on_the_full_data_gives_its_tables_per_task(tmp_path, monkeypatch, capsys):
+def test_a_heldout_batch_scored_on_the_full_data_stays_aggregate_and_its_per_task_tables_are_for_howie(
+        tmp_path, monkeypatch, capsys):
+    """As describe does it: adaptivity.md, adaptivity.json, the figure and what is printed name no task, key or code
+    of a held-out batch, scored on the full data or not; --per-task writes the per-task tables into
+    adaptivity_tasks.md, whose first line says that it is for Howie's eyes only, which git ignores, and of which
+    nothing is printed."""
     batch = write_batch(tmp_path, monkeypatch, "heldout-x-full", batch_runs(), full=True)
+    texts, stamps = spy_figure(monkeypatch)
     assert ad.main([str(batch)]) == 0
-    md = (batch / ad.ADAPTIVITY_MD).read_text()
-    assert not md.startswith(fulldata.PREVIEW_STAMP) and "hf_readmission_30d" in md
-    assert "on full MIMIC-IV" in md and json.loads((batch / ad.ADAPTIVITY_JSON).read_text())["full_data"] is True
+    md, text = (batch / ad.ADAPTIVITY_MD).read_text(), (batch / ad.ADAPTIVITY_JSON).read_text()
+    out = capsys.readouterr()
+    (figure,) = texts
+    for word in SECRET_WORDS:
+        assert word not in md + text + out.out + out.err + figure
+    js = json.loads(text)
+    assert not md.startswith(fulldata.PREVIEW_STAMP) and "on full MIMIC-IV" in md and js["full_data"] is True
+    assert js["counts_only"] is True and "relevance" not in js and "tasks" not in js["paired"]
+    assert js["figure"] == ad.FIGURE and js["figure_per_task"] is False and stamps == [None]
+    assert "aggregate tables only" in md and f"`--per-task` writes them into {ad.TASKS_MD}" in md
+    assert not (batch / ad.TASKS_MD).exists()
+    assert ad.main([str(batch), "--per-task"]) == 0
+    out = capsys.readouterr()
+    assert not [w for w in SECRET_WORDS if w in out.out + out.err] and ad.TASKS_MD in out.out
+    assert (batch / ad.ADAPTIVITY_MD).read_text() == md
+    howie = (batch / ad.TASKS_MD).read_text()
+    assert howie.splitlines()[0] == ad.FOR_HOWIE and "| adaptive | hf_readmission_30d |" in howie
+    assert "Why each task needs them:" in howie and "### Candidates for when the adaptive graph helps" in howie
+    # git keeps it out of the repository, as describe_tasks.md
+    assert "results/eval/*/adaptivity_tasks.md" in (REPO_ROOT / ".gitignore").read_text().splitlines()
+    ignored = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "-q",
+                              f"results/eval/heldout-x-full/{ad.TASKS_MD}"], capture_output=True)
+    assert ignored.returncode in (0, 128)                  # 0: ignored; 128: not a git checkout
+
+
+def test_per_task_on_a_development_batch_writes_nothing_more(tmp_path, monkeypatch, capsys):
+    batch = write_batch(tmp_path, monkeypatch, "dev-p", batch_runs())
+    assert ad.main([str(batch), "--per-task"]) == 0
+    assert not (batch / ad.TASKS_MD).exists() and "hf_readmission_30d" in (batch / ad.ADAPTIVITY_MD).read_text()
+    assert f"{ad.ADAPTIVITY_MD} of a development batch gives the per-task tables itself" in capsys.readouterr().out
 
 
 def test_a_heldout_batch_before_its_lock_is_described_with_a_warning_and_a_stamp(tmp_path, monkeypatch, capsys):
@@ -677,6 +720,15 @@ def test_the_figure_sets_each_task_s_adaptive_runs_beside_the_fixed_ones(tmp_pat
     assert (rows[0]["adaptive_tokens"], rows[0]["fixed_tokens"]) == (150, 190)
     path = ad.write_figure(desc, tmp_path / ad.FIGURE, fulldata.PREVIEW_STAMP)
     assert path.is_file() and path.with_suffix(".pdf").is_file()
+    # over all tasks (a held-out batch's figure): one row, whose table view is the totals of section e
+    (row,) = ad.figure_data(desc, per_task=False)
+    assert (row["task_id"], row["tasks"], row["pairs"], row["adaptive_correct"], row["fixed_correct"]) == (
+        None, 2, 4, 0.75, 0.5)
+    t = desc["paired"]["totals"]["adaptive"]
+    assert (t["adaptive_correct"], t["fixed_correct"], t["pairs"]) == (3, 2, 4)
+    assert (row["adaptive_tokens"], row["fixed_tokens"]) == (t["adaptive_tokens_per_run"], t["fixed_tokens_per_run"])
+    assert (row["adaptive_tokens"], row["fixed_tokens"]) == (135, 155)
+    assert ad.write_figure(desc, tmp_path / "all.png", None, per_task=False).is_file()
     assert ad.figure_data({**desc, "paired": {"pairs": [], "fixed_label": None, "candidates": [], "totals": {}}}) == []
     assert ad.write_figure({**desc, "paired": {"pairs": [], "fixed_label": None, "candidates": [], "totals": {}}},
                            tmp_path / "none.png", None) is None
