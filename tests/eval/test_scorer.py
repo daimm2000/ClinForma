@@ -2,6 +2,7 @@ import dataclasses
 import json
 import shutil
 from datetime import datetime
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -520,3 +521,79 @@ def test_score_run_under_the_same_minute_free_variant(every_admission_task):
     assert score_run(task, state(task, ADMISSION_TRIGGERED), exclude_demo_spans=[DEMO_SPAN]).demo_equal is True
     # a config that does not run has no rows to remove
     assert score_run(task, state(task, None), exclude_demo_spans=[DEMO_SPAN]).demo_rows_excluded is None
+
+
+# ---------------------------------------------------------------------------
+# The hidden patients' result of a config apart from the demo's (full-data scoring, eval/fullscore.py)
+# ---------------------------------------------------------------------------
+
+def _demo_fails(monkeypatch):
+    """Make ACES fail on the demo data only: the hidden patients still run."""
+    from clinforma.eval import scorer
+    from clinforma.paths import demo_data_path
+    from clinforma.tools.aces_runner import AcesError
+
+    real = scorer.run_aces_df
+
+    def run(config_yaml, data_path):
+        if Path(data_path) == demo_data_path():
+            raise AcesError("MemoryError: stands for a failure on the demo data alone")
+        return real(config_yaml, data_path)
+
+    monkeypatch.setattr(scorer, "run_aces_df", run)
+
+
+@pytest.mark.demo_data
+def test_the_hidden_result_is_recorded_apart_from_the_demo_result(task, wrong_config):
+    te = prepare(task)
+    right, wrong = evaluate_config(te, task.reference_yaml), evaluate_config(te, wrong_config)
+    assert (right.hidden_runs, right.hidden_pass, right.hidden_equal) == (True, True, True)
+    assert (wrong.hidden_runs, wrong.hidden_pass, wrong.hidden_equal) == (True, False, False)
+    nothing, broken = evaluate_config(te, None), evaluate_config(te, "predicates: {}\n")
+    assert (nothing.hidden_runs, nothing.hidden_pass) == (None, None)
+    assert (broken.runs, broken.hidden_runs, broken.hidden_pass) == (False, False, None)
+
+
+@pytest.mark.demo_data
+def test_a_config_that_fails_on_the_demo_alone_still_records_its_hidden_result(task, wrong_config, monkeypatch):
+    te = prepare(task)                                      # the reference's demo rows, before the demo fails
+    _demo_fails(monkeypatch)
+    ev = evaluate_config(te, wrong_config + "\n")            # a text of its own: not answered from the cache
+    # the existing fields keep their meaning: the config does not run, and the demo's error is the one kept
+    assert (ev.runs, ev.demo_equal, ev.hidden_equal, ev.hidden_failed) == (False, None, None, None)
+    assert ev.error.startswith("MemoryError") and ev.status == "failed"
+    assert (ev.hidden_runs, ev.hidden_pass) == (True, False)
+
+
+@pytest.mark.demo_data
+def test_score_run_records_the_hidden_result_of_the_final_and_the_pre_audit_config(task, wrong_config):
+    audited = [AuditReport(ok=True, n_patients=1, n_passed=1)]
+    s = score_run(task, state(task, task.reference_yaml, pre_audit_config=wrong_config, audit_reports=audited))
+    assert (s.hidden_runs, s.hidden_pass, s.pre_audit_hidden_runs, s.pre_audit_hidden_pass) == (True, True, True, False)
+    assert s.pre_audit_status == "runs_but_wrong"                                 # the existing fields are unchanged
+    # never audited: the pre-audit config is the final one
+    s = score_run(task, state(task, wrong_config))
+    assert (s.hidden_runs, s.hidden_pass, s.pre_audit_hidden_runs, s.pre_audit_hidden_pass) == (True, False, True, False)
+    # audited, but the first audited config was not saved: nothing ran before the audit
+    s = score_run(task, state(task, task.reference_yaml, audit_reports=audited))
+    assert (s.pre_audit_status, s.pre_audit_hidden_runs, s.pre_audit_hidden_pass) == ("failed", None, None)
+    s = score_run(task, state(task, None))
+    assert (s.hidden_runs, s.hidden_pass, s.pre_audit_hidden_runs, s.pre_audit_hidden_pass) == (None,) * 4
+
+
+def test_old_rows_lack_the_hidden_fields():
+    s = Score.model_validate({"task_id": "t", "system": "single", "run_id": "r", "status": "failed", "correct": False,
+                              "runs": False})
+    assert (s.hidden_runs, s.hidden_pass, s.pre_audit_hidden_runs, s.pre_audit_hidden_pass) == (None,) * 4
+
+
+def test_same_minute_spans_of_one_shard_s_events_equal_those_of_its_file(tmp_path):
+    from datetime import datetime as dt
+    events = pl.DataFrame({"subject_id": [1, 1, 1, 1], "time": [dt(2170, 1, 1, 8), dt(2170, 1, 5, 10),
+                                                                 dt(2170, 1, 5, 10, 0, 30), dt(2170, 1, 9, 12)],
+                           "code": ["HOSPITAL_ADMISSION//A", "HOSPITAL_DISCHARGE//HOME", "HOSPITAL_ADMISSION//B",
+                                    "HOSPITAL_DISCHARGE//HOME"], "numeric_value": [None] * 4})
+    events.write_parquet(tmp_path / "0.parquet")
+    spans = same_minute_spans(events)
+    assert spans == same_minute_spans(tmp_path / "0.parquet") == [Span(1, dt(2170, 1, 1, 8), dt(2170, 1, 9, 12))]
+    assert same_minute_spans(events.head(0)) == []

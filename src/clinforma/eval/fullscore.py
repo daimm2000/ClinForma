@@ -1,0 +1,1026 @@
+"""Full-data scoring: a run is correct when its final config gives the reference's rows on full MIMIC-IV and the
+expected rows on every hidden patient (decided Dec 4, 2026: the reported result comes from the full data; the demo
+stays a development preview).
+
+    # 1. development Mac, no data: every distinct config of a batch, once, with a manifest
+    python -m clinforma.eval.fullscore export results/eval/<batch> --out results/fullscore/<batch> [--runs N]
+    # 2. cluster: every config on every shard (resumable; one slice of the configs per Slurm array task)
+    python -m clinforma.eval.fullscore labels --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
+        [--workers N] [--only SHA ...] [--slice I/N]
+    # 3. cluster: aggregates only
+    python -m clinforma.eval.fullscore compare --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
+        --out <FILE>
+    # 4. development Mac: a copy of the batch whose verdicts come from the full data
+    python -m clinforma.eval.fullscore apply results/eval/<batch> --scores <FILE> --out results/eval/<batch>-full [--s1]
+
+**export** reads the batch one row per run (``rows.load_rows``) and the task folders the way the batch was scored
+(``errors.scored_against``: a rescored batch's ``--task-root``). For every run it takes the final config and the
+first audited config (what the scorer scores for ``pre_audit_status``; none for a run that was never audited, whose
+pre-audit config is its final one, or whose first audited config was not saved), and for every task its
+``reference.yaml``. Each distinct text is written once, as ``configs/<sha256 of the text>.yaml``; ``manifest.json``
+names the batch, the task folders, the code commit and, per run, the sha of each config (null: none).
+
+**labels** runs every distinct config on every shard of the dataset and keeps the rows of each under
+``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
+already written is skipped and a shard is written to a temporary file first, so the step resumes where it stopped.
+``--slice I/N`` takes every N-th config of the sorted shas from the I-th on, and ``--only`` the configs whose sha
+starts with the given prefixes: one Slurm array task per slice. A config that fails on a shard records the kind of
+its error only (the exception's class; never its message, which can quote data values) in ``WORK/errors/<sha>.json``;
+``WORK/errors.json`` gathers them. A config that fails is tried again by the next ``labels`` call.
+
+**compare** writes the scores file: aggregates only, nothing that identifies a patient. Per task, for every config
+of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
+and positives; a digest of its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
+only the reference has, only the config has, and the label changes between them; the Jaccard index of the two row
+multisets (``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys
+(``jaccard_keys``); and the share of shared keys with the same label (``label_agreement``, a key positive when any of
+its rows is). The same again under S1, with ``_s1`` appended: the rows whose prediction time lies in a same-minute
+span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides.
+
+- Rows are multisets of (subject, prediction time, label). At one (subject, prediction time) equal rows cancel; what
+  is left on the two sides is paired one to one, each pair a label change, and a row without a partner is a row
+  only its side has (the convention of ``scripts/reference_check.py``).
+- The digest is an HMAC-SHA256 of the rows sorted canonically, shard by shard in sorted shard order, keyed with a
+  secret salt made once at ``WORK/.salt`` (owner-only) and written nowhere else: a digest shows equality and nothing
+  else.
+- Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
+  timestamp of the data is written.
+
+**apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
+config, ``rescore.json`` when the batch has one, the report, and ``fullscore.json`` (where the scores came from, and
+per system the demo-based status against the full-data status). Every row keeps its demo-based values under new
+names (``demo_correct``, ``demo_status``, ``demo_runs``, ``demo_jaccard``, ``demo_pre_audit_status``,
+``demo_pre_audit_correct``, ``demo_repaired``, ``demo_regressed``; ``demo_equal`` keeps its name) and gets the
+full-data comparison (``full_*``). Then ``correct`` is: the config runs on the full data and on the hidden patients,
+every hidden patient passes (``hidden_pass``), and ``full_equal`` (``--s1``: ``full_equal_s1``); ``status`` is
+correct, runs_but_wrong, or failed (no final config, or one that does not run on the full data or on the hidden
+patients); ``runs`` and ``jaccard`` are the full data's; ``pre_audit_status`` and ``pre_audit_correct`` follow the same
+rule for the pre-audit config, and ``repaired`` and ``regressed`` follow from them. So ``confirm`` and ``describe``
+read full-data correctness from the new folder unchanged.
+
+apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
+configs that changed since the export, a config without a score, and a reference that did not run on the full data.
+For a held-out batch only counts are printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
+from multiprocessing import get_context
+from pathlib import Path
+
+import polars as pl
+import yaml
+
+from clinforma.downstream import _as_labels, _Inline, _run_aces, data_shards
+from clinforma.eval.errors import scored_against
+from clinforma.eval.report import write_report
+from clinforma.eval.rescore import (
+    RUNNER_LOGS,
+    _batch_config,
+    _discard,
+    _first_missing,
+    _shown,
+    counts_only,
+    label_order,
+    runner_records,
+    saved_state,
+    task_dir,
+)
+from clinforma.eval.rows import RESCORE_INFO, cell, read_rows, load_rows, rescore_info
+from clinforma.eval.scorer import SAME_MINUTE_PAIRS, Span, first_audited_config, same_minute_spans, was_audited
+from clinforma.paths import REPO_ROOT, runs_dir
+from clinforma.state import RunState
+from clinforma.tools.aces_runner import AcesError
+
+FORMAT = "clinforma-fullscore/1"
+SMALL = "1-9"
+MANIFEST, CONFIGS = "manifest.json", "configs"
+ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
+PROVENANCE = "fullscore.json"
+COVERAGE = "coverage.jsonl"
+
+KEY = ["subject_id", "prediction_time"]
+TRIPLE = [*KEY, "boolean_value"]
+SPAN_CODES = tuple(code for _, leave, enter in SAME_MINUTE_PAIRS for code in (leave, enter))
+STRUCTURAL = frozenset({"n_shards"})
+"""Whole numbers of the scores file that count no patient and no row: written exactly, whatever their size."""
+
+REQUIRED = ("audited", "hidden_runs", "hidden_pass", "pre_audit_hidden_runs", "pre_audit_hidden_pass")
+"""The row fields apply needs: the hidden patients' result of the final and the pre-audit config apart from the demo's
+(Score fields since Dec 4; rescore a batch scored before)."""
+DEMO_FIELDS = ("correct", "status", "runs", "jaccard", "pre_audit_status", "pre_audit_correct", "repaired",
+               "regressed")
+"""The row fields apply gives a full-data value; each keeps its demo-based value as ``demo_<field>``."""
+COMPARED = ("equal", "n_only_reference", "n_only_config", "n_label_differs", "jaccard_rows", "jaccard_keys",
+            "label_agreement")
+STATUSES = ("correct", "runs_but_wrong", "failed")
+
+
+class FullScoreError(Exception):
+    """A step cannot run as asked. The message gives counts, folders and config shas only: never a row of data,
+    and never a task name, so it can be shown for any batch."""
+
+
+# ---------------------------------------------------------------------------
+# Pieces
+# ---------------------------------------------------------------------------
+
+def config_sha(text: str) -> str:
+    """The name of a config: the SHA-256 of its text (UTF-8)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def small(n: int | None) -> int | str | None:
+    """A count as the scores file writes it: from 1 to 9 as the string "1-9", else exactly."""
+    if n is None:
+        return None
+    return SMALL if 1 <= n <= 9 else n
+
+
+def error_type(e: BaseException) -> str:
+    """The kind of a failure, never its message (a message can quote data values): the exception's class, and for
+    ACES's own error (``AcesError`` wraps what ACES raised) the wrapped class too, e.g. ``AcesError(KeyError)``."""
+    name = type(e).__name__
+    if isinstance(e, AcesError):
+        inner = type(e.__cause__).__name__ if e.__cause__ is not None else None
+        if inner is None:                     # the runner's own errors start with a type name: "ConfigError: ..."
+            m = re.match(r"([A-Za-z_][A-Za-z0-9_]*):", str(e))
+            inner = m[1] if m else None
+        if inner:
+            return f"{name}({inner})"
+    return name
+
+
+def code_commit() -> str:
+    """The commit of the code that runs: git's short sha (``-dirty`` with uncommitted changes); on the cluster, where
+    ``sync_code.sh`` copies the tree to ``code/<sha>`` without git, the folder's name."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=REPO_ROOT, capture_output=True, text=True,
+                             timeout=10)
+        if top.returncode == 0 and Path(top.stdout.strip()).resolve() == REPO_ROOT.resolve():
+            sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, capture_output=True,
+                                 text=True, timeout=10).stdout.strip()
+            dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO_ROOT,
+                                   capture_output=True, text=True, timeout=10).stdout.strip()
+            if sha:
+                return sha + ("-dirty" if dirty else "")
+    except Exception:
+        pass
+    name = REPO_ROOT.resolve().name
+    return name if re.fullmatch(r"[0-9a-f]{7,40}", name) else "unknown"
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _n(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _has_config(text: str | None) -> bool:
+    return bool(text and text.strip())
+
+
+def _write_json(path: Path, obj) -> None:
+    """Write JSON atomically: a reader sees the old file or the new one, never half of one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    tmp.write_text(json.dumps(obj, indent=1) + "\n")
+    os.replace(tmp, path)
+
+
+def _outside_repository(work: str | Path) -> Path:
+    """The work folder, which holds patient-level rows: refused inside the repository."""
+    work = Path(work).resolve()
+    if REPO_ROOT.resolve() in (work, *work.parents):
+        raise FullScoreError("the work folder must be outside the repository: its row files are patient-level")
+    return work
+
+
+def sorted_shards(meds_root: str | Path) -> list[tuple[str, str, Path]]:
+    """(split, shard, path) of every shard of a MEDS dataset, sorted by split and shard name."""
+    return sorted(data_shards(meds_root), key=lambda s: (s[0], s[1]))
+
+
+def rows_file(work: Path, sha: str, split: str, shard: str) -> Path:
+    return Path(work) / ROWS / sha / split / f"{shard}.parquet"
+
+
+# ---------------------------------------------------------------------------
+# Export (development Mac, no data)
+# ---------------------------------------------------------------------------
+
+def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str, dict], dict[str, str]]:
+    """Per run its configs' shas, per task its reference's, and every text by sha. Raises FullScoreError when a run
+    has no saved state or a task folder no reference."""
+    lost = sum(saved_state(r.get("run_id")) is None for r in rows)
+    if lost:
+        raise FullScoreError(f"{_n(lost, 'row')} without a saved run under {runs_dir()}: its configs are unknown")
+    folders: dict[str, set[Path]] = {}
+    for r in rows:
+        folders.setdefault(r["task_id"], set()).add(task_dir(r, root))
+    if any(len(f) > 1 for f in folders.values()):
+        raise FullScoreError(f"{sum(len(f) > 1 for f in folders.values())} task id(s) name more than one task folder")
+    missing = sum(not (next(iter(f)) / "reference.yaml").is_file() for f in folders.values())
+    if missing:
+        raise FullScoreError(f"{_n(missing, 'task folder')} without a reference.yaml (or not found)")
+    texts: dict[str, str] = {}
+    tasks: dict[str, dict] = {}
+    for task_id in sorted(folders):
+        folder = next(iter(folders[task_id]))
+        ref = (folder / "reference.yaml").read_text(encoding="utf-8")
+        texts[config_sha(ref)] = ref
+        tasks[task_id] = {"folder": _shown(folder), "reference": config_sha(ref)}
+    runs = []
+    for r in rows:
+        state = RunState.load(saved_state(r["run_id"]))
+        final = state.final_config if _has_config(state.final_config) else None
+        audited = was_audited(state)
+        first = first_audited_config(state) if audited else None
+        pre = first if _has_config(first) else None
+        for text in (final, pre):
+            if text is not None:
+                texts[config_sha(text)] = text
+        label, task_id, run_index = cell(r)
+        runs.append({"label": label, "system": r["system"], "task_id": task_id, "run_index": run_index,
+                     "run_id": r["run_id"], "audited": audited, "final": final and config_sha(final),
+                     "pre_audit": pre and config_sha(pre)})
+    return runs, tasks, texts
+
+
+def write_export(out: str | Path, manifest: dict, configs: dict[str, str]) -> Path:
+    """Write ``configs/<sha>.yaml`` for every text and ``manifest.json``."""
+    out = Path(out)
+    (out / CONFIGS).mkdir(parents=True, exist_ok=True)
+    for sha, text in sorted(configs.items()):
+        if config_sha(text) != sha:
+            raise FullScoreError(f"config {sha[:12]}: its text does not match its name")
+        (out / CONFIGS / f"{sha}.yaml").write_text(text, encoding="utf-8")
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n")
+    return out
+
+
+def _batch_heldout(rows: list[dict], batch: Path, out: Path | None = None, root: Path | None = None) -> bool:
+    return counts_only(rows, batch, out or batch, root) or bool((rescore_info(batch) or {}).get("heldout"))
+
+
+def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> dict:
+    """Write the configs of a batch's runs (run indices below ``run_limit``) and the references of its tasks into
+    the new folder ``out``; return the manifest."""
+    batch, out = Path(batch), Path(out)
+    rows = load_rows(batch)
+    if not rows:
+        raise FullScoreError(f"no score rows in {batch}")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
+    if run_limit is not None:
+        rows = [r for r in rows if r.get("run_index", 0) < run_limit]
+    root, _ = scored_against(batch)
+    runs, tasks, texts = _collect(rows, root)
+    manifest = {
+        "format": FORMAT,
+        "batch": batch.name,
+        "batch_path": _shown(batch),
+        "git_commit": code_commit(),
+        "exported_at": _now(),
+        "heldout": _batch_heldout(rows, batch, out, root),
+        "run_limit": run_limit,
+        "task_root": _shown(root) if root is not None else None,
+        "tasks": tasks,
+        "runs": runs,
+    }
+    write_export(out, manifest, texts)
+    return manifest
+
+
+def task_configs(manifest: dict) -> dict[str, list[str]]:
+    """Per task, the shas of its configs: the reference's, and every run's final and pre-audit config."""
+    out = {t: {v["reference"]} for t, v in manifest["tasks"].items()}
+    for r in manifest["runs"]:
+        out.setdefault(r["task_id"], set()).update(s for s in (r["final"], r["pre_audit"]) if s)
+    return {t: sorted(s) for t, s in sorted(out.items())}
+
+
+def print_export(manifest: dict, out: str | Path) -> None:
+    """Counts; for a development batch also one line per task."""
+    per_task = task_configs(manifest)
+    shas = {s for v in per_task.values() for s in v}
+    print(f"exported {_n(len(manifest['tasks']), 'task')}, {_n(len(manifest['runs']), 'run')} and "
+          f"{_n(len(shas), 'distinct config')} to {out}")
+    if manifest["heldout"]:
+        return
+    print("\n| Task | Reference | Runs | Distinct configs | Final configs with the reference's text |\n|---|---|---|---|---|")
+    for task_id, shas_ in per_task.items():
+        ref = manifest["tasks"][task_id]["reference"]
+        runs = [r for r in manifest["runs"] if r["task_id"] == task_id]
+        print(f"| {task_id} | {ref[:12]} | {len(runs)} | {len(shas_)} | {sum(r['final'] == ref for r in runs)} |")
+
+
+# ---------------------------------------------------------------------------
+# Labels (cluster)
+# ---------------------------------------------------------------------------
+
+def read_export(export_dir: str | Path) -> tuple[dict, dict[str, str]]:
+    """The manifest and every config the manifest names, checked against its file name."""
+    export_dir = Path(export_dir)
+    try:
+        manifest = json.loads((export_dir / MANIFEST).read_text())
+    except FileNotFoundError:
+        raise FullScoreError(f"no {MANIFEST} in {export_dir}: run the export step first") from None
+    if manifest.get("format") != FORMAT:
+        raise FullScoreError(f"{export_dir / MANIFEST} is not an export of this tool ({FORMAT})")
+    needed = {s for v in task_configs(manifest).values() for s in v}
+    configs = {}
+    for sha in sorted(needed):
+        path = export_dir / CONFIGS / f"{sha}.yaml"
+        if not path.is_file():
+            raise FullScoreError(f"{path} is missing")
+        text = path.read_text(encoding="utf-8")
+        if config_sha(text) != sha:
+            raise FullScoreError(f"{path.name}: its text does not match its name (the SHA-256 of the text)")
+        configs[sha] = text
+    return manifest, configs
+
+
+def parse_slice(text: str) -> tuple[int, int]:
+    """``I/N`` -> (I, N), with 0 <= I < N."""
+    m = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if not m or not 0 <= int(m[1]) < int(m[2]):
+        raise ValueError(f"{text!r}: write I/N with 0 <= I < N")
+    return int(m[1]), int(m[2])
+
+
+def select_configs(shas: Iterable[str], only: list[str] | None = None,
+                   part: tuple[int, int] | None = None) -> list[str]:
+    """The configs one labels call takes, sorted: those whose sha starts with one of ``only`` (each prefix must name
+    exactly one), and of those every N-th from the I-th on (``part`` = (I, N))."""
+    shas = sorted(set(shas))
+    if only is not None:
+        chosen = set()
+        for prefix in only:
+            hits = [s for s in shas if s.startswith(prefix)]
+            if len(hits) != 1:
+                raise FullScoreError(f"--only {prefix!r} names {len(hits)} configs of the export; give a sha or a "
+                                     "prefix of exactly one")
+            chosen.add(hits[0])
+        shas = sorted(chosen)
+    if part is not None:
+        i, n = part
+        shas = shas[i::n]
+    return shas
+
+
+def _rows_job(job: tuple) -> tuple[str, str, str, str | None, float]:
+    """Label one shard with one config, written atomically. Returns (sha, split, shard, error type or None,
+    seconds): never data, never an error message."""
+    sha, config, shard_path, out, run = job
+    t0 = time.perf_counter()
+    shard_path, out = Path(shard_path), Path(out)
+    tmp = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+    err = None
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _as_labels(run(config, shard_path)).write_parquet(tmp)
+        os.replace(tmp, out)
+    except Exception as e:  # a failure on the full data: its kind only
+        err = error_type(e)
+        tmp.unlink(missing_ok=True)
+    return sha, shard_path.parent.name, shard_path.stem, err, time.perf_counter() - t0
+
+
+def collect_errors(work: str | Path) -> dict[str, dict]:
+    """The error of every config that did not run on every shard, by sha; also written to ``WORK/errors.json``.
+
+    Each labels call writes or removes the error of the configs it ran in ``WORK/errors/<sha>.json``, so array
+    tasks never write one file at once; this gathers them."""
+    marks = Path(work) / ERROR_MARKS
+    errors = {p.stem: json.loads(p.read_text()) for p in sorted(marks.glob("*.json"))} if marks.is_dir() else {}
+    _write_json(Path(work) / ERRORS, errors)
+    return errors
+
+
+def _dataset_meta(meds_root: str | Path) -> dict:
+    """The name and version fields of the dataset's ``metadata/dataset.json`` (no other field)."""
+    path = Path(meds_root) / "metadata" / "dataset.json"
+    meta = json.loads(path.read_text()) if path.is_file() else {}
+    return {k: v for k, v in meta.items() if k.endswith(("_name", "_version")) and isinstance(v, str)}
+
+
+def _bind_dataset(work: Path, meds_root: str | Path) -> None:
+    """Tie a work folder to one dataset: its rows are named by config alone, so another dataset's must not mix in."""
+    this = {"meds_root": str(Path(meds_root).resolve()), **_dataset_meta(meds_root)}
+    path = work / DATASET
+    if path.is_file():
+        if json.loads(path.read_text()) != this:
+            raise FullScoreError(f"{work} holds the rows of another dataset ({path}); give a work folder per dataset")
+        return
+    _write_json(path, this)
+
+
+def make_rows(meds_root: str | Path, export_dir: str | Path, work: str | Path, *, only: list[str] | None = None,
+              part: tuple[int, int] | None = None, workers: int = 1,
+              run: Callable[[str, Path], pl.DataFrame] = _run_aces, log=print) -> dict:
+    """Run the chosen configs of an export on every shard not yet written, ``workers`` jobs at a time. Returns
+    counts and seconds per config; the rows stay in ``work``."""
+    work = _outside_repository(work)
+    manifest, configs = read_export(export_dir)
+    chosen = select_configs(configs, only, part)
+    shards = sorted_shards(meds_root)
+    work.mkdir(parents=True, exist_ok=True)
+    _bind_dataset(work, meds_root)
+    jobs, done = [], 0
+    for sha in chosen:
+        for split, shard, fp in shards:
+            out = rows_file(work, sha, split, shard)
+            if out.is_file():
+                done += 1
+            else:
+                jobs.append((sha, configs[sha], str(fp), str(out), run))
+    log(f"{_n(len(chosen), 'config')} x {_n(len(shards), 'shard')}: {done} already written, {len(jobs)} to run "
+        f"({workers} at a time)")
+    t0 = time.perf_counter()
+    results = []
+    pool = (ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
+            if workers > 1 and len(jobs) > 1 else _Inline())
+    with pool as p:
+        for res in p.map(_rows_job, jobs):
+            results.append(res)
+            if len(results) % 50 == 0 or len(results) == len(jobs):
+                log(f"ran {len(results)}/{len(jobs)} config-shard pairs")
+    wall = time.perf_counter() - t0
+    failed: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    seconds: dict[str, float] = defaultdict(float)
+    for sha, split, shard, err, secs in results:
+        seconds[sha] += secs
+        if err:
+            failed[sha].append((split, shard, err))
+    for sha in chosen:
+        mark = work / ERROR_MARKS / f"{sha}.json"
+        if all(rows_file(work, sha, s, n).is_file() for s, n, _ in shards):
+            mark.unlink(missing_ok=True)
+        elif failed.get(sha):
+            _write_json(mark, {"error_type": sorted(failed[sha])[0][2], "n_shards_failed": len(failed[sha])})
+    errors = collect_errors(work)
+    out = {"configs": len(chosen), "shards": len(shards), "already_written": done,
+           "written": sum(r[3] is None for r in results), "failed": sum(r[3] is not None for r in results),
+           "configs_failed": sum(s in errors for s in chosen), "wall_seconds": round(wall, 2),
+           "seconds": {s: round(v, 2) for s, v in seconds.items()}}
+    log(timing_line(out))
+    return out
+
+
+def timing_line(res: dict) -> str:
+    """The labels call in numbers: configs, shards, failures, and seconds per config and per config-shard pair."""
+    per_config = sorted(res["seconds"].values())
+    ran = res["written"] + res["failed"]
+    line = (f"labels: {res['written']} shard files written, {res['failed']} failed, {res['already_written']} already "
+            f"there; {res['configs_failed']} of {_n(res['configs'], 'config')} did not run on every shard; "
+            f"wall {res['wall_seconds']:.1f} s")
+    if per_config:
+        line += (f"; per config {sum(per_config) / len(per_config):.2f} s on average (min {per_config[0]:.2f}, "
+                 f"max {per_config[-1]:.2f}), per config-shard pair {sum(per_config) / ran:.2f} s")
+    return line
+
+
+# ---------------------------------------------------------------------------
+# Compare (cluster)
+# ---------------------------------------------------------------------------
+
+def as_rows(df: pl.DataFrame) -> pl.DataFrame:
+    """ACES's rows (``label``) as the labels step stores them (``boolean_value``)."""
+    return _as_labels(df)
+
+
+def row_diff(ref: pl.DataFrame, cfg: pl.DataFrame) -> dict[str, int]:
+    """Raw counts comparing two row multisets (``subject_id``, ``prediction_time``, ``boolean_value``). At each
+    (subject, prediction time) equal rows cancel (``common``); the rest is paired one to one as label changes
+    (``label_differs``), and an unpaired row is a row only its side has. Keys: unique (subject, prediction time),
+    positive when any of their rows is; ``keys_agree`` counts shared keys with the same label. Never written as
+    they are: the scores file writes small counts as a range."""
+    a = ref.group_by(TRIPLE).agg(pl.len().cast(pl.Int64).alias("a"))
+    b = cfg.group_by(TRIPLE).agg(pl.len().cast(pl.Int64).alias("b"))
+    j = (a.join(b, on=TRIPLE, how="full", coalesce=True, nulls_equal=True)
+         .with_columns(pl.col("a").fill_null(0), pl.col("b").fill_null(0))
+         .with_columns(pl.min_horizontal("a", "b").alias("m"))
+         .with_columns((pl.col("a") - pl.col("m")).alias("ra"), (pl.col("b") - pl.col("m")).alias("rb")))
+    k = (j.group_by(KEY).agg(pl.col("ra").sum().alias("R"), pl.col("rb").sum().alias("C"))
+         .with_columns(pl.min_horizontal("R", "C").alias("p")))
+    ka = ref.group_by(KEY).agg(pl.col("boolean_value").any())
+    kb = cfg.group_by(KEY).agg(pl.col("boolean_value").any())
+    shared = ka.join(kb, on=KEY, how="inner", suffix="_c", nulls_equal=True)
+    return {
+        "n_reference": ref.height, "n_config": cfg.height, "common": int(j["m"].sum() or 0),
+        "only_reference": int((k["R"] - k["p"]).sum() or 0), "only_config": int((k["C"] - k["p"]).sum() or 0),
+        "label_differs": int(k["p"].sum() or 0),
+        "keys_reference": ka.height, "keys_config": kb.height, "keys_shared": shared.height,
+        "keys_agree": int((shared["boolean_value"] == shared["boolean_value_c"]).sum() or 0),
+    }
+
+
+def without_spans(rows: pl.DataFrame, spans: Iterable[Span]) -> pl.DataFrame:
+    """``rows`` without those whose subject and prediction time lie in one of the spans (both ends included), as
+    ``scorer.without_spans`` does for the demo."""
+    spans = list(spans)
+    if not spans or rows.height == 0:
+        return rows
+    sp = pl.DataFrame({"subject_id": [s.subject_id for s in spans], "start": [s.start for s in spans],
+                       "end": [s.end for s in spans]},
+                      schema={"subject_id": pl.Int64, "start": pl.Datetime("us"), "end": pl.Datetime("us")})
+    idx = rows.with_row_index("_i")
+    hit = (idx.join(sp, on="subject_id", how="inner")
+           .filter((pl.col("prediction_time") >= pl.col("start")) & (pl.col("prediction_time") <= pl.col("end")))
+           ["_i"].unique())
+    return idx.filter(~pl.col("_i").is_in(hit.implode())).drop("_i")
+
+
+def _canonical(rows: pl.DataFrame) -> bytes:
+    """One shard's rows as the digest reads them: sorted, one ``subject,prediction time in microseconds,label``
+    line each."""
+    if rows.height == 0:
+        return b""
+    lines = rows.sort(TRIPLE, nulls_last=False).select(pl.concat_str(
+        [pl.col("subject_id").cast(pl.Utf8).fill_null(""),
+         pl.col("prediction_time").dt.epoch("us").cast(pl.Utf8).fill_null(""),
+         pl.col("boolean_value").cast(pl.Int8).cast(pl.Utf8).fill_null("")], separator=",").alias("x"))["x"]
+    return ("\n".join(lines.to_list()) + "\n").encode("utf-8")
+
+
+def salt_key(work: str | Path) -> bytes:
+    """The digest key: 32 random bytes made once at ``WORK/.salt`` (owner-only), read from there afterwards."""
+    path = Path(work) / SALT
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{SALT}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32) + "\n")
+        try:
+            os.link(tmp, path)                  # atomic and exclusive: two jobs starting at once share one salt
+        except FileExistsError:
+            pass
+        except OSError:                         # a file system without hard links
+            if not path.exists():
+                os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    text = path.read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise FullScoreError(f"{path} is not a salt this tool made")
+    return bytes.fromhex(text)
+
+
+def _shard_events(fp: Path) -> pl.DataFrame:
+    """The stay events of one shard: all that ``same_minute_spans`` reads."""
+    return (pl.scan_parquet(fp).select("subject_id", "time", "code")
+            .filter(pl.any_horizontal(*(pl.col("code").str.starts_with(c) for c in SPAN_CODES))).collect())
+
+
+def _comparison(c: Counter | None, digest: str, ref_digest: str | None, suffix: str = "") -> dict:
+    """The comparison fields of one config against its task's reference (None when the reference did not run)."""
+    if c is None or ref_digest is None:
+        return {k + suffix: None for k in COMPARED}
+    equal = hmac.compare_digest(digest, ref_digest)
+    if equal != (c["only_reference"] == c["only_config"] == c["label_differs"] == 0):
+        raise FullScoreError("internal: a digest and the row counts disagree; report this, nothing was written")
+    union_rows = c["n_reference"] + c["n_config"] - c["common"]
+    union_keys = c["keys_reference"] + c["keys_config"] - c["keys_shared"]
+    out = {
+        "equal": equal,
+        "n_only_reference": c["only_reference"], "n_only_config": c["only_config"],
+        "n_label_differs": c["label_differs"],
+        "jaccard_rows": round(c["common"] / union_rows, 4) if union_rows else 1.0,
+        "jaccard_keys": round(c["keys_shared"] / union_keys, 4) if union_keys else 1.0,
+        "label_agreement": round(c["keys_agree"] / c["keys_shared"], 4) if c["keys_shared"] else None,
+    }
+    return {k + suffix: v for k, v in out.items()}
+
+
+def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None) -> dict:
+    """Every config of every task against the task's reference, shard by shard; the raw result (exact counts).
+
+    Only ``compare`` writes it, with small counts as a range. Raises FullScoreError when the labels of a config
+    are not complete (a shard missing and no error recorded)."""
+    work = _outside_repository(work)
+    manifest, _ = read_export(export_dir)
+    per_task = task_configs(manifest)
+    refs = {t: v["reference"] for t, v in manifest["tasks"].items()}
+    needed = sorted({s for v in per_task.values() for s in v})
+    shards = sorted_shards(meds_root)
+    _bind_dataset(work, meds_root)
+    errors = collect_errors(work)
+    complete = {s for s in needed if all(rows_file(work, s, sp, sh).is_file() for sp, sh, _ in shards)}
+    incomplete = [s for s in needed if s not in complete and s not in errors]
+    if incomplete:
+        raise FullScoreError(f"the labels of {len(incomplete)} of the {len(needed)} configs are not complete: run the "
+                             "labels step for them (it resumes) before comparing")
+    running = sorted(complete)
+    salt = salt_key(work)
+    macs = {s: (hmac.new(salt, digestmod=hashlib.sha256), hmac.new(salt, digestmod=hashlib.sha256)) for s in running}
+    stats = {s: Counter() for s in running}
+    pairs = {(t, s): (Counter(), Counter()) for t, shas in per_task.items() if refs[t] in complete
+             for s in shas if s in complete}
+    n_subjects, spans_all = 0, []
+    for i, (split, shard, fp) in enumerate(shards, 1):
+        n_subjects += pl.scan_parquet(fp).select(pl.col("subject_id").n_unique()).collect().item()
+        spans = same_minute_spans(_shard_events(fp))
+        spans_all += spans
+        rows = {s: pl.read_parquet(rows_file(work, s, split, shard)) for s in running}
+        rows_s1 = {s: without_spans(df, spans) for s, df in rows.items()}
+        for s in running:
+            df, st = rows[s], stats[s]
+            st["n_rows"] += df.height
+            st["n_positive"] += int(df["boolean_value"].sum() or 0)
+            st["n_subjects"] += df["subject_id"].n_unique()
+            st["n_rows_removed_s1"] += df.height - rows_s1[s].height
+            macs[s][0].update(_canonical(df))
+            macs[s][1].update(_canonical(rows_s1[s]))
+        for (t, s), (strict, s1) in pairs.items():
+            strict.update(row_diff(rows[refs[t]], rows[s]))
+            s1.update(row_diff(rows_s1[refs[t]], rows_s1[s]))
+        if i % 25 == 0 or i == len(shards):
+            log(f"compared {i}/{len(shards)} shards")
+    digest = {s: (m.hexdigest(), m1.hexdigest()) for s, (m, m1) in macs.items()}
+    tasks = {}
+    for t, shas in per_task.items():
+        ref, entries = refs[t], {}
+        for s in shas:
+            entry = {"reference": s == ref, "runs": s in complete}
+            if s not in complete:
+                entries[s] = {**entry, "error_type": errors[s]["error_type"]}
+                continue
+            st, (strict, s1) = stats[s], pairs.get((t, s), (None, None))
+            entry.update(n_rows=st["n_rows"], n_subjects=st["n_subjects"], n_positive=st["n_positive"],
+                         digest=digest[s][0])
+            entry.update(_comparison(strict, digest[s][0], digest.get(ref, (None, None))[0]))
+            entry.update(n_rows_removed_s1=st["n_rows_removed_s1"], digest_s1=digest[s][1])
+            entry.update(_comparison(s1, digest[s][1], digest.get(ref, (None, None))[1], "_s1"))
+            entries[s] = entry
+        tasks[t] = {"reference": ref, "reference_runs": ref in complete, "configs": entries}
+    kinds = Counter(sp.kind for sp in spans_all)
+    return {
+        "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
+        "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"],
+               "n_subjects_with_span": len({sp.subject_id for sp in spans_all})},
+        "tasks": tasks,
+        "manifest": manifest,
+    }
+
+
+def publish(x, key: str | None = None):
+    """A raw result as the scores file writes it: every whole number that counts rows or patients from 1 to 9 as
+    "1-9"."""
+    if isinstance(x, dict):
+        return {k: publish(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [publish(v, key) for v in x]
+    if isinstance(x, int) and not isinstance(x, bool) and key not in STRUCTURAL:
+        return small(x)
+    return x
+
+
+def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out: str | Path, log=print) -> dict:
+    """Score every config and write the scores file ``out`` (aggregates only); return what was written."""
+    raw = score_configs(meds_root, export_dir, work, log=log)
+    manifest = raw["manifest"]
+    doc = {
+        "format": FORMAT,
+        "created": _now(),
+        "code_commit": code_commit(),
+        "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
+        "dataset": publish(raw["dataset"]),
+        "export": {"batch": manifest["batch"], "batch_path": manifest.get("batch_path"),
+                   "git_commit": manifest["git_commit"], "exported_at": manifest.get("exported_at"),
+                   "run_limit": manifest.get("run_limit"), "heldout": manifest.get("heldout"),
+                   "task_root": manifest.get("task_root"),
+                   "manifest_sha256": hashlib.sha256((Path(export_dir) / MANIFEST).read_bytes()).hexdigest()},
+        "s1": publish(raw["s1"]),
+        "tasks": publish(raw["tasks"]),
+        "manifest": manifest,
+    }
+    _write_json(Path(out), doc)
+    log(compare_line(raw))
+    return doc
+
+
+def compare_line(raw: dict) -> str:
+    """The comparison in totals (configs counted once per task; the references included)."""
+    entries = [e for t in raw["tasks"].values() for e in t["configs"].values()]
+    ran = [e for e in entries if e["runs"]]
+    return (f"compare: {_n(len(raw['tasks']), 'task')}, {len(entries)} task configs on {raw['dataset']['n_shards']} "
+            f"shards: {len(ran)} ran, {sum(bool(e.get('equal')) for e in ran)} equal to their reference "
+            f"({sum(bool(e.get('equal_s1')) for e in ran)} under S1); "
+            f"{sum(not t['reference_runs'] for t in raw['tasks'].values())} references did not run")
+
+
+# ---------------------------------------------------------------------------
+# Apply (development Mac)
+# ---------------------------------------------------------------------------
+
+def _verdict(entry: dict | None, hidden_runs: bool | None, hidden_pass: bool | None, s1: bool) -> dict:
+    """One config's full-data verdict from its scores entry (None: there is no config) and its hidden patients'
+    result."""
+    if entry is None:
+        return {"full_runs": None, "equal": None, "runs": False, "correct": False, "status": "failed"}
+    full_runs = bool(entry.get("runs"))
+    equal = entry.get("equal_s1" if s1 else "equal") if full_runs else None
+    runs = full_runs and hidden_runs is True
+    correct = bool(runs and hidden_pass is True and equal is True)
+    return {"full_runs": full_runs, "equal": equal, "runs": runs, "correct": correct,
+            "status": "correct" if correct else ("runs_but_wrong" if runs else "failed")}
+
+
+def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False) -> dict:
+    """A score row with full-data verdicts: ``run`` is the run's manifest entry (its configs' shas), ``scores`` the
+    scores entries of its task's configs. The demo-based values stay as ``demo_<field>``."""
+    sfx = "_s1" if s1 else ""
+    fe = scores[run["final"]] if run["final"] else None
+    fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1)
+    if not run["audited"]:
+        pre = fin                                      # never audited: the final config is the pre-audit config
+    elif run["pre_audit"] is None:
+        pre = _verdict(None, None, None, s1)           # the first audited config was not saved: failed before
+    else:
+        pre = _verdict(scores[run["pre_audit"]], row.get("pre_audit_hidden_runs"), row.get("pre_audit_hidden_pass"),
+                       s1)
+    new = dict(row)
+    new.update({f"demo_{f}": row[f] for f in DEMO_FIELDS if f in row})
+    ran = bool(fe and fe.get("runs"))
+    new.update({
+        "full_variant": "s1" if s1 else "strict",
+        "full_runs": fin["full_runs"],
+        "full_error_type": fe.get("error_type") if fe and not ran else None,
+        "full_equal": fe.get("equal") if ran else None,
+        "full_equal_s1": fe.get("equal_s1") if ran else None,
+    })
+    for f in ("n_only_reference", "n_only_config", "n_label_differs", "jaccard_keys", "label_agreement"):
+        for x in ("", "_s1"):
+            new[f"full_{f}{x}"] = fe.get(f + x) if ran else None
+    new.update({
+        "full_pre_audit_runs": pre["full_runs"],
+        "full_pre_audit_equal": pre["equal"],
+        "correct": fin["correct"],
+        "status": fin["status"],
+        "runs": fin["runs"],
+        "jaccard": fe.get("jaccard_rows" + sfx) if ran else None,
+        "pre_audit_status": pre["status"],
+        "pre_audit_correct": pre["correct"],
+    })
+    if "repaired" in row:
+        new["repaired"] = (not pre["correct"]) and fin["correct"]
+    if "regressed" in row:
+        new["regressed"] = pre["correct"] and not fin["correct"]
+    return new
+
+
+def _check_out(source: Path, out: Path) -> None:
+    if not (source / "scores.jsonl").is_file():
+        raise FullScoreError(f"no scores.jsonl in {source}")
+    if out.resolve() == source.resolve() or source.resolve() in out.resolve().parents:
+        raise FullScoreError("--out is the batch itself or lies inside it; apply never writes there")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
+
+
+def _crosstab(pairs: Iterable[tuple[str, str, str]]) -> dict[str, dict[str, dict[str, int]]]:
+    """label -> demo-based status -> full-data status -> runs."""
+    out: dict[str, dict[str, dict[str, int]]] = {}
+    for label, old, new in pairs:
+        d = out.setdefault(label, {}).setdefault(str(old), {})
+        d[new] = d.get(new, 0) + 1
+    return out
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    out = []
+    for line in path.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: bool = False,
+                 figures: bool = True) -> tuple[dict, list[dict]]:
+    """Write the new batch folder ``out``: the batch's rows (run indices below the export's limit) with full-data
+    verdicts. Returns the content of ``fullscore.json`` and the new rows. Every check runs before anything is
+    written; a folder only partly written is taken back."""
+    source, out, scores = Path(batch), Path(out), Path(scores)
+    _check_out(source, out)
+    all_rows = load_rows(source)
+    if (source / PROVENANCE).exists() or any("full_equal" in r for r in all_rows):
+        raise FullScoreError(f"{source} is already scored on the full data; apply to the batch it came from")
+    doc = json.loads(scores.read_text())
+    if doc.get("format") != FORMAT:
+        raise FullScoreError(f"{scores} is not a scores file of this tool ({FORMAT})")
+    manifest = doc["manifest"]
+    limit = manifest.get("run_limit")
+    rows = [r for r in all_rows if limit is None or r.get("run_index", 0) < limit]
+    if not rows:
+        raise FullScoreError(f"no score rows in {source}" + (f" below run index {limit}" if limit is not None else ""))
+    root, _ = scored_against(source)
+    heldout = _batch_heldout(all_rows, source, out, root) or bool(manifest.get("heldout"))
+
+    lacking = sum(any(f not in r for f in REQUIRED) for r in rows)
+    if lacking:
+        raise FullScoreError(f"{_n(lacking, 'row')} do not record the hidden patients' result apart from the demo's "
+                             f"({', '.join(REQUIRED)}): rescore the batch first (python -m clinforma.eval.rescore "
+                             f"{source} --out <new folder>) and apply to the rescored batch")
+    runs, tasks, _ = _collect(rows, root)
+    exported = {(r["label"], r["task_id"], r["run_index"]): r for r in manifest["runs"]}
+    keys = ("run_id", "audited", "final", "pre_audit")
+    changed = sum((r["label"], r["task_id"], r["run_index"]) not in exported
+                  or any(exported[(r["label"], r["task_id"], r["run_index"])][k] != r[k] for k in keys) for r in runs)
+    refs_changed = sum(manifest["tasks"].get(t, {}).get("reference") != v["reference"] for t, v in tasks.items())
+    if changed or refs_changed:
+        raise FullScoreError(f"{_n(changed, 'run')} and {_n(refs_changed, 'reference')} of the batch do not match the "
+                             "export the scores were computed from: export, label and compare again")
+    scored = doc["tasks"]
+    unscored = sum(s not in scored.get(r["task_id"], {}).get("configs", {})
+                   for r in runs for s in (r["final"], r["pre_audit"]) if s)
+    unscored += sum(t not in scored for t in tasks)
+    if unscored:
+        raise FullScoreError(f"{_n(unscored, 'config')} of the batch {'has' if unscored == 1 else 'have'} no score in "
+                             f"{scores}")
+    no_ref = sum(not scored[t].get("reference_runs") for t in tasks)
+    if no_ref:
+        raise FullScoreError(f"the reference of {_n(no_ref, 'task')} did not run on the full data, so nothing could "
+                             "be compared with it: fix the task, then export, label and compare again")
+
+    new_rows = [full_row(r, run, scored[r["task_id"]]["configs"], s1) for r, run in zip(rows, runs)]
+    source_variant = ((rescore_info(source) or {}).get("variant") or {}).get("same_minute_free")
+    meta = {k: doc.get(k) for k in ("format", "created", "code_commit", "dataset", "export", "s1")}
+    info = {
+        "source": _shown(source),
+        "applied_at": _now(),
+        "git_commit": code_commit(),
+        "heldout": heldout,
+        "variant": "s1" if s1 else "strict",
+        "source_same_minute_free": source_variant,
+        "scores": {"file": _shown(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(), **meta},
+        "export_batch": manifest["batch"],
+        "run_limit": limit,
+        "source_rows": len(all_rows),
+        "duplicate_rows_dropped": len(read_rows(source)) - len(all_rows),
+        "left_out": len(all_rows) - len(rows),
+        "rows": len(new_rows),
+        "crosstab": _crosstab((cell(o)[0], o.get("status"), n["status"]) for o, n in zip(rows, new_rows)),
+        "crosstab_pre_audit": _crosstab((cell(o)[0], o.get("pre_audit_status"), n["pre_audit_status"])
+                                        for o, n in zip(rows, new_rows)),
+        "changed": {f: n for f in DEMO_FIELDS
+                    if (n := sum(f in o and o[f] != nw.get(f) for o, nw in zip(rows, new_rows)))},
+        "status_changes": [{"label": cell(o)[0], "task_id": o["task_id"], "run_index": cell(o)[2],
+                            "demo": o.get("status"), "full": n["status"]}
+                           for o, n in zip(rows, new_rows) if o.get("status") != n["status"]],
+    }
+    created = _first_missing(out)
+    try:
+        _write_batch(source, out, new_rows, info, limit, heldout, figures)
+    except BaseException:                       # an interrupt too: a half-built folder blocks the retry
+        _discard(out, created)
+        raise
+    return info, new_rows
+
+
+def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: int | None, heldout: bool,
+                 figures: bool) -> None:
+    keep = (lambda r: r.get("run_index", 0) < limit) if limit is not None else (lambda r: True)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    for name in RUNNER_LOGS:
+        records = [r for r in runner_records(source, name) if keep(r)]
+        if records:
+            (out / name).write_text("".join(json.dumps(r) + "\n" for r in records))
+    if (source / COVERAGE).is_file():           # patient-grounded coverage: about the questions, not the data
+        records = [r for r in _read_jsonl(source / COVERAGE) if keep(r)]
+        (out / COVERAGE).write_text("".join(json.dumps(r) + "\n" for r in records))
+    config = _batch_config(source)
+    if config is not None and limit is not None:
+        config = {**config, "runs": min(int(config.get("runs") or limit), limit)}
+        (out / "config.resolved.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    elif (source / "config.resolved.yaml").is_file():
+        shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
+    if (source / RESCORE_INFO).is_file():       # how the demo-based and hidden fields were scored (task folders)
+        shutil.copyfile(source / RESCORE_INFO, out / RESCORE_INFO)
+    (out / PROVENANCE).write_text(json.dumps(info, indent=1) + "\n")
+    write_report(out, order=label_order(config), per_task=not heldout, figures=figures)
+
+
+def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
+    """Per system: the full-data and the demo-based outcome, and the cross-table (counts only); for a development
+    batch also the runs whose status changed."""
+    print(f"applied the full-data scores ({info['variant']}) to {_n(info['rows'], 'row')} of {info['source']} "
+          f"into {_shown(Path(out))}")
+    ds = info["scores"].get("dataset") or {}
+    print(f"full data: {ds.get('dataset_name')} {ds.get('dataset_version')}, {ds.get('n_shards')} shards; scores of "
+          f"{info['scores'].get('created')}, code {info['scores'].get('code_commit')}")
+    if info["source_same_minute_free"] is not None and bool(info["source_same_minute_free"]) != (info["variant"] == "s1"):
+        print(f"note: the demo-based values of the source rows were scored "
+              f"{'with' if info['source_same_minute_free'] else 'without'} S1, the full-data ones "
+              f"{'with' if info['variant'] == 's1' else 'without'} it")
+    if info["left_out"]:
+        print(f"{_n(info['left_out'], 'row')} at or above run index {info['run_limit']} left out (the export's limit)")
+    by: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by[cell(r)[0]].append(r)
+    order = label_order(_batch_config(Path(out))) or []
+    for label in sorted(by, key=lambda lab: (order.index(lab) if lab in order else len(order), lab)):
+        rs = by[label]
+        full = Counter(r["status"] for r in rs)
+        demo = Counter(r.get("demo_status") for r in rs)
+        print(f"{label}: {_n(len(rs), 'run')}; full data: " + ", ".join(f"{full[s]} {s}" for s in STATUSES)
+              + "; demo: " + ", ".join(f"{demo[s]} {s}" for s in STATUSES))
+        cross = info["crosstab"].get(label, {})
+        moved = [f"{old} -> {new} {n}" for old, d in cross.items() for new, n in d.items() if old != new]
+        if moved:
+            print(f"  demo -> full: {', '.join(moved)}")
+    if not info["heldout"] and info["status_changes"]:
+        print("status changed:")
+        for c in info["status_changes"]:
+            print(f"  {c['label']} {c['task_id']} r{c['run_index']}: {c['demo']} -> {c['full']}")
+    print(f"wrote scores.jsonl, {PROVENANCE}, summary.json and table.md")
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+def _is_heldout_batch(path: str | Path) -> bool:
+    try:
+        return _batch_heldout(load_rows(path), Path(path))
+    except Exception:
+        return True                                      # when in doubt, show counts only
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m clinforma.eval.fullscore", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="step", required=True)
+    e = sub.add_parser("export", help="the configs of a batch and its tasks' references, each text once (no data)")
+    e.add_argument("batch", help="the batch folder, e.g. results/eval/<name> (it is only read)")
+    e.add_argument("--out", required=True, help="a new or empty folder for configs/ and manifest.json")
+    e.add_argument("--runs", type=int, metavar="N", help="only run indices below N")
+    lab = sub.add_parser("labels", help="run every config on every shard; resumable; rows stay in WORK")
+    c = sub.add_parser("compare", help="the scores file: every config against its task's reference, aggregates only")
+    for p in (lab, c):
+        p.add_argument("--meds-root", required=True, help="MEDS dataset root (holds data/<split>/*.parquet)")
+        p.add_argument("--export", required=True, help="the export folder (configs/ and manifest.json)")
+        p.add_argument("--work", required=True, help="a folder outside the repository for the rows; never copied off")
+    lab.add_argument("--workers", type=int, default=1, help="config-shard pairs labelled in parallel")
+    lab.add_argument("--only", nargs="+", metavar="SHA", help="only the configs whose sha starts with these")
+    lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
+                                                                       "I-th on (0 <= I < N): one Slurm array task")
+    c.add_argument("--out", required=True, help="the scores file to write (full_scores.json)")
+    a = sub.add_parser("apply", help="a copy of the batch whose verdicts come from the full data")
+    a.add_argument("batch", help="the batch folder the export was made from (or a rescored copy of it)")
+    a.add_argument("--scores", required=True, help="the scores file compare wrote")
+    a.add_argument("--out", required=True, help="a new or empty folder for the new batch")
+    a.add_argument("--s1", action="store_true", help="compare without the rows of the same-minute spans (S1)")
+    args = ap.parse_args(argv)
+
+    if args.step in ("labels", "compare"):
+        try:
+            _outside_repository(args.work)
+        except FullScoreError as err:
+            ap.error(str(err))
+    heldout = args.step in ("export", "apply") and _is_heldout_batch(args.batch)
+    try:
+        if args.step == "export":
+            print_export(export(args.batch, args.out, args.runs), args.out)
+        elif args.step == "labels":
+            make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers)
+        elif args.step == "compare":
+            compare(args.meds_root, args.export, args.work, args.out)
+        else:
+            info, rows = apply_scores(args.batch, args.scores, args.out, s1=args.s1)
+            print_apply(info, rows, args.out)
+    except FullScoreError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    except Exception as err:
+        if not heldout:
+            raise
+        print(f"error: {type(err).__name__}; the details are not shown for a held-out batch", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
