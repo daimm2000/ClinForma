@@ -1261,8 +1261,10 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     beyond = heldout and extended(resolved, runs)
     no_report = a.no_report or heldout
     # Counts only for a held-out batch, never a task. During run 0 they are by class, so that a cell that is run again
-    # and again shows; between the two locks (the extension) only how many cells are settled (analysis plan §2).
-    blind = beyond
+    # and again shows; once the batch holds run index 1 or 2 (the extension between the two locks, or a first session
+    # that already names more runs) only how many cells are settled (analysis plan §2). ``runs`` is at least every run
+    # index the batch has begun (``runs_before``, above).
+    blind = heldout and (beyond or runs > 1)
     first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
     done = (f"{sum(count[s] for s in SETTLED_STATES)} cells already settled" if blind     # scored or crashed: one number
             else f"{count['scored']} cells already scored")

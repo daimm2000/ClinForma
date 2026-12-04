@@ -1675,6 +1675,21 @@ def test_a_heldout_session_of_run_0_shows_its_attempts_and_cells_by_class(make_l
     assert "cells without a score that are not run again: exhausted 1" in fourth and "0 runs to do" in fourth
 
 
+def test_a_first_heldout_session_that_names_runs_above_1_shows_settled_counts_only(make_lab):
+    # run indices 1 and 2 stay unseen until the lock (plan §2), also when the first session already names them
+    # (an operator slip: the plan runs run 0 first; review finding 3)
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"single/aki_stage2/r1": ["validation"], "fixed/aki_stage2/r2": ["crash"]})
+    code, out = lab.run("--runs", "3")
+    assert code == 0 and not [word for word in SHOWN + HIDDEN if word in out]
+    assert "6 runs to do: 6 first attempts, 0 reruns (0 cells already settled)" in out
+    assert "[6/6] settled 6, not settled 0" in out and "attempts this session: settled 6, not settled 0" in out
+    assert "cells: settled 6, not settled 0" in out
+    code, out = lab.run("--runs", "2")                          # fewer runs named: the batch still holds run index 2
+    assert code == 0 and "cells: settled 6, not settled 0" in out and not [w for w in SHOWN + HIDDEN if w in out]
+
+
 def test_extended_compares_the_runs_with_those_of_the_first_session():
     ev = load_evaluate()
     assert ev.first_runs({}) is None and not ev.extended({}, 3)                 # a new batch has no first session yet
