@@ -31,20 +31,30 @@ for Howie that are not part of the repo).
    writes and aggregate outputs. Every other part of rule 1 stands (§6).
 4. **No floor on demo rows for the held-out tasks.** Instead each reference's size on the full data is
    reported before run 0 (W5).
-5. **The analysis plan's choices stand as written** (Howie was asked on Dec 4 and did not object). A
-   change needs an entry in plan §16, made before the data it concerns exist, and a line to Howie.
-6. **The three systems stay as tagged `system-freeze`** (`claude-sonnet-5-5`, effort low).
+5. **The analysis plan's choices are the defaults** (Howie was asked on Dec 4 and did not object). A
+   change is allowed at any time (item 9); it gets an entry in plan §16 with its date, its reason and the
+   results that had been seen, and a line to Howie. A change made after the data it concerns exist is
+   labelled exploratory.
+6. **Run 0 uses the three systems as tagged `system-freeze`** (`claude-sonnet-5-5`, effort low). After
+   run 0 they may be revised (item 9).
 7. **Who does what** (Howie, Dec 4): the strongest model plans, reviews and decides; Opus implements.
    Details in §9.
 8. **When Howie has decided something, carry it out.** Do not ask him to choose again, and do not
    announce a different course. If a decision has a cost he may not have seen, state the cost once, in one
    line, and go on with what he decided.
+9. **No rigid freeze** (Howie, Dec 4). The first attempt is rarely the last; revisions and exploration
+   after the results are expected, and good results and sound conclusions come first. `eval-freeze` only
+   records the code that scores run 0 first. The evaluation code may change at any time, and the systems
+   after run 0. Each change is logged (date, reason, which results had been seen), saved runs are
+   rescored, and the report labels each number by the version that produced it. Kept: hard rule 1, and
+   run 0 as a clean first look (this session reads no held-out task or reference output before run 0 is
+   scored), because a system revised on held-out results has no held-out result of its own.
 
 ## 2. State (update this table)
 
 | Thing | State on Dec 4, 08:15 | Where |
 |---|---|---|
-| Systems | frozen | tag `system-freeze` |
+| Systems | as run 0 will use them (revisions after run 0 allowed, §1 item 9) | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
 | Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session waits for Howie to paste the message. The freeze message is ready and rehearsed (W4) | `$OUT/heldout_message_2026-12-04_full_data.md`, then `$OUT/heldout_freeze_message.md` |
 | Analysis plan | amended on Dec 4 for full-data scoring and two clarifications of §9; commit `b2cb361`, sha256 `a19595ca76e8bbd3a31591908ecc45e81c635e2bc508cd49469f8d17c90d2ff2`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
@@ -181,7 +191,7 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
   not correct on the full data. Change no system file. He decides whether to go on as planned.
 - Dec 4, 05:35: passed on `eval-int` `1d48512` with dev-m8f (22 configs, 366 shards); each cluster job took
   about a minute, each local step seconds; the stop rule was not met (PROGRESS, Decisions). After the W2c
-  merge, repeat steps 1 to 4 on `eval-int` (G1 asks for W3 on the code that is frozen), and submit
+  merge, repeat steps 1 to 4 on `eval-int` (G1 asks for W3 on the code that will score run 0), and submit
   `compare` with `--kill-on-invalid-dep=yes`: under `afterok` a failed array leaves it pending for ever.
 - Dec 4, 08:10: passed again on `eval-int` `0981408`, with W5's references-only mode on the dev tasks; about
   3.5 minutes on the cluster from submission to both scores files.
@@ -230,7 +240,8 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
    line that the task manifest is verified); `python scripts/preflight.py`; the demo smoke test; one small
    live development batch end to end.
 3. Gate G1 (§5).
-4. `git tag eval-freeze && git push origin main eval-freeze`. Record the commit in PROGRESS.
+4. `git tag eval-freeze && git push origin main eval-freeze`. Record the commit in PROGRESS. The tag
+   records the code that scores run 0 first; it is not a lock (§1 item 9).
 - Tried Dec 4, 08:15 on a throwaway copy of main (`cba9bb7`): both merges without conflict, the plan's hash as
   recorded, 997 passed, system and kit paths unchanged.
 - From here the evaluation code changes only through plan §13 ("Defects in the evaluation code") and an
@@ -312,9 +323,12 @@ after his go, delete `$C/work/fullscore/*/` row files and `$C/tmp` on the cluste
 ## 5. Review gates
 
 A gate is a short, bounded review by the strongest model available. Ask Howie before spending it. If he
-says no, or the quota is gone, run the checklist yourself and send him what you found.
+says no, or the quota is gone, run the checklist yourself and send him what you found. Since Dec 4 a
+gate blocks nothing (§1 item 9): it finds problems early, and what it finds is fixed when found and
+logged. Only a finding that rescoring cannot repair (what the batch runner records) must be fixed before
+run 0.
 
-**G1, before `eval-freeze`.** Input: the diff of `src/clinforma/eval/`, `experiments/` and `scripts/`
+**G1, before `eval-freeze`** (Opus on Dec 4; Fable on Dec 5 if the quota allows). Input: the diff of `src/clinforma/eval/`, `experiments/` and `scripts/`
 between `main` and `eval-int`, and the plan.
 - The plan in the tree is byte-identical to the recorded hash.
 - Every plan section that names code has code and a test: §3 outcomes on the full data, §5 and §6 with
@@ -371,7 +385,7 @@ report's results, discussion and limits.
 | The held-out freeze is late | `eval-freeze` is prepared in advance, so run 0 can start within the hour. After Sun Dec 6, 12:00 the talk follows plan §2 (it gives the number of tasks that count) or shows no correctness result. Cutting tasks (brief §6) is Howie's decision and needs the authoring session |
 | A usage limit stops the batch | W7 step 3. Start run 0 on Saturday evening so that Sunday is the reserve |
 | A reference fails or is degenerate on the full data; two references differ | W5 |
-| A config depends on a spelling that only the demo has (W1) | References: step 3e of the authoring message, then W5. Systems: frozen; the effect is reported with the two tables of plan §11 and the limit of §17 |
+| A config depends on a spelling that only the demo has (W1) | References: step 3e of the authoring message, then W5. Systems: as tagged for run 0; the effect is reported with the two tables of plan §11 and the limit of §17 |
 | The full-data result is much lower than the demo preview | Report it as it is, with the two tables of plan §11. No system change, no rerun, no change to a reference outside S3 |
 | The scoring is slow or the queue is long | `labels` resumes; fewer and larger array tasks; the `cpu` partition has nodes with 64 cores |
 | The scratchpad is cleared | Branches live in `$MAIN/.git`; recreate the worktree. Commit often; `eval-int` is pushed |

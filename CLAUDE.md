@@ -30,7 +30,7 @@ This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on t
 2. **Held-out tasks stay unseen.**
    - A separate Claude Code session writes them in `../ClinForma-heldout/` (brief §5.8). Never open that folder from this repo.
    - Until Howie says the system is frozen (git tag `system-freeze`), do not read, list or summarize anything under `eval/tasks/heldout/`, and do not run commands that print it.
-   - Never tune prompts or code against held-out results. Develop only on `eval/tasks/dev/`.
+   - Develop on `eval/tasks/dev/`. Run 0 on the held-out set uses the code as tagged, so that its result is a clean first look. After run 0, revisions informed by held-out results are allowed (Howie, Dec 4: no rigid freeze). Record each one in PROGRESS (date, reason, which results had been seen) and label what it produces: a system revised on held-out results has no held-out result of its own.
    - The batch runner may read the held-out tasks; by default it prints only aggregate scores.
    - `.claude/settings.json` and `.claude/settings.local.json` enforce part of this rule (brief §9.3).
 3. **No secrets in git.** API keys live only in `.env`, which is gitignored. Keep `.env.example` current, with placeholders. Never echo a key.
@@ -63,6 +63,7 @@ This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on t
 
 - Reply in the language the user writes in; Howie usually writes in Chinese. Write code, comments, docs, commit messages, and report and slide text in English.
 - **Howie's time is the bottleneck.** Decide reversible details yourself and log them under "Decisions" in PROGRESS.md. Batch your questions into one message.
+- **No rigid rules (Howie, Dec 4).** Do not set rules of the kind "frozen, never change". The first attempt is rarely the last: revisions and exploration after the results are expected, and good results and sound conclusions come first. A process rule logs and labels instead of forbidding: allow the change, record it (date, reason, what had been seen), rescore, and say in the report which version produced each number. Hard rule 1 (credentialed data) and the clean first look of run 0 stay.
 - **Verify by running.**
   - Each tool and function gets a unit test.
   - Run `pytest -q` before every commit.
