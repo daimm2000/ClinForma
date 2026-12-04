@@ -1,0 +1,86 @@
+task_id: H14
+fields:
+  cohort.trigger:
+    value: Each hospital admission (any code matching ^HOSPITAL_ADMISSION//) starts a candidate sample.
+    note: Each hospital admission starts a new sample.
+  cohort.sampling:
+    value: Every qualifying admission is used; one patient can contribute several samples.
+    note: Use every qualifying admission, so one patient can contribute several.
+  timing.prediction_time:
+    value: Hospital admission time + 24 hours.
+    note: Predict exactly 24 hours after hospital admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after admission.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by the cohort exclusions.
+    note: There is no gap; the 48-hour outcome period starts right at the prediction time.
+  cohort.exclusion.early_exit:
+    value: Exclude the admission if a death (HOSPITAL_DISCHARGE//DIED or MEDS_DEATH) occurs from the admission up to and including admission + 24 h (both ends inclusive), or if any hospital discharge (^HOSPITAL_DISCHARGE//) occurs after the admission minute and up to and including admission + 24 h. A live discharge stamped at the admission minute itself ends an earlier stay (a back-to-back transfer) and does not exclude the new admission; for the same reason a stay admitted and discharged alive within the same minute is not excluded by this rule, since the data cannot tell it apart from a transfer.
+    note: Leave out admissions where the patient dies or is discharged within the first 24 hours, exactly 24 hours included. A discharge at the admission minute that ends an earlier stay (a back-to-back transfer) does not count.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - left_within_24h
+    - exit_within_24h
+  cohort.exclusion.icu_in_first_24h:
+    value: Exclude the admission if an ICU admission (codes.icu_admission) occurs from 24 h before the hospital admission time up to and including the prediction time (admission + 24 h), both ends inclusive. An ICU admission in the 24 h before the recorded hospital admission time (for example an ICU stay that began while the patient was in the emergency department) also excludes the admission, since that patient is in intensive care during the first 24 hours.
+    note: Leave out admissions with an ICU admission at any time from 24 hours before the hospital admission up to the prediction time, both ends included, because a patient who entered the ICU shortly before the admission was recorded is already in intensive care.
+    aliases:
+    - requires_icu
+    - icu_at_baseline
+    - already_in_icu
+    - prior_icu
+    - intensive_care_treatment
+    - early_icu
+    - icu_within_24h
+  cohort.inclusion.no_icu_first_24h:
+    value: 'Same decision as cohort.exclusion.icu_in_first_24h: Exclude the admission if an ICU admission (codes.icu_admission) occurs from 24 h before the hospital admission time up to and including the prediction time (admission + 24 h), both ends inclusive. An ICU admission in the 24 h before the recorded hospital admission time (for example an ICU stay that began while the patient was in the emergency department) also excludes the admission, since that patient is in intensive care during the first 24 hours.'
+    note: Leave out admissions with an ICU admission at any time from 24 hours before the hospital admission up to the prediction time, both ends included, because a patient who entered the ICU shortly before the admission was recorded is already in intensive care.
+    aliases:
+    - not_in_icu
+    - no_intensive_care
+    - ward_patients
+    - non_icu
+    - no_early_icu
+  codes.icu_admission:
+    value: 'ICU admissions to true intensive care units only: every ^ICU_ADMISSION// code except ICU_ADMISSION//Neuro Stepdown and ICU_ADMISSION//Neuro Intermediate; every other care unit counts, including units not seen in the demo. Regex ^ICU_ADMISSION//([^N]|N[^e]|Ne[^u]|Neu[^r]|Neur[^o]|Neuro[^ ]|Neuro [^IS]|Neuro S[^t]|Neuro I[^n]) (ACES regexes have no look-ahead; this keeps every care unit that does not begin with Neuro Stepdown... or Neuro In...). Used for both the exclusion and the outcome.'
+    note: Count admissions to the intensive care units only; the Neuro Stepdown and Neuro Intermediate units are not ICUs.
+    aliases:
+    - icu
+    - icu_transfer
+    - icu_codes
+    - intensive_care
+    - icu_unit
+    - care_unit
+  outcome.event:
+    value: An ICU admission (codes.icu_admission).
+    note: The outcome is an admission to an intensive care unit. Count admissions to the intensive care units only; the Neuro Stepdown and Neuro Intermediate units are not ICUs.
+  outcome.window:
+    value: From the prediction time (admission + 24 h, exclusive) to prediction time + 48 h (admission + 72 h). The window is not cut at the index discharge, so an ICU admission inside it counts even when it belongs to a later hospital stay.
+    note: The outcome period covers the 48 hours after the prediction time; an ICU admission in that period counts even if the patient was discharged and readmitted in between. Patients who are discharged or die during the next 48 hours without going to the ICU stay in and count as not transferred.
+  outcome.boundary:
+    value: The window end is inclusive; an ICU admission at exactly admission + 72 h counts.
+    note: A transfer exactly 48 hours after the prediction time still counts.
+  outcome.censoring:
+    value: Admissions where the patient is discharged or dies during the 48-hour outcome window without an ICU admission stay in the cohort with label false.
+    note: Patients who are discharged or die during the next 48 hours without going to the ICU stay in and count as not transferred.
+  cohort.exclusion.discharge_or_death_in_window:
+    value: 'Same decision as outcome.censoring: Admissions where the patient is discharged or dies during the 48-hour outcome window without an ICU admission stay in the cohort with label false.'
+    note: Patients who are discharged or die during the next 48 hours without going to the ICU stay in and count as not transferred.
+    aliases:
+    - discharged_during_window
+    - died_during_window
+    - left_hospital_in_window
+    - incomplete_observation
+    - censored
+  cohort.inclusion.full_outcome_window:
+    value: 'Same decision as outcome.censoring: Admissions where the patient is discharged or dies during the 48-hour outcome window without an ICU admission stay in the cohort with label false.'
+    note: Patients who are discharged or die during the next 48 hours without going to the ICU stay in and count as not transferred.
+    aliases:
+    - complete_follow_up
+    - full_observation
+    - stayed_48h
+    - follow_up
+    - observed_through_window

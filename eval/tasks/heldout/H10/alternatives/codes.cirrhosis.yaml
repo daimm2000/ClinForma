@@ -1,0 +1,47 @@
+# Other answer: Cirrhosis is read broadly as chronic and alcoholic liver disease: every ICD-9 571.x code and every ICD-10 K70.x and K74.x code, both for finding the first stay with cirrhosis and for the cirrhosis requirement.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  hospice:
+    code: HOSPITAL_DISCHARGE//HOSPICE
+  death:
+    code: MEDS_DEATH
+  cirrhosis:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//571|10CM//(K70|K74))"}
+
+trigger: admission
+
+windows:
+  index_stay:                      # from the admission to the next discharge; predict at discharge
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+      hospice: (None, 0)
+  no_prior_cirrhosis:              # first stay with cirrhosis: no cirrhosis code strictly before admission
+    start: null
+    end: trigger
+    start_inclusive: True
+    end_inclusive: False
+    has:
+      cirrhosis: (None, 0)
+  cirrhosis_by_discharge:          # cirrhosis code at or before the index discharge
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      cirrhosis: (1, None)
+  target:                          # death within 365 days of discharge, both ends inclusive
+    start: index_stay.end
+    end: start + 365d
+    start_inclusive: True
+    end_inclusive: True
+    label: death

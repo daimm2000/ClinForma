@@ -1,0 +1,4 @@
+- key: cohort.exclusion.hospice
+  answer: Patients discharged to hospice stay in the cohort.
+- key: cohort.exclusion.acute_hospital_transfer
+  answer: Stays that end with a transfer to another acute-care hospital are left out.

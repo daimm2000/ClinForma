@@ -1,0 +1,40 @@
+# Other answer: Every qualifying hospital stay is used, so one patient can contribute several samples; not only each patient's first stay with a cirrhosis code.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  hospice:
+    code: HOSPITAL_DISCHARGE//HOSPICE
+  death:
+    code: MEDS_DEATH
+  cirrhosis:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//571[256]|10CM//(K703|K74[3-6]))"}
+
+trigger: admission
+
+windows:
+  index_stay:                      # from the admission to the next discharge; predict at discharge
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+      hospice: (None, 0)
+  cirrhosis_by_discharge:          # cirrhosis code at or before the index discharge
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      cirrhosis: (1, None)
+  target:                          # death within 365 days of discharge, both ends inclusive
+    start: index_stay.end
+    end: start + 365d
+    start_inclusive: True
+    end_inclusive: True
+    label: death

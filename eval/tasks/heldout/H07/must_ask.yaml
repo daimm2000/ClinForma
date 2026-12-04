@@ -1,0 +1,4 @@
+- key: codes.potassium.threshold
+  answer: Hyperkalemia means potassium of 6.0 mEq/L or higher.
+- key: outcome.censoring
+  answer: Patients discharged or dying during the next 24 hours stay in and are labelled from the potassium results recorded.

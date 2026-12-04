@@ -1,0 +1,54 @@
+# Second reference for H02: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  icu_admission:
+    code:
+      regex: "^ICU_ADMISSION//"
+  icu_discharge:
+    code:
+      regex: "^ICU_DISCHARGE//"
+  hospital_discharge:
+    code:
+      regex: "^HOSPITAL_DISCHARGE//"
+  meds_death:
+    code: MEDS_DEATH
+  discharge_died:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    expr: or(meds_death, discharge_died)
+  malignancy:
+    code:
+      regex: "^DIAGNOSIS//ICD//(9CM//(1[4-9]|20[0-8])|10CM//C)"
+  end_stage_renal_disease:
+    code:
+      regex: "^DIAGNOSIS//ICD//(9CM//585[56]|10CM//N18[56])"
+  end_stage_liver_disease:
+    code:
+      regex: "^DIAGNOSIS//ICD//(9CM//(571[256]|572[24])|10CM//(K70[34]|K72[19]|K74[3-6]|K767))"
+trigger: icu_admission
+windows:
+  limited_life_expectancy:
+    start: end - 365d
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    has:
+      malignancy: (None, 0)
+      end_stage_renal_disease: (None, 0)
+      end_stage_liver_disease: (None, 0)
+  early_exit:
+    start: trigger
+    end: start + 24h
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      icu_discharge: (None, 0)
+      hospital_discharge: (None, 0)
+      meds_death: (None, 0)
+  target:
+    start: early_exit.end
+    end: start -> icu_discharge
+    start_inclusive: false
+    end_inclusive: true
+    label: death

@@ -1,0 +1,194 @@
+# H08 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9108001
+    probes: [codes.glucose]
+    note: "lab glucose 200 at 4 h; in the ICU from 26 h; finger-stick glucose 65 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 14:00", code: "ICU_CHART//225664//UNK", value: 65}
+      - {time: "2170-03-04 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9108002
+    probes: [codes.glucose.threshold]
+    note: "lab glucose 200 at 4 h; lab glucose exactly 70 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 70}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9108003
+    probes: [codes.glucose.threshold]
+    note: "lab glucose 200 at 4 h; lab glucose 69 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 69}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9108004
+    probes: [codes.glucose, cohort.inclusion.glucose_range]
+    note: "lab glucose 200 at 4 h; in the ICU from 6 h; finger-stick glucose 135 at 10 h; lab glucose 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-01 14:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 18:00", code: "ICU_CHART//225664//UNK", value: 135}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-04 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9108005
+    probes: [cohort.inclusion.glucose_range]
+    note: "lab glucose exactly 140 at 4 h; lab glucose 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 140}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9108006
+    probes: [cohort.inclusion.glucose_range]
+    note: "whole-blood glucose exactly 400 at 4 h; lab glucose 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50809//mg/dL", value: 400}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9108007
+    probes: [cohort.inclusion.glucose_range]
+    note: "no glucose in the first 24 h; lab glucose 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9108008
+    probes: [codes.glucose, outcome.boundary]
+    note: "in the ICU from 1 h; only a finger-stick glucose 250 at 6 h in the first day; lab glucose 50 exactly 48 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 09:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 14:00", code: "ICU_CHART//225664//UNK", value: 250}
+      - {time: "2170-03-03 08:00", code: "LAB//RESULT//50931//mg/dL", value: 50}
+      - {time: "2170-03-04 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9108009
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] lab glucose 200 at 4 h; discharged home exactly 24 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9108010
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] lab glucose 200 at 4 h; lab glucose 60 at 24 h 15 min; discharged home at 24 h 30 min"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 08:15", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-02 08:30", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9108011
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] lab glucose 200 at 4 h; discharged home 23 h 30 min after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 07:30", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9108012
+    probes: [cohort.inclusion.glucose_range]
+    note: "[added-after-check] only glucose in the first day is 200 at the admission minute; lab glucose 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9108013
+    probes: [cohort.inclusion.glucose_range]
+    note: "[convention] [added-after-check] only glucose in the first day is 200 exactly 24 h after admission; lab glucose 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9108014
+    probes: [cohort.inclusion.glucose_range]
+    note: "[added-after-check] lab glucose 200 at 4 h; lab glucose 100 at 24 h 30 min"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 08:30", code: "LAB//RESULT//50931//mg/dL", value: 100}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9108015
+    probes: [outcome.window]
+    note: "[added-after-check] lab glucose 200 at 4 h; lab glucose 60 at 48 h 30 min"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-03 08:30", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9108016
+    probes: [cohort.inclusion.glucose_range]
+    note: "[added-after-check] lab glucose 450 in the emergency department 2 h before the admission (ignored: before the admission); 200 at 4 h; 60 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 06:00", code: "LAB//RESULT//50931//mg/dL", value: 450}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50931//mg/dL", value: 200}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50931//mg/dL", value: 60}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}

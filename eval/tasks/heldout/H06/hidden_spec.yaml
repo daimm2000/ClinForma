@@ -1,0 +1,69 @@
+task_id: H06
+fields:
+  cohort.trigger:
+    value: Each hospital stay, from a hospital admission (^HOSPITAL_ADMISSION//) to the next hospital discharge (^HOSPITAL_DISCHARGE//), is a candidate sample.
+    note: Each hospital stay of any admission type, including observation stays, is a sample, predicted at its discharge.
+  cohort.sampling:
+    value: Every qualifying stay is used; one patient can contribute several samples.
+    note: Use every qualifying hospital stay, so one patient can contribute several.
+  timing.prediction_time:
+    value: The index stay's discharge time.
+    note: Predict at the time of discharge.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the discharge time (so the index stay's own diagnoses are available).
+    note: The model may use everything recorded up to and including the discharge, including the diagnoses of the stay itself.
+  timing.gap:
+    value: No gap; the outcome window starts at the discharge time itself (start inclusive, see outcome.window).
+    note: There is no gap; the 30 days start right at discharge.
+  cohort.inclusion.adult:
+    value: Age 18 or older at the index admission, a year counted as 365 days. MEDS_BIRTH at or before admission time - 6570 days (inclusive).
+    note: Adults only, meaning at least 18 years (18 x 365 days) old at admission.
+    aliases:
+    - age
+    - adults
+    - age_18
+    - age_at_least_18
+    - minimum_age
+    - over_18
+  cohort.inclusion.asthma_or_copd:
+    value: At least one code from codes.asthma_or_copd with a timestamp at or before the index discharge time (inclusive), so the index stay's own diagnoses count, as do earlier stays'.
+    note: An asthma or COPD code from this stay or any earlier stay qualifies.
+    aliases:
+    - asthma
+    - copd
+    - obstructive_lung_disease
+    - chronic_lung_disease
+    - airway_disease
+    - chronic_obstructive_pulmonary_disease
+  codes.asthma_or_copd:
+    value: ICD-9 491.x, 492.x, 493.x, 496; ICD-10 J44.x, J45.x. Regex ^DIAGNOSIS//ICD//(9CM//(49[123]|496)|10CM//J4[45])
+    note: Asthma or COPD means ICD-9 491, 492, 493 or 496 and ICD-10 J44 or J45 codes.
+    aliases:
+    - asthma
+    - copd
+    - asthma_copd_codes
+    - obstructive_lung_disease
+    - copd_codes
+    - lung_disease
+  cohort.exclusion.in_hospital_death:
+    value: Exclude index stays that end in HOSPITAL_DISCHARGE//DIED.
+    note: Leave out stays that end with the patient dying in hospital.
+    aliases:
+    - died_in_hospital
+    - in_hospital_mortality
+    - death_during_stay
+    - hospital_death
+    - inpatient_death
+    - died_during_admission
+  outcome.event:
+    value: Any hospital admission (^HOSPITAL_ADMISSION//, any admission type) or MEDS_DEATH; either one makes the label true.
+    note: The outcome is a readmission for any reason (any admission type, including observation stays) or death, whichever comes first.
+  outcome.window:
+    value: From the index discharge (inclusive) to index discharge + 30 days. The start is inclusive, so a death record or a hospital admission stamped at the discharge minute itself counts (out-of-hospital deaths are date-only at 00:00, so a death on the day of a 00:00 live discharge carries the discharge minute; stays ending in death in hospital are already excluded).
+    note: The 30 days are counted from the discharge time; a readmission or a death recorded at the discharge time itself counts. Deaths after discharge are recorded with a date only (at 00:00), so this matters for a discharge at 00:00; a death record dated the same day as a discharge later in the day falls before the discharge and does not count.
+  outcome.boundary:
+    value: The window end is inclusive; an admission or death at exactly discharge + 30 days (to the minute) counts.
+    note: A readmission or death exactly 30 days after discharge still counts.
+  outcome.censoring:
+    value: A record that ends before day 30 without a readmission or death gives label false; nobody is excluded for short follow-up. Death is part of the outcome, so it is never a reason to exclude.
+    note: A patient whose record ends early without readmission or death counts as having no event.

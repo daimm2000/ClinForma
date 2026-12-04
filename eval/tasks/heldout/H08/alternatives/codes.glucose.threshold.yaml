@@ -1,0 +1,57 @@
+# Other answer: Hypoglycemia means glucose at or below 70 mg/dL (inclusive); a value of exactly 70 counts.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  death:
+    code: MEDS_DEATH
+  discharge_or_death:
+    expr: or(discharge, death)
+  glucose:
+    code: {regex: "^(LAB//RESULT//50931//mg/dL|LAB//RESULT//50809//mg/dL|ICU_CHART//225664//UNK)$"}
+  glucose_low_or_equal_140:
+    code: {regex: "^(LAB//RESULT//50931//mg/dL|LAB//RESULT//50809//mg/dL|ICU_CHART//225664//UNK)$"}
+    value_max: 140
+    value_max_inclusive: True
+  glucose_high_or_equal_400:
+    code: {regex: "^(LAB//RESULT//50931//mg/dL|LAB//RESULT//50809//mg/dL|ICU_CHART//225664//UNK)$"}
+    value_min: 400
+    value_min_inclusive: True
+  glucose_out_of_range:
+    expr: or(glucose_low_or_equal_140, glucose_high_or_equal_400)
+  hypoglycemia:
+    code: {regex: "^(LAB//RESULT//50931//mg/dL|LAB//RESULT//50809//mg/dL|ICU_CHART//225664//UNK)$"}
+    value_max: 70
+    value_max_inclusive: True
+
+trigger: admission
+
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  early_exit:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      discharge_or_death: (None, 0)
+  glucose_first_24h:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      glucose: (1, None)
+      glucose_out_of_range: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    label: hypoglycemia

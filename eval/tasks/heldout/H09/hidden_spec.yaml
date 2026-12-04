@@ -1,0 +1,70 @@
+task_id: H09
+fields:
+  cohort.trigger:
+    value: Each ICU admission (any code matching ^ICU_ADMISSION//) starts a candidate sample.
+    note: Each ICU admission starts a new sample.
+  cohort.sampling:
+    value: Every qualifying ICU stay is used; one patient can contribute several samples.
+    note: Use every ICU stay that qualifies, so one patient can contribute several stays.
+  timing.prediction_time:
+    value: ICU admission time + 24 hours.
+    note: Predict exactly 24 hours after ICU admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (ICU admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after ICU admission.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap; the 24-hour outcome period starts right at the prediction time.
+  cohort.exclusion.early_exit:
+    value: Exclude the stay if any ICU discharge (^ICU_DISCHARGE//), any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the ICU admission up to and including ICU admission + 24 h.
+    note: Leave out stays where the patient dies, leaves the ICU or leaves the hospital within the first 24 hours, exactly 24 hours included.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  cohort.inclusion.baseline_hemoglobin:
+    value: From the ICU admission up to and including ICU admission + 24 h (both ends inclusive) there is at least one hemoglobin result (codes.hemoglobin), and none of them is below 9 g/dL (a value of exactly 9.0 is acceptable).
+    note: At least one hemoglobin must be measured from the ICU admission time up to and including 24 hours after it, and all of them must be at least 9 g/dL.
+    aliases:
+    - hemoglobin
+    - hgb
+    - baseline_hgb
+    - hemoglobin_at_least_9
+    - hb
+    - anemia
+    - no_severe_anemia
+  codes.hemoglobin:
+    value: LAB//RESULT//51222//g/dL and LAB//RESULT//50811//g/dL, both used for the inclusion and for the outcome. Results of these items recorded without a unit (//UNK or //N/A) do not count.
+    note: Hemoglobin means lab items 51222 and 50811, both in g/dL. Results recorded without a unit do not count.
+    aliases:
+    - hgb
+    - hb
+    - haemoglobin
+    - hemoglobin_codes
+    - hemoglobin_lab
+  codes.hemoglobin.threshold:
+    value: The outcome is hemoglobin < 7 g/dL (exclusive; exactly 7.0 does not count). The inclusion floor is >= 9 g/dL (inclusive; exactly 9.0 passes).
+    note: The outcome is a hemoglobin below 7 g/dL, and at baseline every hemoglobin must be 9 g/dL or more.
+    aliases:
+    - anemia
+    - hgb_threshold
+    - transfusion_threshold
+    - hemoglobin_cutoff
+    - severe_anemia
+    - hb_threshold
+  outcome.event:
+    value: A hemoglobin result (codes.hemoglobin) below 7 g/dL.
+    note: The outcome is a hemoglobin below 7 g/dL.
+  outcome.window:
+    value: From the prediction time (ICU admission + 24 h, exclusive) to prediction time + 24 h (ICU admission + 48 h).
+    note: The outcome period covers the 24 hours after the prediction time.
+  outcome.boundary:
+    value: The window end is inclusive; a result at exactly ICU admission + 48 h counts. A result at exactly the prediction time belongs to the input, not the outcome.
+    note: A result exactly 24 hours after the prediction time still counts; a result at the prediction time itself does not.
+  outcome.censoring:
+    value: Stays where the patient leaves the ICU or hospital, or dies, during the 24-hour outcome window stay in the cohort; the label uses whatever hemoglobin results were recorded in the window (label false if none qualifies).
+    note: Keep patients who leave or die during the next 24 hours, and label them from the results that were recorded.

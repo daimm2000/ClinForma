@@ -1,0 +1,55 @@
+# Other answer: Admissions where the patient is discharged or dies during the 48-hour outcome window are left out, whether or not an ICU admission came first.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  meds_death:
+    code: MEDS_DEATH
+  death:
+    expr: or(died_in_hospital, meds_death)
+  discharge_or_death:
+    expr: or(discharge, death)
+  icu_admission:
+    code: {regex: "^ICU_ADMISSION//([^N]|N[^e]|Ne[^u]|Neu[^r]|Neur[^o]|Neuro[^ ]|Neuro [^IS]|Neuro S[^t]|Neuro I[^n])"}
+
+trigger: admission
+
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  early_death:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      death: (None, 0)
+  early_discharge:
+    start: trigger
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      discharge: (None, 0)
+  no_icu_first_24h:
+    start: end - 48h
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_admission: (None, 0)
+  target:
+    start: input.end
+    end: start + 48h
+    start_inclusive: False
+    end_inclusive: True
+    label: icu_admission
+    has:
+      discharge_or_death: (None, 0)

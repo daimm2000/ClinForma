@@ -1,0 +1,9 @@
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: 'The input window has no has-constraints and no label; it only carries the prediction time (its end),
+    which the flag does not move. Checked by applying the mutant by hand to a copy of reference.yaml and running
+    aces_runner on the demo data: identical rows (80 rows, 1 positive).'
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: 'A hemoglobin at exactly the prediction time also lies in the baseline window (ICU admission to + 24 h,
+    inclusive); a value below 7 fails the >= 9 baseline floor, so the sample is excluded either way. Checked by
+    applying the mutant by hand to a copy of reference.yaml and running aces_runner on the demo data: identical
+    rows (80 rows, 1 positive).'

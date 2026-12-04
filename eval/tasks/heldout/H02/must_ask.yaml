@@ -1,0 +1,4 @@
+- key: cohort.exclusion.limited_life_expectancy
+  answer: Only cancer, end-stage renal or end-stage liver disease coded at a stay that ended within the 365 days before the ICU admission (exactly 365 days included) excludes the patient; older diagnoses do not.
+- key: codes.end_stage_liver_disease
+  answer: Cirrhosis or chronic/unspecified hepatic failure (including hepatic encephalopathy and hepatorenal syndrome); not alcoholic hepatitis, acute liver failure or portal hypertension alone.

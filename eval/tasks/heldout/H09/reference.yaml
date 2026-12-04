@@ -1,0 +1,68 @@
+predicates:
+  icu_admission:
+    code: {regex: "^ICU_ADMISSION//.*"}
+  icu_discharge:
+    code: {regex: "^ICU_DISCHARGE//.*"}
+  hospital_discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  death:
+    code: MEDS_DEATH
+  hgb_51222:
+    code: LAB//RESULT//51222//g/dL
+  hgb_50811:
+    code: LAB//RESULT//50811//g/dL
+  hgb_any:
+    expr: or(hgb_51222, hgb_50811)
+  hgb_51222_below_9:
+    code: LAB//RESULT//51222//g/dL
+    value_max: 9.0
+    value_max_inclusive: False
+  hgb_50811_below_9:
+    code: LAB//RESULT//50811//g/dL
+    value_max: 9.0
+    value_max_inclusive: False
+  hgb_below_9:
+    expr: or(hgb_51222_below_9, hgb_50811_below_9)
+  hgb_51222_below_7:
+    code: LAB//RESULT//51222//g/dL
+    value_max: 7.0
+    value_max_inclusive: False
+  hgb_50811_below_7:
+    code: LAB//RESULT//50811//g/dL
+    value_max: 7.0
+    value_max_inclusive: False
+  hgb_below_7:
+    expr: or(hgb_51222_below_7, hgb_50811_below_7)
+
+trigger: icu_admission
+
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  early_exit:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_discharge: (None, 0)
+      hospital_discharge: (None, 0)
+      death: (None, 0)
+  baseline_hgb:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      hgb_any: (1, None)
+      hgb_below_9: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    label: hgb_below_7

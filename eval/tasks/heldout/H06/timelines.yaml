@@ -1,0 +1,140 @@
+# H06 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9106001
+    probes: [outcome.boundary, outcome.event]
+    note: "COPD (J44.9); discharged at 00:00, dies exactly 30 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-01 00:00", code: "DIAGNOSIS//ICD//10CM//J449"}
+      - {time: "2170-03-31 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-01 00:00", label: true}
+  - subject_id: 9106002
+    probes: [outcome.boundary, outcome.window]
+    note: "asthma (J45.909); discharged at 00:00, dies 31 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-01 00:00", code: "DIAGNOSIS//ICD//10CM//J45909"}
+      - {time: "2170-04-01 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-01 00:00", label: false}
+  - subject_id: 9106003
+    probes: [outcome.event]
+    note: "asthma (493.90); emergency readmission 3 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//49390"}
+      - {time: "2170-03-08 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-12 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: true}
+      - {prediction_time: "2170-03-12 14:00", label: false}
+  - subject_id: 9106004
+    probes: [outcome.censoring, codes.asthma_or_copd]
+    note: "emphysema (492.8); the record ends at discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//4928"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9106005
+    probes: [codes.asthma_or_copd, cohort.inclusion.asthma_or_copd]
+    note: "only pneumonia (J18.9) coded; readmitted 5 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//J189"}
+      - {time: "2170-03-10 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-13 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9106006
+    probes: [cohort.inclusion.adult]
+    note: "admitted exactly 6570 days (18 x 365) after birth; COPD; readmitted 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2150-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2167-12-28 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2168-01-01 06:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2168-01-01 06:00", code: "DIAGNOSIS//ICD//10CM//J449"}
+      - {time: "2168-01-11 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2168-01-14 06:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2168-01-01 06:00", label: true}
+      - {prediction_time: "2168-01-14 06:00", label: false}
+  - subject_id: 9106007
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "COPD (496); dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//496"}
+      - {time: "2170-03-05 14:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9106008
+    probes: [outcome.event]
+    note: "COPD (496); dies 10 days after discharge without readmission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//496"}
+      - {time: "2170-03-15 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: true}
+  - subject_id: 9106009
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "[added-after-check] COPD stay discharged home; 60 days later an admission and a died discharge at the same minute"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//J449"}
+      - {time: "2170-05-04 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-05-04 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-05-04 14:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9106011
+    probes: [cohort.inclusion.adult]
+    note: "[added-after-check] admitted 1 minute before reaching 6570 days of age; COPD; readmitted 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2150-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2167-12-27 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2167-12-31 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2167-12-31 23:59", code: "DIAGNOSIS//ICD//10CM//J449"}
+      - {time: "2168-01-10 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2168-01-13 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2168-01-13 23:59", label: false}
+  - subject_id: 9106012
+    probes: [outcome.window]
+    note: "[added-after-check] COPD; discharged home at 00:00 and the death record carries the same minute (a death on the day of discharge; counts)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-01 00:00", code: "DIAGNOSIS//ICD//10CM//J449"}
+      - {time: "2170-03-01 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-01 00:00", label: true}

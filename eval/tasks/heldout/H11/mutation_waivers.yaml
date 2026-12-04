@@ -1,0 +1,4 @@
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: 'The input window has no has-constraints, no label and no index timestamp (the prediction time comes from
+    index_stay), so the flag cannot change any row. check_task runs this waived mutant on the demo data and finds
+    identical rows.'

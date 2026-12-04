@@ -1,0 +1,22 @@
+- mutant: flip_inclusive:windows.early.start_inclusive
+  reason: 'This is each patient''s first ICU admission, so no ICU discharge can share its minute; only a hospital
+    discharge of another stay or a death at exactly that minute is affected, and a death there is also caught by
+    the icu_stay death exclusion. The hidden spec''s intent does not depend on that case and the demo has none.
+    Checked by applying the mutant by hand to a copy of reference.yaml and running aces_runner on the demo data:
+    identical rows (79 rows, 34 positive).'
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: 'The input window has no has-constraints and no label; it only carries the prediction time (its end),
+    which the flag does not move. Checked by applying the mutant by hand to a copy of reference.yaml and running
+    aces_runner on the demo data: identical rows (79 rows, 34 positive).'
+- mutant: flip_inclusive:windows.icu_stay.start_inclusive
+  reason: 'Only a death at exactly the ICU admission minute is affected, and such a death is inside the first-24
+    h exit window, which already excludes the stay (cohort.exclusion.early_exit). Checked by applying the mutant
+    by hand to a copy of reference.yaml and running aces_runner on the demo data: identical rows (79 rows, 34 positive).'
+- mutant: flip_inclusive:windows.before_discharge_72h.start_inclusive
+  reason: 'before_discharge_72h has no has-constraints and no label; only its start time is used (as the end of
+    target), and the flag does not move it. Checked by applying the mutant by hand to a copy of reference.yaml and
+    running aces_runner on the demo data: identical rows (79 rows, 34 positive).'
+- mutant: flip_inclusive:windows.before_discharge_72h.end_inclusive
+  reason: 'before_discharge_72h has no has-constraints and no label; only its start time is used (as the end of
+    target), and the flag does not move it. Checked by applying the mutant by hand to a copy of reference.yaml and
+    running aces_runner on the demo data: identical rows (79 rows, 34 positive).'

@@ -1,0 +1,149 @@
+# H04 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9104001
+    probes: [outcome.event]
+    note: "type 2 diabetes; elective readmission 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2170-03-15 14:00", code: "HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL"}
+      - {time: "2170-03-18 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+      - {prediction_time: "2170-03-18 14:00", label: false}
+  - subject_id: 9104002
+    probes: [outcome.event]
+    note: "type 2 diabetes; urgent readmission 12 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2170-03-17 14:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2170-03-20 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: true}
+      - {prediction_time: "2170-03-20 14:00", label: false}
+  - subject_id: 9104003
+    probes: [outcome.boundary]
+    note: "type 2 diabetes; emergency readmission exactly 30 days (to the minute) after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E1165"}
+      - {time: "2170-04-04 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-04-07 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: true}
+      - {prediction_time: "2170-04-07 14:00", label: false}
+  - subject_id: 9104004
+    probes: [outcome.boundary, outcome.window]
+    note: "type 2 diabetes; emergency readmission 30 days and 1 minute after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E1165"}
+      - {time: "2170-04-04 14:01", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-04-07 14:01", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+      - {prediction_time: "2170-04-07 14:01", label: false}
+  - subject_id: 9104005
+    probes: [outcome.censoring]
+    note: "type 2 diabetes; dies 10 days after discharge without readmission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//25000"}
+      - {time: "2170-03-15 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9104006
+    probes: [codes.type2_diabetes, cohort.inclusion.type2_diabetes]
+    note: "only type 1 diabetes coded (E10.10); emergency readmission 5 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E1010"}
+      - {time: "2170-03-10 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-13 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9104007
+    probes: [outcome.event, codes.type2_diabetes]
+    note: "diabetes type II (250.00); surgical same-day admission 5 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//25000"}
+      - {time: "2170-03-10 14:00", code: "HOSPITAL_ADMISSION//SURGICAL SAME DAY ADMISSION//PHYSICIAN REFERRAL"}
+      - {time: "2170-03-13 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+      - {prediction_time: "2170-03-13 14:00", label: false}
+  - subject_id: 9104008
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "type 2 diabetes; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2170-03-05 14:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9104009
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "[added-after-check] type 2 diabetes stay discharged home; 60 days later an admission and a died discharge at the same minute"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2170-05-04 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-05-04 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-05-04 14:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9104010
+    probes: [cohort.inclusion.adult]
+    note: "[added-after-check] admitted exactly 6570 days (18 x 365) after birth; type 2 diabetes; urgent readmission 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2150-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2167-12-28 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2168-01-01 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2168-01-01 00:00", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2168-01-11 00:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2168-01-14 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2168-01-01 00:00", label: true}
+      - {prediction_time: "2168-01-14 00:00", label: false}
+  - subject_id: 9104011
+    probes: [cohort.inclusion.adult]
+    note: "[added-after-check] admitted 1 minute before reaching 6570 days of age; type 2 diabetes; urgent readmission 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2150-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2167-12-27 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2167-12-31 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2167-12-31 23:59", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2168-01-10 23:59", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2168-01-13 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2168-01-13 23:59", label: false}

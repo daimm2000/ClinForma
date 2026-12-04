@@ -1,0 +1,1 @@
+For patients with stage 3 to 5 chronic kidney disease, predict whether they are readmitted to the hospital within 30 days of discharge, with the prediction made at discharge. Use every hospital stay, any readmission counts, and stays that end in death are left out. Patients who die after discharge without being readmitted count as not readmitted.

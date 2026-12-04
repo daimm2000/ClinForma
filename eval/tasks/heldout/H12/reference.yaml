@@ -1,0 +1,45 @@
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    code: MEDS_DEATH
+  birth:
+    code: MEDS_BIRTH
+  esrd:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//585[56]|10CM//N18[56])"}
+
+trigger: admission
+
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  adult:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  esrd_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      esrd: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 365d
+    start_inclusive: True
+    end_inclusive: True
+    label: death

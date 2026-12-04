@@ -1,0 +1,15 @@
+- mutant: flip_inclusive:windows.first_24h.start_inclusive
+  reason: 'Only an exit event at exactly the trigger minute is affected. That requires another stay''s discharge
+    stamped at the same minute as this trigger (a back-to-back transfer) or a death at the trigger minute itself;
+    the hidden spec''s intent does not depend on that case and the demo has none. Checked by applying the mutant
+    by hand to a copy of reference.yaml and running aces_runner on the demo data: identical rows (104 rows, 8 positive).'
+- mutant: flip_inclusive:windows.limited_life_expectancy.end_inclusive
+  reason: 'A diagnosis at exactly the ICU admission minute carries the discharge time of a stay that ended at that
+    minute, and that hospital discharge falls inside the first-24 h window, which excludes the sample anyway (cohort.exclusion.early_exit).
+    Checked by applying the mutant by hand to a copy of reference.yaml and running aces_runner on the demo data:
+    identical rows (104 rows, 8 positive).'
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: 'An outcome event at exactly the prediction time is a death or discharge at exactly 24 h after the trigger,
+    which cohort.exclusion.early_exit already removes (its window includes the 24 h mark), so the sample never reaches
+    the outcome window. Checked by applying the mutant by hand to a copy of reference.yaml and running aces_runner
+    on the demo data: identical rows (104 rows, 8 positive).'

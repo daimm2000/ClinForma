@@ -1,0 +1,189 @@
+# H02 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9102001
+    probes: [cohort.exclusion.limited_life_expectancy]
+    note: "lung cancer coded at a stay discharged 400 days before ICU admission; dies in the ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-01-21 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-01-25 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-01-25 10:00", code: "DIAGNOSIS//ICD//10CM//C3490"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-03 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9102002
+    probes: [cohort.exclusion.limited_life_expectancy]
+    note: "lung cancer coded at a stay discharged 200 days before ICU admission; dies in the ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-08-09 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-08-13 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-08-13 10:00", code: "DIAGNOSIS//ICD//10CM//C3490"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-03 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected: []
+  - subject_id: 9102003
+    probes: [cohort.exclusion.limited_life_expectancy, codes.end_stage_renal_disease]
+    note: "ESRD (585.6) coded at a stay discharged exactly 365 days before ICU admission; dies in the ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-02-25 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-03-01 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-03-01 10:00", code: "DIAGNOSIS//ICD//9CM//5856"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-03 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected: []
+  - subject_id: 9102004
+    probes: [codes.end_stage_liver_disease, outcome.censoring]
+    note: "acute hepatic failure (K72.00) coded 100 days before; leaves the ICU alive and dies later on the ward"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 10:00", code: "DIAGNOSIS//ICD//10CM//K7200"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-07 10:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9102005
+    probes: [codes.end_stage_liver_disease]
+    note: "alcoholic cirrhosis with ascites (K70.31) coded 100 days before; dies in the ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 10:00", code: "DIAGNOSIS//ICD//10CM//K7031"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-03 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected: []
+  - subject_id: 9102006
+    probes: [outcome.boundary]
+    note: "death record, died discharge and ICU discharge all at the same minute, 4 days after ICU admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 14:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 14:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9102007
+    probes: [cohort.exclusion.early_exit]
+    note: "dies in the ICU 20 h after ICU admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 06:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-02 06:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-02 06:15", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected: []
+  - subject_id: 9102008
+    probes: [codes.end_stage_renal_disease]
+    note: "CKD stage 4 (N18.4) coded 100 days before; leaves the ICU and the hospital alive"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 10:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9102009
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] death recorded exactly 24 h after ICU admission; ICU discharge and died discharge 30 min later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-02 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 10:30", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+  - subject_id: 9102010
+    probes: [cohort.exclusion.early_exit, cohort.sampling]
+    note: "[added-after-check] first ICU stay ends alive after 20 h; second ICU stay in the same hospital stay from day 3 to day 5; discharged home"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 06:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2170-03-06 10:00", code: "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2170-03-08 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-05 10:00", label: false}
+  - subject_id: 9102011
+    probes: [cohort.exclusion.limited_life_expectancy]
+    note: "[added-after-check] lung cancer coded at a stay discharged 365 days and 1 minute before ICU admission; dies in the ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-02-25 09:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-03-01 09:59", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-03-01 09:59", code: "DIAGNOSIS//ICD//10CM//C3490"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-03 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9102012
+    probes: [codes.end_stage_liver_disease]
+    note: "[added-after-check] unspecified (compensated) cirrhosis (K74.60) coded 100 days before; dies in the ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 10:00", code: "DIAGNOSIS//ICD//10CM//K7460"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-03 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected: []
+  - subject_id: 9102013
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] dies in the ICU: died discharge 23 h 50 min after ICU admission, ICU discharge at 24 h 15 min, death record 22 h after the died discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 09:50", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-02 10:15", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 07:50", code: "MEDS_DEATH"}
+    expected: []

@@ -1,0 +1,58 @@
+task_id: H13
+fields:
+  cohort.trigger:
+    value: An ICU admission (any code matching ^ICU_ADMISSION//) starts a candidate sample.
+    note: An ICU admission starts a sample.
+  cohort.sampling:
+    value: Only each patient's first ICU admission in the record (no ICU admission before it) is used. If that first stay is excluded, the patient contributes no sample; later ICU stays are never used.
+    note: Use only each patient's first ICU stay; if it is left out, later ICU stays are not used instead.
+  timing.prediction_time:
+    value: ICU admission time + 24 hours.
+    note: Predict exactly 24 hours after ICU admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (ICU admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after ICU admission.
+  timing.gap:
+    value: No gap. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap after the prediction time.
+  cohort.exclusion.early_exit:
+    value: Exclude the stay if any ICU discharge (^ICU_DISCHARGE//), any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the ICU admission up to and including ICU admission + 24 h.
+    note: Leave out stays where the patient dies, leaves the ICU or leaves the hospital within the first 24 hours, exactly 24 hours included.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  outcome.event:
+    value: A prolonged ICU stay. The stay ends at the first ICU discharge (^ICU_DISCHARGE//) after the ICU admission; the label is true when that ICU discharge is at or after ICU admission + 72 hours.
+    note: The outcome is an ICU stay, from ICU admission to ICU discharge, of 3 days (72 hours) or more. A stay of exactly 72 hours counts as prolonged.
+  outcome.window:
+    value: The ICU stay itself, from the ICU admission to the first ICU discharge after it; its length is compared with 72 hours.
+    note: The length is measured from ICU admission to the ICU discharge that ends that stay.
+  outcome.boundary:
+    value: Inclusive; a stay of exactly 72 hours (ICU discharge at exactly ICU admission + 72 h, to the minute) is prolonged. A stay of 71 h 59 min is not.
+    note: A stay of exactly 72 hours counts as prolonged.
+  outcome.censoring:
+    value: Exclude stays that end in death in the ICU, whatever their length, i.e. any MEDS_DEATH or HOSPITAL_DISCHARGE//DIED from the ICU admission up to and including the ICU discharge. Deaths after the ICU discharge do not matter. Stays with no ICU discharge after the ICU admission are excluded.
+    note: Leave out ICU stays that end with the patient dying in the ICU, however long they lasted.
+  cohort.exclusion.icu_death:
+    value: 'Same decision as outcome.censoring: Exclude stays that end in death in the ICU, whatever their length, i.e. any MEDS_DEATH or HOSPITAL_DISCHARGE//DIED from the ICU admission up to and including the ICU discharge. Deaths after the ICU discharge do not matter. Stays with no ICU discharge after the ICU admission are excluded.'
+    note: Leave out ICU stays that end with the patient dying in the ICU, however long they lasted.
+    aliases:
+    - died_in_icu
+    - icu_mortality
+    - death_in_icu
+    - in_icu_death
+    - icu_deaths
+  cohort.inclusion.survived_icu_stay:
+    value: 'Same decision as outcome.censoring: Exclude stays that end in death in the ICU, whatever their length, i.e. any MEDS_DEATH or HOSPITAL_DISCHARGE//DIED from the ICU admission up to and including the ICU discharge. Deaths after the ICU discharge do not matter. Stays with no ICU discharge after the ICU admission are excluded.'
+    note: Leave out ICU stays that end with the patient dying in the ICU, however long they lasted.
+    aliases:
+    - alive_at_icu_discharge
+    - survived_icu
+    - icu_survivors
+    - discharged_alive_from_icu
+    - survivors

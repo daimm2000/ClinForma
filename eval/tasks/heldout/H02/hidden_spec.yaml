@@ -1,0 +1,85 @@
+task_id: H02
+fields:
+  cohort.trigger:
+    value: Each ICU admission (any code matching ^ICU_ADMISSION//) starts a candidate sample.
+    note: Each ICU admission starts a new sample.
+  cohort.sampling:
+    value: Every qualifying ICU stay is used; one patient can contribute several samples.
+    note: Use every ICU stay that qualifies, so one patient can contribute several stays.
+  timing.prediction_time:
+    value: ICU admission time + 24 hours.
+    note: Predict exactly 24 hours after ICU admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (ICU admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after ICU admission, including earlier hospital stays.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap; the outcome period starts right at the prediction time.
+  cohort.exclusion.early_exit:
+    value: Exclude the stay if any ICU discharge (^ICU_DISCHARGE//), any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the ICU admission up to and including ICU admission + 24 h.
+    note: Leave out stays where the patient dies, leaves the ICU or leaves the hospital within the first 24 hours, and an exit at exactly 24 hours also counts as within.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  cohort.exclusion.limited_life_expectancy:
+    value: Exclude the stay if any code from codes.malignancy, codes.end_stage_renal_disease or codes.end_stage_liver_disease has a timestamp from ICU admission - 365 days up to and including the ICU admission time (both ends inclusive). Codes older than 365 days before the ICU admission do not exclude. Diagnoses carry their stay's discharge time, so the current stay's diagnoses (stamped after the ICU admission) never exclude.
+    note: Only exclude patients whose cancer, end-stage kidney disease or end-stage liver disease was coded at a hospital stay that ended within the 365 days before this ICU admission (a stay that ended exactly 365 days before still counts); older diagnoses do not exclude. End-stage liver disease means cirrhosis or chronic or unspecified hepatic failure, including hepatic encephalopathy and hepatorenal syndrome; alcoholic hepatitis, acute liver failure and portal hypertension alone do not count.
+    aliases:
+    - life_expectancy
+    - limited_life
+    - terminal_illness
+    - cancer
+    - malignancy
+    - esrd
+    - esld
+    - end_stage_disease
+  codes.malignancy:
+    value: 'Malignant neoplasms: ICD-9 140-208 and ICD-10 C00-C96 (all C codes, including C7A and C7B). Regex ^DIAGNOSIS//ICD//(9CM//(1[4-9]|20[0-8])|10CM//C). History codes (V10, Z85), in-situ and benign neoplasms do not count.'
+    note: Cancer means any malignant neoplasm code (ICD-9 140-208, ICD-10 C codes), including skin cancers other than melanoma; personal history codes, benign or in-situ tumours, myelodysplastic syndromes and other myeloproliferative neoplasms (ICD-10 D45-D47) do not count.
+    aliases:
+    - cancer
+    - malignant_neoplasm
+    - neoplasm
+    - oncology
+    - cancer_codes
+    - tumor
+  codes.end_stage_renal_disease:
+    value: ICD-9 585.5, 585.6; ICD-10 N18.5, N18.6. Regex ^DIAGNOSIS//ICD//(9CM//585[56]|10CM//N18[56])
+    note: End-stage renal disease means CKD stage 5 or end-stage renal disease codes (ICD-9 585.5, 585.6; ICD-10 N18.5, N18.6).
+    aliases:
+    - esrd
+    - end_stage_renal
+    - ckd_stage_5
+    - renal_failure
+    - kidney_failure
+    - esrd_codes
+    - renal
+  codes.end_stage_liver_disease:
+    value: 'Cirrhosis and chronic hepatic failure: ICD-9 571.2, 571.5, 571.6, 572.2, 572.4; ICD-10 K70.3x, K70.4x, K72.1x, K72.9x, K74.3x-K74.6x, K76.7. Regex ^DIAGNOSIS//ICD//(9CM//(571[256]|572[24])|10CM//(K70[34]|K72[19]|K74[3-6]|K767)). Not included: alcoholic hepatitis or fatty liver (K70.0-K70.1, 571.0-571.1), acute hepatic failure (K72.0x), portal hypertension (572.3).'
+    note: End-stage liver disease means cirrhosis or chronic or unspecified hepatic failure, including hepatic encephalopathy and hepatorenal syndrome; alcoholic hepatitis, acute liver failure and portal hypertension alone do not count.
+    aliases:
+    - esld
+    - end_stage_liver
+    - cirrhosis
+    - liver_disease
+    - liver_failure
+    - hepatic_failure
+    - liver
+    - esld_codes
+  outcome.event:
+    value: A death event, MEDS_DEATH or HOSPITAL_DISCHARGE//DIED.
+    note: Death means a recorded death or a hospital discharge recorded as died.
+  outcome.window:
+    value: From the prediction time (ICU admission + 24 h, exclusive) to the end of the same ICU stay, i.e. the first ICU discharge (any ^ICU_DISCHARGE// code) after the ICU admission.
+    note: The outcome period runs from 24 hours after ICU admission until the patient leaves the ICU.
+  outcome.boundary:
+    value: The window end is inclusive; a death event at exactly the ICU discharge time counts as death in the ICU.
+    note: A death recorded at the same minute as the ICU discharge counts as a death in the ICU.
+  outcome.censoring:
+    value: Deaths after the ICU discharge (later on the ward, or after the hospital stay) do not count. A stay with no ICU discharge after the ICU admission is excluded.
+    note: Deaths after the patient has left the ICU do not count, and a stay with no recorded ICU discharge is left out.

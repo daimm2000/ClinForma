@@ -1,0 +1,107 @@
+task_id: H07
+fields:
+  cohort.trigger:
+    value: Each hospital admission (any code matching ^HOSPITAL_ADMISSION//) starts a candidate sample.
+    note: Each hospital admission starts a new sample.
+  cohort.sampling:
+    value: Every qualifying admission is used; one patient can contribute several samples.
+    note: Use every qualifying admission, so one patient can contribute several.
+  timing.prediction_time:
+    value: Hospital admission time + 24 hours.
+    note: Predict exactly 24 hours after hospital admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after admission.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap; the 24-hour outcome period starts right at the prediction time.
+  cohort.exclusion.early_exit:
+    value: Exclude the admission if any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the admission up to and including admission + 24 h.
+    note: Leave out admissions where the patient dies or is discharged within the first 24 hours, exactly 24 hours included.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  cohort.inclusion.adequate_kidney_function:
+    value: From the admission up to and including admission + 24 h (both ends inclusive) there is at least one LAB//RESULT//50912//mg/dL result, and no LAB//RESULT//50912//mg/dL result in that period is >= 1.5 mg/dL (codes.creatinine.threshold). Creatinine results from before the admission are ignored.
+    note: At least one serum creatinine must be measured in the first 24 hours of the admission, and all of them must be below 1.5 mg/dL.
+    aliases:
+    - kidney_function
+    - renal_function
+    - creatinine
+    - normal_creatinine
+    - adequate_renal_function
+    - baseline_creatinine
+    - kidney
+  codes.creatinine:
+    value: Serum or plasma creatinine only, LAB//RESULT//50912//mg/dL. Results of item 50912 recorded without a unit (LAB//RESULT//50912//UNK or //N/A) do not count.
+    note: Creatinine means the serum or plasma creatinine lab result. Results recorded without a unit do not count.
+    aliases:
+    - serum_creatinine
+    - creat
+    - scr
+    - creatinine_codes
+    - plasma_creatinine
+  codes.creatinine.threshold:
+    value: Adequate means < 1.5 mg/dL (exclusive); a value of exactly 1.5 mg/dL is not adequate and excludes the admission.
+    note: Creatinine must be below 1.5 mg/dL; a value of exactly 1.5 is too high.
+    aliases:
+    - creatinine_cutoff
+    - creatinine_limit
+    - scr_threshold
+    - creat_threshold
+    - renal_threshold
+  outcome.event:
+    value: A potassium result (codes.potassium) at or above the threshold (codes.potassium.threshold).
+    note: The outcome is a potassium result at or above the hyperkalemia threshold. Hyperkalemia here means a potassium of 6.0 mEq/L or higher.
+  codes.potassium:
+    value: Serum/plasma potassium LAB//RESULT//50971//mEq/L and whole-blood potassium LAB//RESULT//50822//mEq/L. Results of these items recorded without a unit (//UNK or //N/A) do not count.
+    note: Potassium means the serum or plasma potassium and the whole-blood potassium lab results. Results recorded without a unit do not count.
+    aliases:
+    - k
+    - serum_potassium
+    - potassium_codes
+    - whole_blood_potassium
+    - kalium
+    - hyperkalemia
+  codes.potassium.threshold:
+    value: Hyperkalemia means potassium >= 6.0 mEq/L (inclusive); 6.0 itself counts, 5.9 does not.
+    note: Hyperkalemia here means a potassium of 6.0 mEq/L or higher.
+    aliases:
+    - hyperkalemia
+    - potassium_cutoff
+    - k_threshold
+    - hyperkalemia_threshold
+    - potassium_limit
+    - high_potassium
+  outcome.window:
+    value: From the prediction time (admission + 24 h, exclusive) to prediction time + 24 h (admission + 48 h).
+    note: The outcome period covers the 24 hours after the prediction time.
+  outcome.boundary:
+    value: The window end is inclusive; a result at exactly admission + 48 h counts. A result at exactly the prediction time belongs to the input, not the outcome.
+    note: A result exactly 24 hours after the prediction time still counts; a result at the prediction time itself does not.
+  outcome.censoring:
+    value: Admissions where the patient is discharged or dies during the 24-hour outcome window stay in the cohort; the label uses whatever potassium results were recorded in the window (label false if none qualifies).
+    note: Keep patients who are discharged or die during the next 24 hours, and label them from the potassium results that were recorded.
+  cohort.exclusion.discharge_or_death_in_window:
+    value: 'Same decision as outcome.censoring: Admissions where the patient is discharged or dies during the 24-hour outcome window stay in the cohort; the label uses whatever potassium results were recorded in the window (label false if none qualifies).'
+    note: Keep patients who are discharged or die during the next 24 hours, and label them from the potassium results that were recorded.
+    aliases:
+    - discharged_during_window
+    - died_during_window
+    - left_hospital_in_window
+    - incomplete_observation
+    - censored
+  cohort.inclusion.full_outcome_window:
+    value: 'Same decision as outcome.censoring: Admissions where the patient is discharged or dies during the 24-hour outcome window stay in the cohort; the label uses whatever potassium results were recorded in the window (label false if none qualifies).'
+    note: Keep patients who are discharged or die during the next 24 hours, and label them from the potassium results that were recorded.
+    aliases:
+    - complete_follow_up
+    - full_observation
+    - observed_24h
+    - stayed_through_window
+    - follow_up

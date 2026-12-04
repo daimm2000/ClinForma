@@ -1,0 +1,88 @@
+task_id: H11
+fields:
+  cohort.trigger:
+    value: Each hospital stay, from a hospital admission (^HOSPITAL_ADMISSION//) to the next hospital discharge (^HOSPITAL_DISCHARGE//), is a candidate sample.
+    note: Each hospital stay is a sample, predicted at its discharge.
+  cohort.sampling:
+    value: Every qualifying stay is used; one patient can contribute several samples.
+    note: Use every qualifying hospital stay, so one patient can contribute several.
+  timing.prediction_time:
+    value: The index stay's discharge time.
+    note: Predict at the time of discharge.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the discharge time (so the index stay's own diagnoses are available).
+    note: The model may use everything recorded up to and including the discharge, including the diagnoses of the stay itself.
+  timing.gap:
+    value: No gap; the outcome window starts at the discharge time itself (start inclusive, see outcome.window).
+    note: There is no gap; the 30 days start right at discharge.
+  cohort.inclusion.icu_stay:
+    value: At least one ICU admission (^ICU_ADMISSION//) from the hospital admission up to and including the hospital discharge.
+    note: The patient must have had an ICU admission during this hospital stay.
+    aliases:
+    - icu
+    - icu_admission
+    - admitted_to_icu
+    - intensive_care
+    - icu_patient
+  cohort.inclusion.septic_shock:
+    value: At least one code from codes.septic_shock coded for the index stay, i.e. with a timestamp from the hospital admission up to and including the hospital discharge (both inclusive; diagnoses are stamped at the discharge). Codes from earlier stays do not count.
+    note: The septic shock code must belong to this hospital stay; codes from earlier stays do not count. Septic shock means the septic shock codes only (ICD-9 785.52; ICD-10 R65.21); severe sepsis without shock (995.92, R65.20) and other sepsis codes do not count.
+    aliases:
+    - sepsis
+    - septic_shock_diagnosis
+    - shock
+    - severe_sepsis
+    - septic
+  codes.septic_shock:
+    value: 'Septic shock only: ICD-9 785.52; ICD-10 R65.21. Regex ^DIAGNOSIS//ICD//(9CM//78552|10CM//R6521). Severe sepsis without septic shock (ICD-9 995.92, ICD-10 R65.20) and sepsis codes without shock (038.x, 995.91, A40.x, A41.x) do not count.'
+    note: Septic shock means the septic shock codes only (ICD-9 785.52; ICD-10 R65.21); severe sepsis without shock (995.92, R65.20) and other sepsis codes do not count.
+    aliases:
+    - septic_shock_codes
+    - sepsis
+    - sepsis_codes
+    - severe_sepsis
+    - shock
+    - septic
+  cohort.exclusion.in_hospital_death:
+    value: Exclude index stays that end in HOSPITAL_DISCHARGE//DIED.
+    note: Leave out stays that end with the patient dying in hospital.
+    aliases:
+    - died_in_hospital
+    - in_hospital_mortality
+    - death_during_stay
+    - hospital_death
+    - inpatient_death
+    - died_during_admission
+  cohort.exclusion.hospice:
+    value: Stays that end in HOSPITAL_DISCHARGE//HOSPICE are kept in the cohort like any other live discharge; hospice is not a reason to exclude a stay.
+    note: Patients discharged to hospice stay in the cohort.
+    aliases:
+    - hospice
+    - hospice_discharge
+    - discharged_to_hospice
+    - comfort_care
+    - palliative
+    - palliative_care
+    - hospice_care
+  cohort.exclusion.acute_hospital_transfer:
+    value: Exclude index stays that end in HOSPITAL_DISCHARGE//ACUTE HOSPITAL (transfer to another acute-care hospital); the patient is still in hospital care, so the stay does not count as a discharge. Stays ending in hospice or any other live discharge location are kept.
+    note: Leave out stays that end with a transfer to another acute-care hospital.
+    aliases:
+    - transfer
+    - acute_transfer
+    - transferred
+    - transfer_out
+    - interhospital_transfer
+    - acute_care_transfer
+  outcome.event:
+    value: MEDS_DEATH.
+    note: The outcome is death from any cause.
+  outcome.window:
+    value: From the index discharge (inclusive) to index discharge + 30 days. The start is inclusive, so a death record stamped at the discharge minute itself counts (out-of-hospital deaths are date-only at 00:00, so a death on the day of a 00:00 live discharge carries the discharge minute; stays ending in death in hospital are already excluded).
+    note: The 30 days are counted from the discharge time. A death recorded at the discharge time itself counts. Deaths after discharge are recorded with a date only (at 00:00), so this matters for a discharge at 00:00; a death record dated the same day as a discharge later in the day falls before the discharge and does not count.
+  outcome.boundary:
+    value: The window end is inclusive; a death at exactly discharge + 30 days (to the minute) counts.
+    note: A death exactly 30 days after discharge still counts.
+  outcome.censoring:
+    value: A record that ends before day 30 without a death gives label false (counted as a survivor); nobody is excluded for short follow-up.
+    note: Patients whose records end before 30 days without a death count as survivors.

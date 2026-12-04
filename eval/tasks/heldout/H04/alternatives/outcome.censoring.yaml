@@ -1,0 +1,50 @@
+# Other answer: Stays followed by a death (MEDS_DEATH) within the 30-day window are left out of the cohort, whether or not a readmission came first; deaths after day 30 do not matter.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  birth:
+    code: MEDS_BIRTH
+  type2_diabetes:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//250[0-9][02]|10CM//E11)"}
+  death:
+    code: MEDS_DEATH
+  unplanned_admission:
+    code: {regex: "^HOSPITAL_ADMISSION//([^ES]|E[^L]|S[^U])"}
+
+trigger: admission
+
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  adult:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  t2d_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      type2_diabetes: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: True
+    label: unplanned_admission
+    has:
+      death: (None, 0)

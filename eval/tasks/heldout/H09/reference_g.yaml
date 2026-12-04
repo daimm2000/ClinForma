@@ -1,0 +1,41 @@
+# Second reference for H09: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  icu_admission:
+    code: {regex: "^ICU_ADMISSION//"}
+  icu_discharge:
+    code: {regex: "^ICU_DISCHARGE//"}
+  hospital_discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//"}
+  death:
+    code: MEDS_DEATH
+  hemoglobin:
+    code: {regex: "^(LAB//RESULT//51222//g/dL|LAB//RESULT//50811//g/dL)$"}
+  hemoglobin_below_9:
+    code: {regex: "^(LAB//RESULT//51222//g/dL|LAB//RESULT//50811//g/dL)$"}
+    value_max: 9.0
+    value_max_inclusive: False
+  hemoglobin_below_7:
+    code: {regex: "^(LAB//RESULT//51222//g/dL|LAB//RESULT//50811//g/dL)$"}
+    value_max: 7.0
+    value_max_inclusive: False
+trigger: icu_admission
+windows:
+  baseline:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      icu_discharge: (None, 0)
+      hospital_discharge: (None, 0)
+      death: (None, 0)
+      hemoglobin: (1, None)
+      hemoglobin_below_9: (None, 0)
+  outcome:
+    start: baseline.end
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    label: hemoglobin_below_7

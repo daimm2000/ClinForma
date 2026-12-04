@@ -1,0 +1,6 @@
+- key: codes.ckd_stage_3_5
+  answer: Stage-specific CKD codes for stages 3, 4, 5 and end-stage renal disease (585.3-585.6, N18.3-N18.6); unspecified-stage CKD and hypertensive kidney disease codes alone do not count.
+- key: outcome.boundary
+  answer: A readmission must be strictly less than 30 days after discharge; exactly 30 days does not count.
+- key: cohort.inclusion.ckd_stage_3_5
+  answer: A qualifying CKD code from the index stay itself or from any earlier stay counts.

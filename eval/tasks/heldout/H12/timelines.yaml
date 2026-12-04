@@ -1,0 +1,151 @@
+# H12 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9112001
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "ESRD (N18.6); discharged to hospice; dies 15 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2170-03-20 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: true}
+  - subject_id: 9112002
+    probes: [codes.esrd]
+    note: "only CKD stage 4 (N18.4) coded; dies 20 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2170-03-25 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9112003
+    probes: [cohort.inclusion.esrd, outcome.boundary]
+    note: "ESRD (585.6) coded at an earlier stay only; current stay discharged at 00:00; dies exactly 365 days after that discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-01-10 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-01-14 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-01-14 14:00", code: "DIAGNOSIS//ICD//9CM//5856"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2171-03-05 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2169-01-14 14:00", label: false}
+      - {prediction_time: "2170-03-05 00:00", label: true}
+  - subject_id: 9112004
+    probes: [outcome.boundary, outcome.window]
+    note: "CKD stage V (585.5); discharged at 00:00, dies 366 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 00:00", code: "DIAGNOSIS//ICD//9CM//5855"}
+      - {time: "2171-03-06 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 00:00", label: false}
+  - subject_id: 9112005
+    probes: [cohort.inclusion.adult]
+    note: "admitted exactly 6570 days after birth; ESRD; alive, lab 400 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2150-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2167-12-28 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2168-01-01 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2168-01-01 00:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2169-02-04 00:00", code: "LAB//RESULT//50983//mEq/L", value: 140}
+    expected:
+      - {prediction_time: "2168-01-01 00:00", label: false}
+  - subject_id: 9112006
+    probes: [cohort.inclusion.adult]
+    note: "admitted 1 minute before reaching 6570 days of age; ESRD; dies 20 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2150-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2167-12-27 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2167-12-31 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2167-12-31 23:59", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2168-01-20 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9112007
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "ESRD (N18.6); dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2170-03-05 14:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9112008
+    probes: [codes.esrd]
+    note: "only hypertensive CKD with stage 5 CKD (I12.0) coded; dies 20 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//I120"}
+      - {time: "2170-03-25 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9112009
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "[added-after-check] ESRD stay discharged home; 400 days later an admission and a died discharge at the same minute"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2171-04-09 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2171-04-09 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2171-04-09 14:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9112011
+    probes: [outcome.window]
+    note: "[added-after-check] ESRD (N18.6); discharged home at 00:00 and the death record carries the same minute (a death on the day of discharge; counts)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 00:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2170-03-05 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 00:00", label: true}
+  - subject_id: 9112012
+    probes: [outcome.censoring]
+    note: "[added-after-check] ESRD (N18.6); discharged home; record ends with a lab 100 days after discharge, no death"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2170-06-13 14:00", code: "LAB//RESULT//50983//mEq/L", value: 140}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9112013
+    probes: [cohort.inclusion.esrd]
+    note: "[added-after-check] first stay without a renal code; second stay 50 days later codes ESRD (N18.6); dies 99 days after the second discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//4019"}
+      - {time: "2170-04-24 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-04-28 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-04-28 14:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2170-08-06 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-04-28 14:00", label: true}

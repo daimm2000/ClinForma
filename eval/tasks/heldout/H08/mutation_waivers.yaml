@@ -1,0 +1,14 @@
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: 'The input window has no has-constraints and no label; it only carries the prediction time (its end),
+    which the flag does not move. Checked by applying the mutant by hand to a copy of reference.yaml and running
+    aces_runner on the demo data: identical rows (51 rows, 0 positive).'
+- mutant: flip_inclusive:windows.early_exit.start_inclusive
+  reason: 'Only an exit event at exactly the trigger minute is affected. That requires another stay''s discharge
+    stamped at the same minute as this trigger (a back-to-back transfer) or a death at the trigger minute itself;
+    the hidden spec''s intent does not depend on that case and the demo has none. Checked by applying the mutant
+    by hand to a copy of reference.yaml and running aces_runner on the demo data: identical rows (51 rows, 0 positive).'
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: 'A glucose at exactly the prediction time also lies in the inclusion window (admission to admission +
+    24 h, inclusive); a value below 70 fails the > 140 inclusion range, so the sample is excluded either way. Checked
+    by applying the mutant by hand to a copy of reference.yaml and running aces_runner on the demo data: identical
+    rows (51 rows, 0 positive).'

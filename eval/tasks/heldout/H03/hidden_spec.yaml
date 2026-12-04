@@ -1,0 +1,73 @@
+task_id: H03
+fields:
+  cohort.trigger:
+    value: Each hospital admission (any code matching ^HOSPITAL_ADMISSION//) starts a candidate sample.
+    note: Each hospital admission starts a new sample.
+  cohort.sampling:
+    value: Every qualifying admission is used; one patient can contribute several samples.
+    note: Use every qualifying admission, so one patient can contribute several.
+  timing.prediction_time:
+    value: Hospital admission time + 24 hours.
+    note: Predict exactly 24 hours after hospital admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after admission.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap; the outcome period starts right at the prediction time.
+  cohort.inclusion.age_65:
+    value: Age 65 or older at hospital admission, a year counted as 365 days. MEDS_BIRTH at or before admission time - 23725 days (65 x 365), inclusive.
+    note: Patients must be at least 65 years old at admission, counting a year as 365 days from the recorded birth date.
+    aliases:
+    - age
+    - age_65_or_older
+    - elderly
+    - older_adults
+    - age_at_least_65
+    - senior
+    - minimum_age
+  cohort.inclusion.stroke_risk_factor:
+    value: At least one code from codes.stroke_risk_factor with a timestamp at or before the hospital admission time (inclusive), i.e. coded at a hospital stay that ended at or before this admission. The current stay's diagnoses do not count.
+    note: The hypertension, diabetes, heart failure or stroke/TIA code must come from a hospital stay that ended at or before this admission.
+    aliases:
+    - risk_factor
+    - stroke_risk
+    - cardiovascular_risk_factor
+    - comorbidity
+    - vascular_risk_factor
+    - risk_factors
+  codes.stroke_risk_factor:
+    value: Hypertension ICD-9 401-405 / ICD-10 I10-I16; diabetes ICD-9 250 / ICD-10 E10-E11; heart failure ICD-9 428 / ICD-10 I50; stroke or TIA ICD-9 430-435 / ICD-10 I60-I64, G45. Regex ^DIAGNOSIS//ICD//(9CM//(40[1-5]|250|428|43[0-5])|10CM//(I1[0-6]|E1[01]|I50|I6[0-4]|G45))
+    note: The risk factors are hypertension (ICD-9 401-405, ICD-10 I10-I16), diabetes (ICD-9 250, ICD-10 E10-E11), heart failure (ICD-9 428, ICD-10 I50) and stroke or TIA (ICD-9 430-435, ICD-10 I60-I64, G45).
+    aliases:
+    - risk_factor_codes
+    - stroke_risk_codes
+    - hypertension
+    - diabetes
+    - heart_failure
+    - stroke
+    - tia
+    - risk_factor
+  cohort.exclusion.early_exit:
+    value: Exclude the admission if any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the admission up to and including admission + 24 h.
+    note: Leave out admissions where the patient dies or is discharged within the first 24 hours, exactly 24 hours included.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  outcome.event:
+    value: A death event, MEDS_DEATH or HOSPITAL_DISCHARGE//DIED.
+    note: Death means a recorded death or a discharge recorded as died.
+  outcome.window:
+    value: From the prediction time (admission + 24 h, exclusive) to the first hospital discharge (any ^HOSPITAL_DISCHARGE// code) after the admission.
+    note: The outcome period runs from 24 hours after admission until discharge from this hospital stay.
+  outcome.boundary:
+    value: The window end is inclusive; a death event at exactly the discharge time counts. A MEDS_DEATH recorded after the discharge time does not.
+    note: A death recorded at the discharge time counts; anything recorded after the discharge time does not.
+  outcome.censoring:
+    value: Deaths after the hospital discharge do not count. An admission with no hospital discharge after it is excluded.
+    note: Deaths after discharge do not count, and an admission with no recorded discharge is left out.

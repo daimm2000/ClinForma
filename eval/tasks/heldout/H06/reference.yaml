@@ -1,0 +1,47 @@
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    code: MEDS_DEATH
+  birth:
+    code: MEDS_BIRTH
+  asthma_or_copd:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//(49[123]|496)|10CM//J4[45])"}
+  readmission_or_death:
+    expr: or(admission, death)
+
+trigger: admission
+
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  adult:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  asthma_copd_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      asthma_or_copd: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: True
+    end_inclusive: True
+    label: readmission_or_death

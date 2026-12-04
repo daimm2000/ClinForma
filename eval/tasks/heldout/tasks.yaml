@@ -1,0 +1,125 @@
+# Task set file (guide §2, tasks.yaml). Fixed before any system runs; cannot change after the freeze.
+
+H01:
+  type: mortality
+  clinical_areas: [critical_care, cardiology]
+  resembles_guide_example: false
+  changed_after_first_pass: request
+  defaults:
+    outcome.event: non-default
+    codes.heart_failure: non-default
+    cohort.sampling: default
+
+H02:
+  type: mortality
+  clinical_areas: [critical_care, oncology, nephrology, hepatology]
+  resembles_guide_example: false
+  changed_after_first_pass: request
+  defaults:
+    cohort.exclusion.limited_life_expectancy: non-default
+    codes.end_stage_liver_disease: default
+
+H03:
+  type: mortality
+  clinical_areas: [geriatrics, cardiology, neurology, endocrinology]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+
+H04:
+  type: readmission
+  clinical_areas: [endocrinology]
+  resembles_guide_example: false
+  changed_after_first_pass: definition
+  defaults:
+    outcome.event: non-default
+    outcome.censoring: default
+
+H05:
+  type: readmission
+  clinical_areas: [nephrology]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    codes.ckd_stage_3_5: default
+    outcome.boundary: non-default
+    cohort.inclusion.ckd_stage_3_5: default
+
+H06:
+  type: readmission
+  clinical_areas: [pulmonology]
+  resembles_guide_example: false
+  changed_after_first_pass: definition
+
+H07:
+  type: abnormal_lab
+  clinical_areas: [nephrology, laboratory_medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    codes.potassium.threshold: non-default
+    outcome.censoring: default
+
+H08:
+  type: abnormal_lab
+  clinical_areas: [endocrinology, laboratory_medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    codes.glucose: non-default
+    codes.glucose.threshold: default
+    cohort.inclusion.glucose_range: non-default
+
+H09:
+  type: abnormal_lab
+  clinical_areas: [critical_care, hematology]
+  resembles_guide_example: false
+  changed_after_first_pass: request
+
+H10:
+  type: post_discharge_mortality
+  clinical_areas: [hepatology]
+  resembles_guide_example: false
+  changed_after_first_pass: definition
+  defaults:
+    cohort.sampling: non-default
+    cohort.exclusion.hospice: non-default
+    codes.cirrhosis: default
+
+H11:
+  type: post_discharge_mortality
+  clinical_areas: [critical_care, infectious_disease]
+  resembles_guide_example: false
+  changed_after_first_pass: definition
+  defaults:
+    cohort.exclusion.hospice: default
+    cohort.exclusion.acute_hospital_transfer: non-default
+
+H12:
+  type: post_discharge_mortality
+  clinical_areas: [nephrology]
+  resembles_guide_example: false
+  changed_after_first_pass: definition
+
+H13:
+  type: icu_stay
+  clinical_areas: [critical_care]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    outcome.censoring: non-default
+    outcome.boundary: default
+
+H14:
+  type: icu_stay
+  clinical_areas: [critical_care, hospital_medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: definition
+  defaults:
+    codes.icu_admission: non-default
+    outcome.censoring: default
+
+H15:
+  type: icu_stay
+  clinical_areas: [emergency_medicine, critical_care]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged

@@ -1,0 +1,52 @@
+predicates:
+  icu_admission: {code: {regex: "^ICU_ADMISSION//.*"}}
+  icu_discharge: {code: {regex: "^ICU_DISCHARGE//.*"}}
+  hosp_discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}
+  death: {code: MEDS_DEATH}
+  early_exit:
+    expr: or(icu_discharge, hosp_discharge, death)
+  icu_death:
+    expr: or(death, died_in_hospital)
+
+trigger: icu_admission
+
+windows:
+  first_only:                      # no ICU admission before this one
+    start: null
+    end: trigger
+    start_inclusive: True
+    end_inclusive: False
+    has:
+      icu_admission: (None, 0)
+  early:                           # first 24 h of the ICU stay
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      early_exit: (None, 0)
+  input:                           # everything up to ICU admission + 24 h
+    start: null
+    end: early.end
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  icu_stay:                        # ICU admission to the first ICU discharge
+    start: trigger
+    end: start -> icu_discharge
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_death: (None, 0)
+  before_discharge_72h:            # the 72 h before the ICU discharge
+    start: end - 72h
+    end: icu_stay.end
+    start_inclusive: True
+    end_inclusive: True
+  target:                          # ICU admission at or before discharge - 72 h => stay >= 72 h
+    start: null
+    end: before_discharge_72h.start
+    start_inclusive: True
+    end_inclusive: True
+    label: icu_admission

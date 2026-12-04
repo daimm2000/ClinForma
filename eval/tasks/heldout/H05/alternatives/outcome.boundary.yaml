@@ -1,0 +1,35 @@
+# Other answer: The 30-day window end is inclusive: a readmission exactly 30 days (to the minute) after discharge counts.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  ckd_stage_3_5:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//585[3-6]|10CM//N18[3-6])"}
+
+trigger: admission
+
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  ckd_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      ckd_stage_3_5: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: True
+    label: admission

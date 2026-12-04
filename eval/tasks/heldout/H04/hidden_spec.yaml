@@ -1,0 +1,97 @@
+task_id: H04
+fields:
+  cohort.trigger:
+    value: Each hospital stay, from a hospital admission (^HOSPITAL_ADMISSION//) to the next hospital discharge (^HOSPITAL_DISCHARGE//), is a candidate sample.
+    note: Each hospital stay is a sample, predicted at its discharge.
+  cohort.sampling:
+    value: Every qualifying stay is used; one patient can contribute several samples.
+    note: Use every qualifying hospital stay, so one patient can contribute several.
+  timing.prediction_time:
+    value: The index stay's discharge time.
+    note: Predict at the time of discharge.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the discharge time (so the index stay's own diagnoses are available).
+    note: The model may use everything recorded up to and including the discharge, including the diagnoses of the stay itself.
+  timing.gap:
+    value: No gap; the outcome window starts right after the discharge.
+    note: There is no gap; the 30 days start right at discharge.
+  cohort.inclusion.adult:
+    value: Age 18 or older at the index admission, a year counted as 365 days. MEDS_BIRTH at or before admission time - 6570 days (inclusive).
+    note: Adults only, meaning at least 18 years (18 x 365 days) old at admission.
+    aliases:
+    - age
+    - adults
+    - age_18
+    - age_at_least_18
+    - minimum_age
+    - over_18
+  cohort.inclusion.type2_diabetes:
+    value: At least one code from codes.type2_diabetes with a timestamp at or before the index discharge time (inclusive), so the index stay's own diagnoses count, as do earlier stays'.
+    note: A type 2 diabetes code from this stay or any earlier stay qualifies.
+    aliases:
+    - t2dm
+    - t2d
+    - diabetes
+    - type_2_diabetes
+    - diabetes_history
+    - diabetes_mellitus
+  codes.type2_diabetes:
+    value: ICD-9 250.x0 and 250.x2 (type II or unspecified type) and ICD-10 E11.x. Regex ^DIAGNOSIS//ICD//(9CM//250[0-9][02]|10CM//E11). Type 1 codes (250.x1, 250.x3, E10) do not count.
+    note: Type 2 diabetes means ICD-10 E11 codes and ICD-9 250 codes for type II or unspecified type (fifth digit 0 or 2); type 1 codes do not count.
+    aliases:
+    - t2dm
+    - t2d
+    - diabetes
+    - diabetes_codes
+    - type_2_diabetes
+    - dm2
+  cohort.exclusion.in_hospital_death:
+    value: Exclude index stays that end in HOSPITAL_DISCHARGE//DIED.
+    note: Leave out stays that end with the patient dying in hospital.
+    aliases:
+    - died_in_hospital
+    - in_hospital_mortality
+    - death_during_stay
+    - hospital_death
+    - inpatient_death
+    - died_during_admission
+  outcome.event:
+    value: 'An unplanned hospital admission: any hospital admission whose admission type (the second part of HOSPITAL_ADMISSION//<type>//<location>) is not ELECTIVE and not SURGICAL SAME DAY ADMISSION, whatever the admission location; every other admission type counts, including types not seen in the demo. Regex ^HOSPITAL_ADMISSION//([^ES]|E[^L]|S[^U]) (ACES regexes have no look-ahead; this keeps every type that does not begin with EL or SU, and in MIMIC-IV only ELECTIVE begins with EL and only SURGICAL SAME DAY ADMISSION with SU).'
+    note: Only unplanned readmissions count; elective admissions and surgical same-day admissions are not readmissions, while emergency, urgent and observation admissions all count.
+  codes.readmission:
+    value: 'Same decision as outcome.event: An unplanned hospital admission: any hospital admission whose admission type (the second part of HOSPITAL_ADMISSION//<type>//<location>) is not ELECTIVE and not SURGICAL SAME DAY ADMISSION, whatever the admission location; every other admission type counts, including types not seen in the demo. Regex ^HOSPITAL_ADMISSION//([^ES]|E[^L]|S[^U]) (ACES regexes have no look-ahead; this keeps every type that does not begin with EL or SU, and in MIMIC-IV only ELECTIVE begins with EL and only SURGICAL SAME DAY ADMISSION with SU).'
+    note: Only unplanned readmissions count; elective admissions and surgical same-day admissions are not readmissions, while emergency, urgent and observation admissions all count.
+    aliases:
+    - unplanned_readmission
+    - unplanned_admission
+    - readmission_codes
+    - admission_type
+    - nonelective_admission
+    - readmit
+  outcome.window:
+    value: From the index discharge (exclusive) to index discharge + 30 days.
+    note: The 30 days are counted from the discharge time.
+  outcome.boundary:
+    value: The window end is inclusive; an admission at exactly discharge + 30 days (to the minute) counts.
+    note: A readmission exactly 30 days after discharge still counts.
+  outcome.censoring:
+    value: Patients who die within the 30 days without an unplanned readmission stay in the cohort with label false; a record that ends before day 30 without a readmission also gives label false. Deaths never exclude a sample.
+    note: Patients who die after discharge without being readmitted, and patients with no record after discharge, stay in the data and count as not readmitted.
+  cohort.exclusion.death_after_discharge:
+    value: 'Same decision as outcome.censoring: Patients who die within the 30 days without an unplanned readmission stay in the cohort with label false; a record that ends before day 30 without a readmission also gives label false. Deaths never exclude a sample.'
+    note: Patients who die after discharge without being readmitted, and patients with no record after discharge, stay in the data and count as not readmitted.
+    aliases:
+    - post_discharge_death
+    - died_after_discharge
+    - death_within_30_days
+    - competing_death
+    - death_before_readmission
+  cohort.inclusion.complete_follow_up:
+    value: 'Same decision as outcome.censoring: Patients who die within the 30 days without an unplanned readmission stay in the cohort with label false; a record that ends before day 30 without a readmission also gives label false. Deaths never exclude a sample.'
+    note: Patients who die after discharge without being readmitted, and patients with no record after discharge, stay in the data and count as not readmitted.
+    aliases:
+    - full_follow_up
+    - alive_at_30_days
+    - survived_30_days
+    - follow_up
+    - minimum_follow_up

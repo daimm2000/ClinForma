@@ -1,0 +1,26 @@
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: 'The input window has no has-constraints and no label; it only carries the prediction time (its end), which the
+    flag does not move. Checked by applying the mutant by hand to a copy of reference.yaml and running aces_runner on the
+    demo data: identical rows (147 rows, 13 positive).'
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: 'An ICU admission at exactly the prediction time is inside the first-24 h window (inclusive), which excludes the
+    admission (cohort.exclusion.icu_in_first_24h), so it can never be a label event. Checked by applying the mutant by hand
+    to a copy of reference.yaml and running aces_runner on the demo data: identical rows (147 rows, 13 positive).'
+- mutant: flip_inclusive:windows.early_death.end_inclusive
+  reason: An in-hospital death after the admission minute and up to admission + 24 h always comes with a HOSPITAL_DISCHARGE//DIED
+    at the same minute or earlier (MEDS_DEATH is recorded at the died discharge minute or 21-23 h after it), and that discharge
+    lies in early_discharge, which excludes the admission on its own; early_death matters only at the admission minute itself
+    (patient 9114012). So moving or opening the end of early_death cannot change a label. check_task runs this waived mutant
+    on the demo data and finds identical rows.
+- mutant: shift_duration:windows.early_death.end#0+1
+  reason: An in-hospital death after the admission minute and up to admission + 24 h always comes with a HOSPITAL_DISCHARGE//DIED
+    at the same minute or earlier (MEDS_DEATH is recorded at the died discharge minute or 21-23 h after it), and that discharge
+    lies in early_discharge, which excludes the admission on its own; early_death matters only at the admission minute itself
+    (patient 9114012). So moving or opening the end of early_death cannot change a label. check_task runs this waived mutant
+    on the demo data and finds identical rows.
+- mutant: shift_duration:windows.early_death.end#0-1
+  reason: An in-hospital death after the admission minute and up to admission + 24 h always comes with a HOSPITAL_DISCHARGE//DIED
+    at the same minute or earlier (MEDS_DEATH is recorded at the died discharge minute or 21-23 h after it), and that discharge
+    lies in early_discharge, which excludes the admission on its own; early_death matters only at the admission minute itself
+    (patient 9114012). So moving or opening the end of early_death cannot change a label. check_task runs this waived mutant
+    on the demo data and finds identical rows.

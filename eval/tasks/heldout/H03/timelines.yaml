@@ -1,0 +1,121 @@
+# H03 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9103001
+    probes: [cohort.inclusion.age_65]
+    note: "admitted exactly 23725 days (65 x 365) after birth; prior hypertension; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2164-09-03 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2164-09-07 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2164-09-07 00:00", code: "DIAGNOSIS//ICD//9CM//4019"}
+      - {time: "2164-12-16 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2164-12-21 00:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2164-12-21 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2164-12-17 00:00", label: true}
+  - subject_id: 9103002
+    probes: [cohort.inclusion.age_65]
+    note: "admitted one minute before reaching 23725 days of age; prior hypertension; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2164-09-02 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2164-09-06 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2164-09-06 23:59", code: "DIAGNOSIS//ICD//9CM//4019"}
+      - {time: "2164-12-15 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2164-12-20 23:59", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2164-12-20 23:59", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9103003
+    probes: [cohort.inclusion.stroke_risk_factor]
+    note: "no earlier stay; hypertension coded only at the current stay's discharge; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 08:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-05 08:00", code: "DIAGNOSIS//ICD//10CM//I10"}
+    expected: []
+  - subject_id: 9103004
+    probes: [codes.stroke_risk_factor, outcome.censoring]
+    note: "prior cerebral infarction (434.91); discharged home, dies 5 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 08:00", code: "DIAGNOSIS//ICD//9CM//43491"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-10 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9103005
+    probes: [codes.stroke_risk_factor]
+    note: "prior stay coded only atrial fibrillation; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 08:00", code: "DIAGNOSIS//ICD//9CM//42731"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 08:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9103006
+    probes: [cohort.exclusion.early_exit]
+    note: "prior heart failure; discharged home exactly 24 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 08:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9103007
+    probes: [outcome.boundary, outcome.event]
+    note: "prior type 2 diabetes; discharge recorded as died, death record 22 h after the discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 08:00", code: "DIAGNOSIS//ICD//10CM//E119"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-04 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 06:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9103008
+    probes: [cohort.exclusion.early_exit, outcome.window]
+    note: "prior diabetes (250.00); dies in hospital 24 h 1 min after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 08:00", code: "DIAGNOSIS//ICD//9CM//25000"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:01", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-02 08:01", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9103009
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] prior hypertension; death recorded 20 h after admission, died discharge 25 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2095-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-11-17 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-11-21 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-11-21 08:00", code: "DIAGNOSIS//ICD//9CM//4019"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 04:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-02 09:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []

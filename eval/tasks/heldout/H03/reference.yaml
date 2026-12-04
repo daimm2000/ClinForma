@@ -1,0 +1,53 @@
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    code: MEDS_DEATH
+  birth:
+    code: MEDS_BIRTH
+  stroke_risk_factor:
+    code: {regex: "^DIAGNOSIS//ICD//(9CM//(40[1-5]|250|428|43[0-5])|10CM//(I1[0-6]|E1[01]|I50|I6[0-4]|G45))"}
+  death_event:
+    expr: or(death, died_in_hospital)
+
+trigger: admission
+
+windows:
+  first_24h:                       # admission to admission + 24 h; no discharge or death allowed
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      discharge: (None, 0)
+      death: (None, 0)
+  input:                           # all data up to the prediction time (admission + 24 h)
+    start: null
+    end: first_24h.end
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  age_65:                          # no birth in the 23725 days (65 x 365) before admission
+    start: end - 23725d
+    end: trigger
+    start_inclusive: False
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  risk_factor_history:             # risk-factor code at or before admission
+    start: null
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      stroke_risk_factor: (1, None)
+  target:                          # after admission + 24 h up to and including the discharge
+    start: first_24h.end
+    end: start -> discharge
+    start_inclusive: False
+    end_inclusive: True
+    label: death_event

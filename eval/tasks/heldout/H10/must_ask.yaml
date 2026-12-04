@@ -1,0 +1,6 @@
+- key: cohort.sampling
+  answer: Use only each patient's first hospital stay at which cirrhosis is coded; if that stay does not qualify, the patient is left out and later stays are never used.
+- key: cohort.exclusion.hospice
+  answer: Stays that end with discharge to hospice are left out.
+- key: codes.cirrhosis
+  answer: Cirrhosis codes only (571.2, 571.5, 571.6; K70.3, K74.3-K74.6); not alcoholic hepatitis, fatty liver, liver failure or portal hypertension alone.

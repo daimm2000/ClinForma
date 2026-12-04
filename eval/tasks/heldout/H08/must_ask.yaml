@@ -1,0 +1,6 @@
+- key: codes.glucose
+  answer: Glucose includes serum and whole-blood lab glucose and the bedside finger-stick glucose charted in the ICU.
+- key: codes.glucose.threshold
+  answer: Hypoglycemia means glucose below 70 mg/dL.
+- key: cohort.inclusion.glucose_range
+  answer: At least one glucose in the first 24 hours, and every glucose in the first 24 hours above 140 and below 400 mg/dL.

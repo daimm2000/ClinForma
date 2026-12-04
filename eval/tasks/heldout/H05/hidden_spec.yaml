@@ -1,0 +1,59 @@
+task_id: H05
+fields:
+  cohort.trigger:
+    value: Each hospital stay, from a hospital admission (^HOSPITAL_ADMISSION//) to the next hospital discharge (^HOSPITAL_DISCHARGE//), is a candidate sample.
+    note: Each hospital stay is a sample, predicted at its discharge.
+  cohort.sampling:
+    value: Every qualifying stay is used; one patient can contribute several samples.
+    note: Use every qualifying hospital stay, so one patient can contribute several.
+  timing.prediction_time:
+    value: The index stay's discharge time.
+    note: Predict at the time of discharge.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the discharge time (so the index stay's own diagnoses are available).
+    note: The model may use everything recorded up to and including the discharge, including the diagnoses of the stay itself.
+  timing.gap:
+    value: No gap; the outcome window starts right after the discharge.
+    note: There is no gap; the 30 days start right at discharge.
+  cohort.inclusion.ckd_stage_3_5:
+    value: At least one code from codes.ckd_stage_3_5 with a timestamp at or before the index discharge time (inclusive), so the index stay's own diagnoses count, as do earlier stays'.
+    note: A stage 3 to 5 CKD code from this stay or any earlier stay qualifies. Use the stage-specific CKD codes for stages 3, 4 and 5 and end-stage renal disease (ICD-9 585.3-585.6, ICD-10 N18.3-N18.6); unspecified-stage CKD and hypertensive kidney disease codes on their own do not count.
+    aliases:
+    - ckd
+    - chronic_kidney_disease
+    - ckd_3_5
+    - kidney_disease
+    - ckd_history
+    - renal_disease
+  codes.ckd_stage_3_5:
+    value: ICD-9 585.3, 585.4, 585.5, 585.6; ICD-10 N18.3x, N18.4, N18.5, N18.6. Regex ^DIAGNOSIS//ICD//(9CM//585[3-6]|10CM//N18[3-6]). CKD of unspecified stage (585.9, N18.9), stages 1-2, and hypertensive CKD codes (403.x, I12.x, I13.x) do not count on their own.
+    note: Use the stage-specific CKD codes for stages 3, 4 and 5 and end-stage renal disease (ICD-9 585.3-585.6, ICD-10 N18.3-N18.6); unspecified-stage CKD and hypertensive kidney disease codes on their own do not count.
+    aliases:
+    - ckd
+    - ckd_codes
+    - chronic_kidney_disease
+    - ckd_3_5
+    - kidney_disease
+    - ckd_stage
+  cohort.exclusion.in_hospital_death:
+    value: Exclude index stays that end in HOSPITAL_DISCHARGE//DIED.
+    note: Leave out stays that end with the patient dying in hospital.
+    aliases:
+    - died_in_hospital
+    - in_hospital_mortality
+    - death_during_stay
+    - hospital_death
+    - inpatient_death
+    - died_during_admission
+  outcome.event:
+    value: Any hospital admission (^HOSPITAL_ADMISSION//), of any admission type.
+    note: Any hospital admission counts as a readmission.
+  outcome.window:
+    value: From the index discharge (exclusive) to index discharge + 30 days.
+    note: The 30 days are counted from the discharge time.
+  outcome.boundary:
+    value: The window end is exclusive; an admission at exactly discharge + 30 days (to the minute) does not count, one minute earlier does.
+    note: A readmission must happen strictly less than 30 days after discharge; one at exactly 30 days does not count.
+  outcome.censoring:
+    value: Patients who die within the 30 days without a readmission stay in the cohort with label false; a record that ends before day 30 without a readmission also gives label false. Deaths never exclude a sample.
+    note: Patients who die after discharge without being readmitted stay in the data and count as not readmitted.

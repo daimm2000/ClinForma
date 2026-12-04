@@ -1,0 +1,82 @@
+task_id: H08
+fields:
+  cohort.trigger:
+    value: Each hospital admission (any code matching ^HOSPITAL_ADMISSION//) starts a candidate sample.
+    note: Each hospital admission starts a new sample.
+  cohort.sampling:
+    value: Every qualifying admission is used; one patient can contribute several samples.
+    note: Use every qualifying admission, so one patient can contribute several.
+  timing.prediction_time:
+    value: Hospital admission time + 24 hours.
+    note: Predict exactly 24 hours after hospital admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after admission.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap; the 24-hour outcome period starts right at the prediction time.
+  cohort.exclusion.early_exit:
+    value: Exclude the admission if any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the admission up to and including admission + 24 h.
+    note: Leave out admissions where the patient dies or is discharged within the first 24 hours, exactly 24 hours included.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  cohort.inclusion.glucose_range:
+    value: From the admission up to and including admission + 24 h (both ends inclusive) there is at least one glucose result (codes.glucose), and every glucose result in that period is > 140 and < 400 mg/dL (both bounds exclusive; a value of exactly 140 or exactly 400 fails). Results from before the admission are ignored.
+    note: At least one glucose must be measured in the first 24 hours of the admission, and every glucose measured then must be above 140 and below 400 mg/dL.
+    aliases:
+    - glucose
+    - blood_glucose
+    - hyperglycemia
+    - glucose_140_400
+    - baseline_glucose
+    - glucose_in_range
+    - moderate_hyperglycemia
+  cohort.exclusion.glucose_out_of_range:
+    value: 'Same decision as cohort.inclusion.glucose_range: From the admission up to and including admission + 24 h (both ends inclusive) there is at least one glucose result (codes.glucose), and every glucose result in that period is > 140 and < 400 mg/dL (both bounds exclusive; a value of exactly 140 or exactly 400 fails). Results from before the admission are ignored.'
+    note: At least one glucose must be measured in the first 24 hours of the admission, and every glucose measured then must be above 140 and below 400 mg/dL.
+    aliases:
+    - out_of_range_glucose
+    - glucose_below_140
+    - glucose_above_400
+    - extreme_glucose
+    - glucose_exclusion
+  codes.glucose:
+    value: 'Laboratory glucose and bedside finger-stick glucose: LAB//RESULT//50931//mg/dL (serum/plasma), LAB//RESULT//50809//mg/dL (whole blood) and ICU_CHART//225664//UNK (finger stick, values in mg/dL). The same codes are used for the inclusion range and for the outcome. Lab results of items 50931 and 50809 recorded without a unit (//UNK or //N/A) do not count; the finger-stick item is charted without a unit and counts in exactly the spelling ICU_CHART//225664//UNK.'
+    note: Glucose means the serum and whole-blood glucose lab results and also the bedside finger-stick glucose charted in the ICU. Lab results recorded without a unit do not count; the finger-stick glucose, which is charted without a unit, does.
+    aliases:
+    - blood_glucose
+    - glucose_codes
+    - bg
+    - fingerstick
+    - finger_stick_glucose
+    - serum_glucose
+    - glucose_measurement
+    - hypoglycemia
+  codes.glucose.threshold:
+    value: Hypoglycemia means glucose < 70 mg/dL (exclusive); 70 itself does not count, 69 does.
+    note: Hypoglycemia means a glucose below 70 mg/dL.
+    aliases:
+    - hypoglycemia
+    - glucose_cutoff
+    - hypoglycemia_threshold
+    - low_glucose
+    - glucose_limit
+    - bg_threshold
+  outcome.event:
+    value: A glucose result (codes.glucose) below the hypoglycemia threshold (codes.glucose.threshold).
+    note: The outcome is a glucose result in the hypoglycemic range. Glucose means the serum and whole-blood glucose lab results and also the bedside finger-stick glucose charted in the ICU. Lab results recorded without a unit do not count; the finger-stick glucose, which is charted without a unit, does. Hypoglycemia means a glucose below 70 mg/dL.
+  outcome.window:
+    value: From the prediction time (admission + 24 h, exclusive) to prediction time + 24 h (admission + 48 h).
+    note: The outcome period covers the 24 hours after the prediction time.
+  outcome.boundary:
+    value: The window end is inclusive; a result at exactly admission + 48 h counts. A result at exactly the prediction time belongs to the input, not the outcome.
+    note: A result exactly 24 hours after the prediction time still counts; a result at the prediction time itself does not.
+  outcome.censoring:
+    value: Admissions where the patient is discharged or dies during the 24-hour outcome window stay in the cohort; the label uses whatever glucose results were recorded in the window (label false if none qualifies).
+    note: Keep patients who are discharged or die during the next 24 hours, and label them from the glucose results that were recorded.

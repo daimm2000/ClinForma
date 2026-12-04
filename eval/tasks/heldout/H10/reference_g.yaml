@@ -1,0 +1,34 @@
+# Second reference for H10: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  admission: {code: {regex: "^HOSPITAL_ADMISSION//.*"}}
+  discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  cirrhosis: {code: {regex: "^DIAGNOSIS//ICD//(9CM//571[256]|10CM//(K703|K74[3-6]))"}}
+  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}
+  hospice: {code: HOSPITAL_DISCHARGE//HOSPICE}
+  death: {code: MEDS_DEATH}
+trigger: admission
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      cirrhosis: (1, None)
+      died_in_hospital: (None, 0)
+      hospice: (None, 0)
+  no_prior_cirrhosis:
+    start: null
+    end: trigger
+    start_inclusive: True
+    end_inclusive: False
+    has:
+      cirrhosis: (None, 0)
+  target:
+    start: index_stay.end
+    end: start + 365d
+    start_inclusive: True
+    end_inclusive: True
+    label: death

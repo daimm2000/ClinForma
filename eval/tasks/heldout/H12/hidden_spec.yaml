@@ -1,0 +1,68 @@
+task_id: H12
+fields:
+  cohort.trigger:
+    value: Each hospital stay, from a hospital admission (^HOSPITAL_ADMISSION//) to the next hospital discharge (^HOSPITAL_DISCHARGE//), is a candidate sample.
+    note: Each hospital stay is a sample, predicted at its discharge.
+  cohort.sampling:
+    value: Every qualifying stay is used; one patient can contribute several samples.
+    note: Use every qualifying hospital stay, so one patient can contribute several.
+  timing.prediction_time:
+    value: The index stay's discharge time.
+    note: Predict at the time of discharge.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the discharge time (so the index stay's own diagnoses are available).
+    note: The model may use everything recorded up to and including the discharge, including the diagnoses of the stay itself.
+  timing.gap:
+    value: No gap; the outcome window starts at the discharge time itself (start inclusive, see outcome.window).
+    note: There is no gap; the year starts right at discharge.
+  cohort.inclusion.adult:
+    value: Age 18 or older at the index admission, a year counted as 365 days. MEDS_BIRTH at or before admission time - 6570 days (inclusive).
+    note: Adults only, meaning at least 18 years (18 x 365 days) old at admission.
+    aliases:
+    - adults
+    - age_18
+    - age_at_least_18
+    - minimum_age
+    - over_18
+  cohort.inclusion.esrd:
+    value: At least one code from codes.esrd with a timestamp at or before the index discharge time (inclusive), so the index stay's own diagnoses count, as do earlier stays'.
+    note: An end-stage renal disease or CKD stage 5 code from this stay or any earlier stay qualifies.
+    aliases:
+    - end_stage_renal_disease
+    - ckd_stage_5
+    - ckd5
+    - kidney_failure
+    - renal_failure
+    - renal
+  codes.esrd:
+    value: ICD-9 585.5, 585.6; ICD-10 N18.5, N18.6. Regex ^DIAGNOSIS//ICD//(9CM//585[56]|10CM//N18[56])
+    note: End-stage renal disease or CKD stage 5 means ICD-9 585.5 or 585.6 and ICD-10 N18.5 or N18.6.
+    aliases:
+    - end_stage_renal_disease
+    - ckd_stage_5
+    - ckd5
+    - esrd_codes
+    - kidney_failure
+    - renal
+  cohort.exclusion.in_hospital_death:
+    value: Exclude index stays that end in HOSPITAL_DISCHARGE//DIED. Discharges to hospice are kept.
+    note: Leave out stays that end with the patient dying in hospital, but keep discharges to hospice.
+    aliases:
+    - died_in_hospital
+    - in_hospital_mortality
+    - death_during_stay
+    - hospital_death
+    - inpatient_death
+    - died_during_admission
+  outcome.event:
+    value: MEDS_DEATH.
+    note: The outcome is death from any cause.
+  outcome.window:
+    value: From the index discharge (inclusive) to index discharge + 365 days. The start is inclusive, so a death record stamped at the discharge minute itself counts (out-of-hospital deaths are date-only at 00:00, so a death on the day of a 00:00 live discharge carries the discharge minute; stays ending in death in hospital are already excluded).
+    note: The year is counted as 365 days from the discharge time. A death recorded at the discharge time itself counts. Deaths after discharge are recorded with a date only (at 00:00), so this matters for a discharge at 00:00; a death record dated the same day as a discharge later in the day falls before the discharge and does not count.
+  outcome.boundary:
+    value: The window end is inclusive; a death at exactly discharge + 365 days (to the minute) counts.
+    note: A death exactly 365 days after discharge still counts.
+  outcome.censoring:
+    value: A record that ends before day 365 without a death gives label false (counted as a survivor); nobody is excluded for short follow-up.
+    note: Patients whose records end before the year is over without a death count as survivors.

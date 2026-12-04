@@ -1,0 +1,56 @@
+# Second reference for H14: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  admission:
+    code:
+      regex: "^HOSPITAL_ADMISSION//.*"
+  discharge:
+    code:
+      regex: "^HOSPITAL_DISCHARGE//.*"
+  discharge_died:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    code: MEDS_DEATH
+  icu_admission:
+    code:
+      regex: "^ICU_ADMISSION//([^N]|N[^e]|Ne[^u]|Neu[^r]|Neur[^o]|Neuro[^ ]|Neuro [^IS]|Neuro S[^t]|Neuro I[^n])"
+
+trigger: admission
+
+windows:
+  prediction_window:
+    start: trigger
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      discharge: (None, 0)
+  no_early_death:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      death: (None, 0)
+      discharge_died: (None, 0)
+  no_icu_prior:
+    start: end - 24h
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_admission: (None, 0)
+  no_icu_first_24h:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_admission: (None, 0)
+  target:
+    start: prediction_window.end
+    end: start + 48h
+    start_inclusive: False
+    end_inclusive: True
+    label: icu_admission

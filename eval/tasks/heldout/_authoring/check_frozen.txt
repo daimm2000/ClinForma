@@ -1,0 +1,141 @@
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+No valid rows found.
+No valid rows found.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '1'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+No valid rows found.
+check_task H01: PASS
+  demo data: 21 rows, 7 positive, 14 patients
+  must-ask outcome.event: also answered under codes.death, outcome.censoring; the other answer changes 1 hidden and 1 demo patient(s)
+      hidden patients changed: 9101003
+      differs from reference.yaml in: predicates.death_event.expr
+  must-ask codes.heart_failure: also answered under cohort.inclusion.heart_failure; the other answer changes 1 hidden and 0 demo patient(s)
+      hidden patients changed: 9101001
+      differs from reference.yaml in: predicates.heart_failure.code.regex
+  must-ask cohort.sampling: also answered under cohort.inclusion.first_icu_stay, cohort.exclusion.icu_readmission; the other answer changes 1 hidden and 9 demo patient(s)
+      hidden patients changed: 9101005
+      differs from reference.yaml in: windows.first_icu_stay.end, windows.first_icu_stay.end_inclusive, windows.first_icu_stay.has.icu_admission, windows.first_icu_stay.start, windows.first_icu_stay.start_inclusive
+  mutants: 19 total, 0 surviving, 6 waived, 0 invalid (config no longer runs)
+check_task H02: PASS
+  demo data: 104 rows, 8 positive, 81 patients
+  must-ask cohort.exclusion.limited_life_expectancy: also answered under (no other key); the other answer changes 2 hidden and 3 demo patient(s)
+      hidden patients changed: 9102001, 9102011
+      differs from reference.yaml in: windows.limited_life_expectancy.start
+  must-ask codes.end_stage_liver_disease: also answered under cohort.exclusion.limited_life_expectancy; the other answer changes 1 hidden and 3 demo patient(s)
+      hidden patients changed: 9102004
+      differs from reference.yaml in: predicates.end_stage_liver_disease.code.regex
+  mutants: 16 total, 0 surviving, 3 waived, 0 invalid (config no longer runs)
+check_task H03: PASS
+  demo data: 63 rows, 7 positive, 22 patients
+  mutants: 16 total, 0 surviving, 5 waived, 0 invalid (config no longer runs)
+check_task H04: PASS
+  demo data: 108 rows, 20 positive, 33 patients
+  must-ask outcome.event: also answered under codes.readmission; the other answer changes 2 hidden and 1 demo patient(s)
+      hidden patients changed: 9104001, 9104007
+      differs from reference.yaml in: windows.target.label
+  must-ask outcome.censoring: also answered under cohort.exclusion.death_after_discharge, cohort.inclusion.complete_follow_up; the other answer changes 1 hidden and 3 demo patient(s)
+      hidden patients changed: 9104005
+      differs from reference.yaml in: predicates.death.code, windows.target.has.death
+  mutants: 14 total, 0 surviving, 2 waived, 0 invalid (config no longer runs)
+check_task H05: PASS
+  demo data: 58 rows, 12 positive, 14 patients
+  must-ask codes.ckd_stage_3_5: also answered under cohort.inclusion.ckd_stage_3_5; the other answer changes 1 hidden and 11 demo patient(s)
+      hidden patients changed: 9105003
+      differs from reference.yaml in: predicates.ckd_stage_3_5.code.regex
+  must-ask outcome.boundary: also answered under (no other key); the other answer changes 1 hidden and 0 demo patient(s)
+      hidden patients changed: 9105001
+      differs from reference.yaml in: windows.target.end_inclusive
+  must-ask cohort.inclusion.ckd_stage_3_5: also answered under (no other key); the other answer changes 6 hidden and 14 demo patient(s)
+      hidden patients changed: 9105001, 9105002, 9105005, 9105006, 9105007, 9105009
+      differs from reference.yaml in: windows.ckd_history.end
+  mutants: 9 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+check_task H06: PASS
+  demo data: 83 rows, 25 positive, 24 patients
+  mutants: 14 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+check_task H07: PASS
+  demo data: 160 rows, 1 positive, 81 patients
+  must-ask codes.potassium.threshold: also answered under outcome.event; the other answer changes 1 hidden and 6 demo patient(s)
+      hidden patients changed: 9107002
+      differs from reference.yaml in: predicates.potassium_blood_high.value_min, predicates.potassium_blood_high.value_min_inclusive, predicates.potassium_serum_high.value_min, predicates.potassium_serum_high.value_min_inclusive
+  must-ask outcome.censoring: also answered under cohort.exclusion.discharge_or_death_in_window, cohort.inclusion.full_outcome_window; the other answer changes 1 hidden and 10 demo patient(s)
+      hidden patients changed: 9107006
+      differs from reference.yaml in: windows.target.has.discharge_or_death
+  mutants: 17 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+check_task H08: PASS
+  demo data: 51 rows, 0 positive, 28 patients
+  must-ask codes.glucose: also answered under outcome.event; the other answer changes 3 hidden and 6 demo patient(s)
+      hidden patients changed: 9108001, 9108004, 9108008
+      differs from reference.yaml in: predicates.glucose.code.regex, predicates.glucose_high_or_equal_400.code.regex, predicates.glucose_low_or_equal_140.code.regex, predicates.hypoglycemia.code.regex
+  must-ask codes.glucose.threshold: also answered under outcome.event; the other answer changes 1 hidden and 0 demo patient(s)
+      hidden patients changed: 9108002
+      differs from reference.yaml in: predicates.hypoglycemia.value_max_inclusive
+  must-ask cohort.inclusion.glucose_range: also answered under cohort.exclusion.glucose_out_of_range; the other answer changes 2 hidden and 1 demo patient(s)
+      hidden patients changed: 9108005, 9108006
+      differs from reference.yaml in: predicates.glucose_high_or_equal_400.value_min_inclusive, predicates.glucose_low_or_equal_140.value_max_inclusive
+  mutants: 21 total, 0 surviving, 3 waived, 0 invalid (config no longer runs)
+  warning: reference.yaml gives a single label value on the demo data
+check_task H09: PASS
+  demo data: 80 rows, 1 positive, 65 patients
+  mutants: 24 total, 0 surviving, 2 waived, 0 invalid (config no longer runs)
+check_task H10: PASS
+  demo data: 4 rows, 2 positive, 4 patients
+  must-ask cohort.sampling: also answered under cohort.inclusion.first_admission, cohort.exclusion.readmission, cohort.exclusion.prior_cirrhosis, cohort.inclusion.cirrhosis; the other answer changes 2 hidden and 3 demo patient(s)
+      hidden patients changed: 9110001, 9110013
+      differs from reference.yaml in: windows.no_prior_cirrhosis.end, windows.no_prior_cirrhosis.end_inclusive, windows.no_prior_cirrhosis.has.cirrhosis, windows.no_prior_cirrhosis.start, windows.no_prior_cirrhosis.start_inclusive
+  must-ask cohort.exclusion.hospice: also answered under (no other key); the other answer changes 3 hidden and 0 demo patient(s)
+      hidden patients changed: 9110003, 9110009, 9110013
+      differs from reference.yaml in: windows.index_stay.has.hospice
+  must-ask codes.cirrhosis: also answered under cohort.inclusion.cirrhosis; the other answer changes 1 hidden and 2 demo patient(s)
+      hidden patients changed: 9110006
+      differs from reference.yaml in: predicates.cirrhosis.code.regex
+  mutants: 12 total, 0 surviving, 0 waived, 0 invalid (config no longer runs)
+check_task H11: PASS
+  demo data: 8 rows, 1 positive, 7 patients
+  must-ask cohort.exclusion.hospice: also answered under (no other key); the other answer changes 1 hidden and 1 demo patient(s)
+      hidden patients changed: 9111011
+      differs from reference.yaml in: predicates.hospice.code, windows.index_stay.has.hospice
+  must-ask cohort.exclusion.acute_hospital_transfer: also answered under (no other key); the other answer changes 1 hidden and 0 demo patient(s)
+      hidden patients changed: 9111013
+      differs from reference.yaml in: windows.index_stay.has.acute_hospital_transfer
+  mutants: 11 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+check_task H12: PASS
+  demo data: 14 rows, 3 positive, 5 patients
+  mutants: 14 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+check_task H13: PASS
+  demo data: 79 rows, 34 positive, 79 patients
+  must-ask outcome.censoring: also answered under cohort.exclusion.icu_death, cohort.inclusion.survived_icu_stay; the other answer changes 3 hidden and 6 demo patient(s)
+      hidden patients changed: 9113003, 9113004, 9113009
+      differs from reference.yaml in: windows.icu_stay.has.icu_death
+  must-ask outcome.boundary: also answered under outcome.event; the other answer changes 1 hidden and 0 demo patient(s)
+      hidden patients changed: 9113001
+      differs from reference.yaml in: windows.target.end_inclusive
+  mutants: 16 total, 0 surviving, 5 waived, 0 invalid (config no longer runs)
+check_task H14: PASS
+  demo data: 146 rows, 13 positive, 52 patients
+  must-ask codes.icu_admission: also answered under outcome.event; the other answer changes 2 hidden and 2 demo patient(s)
+      hidden patients changed: 9114002, 9114003
+      differs from reference.yaml in: predicates.icu_admission.code.regex
+  must-ask outcome.censoring: also answered under outcome.window, cohort.exclusion.discharge_or_death_in_window, cohort.inclusion.full_outcome_window; the other answer changes 3 hidden and 26 demo patient(s)
+      hidden patients changed: 9114008, 9114017, 9114018
+      differs from reference.yaml in: predicates.discharge_or_death.expr, windows.target.has.discharge_or_death
+  mutants: 24 total, 0 surviving, 5 waived, 0 invalid (config no longer runs)
+check_task H15: PASS
+  demo data: 104 rows, 55 positive, 60 patients
+  mutants: 15 total, 0 surviving, 3 waived, 0 invalid (config no longer runs)
+check_task tasks.yaml: PASS
+  15 tasks: 3 abnormal_lab, 3 icu_stay, 3 mortality, 3 post_discharge_mortality, 3 readmission
+  10 underspecified, 5 fully specified; 24 must-ask decisions, 13 with a non-default answer
+  changed after the first pass: 6 definition, 3 request, 6 unchanged

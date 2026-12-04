@@ -1,0 +1,210 @@
+# H14 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9114001
+    probes: [outcome.event]
+    note: "MICU admission 30 h after hospital admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 14:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9114002
+    probes: [codes.icu_admission]
+    note: "Neuro Stepdown admission 30 h after hospital admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 14:00", code: "ICU_ADMISSION//Neuro Stepdown"}
+      - {time: "2170-03-04 08:00", code: "ICU_DISCHARGE//Neuro Stepdown"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9114003
+    probes: [codes.icu_admission, cohort.exclusion.icu_in_first_24h]
+    note: "Neuro Intermediate unit from 5 h to 20 h; MICU admission at 40 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 13:00", code: "ICU_ADMISSION//Neuro Intermediate"}
+      - {time: "2170-03-02 04:00", code: "ICU_DISCHARGE//Neuro Intermediate"}
+      - {time: "2170-03-03 00:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9114004
+    probes: [cohort.exclusion.icu_in_first_24h]
+    note: "MICU from 5 h to 20 h after hospital admission; MICU again at 40 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 13:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 04:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 00:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114005
+    probes: [cohort.exclusion.icu_in_first_24h]
+    note: "MICU admission exactly 24 h after hospital admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114006
+    probes: [outcome.boundary]
+    note: "MICU admission exactly 72 h after hospital admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-04 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9114007
+    probes: [outcome.boundary, outcome.window]
+    note: "MICU admission 72 h 1 min after hospital admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-04 08:01", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9114008
+    probes: [outcome.censoring]
+    note: "discharged home 40 h after admission without ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-03 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9114009
+    probes: [cohort.exclusion.icu_in_first_24h]
+    note: "[added-after-check] MICU admission at the same minute as the hospital admission (ICU discharge at 20 h)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 04:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114010
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] discharged home 20 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 04:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114011
+    probes: [cohort.exclusion.icu_in_first_24h]
+    note: "[added-after-check] MICU admission 2 h before the recorded hospital admission; ICU discharge 34 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 06:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 18:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114012
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] dies on arrival: hospital admission, died discharge and death record at the same minute"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-01 08:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9114013
+    probes: [cohort.exclusion.icu_in_first_24h]
+    note: "[added-after-check] MICU admission exactly 24 h before the recorded hospital admission; ICU discharge 2 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-28 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114014
+    probes: [cohort.exclusion.icu_in_first_24h]
+    note: "[added-after-check] earlier stay with a MICU admission 24 h 30 min before the new hospital admission (the earlier stay itself is excluded: ICU within its first 24 h); new stay has no ICU admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-27 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-02-28 07:30", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-02-28 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-02-28 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9114015
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] back-to-back stays: stay A from 96 h before, discharged to a psych facility at the minute stay B is admitted (internal psych transfer); stay B has a MICU admission at 40 h. The discharge at B's admission minute ends A and does not exclude B"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_DISCHARGE//PSYCH FACILITY"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//URGENT//INTERNAL TRANSFER TO OR FROM PSYCH"}
+      - {time: "2170-03-03 00:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-02-26 08:00", label: false}
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9114016
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] discharged home exactly 24 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9114017
+    probes: [cohort.exclusion.early_exit, outcome.censoring]
+    note: "[added-after-check] discharged home 24 h 30 min after admission, without ICU"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:30", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9114018
+    probes: [outcome.censoring]
+    note: "[added-after-check] dies on the ward 40 h after admission without ICU (died discharge and death record at the same minute)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-03 00:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-03 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}

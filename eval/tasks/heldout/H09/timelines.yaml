@@ -1,0 +1,260 @@
+# H09 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9109001
+    probes: [codes.hemoglobin.threshold, cohort.inclusion.baseline_hemoglobin]
+    note: "hemoglobin exactly 9.0 at 2 h; 6.9 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 9.0}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 6.9}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9109002
+    probes: [codes.hemoglobin.threshold, cohort.inclusion.baseline_hemoglobin]
+    note: "hemoglobin 8.9 at 2 h; 6.9 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 8.9}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 6.9}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9109003
+    probes: [codes.hemoglobin.threshold, codes.hemoglobin]
+    note: "blood-gas hemoglobin 10 at 2 h; hemoglobin exactly 7.0 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50811//g/dL", value: 10.0}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 7.0}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9109004
+    probes: [outcome.boundary]
+    note: "hemoglobin 10 at 2 h; 6.5 exactly 48 h after ICU admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-03 10:00", code: "LAB//RESULT//51222//g/dL", value: 6.5}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9109005
+    probes: [cohort.inclusion.baseline_hemoglobin]
+    note: "hemoglobin 10 one hour before ICU admission and none in the first ICU day; 6.5 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 09:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 6.5}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9109006
+    probes: [cohort.exclusion.early_exit]
+    note: "hemoglobin 10 at 2 h; leaves the ICU exactly 24 h after ICU admission; 6.5 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 6.5}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9109007
+    probes: [outcome.censoring]
+    note: "hemoglobin 10 at 2 h; leaves the ICU at 30 h and the hospital at 40 h with no further hemoglobin"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 16:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 02:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9109008
+    probes: [cohort.inclusion.baseline_hemoglobin]
+    note: "hemoglobin 10 at 2 h and 5.0 exactly at 24 h (the prediction time)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 10:00", code: "LAB//RESULT//51222//g/dL", value: 5.0}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9109009
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] hemoglobin 10 at 2 h; leaves the ICU 24 h 30 min after ICU admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9109010
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] hemoglobin 10 at 2 h; death recorded 20 h after ICU admission; ICU discharge and died discharge at 25 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 06:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-02 11:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 11:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+  - subject_id: 9109011
+    probes: [cohort.inclusion.baseline_hemoglobin]
+    note: "[added-after-check] only hemoglobin in the first ICU day is 10 at the ICU admission minute; 6.5 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 6.5}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9109012
+    probes: [cohort.inclusion.baseline_hemoglobin]
+    note: "[added-after-check] hemoglobin 10 at 2 h and 8.0 at 24 h 30 min"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 10:30", code: "LAB//RESULT//51222//g/dL", value: 8.0}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9109013
+    probes: [outcome.window]
+    note: "[added-after-check] hemoglobin 10 at 2 h; 6.0 at 48 h 30 min"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-03 10:30", code: "LAB//RESULT//51222//g/dL", value: 6.0}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9109014
+    probes: [codes.hemoglobin.threshold, codes.hemoglobin]
+    note: "[added-after-check] blood-gas hemoglobin exactly 9.0 at 2 h; blood-gas hemoglobin exactly 7.0 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//50811//g/dL", value: 9.0}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//50811//g/dL", value: 7.0}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9109015
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] hemoglobin 10 at 2 h; dies in the ICU: died discharge 23 h 50 min after ICU admission, ICU discharge at 24 h 15 min, death record 22 h after the died discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 09:50", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-02 10:15", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 07:50", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9109016
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] zero-length ICU stay: ICU admission and ICU discharge at the same minute; hemoglobin 10 on the ward 2 h later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9109017
+    probes: [codes.hemoglobin]
+    note: "[added-after-check] hemoglobin 10 (item 51222) at 2 h; blood-gas hemoglobin 6.8 (item 50811) at 30 h; codes.hemoglobin uses both items for the outcome"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//50811//g/dL", value: 6.8}
+      - {time: "2170-03-05 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9109018
+    probes: [outcome.censoring]
+    note: "[added-after-check] hemoglobin 10 at 2 h; leaves the ICU at 26 h; ward hemoglobin 6.5 at 34 h; leaving the ICU during the outcome window does not end it"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 20:00", code: "LAB//RESULT//51222//g/dL", value: 6.5}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9109019
+    probes: [outcome.censoring]
+    note: "[added-after-check] hemoglobin 10 at 2 h and 7.5 at 30 h; dies in the ICU at 36 h (died discharge and ICU discharge at 36 h, death record 22 h later); stays in the cohort, labelled from the results recorded"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-01 12:00", code: "LAB//RESULT//51222//g/dL", value: 10.0}
+      - {time: "2170-03-02 16:00", code: "LAB//RESULT//51222//g/dL", value: 7.5}
+      - {time: "2170-03-02 22:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-02 22:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 20:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}

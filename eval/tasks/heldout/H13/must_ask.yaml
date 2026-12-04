@@ -1,0 +1,4 @@
+- key: outcome.censoring
+  answer: ICU stays that end with death in the ICU are left out, however long they lasted.
+- key: outcome.boundary
+  answer: A stay of exactly 72 hours counts as prolonged.

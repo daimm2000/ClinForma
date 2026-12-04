@@ -1,0 +1,64 @@
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+compare_refs H01: reference.yaml vs reference_g.yaml: SAME
+  demo data: 21 rows (7 positive) vs 21 rows (7 positive); identical
+  hidden patients: identical
+compare_refs H02: reference.yaml vs reference_g.yaml: SAME
+  demo data: 104 rows (8 positive) vs 104 rows (8 positive); identical
+  hidden patients: identical
+compare_refs H03: reference.yaml vs reference_g.yaml: SAME
+  demo data: 63 rows (7 positive) vs 63 rows (7 positive); identical
+  hidden patients: identical
+compare_refs H04: reference.yaml vs reference_g.yaml: SAME
+  demo data: 108 rows (20 positive) vs 108 rows (20 positive); identical
+  hidden patients: identical
+compare_refs H05: reference.yaml vs reference_g.yaml: SAME
+  demo data: 58 rows (12 positive) vs 58 rows (12 positive); identical
+  hidden patients: identical
+compare_refs H06: reference.yaml vs reference_g.yaml: SAME
+  demo data: 83 rows (25 positive) vs 83 rows (25 positive); identical
+  hidden patients: identical
+compare_refs H07: reference.yaml vs reference_g.yaml: SAME
+  demo data: 160 rows (1 positive) vs 160 rows (1 positive); identical
+  hidden patients: identical
+compare_refs H08: reference.yaml vs reference_g.yaml: SAME
+  demo data: 51 rows (0 positive) vs 51 rows (0 positive); identical
+  hidden patients: identical
+compare_refs H09: reference.yaml vs reference_g.yaml: SAME
+  demo data: 80 rows (1 positive) vs 80 rows (1 positive); identical
+  hidden patients: identical
+compare_refs H10: reference.yaml vs reference_g.yaml: SAME
+  demo data: 4 rows (2 positive) vs 4 rows (2 positive); identical
+  hidden patients: identical
+compare_refs H11: reference.yaml vs reference_g.yaml: SAME
+  demo data: 8 rows (1 positive) vs 8 rows (1 positive); identical
+  hidden patients: identical
+compare_refs H12: reference.yaml vs reference_g.yaml: DIFFERENT
+  demo data: 14 rows (3 positive) vs 14 rows (3 positive); identical
+  hidden patients: 1 of 12 differ
+    patient 9112005:
+      reference.yaml: 2168-01-01 00:00 False
+      reference_g.yaml: no rows
+      expected: 2168-01-01 00:00 False
+compare_refs H13: reference.yaml vs reference_g.yaml: DIFFERENT
+  demo data: 79 rows (34 positive) vs 79 rows (37 positive); 3 patient(s) differ
+    patient 10001217:
+      reference.yaml: 2157-11-21 19:18 False
+      reference_g.yaml: 2157-11-21 19:18 True
+    patient 10021938:
+      reference.yaml: 2181-10-14 02:52 False
+      reference_g.yaml: 2181-10-14 02:52 True
+    patient 10031757:
+      reference.yaml: 2137-10-13 22:44 False
+      reference_g.yaml: 2137-10-13 22:44 True
+  hidden patients: 1 of 10 differ
+    patient 9113010:
+      reference.yaml: 2170-03-02 10:00 False
+      reference_g.yaml: 2170-03-02 10:00 True
+      expected: 2170-03-02 10:00 False
+compare_refs H14: reference.yaml vs reference_g.yaml: SAME
+  demo data: 146 rows (13 positive) vs 146 rows (13 positive); identical
+  hidden patients: identical
+compare_refs H15: reference.yaml vs reference_g.yaml: SAME
+  demo data: 104 rows (55 positive) vs 104 rows (55 positive); identical
+  hidden patients: identical

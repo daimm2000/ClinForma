@@ -1,0 +1,12 @@
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: 'The input window has no has-constraints and no label; it only carries the prediction time (its end),
+    which the flag does not move. Checked by applying the mutant by hand to a copy of reference.yaml and running
+    aces_runner on the demo data: identical rows (104 rows, 55 positive).'
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: 'An ICU admission at exactly the admission time is inside the icu_before_admission window (inclusive),
+    which excludes the admission, so it can never be a label event. Checked by applying the mutant by hand to a
+    copy of reference.yaml and running aces_runner on the demo data: identical rows (104 rows, 55 positive).'
+- mutant: flip_inclusive:windows.older_than_18.end_inclusive
+  reason: 'Only a birth at exactly the admission minute is affected. MIMIC-IV contains no patients under 18, and a
+    patient born at the admission minute cannot occur in the data, so no sample can change. check_task runs this waived mutant on
+    the demo data and finds identical rows.'

@@ -1,0 +1,51 @@
+# Other answer: Hyperkalemia means potassium above 5.0 mEq/L (exclusive), for both the serum/plasma and the whole-blood potassium.
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  death:
+    code: MEDS_DEATH
+  discharge_or_death:
+    expr: or(discharge, death)
+  creatinine:
+    code: LAB//RESULT//50912//mg/dL
+  creatinine_high:
+    code: LAB//RESULT//50912//mg/dL
+    value_min: 1.5
+    value_min_inclusive: True
+  potassium_serum_high:
+    code: LAB//RESULT//50971//mEq/L
+    value_min: 5.0
+    value_min_inclusive: False
+  potassium_blood_high:
+    code: LAB//RESULT//50822//mEq/L
+    value_min: 5.0
+    value_min_inclusive: False
+  hyperkalemia:
+    expr: or(potassium_serum_high, potassium_blood_high)
+
+trigger: admission
+
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  first_24h:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      discharge_or_death: (None, 0)
+      creatinine: (1, None)
+      creatinine_high: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: False
+    end_inclusive: True
+    label: hyperkalemia

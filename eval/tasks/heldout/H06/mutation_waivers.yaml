@@ -1,0 +1,4 @@
+- mutant: flip_inclusive:windows.adult.end_inclusive
+  reason: 'Only a birth at exactly the admission minute is affected. MIMIC-IV contains no patients under 18, and a
+    patient born at the admission minute cannot have asthma or COPD, so no sample can change. check_task runs this waived mutant on
+    the demo data and finds identical rows.'

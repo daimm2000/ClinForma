@@ -1,0 +1,39 @@
+# Second reference for H05: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  admission:
+    code:
+      regex: "^HOSPITAL_ADMISSION//.*"
+  discharge:
+    code:
+      regex: "^HOSPITAL_DISCHARGE//.*"
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  ckd_stage_3_5:
+    code:
+      regex: "^DIAGNOSIS//ICD//(9CM//585[3-6]|10CM//N18[3-6])"
+
+trigger: admission
+
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  ckd_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      ckd_stage_3_5: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: False
+    label: admission

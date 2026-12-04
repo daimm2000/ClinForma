@@ -1,0 +1,59 @@
+task_id: H15
+fields:
+  cohort.trigger:
+    value: Each emergency hospital admission, i.e. a hospital admission with admission type EW EMER. (codes matching ^HOSPITAL_ADMISSION//EW EMER\.//), starts a candidate sample. Other admission types never start a sample.
+    note: Each emergency (EW EMER.) hospital admission starts a new sample; other admission types are not used.
+  cohort.sampling:
+    value: Every qualifying admission is used; one patient can contribute several samples.
+    note: Use every qualifying admission, so one patient can contribute several.
+  timing.prediction_time:
+    value: The hospital admission time.
+    note: Predict at the moment of hospital admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the hospital admission time.
+    note: The model may use everything recorded up to and including the admission time.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time.
+    note: There is no gap; the 12 hours start right at admission.
+  cohort.inclusion.older_than_18:
+    value: Age strictly greater than 18 at admission, a year counted as 365 days. MEDS_BIRTH strictly before admission time - 6570 days (18 x 365); a birth exactly 6570 days before the admission does not qualify.
+    note: Patients must be older than 18 at admission, i.e. born more than 18 x 365 days before the admission time.
+    aliases:
+    - age
+    - adult
+    - age_over_18
+    - age_18
+    - adults
+    - minimum_age
+  cohort.exclusion.icu_before_admission:
+    value: Exclude the admission if any ICU admission (^ICU_ADMISSION//) occurs from hospital admission time - 24 h up to and including the hospital admission time (both ends inclusive).
+    note: Leave out admissions with an ICU admission from 24 hours before the hospital admission up to the admission time, both ends included.
+    aliases:
+    - icu_at_admission
+    - already_in_icu
+    - prior_icu
+    - direct_icu_admission
+    - icu_at_baseline
+    - recent_icu
+  codes.icu_admission:
+    value: Every ICU admission code, ^ICU_ADMISSION// (all care units, including Neuro Stepdown and Neuro Intermediate), for both the exclusion and the outcome.
+    note: Any ICU unit counts, including the neuro step-down and intermediate units.
+    aliases:
+    - icu
+    - icu_transfer
+    - icu_codes
+    - intensive_care
+    - icu_unit
+    - care_unit
+  outcome.event:
+    value: An ICU admission (codes.icu_admission).
+    note: The outcome is an admission to any ICU unit.
+  outcome.window:
+    value: From the hospital admission time (exclusive) to admission + 12 hours. The window is not cut at a hospital discharge, so an ICU admission inside it counts even when it belongs to a later hospital stay.
+    note: The outcome period covers the 12 hours after hospital admission; an ICU admission in that period counts even if the patient was discharged and readmitted in between.
+  outcome.boundary:
+    value: The window end is inclusive; an ICU admission at exactly admission + 12 h counts.
+    note: An ICU admission exactly 12 hours after hospital admission still counts.
+  outcome.censoring:
+    value: Admissions where the patient is discharged or dies within the 12 hours without an ICU admission stay in the cohort with label false.
+    note: Patients discharged or dying within the 12 hours without an ICU admission stay in and count as not admitted to the ICU.

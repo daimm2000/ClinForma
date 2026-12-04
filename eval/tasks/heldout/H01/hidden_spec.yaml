@@ -1,0 +1,98 @@
+task_id: H01
+fields:
+  cohort.trigger:
+    value: Each ICU admission (any code matching ^ICU_ADMISSION//) starts a candidate sample.
+    note: A sample starts at an ICU admission.
+  cohort.sampling:
+    value: Every qualifying ICU stay is used; one patient can contribute several samples.
+    note: Use every ICU stay that qualifies, so one patient can contribute several stays.
+  cohort.inclusion.first_icu_stay:
+    value: 'Same decision as cohort.sampling: Every qualifying ICU stay is used; one patient can contribute several samples.'
+    note: Use every ICU stay that qualifies, so one patient can contribute several stays.
+    aliases:
+    - first_stay
+    - first_icu_admission
+    - index_icu_stay
+    - one_stay_per_patient
+    - first_admission_only
+  cohort.exclusion.icu_readmission:
+    value: 'Same decision as cohort.sampling: Every qualifying ICU stay is used; one patient can contribute several samples.'
+    note: Use every ICU stay that qualifies, so one patient can contribute several stays.
+    aliases:
+    - repeat_icu_stays
+    - later_icu_stays
+    - icu_readmissions
+    - subsequent_icu_stays
+    - readmission
+  timing.prediction_time:
+    value: ICU admission time + 24 hours.
+    note: Predict exactly 24 hours after ICU admission.
+  timing.input_window:
+    value: All data from the start of the patient's record up to and including the prediction time (ICU admission + 24 h).
+    note: The model may use everything recorded up to 24 hours after ICU admission, including earlier hospital stays.
+  timing.gap:
+    value: No gap; the outcome window starts at the prediction time. Who is removed during the first 24 h is set by cohort.exclusion.early_exit.
+    note: There is no gap; the outcome period starts right at the prediction time.
+  cohort.inclusion.adult:
+    value: Age 18 or older at ICU admission, a year counted as 365 days. MEDS_BIRTH at or before ICU admission time - 6570 days (inclusive).
+    note: Adults only, meaning at least 18 years (18 x 365 days) old at ICU admission.
+    aliases:
+    - age
+    - adults
+    - age_18
+    - age_at_least_18
+    - minimum_age
+    - over_18
+  cohort.inclusion.heart_failure:
+    value: At least one code from codes.heart_failure with a timestamp at or before the ICU admission time (inclusive). Diagnoses carry their admission's discharge time, so in practice the code comes from an earlier hospital stay; diagnoses of the current stay do not count.
+    note: The heart failure diagnosis must come from a hospital stay that ended at or before the ICU admission; the current stay's diagnoses do not count. Heart failure means ICD-9 428 or ICD-10 I50 codes, and also hypertensive heart disease or hypertensive heart and kidney disease codes that state heart failure (I11.0, I13.0, I13.2, 402.x1, 404.x1, 404.x3).
+    aliases:
+    - hf
+    - chf
+    - heart_failure_history
+    - prior_heart_failure
+    - history_of_heart_failure
+    - congestive_heart_failure
+  codes.heart_failure:
+    value: 'Heart failure codes plus hypertensive heart (and kidney) disease with heart failure: ICD-9 428.x, 402.01, 402.11, 402.91, 404.01, 404.03, 404.11, 404.13, 404.91, 404.93; ICD-10 I50.x, I11.0, I13.0, I13.2. Regex ^DIAGNOSIS//ICD//(9CM//(428|402[019]1|404[019][13])|10CM//(I50|I110|I13[02]))'
+    note: Heart failure means ICD-9 428 or ICD-10 I50 codes, and also hypertensive heart disease or hypertensive heart and kidney disease codes that state heart failure (I11.0, I13.0, I13.2, 402.x1, 404.x1, 404.x3).
+    aliases:
+    - hf
+    - chf
+    - heart_failure_codes
+    - congestive_heart_failure
+    - hf_codes
+    - heart_failure_diagnosis
+  cohort.exclusion.early_exit:
+    value: Exclude the stay if any ICU discharge (^ICU_DISCHARGE//), any hospital discharge (^HOSPITAL_DISCHARGE//, including DIED) or MEDS_DEATH occurs from the ICU admission up to and including ICU admission + 24 h.
+    note: Leave out stays where the patient dies, leaves the ICU or leaves the hospital within the first 24 hours, and an exit at exactly 24 hours also counts as within.
+    aliases:
+    - early_death
+    - early_discharge
+    - died_or_discharged_first_24h
+    - first_24h
+    - left_within_24h
+    - exit_within_24h
+    - short_stay
+  outcome.event:
+    value: 'A death event: MEDS_DEATH, HOSPITAL_DISCHARGE//DIED, or HOSPITAL_DISCHARGE//HOSPICE (a discharge to hospice counts as a death).'
+    note: Count a recorded death, a discharge recorded as died, or a discharge to hospice as death.
+  codes.death:
+    value: 'Same decision as outcome.event: A death event: MEDS_DEATH, HOSPITAL_DISCHARGE//DIED, or HOSPITAL_DISCHARGE//HOSPICE (a discharge to hospice counts as a death).'
+    note: Count a recorded death, a discharge recorded as died, or a discharge to hospice as death.
+    aliases:
+    - mortality
+    - death_codes
+    - died
+    - death_event
+    - in_hospital_death
+    - hospice
+  outcome.window:
+    value: From the prediction time (ICU admission + 24 h, exclusive) to the end of the same hospital stay, i.e. the first hospital discharge (any ^HOSPITAL_DISCHARGE// code) after the ICU admission.
+    note: The outcome period runs from 24 hours after ICU admission until the patient's discharge from that hospital stay.
+  outcome.boundary:
+    value: The window end is inclusive. A death event at exactly the hospital discharge time counts (so the DIED or HOSPICE discharge itself counts); a MEDS_DEATH recorded after the hospital discharge time does not.
+    note: A death recorded at the moment of hospital discharge counts; anything after the discharge time does not.
+  outcome.censoring:
+    value: Deaths after the hospital discharge (out-of-hospital deaths, or a MEDS_DEATH stamped after a DIED discharge) do not count. A stay with no hospital discharge after the ICU admission is excluded.
+    note: Only deaths up to the hospital discharge count, and a stay with no recorded hospital discharge is left out. Count a recorded death, a discharge recorded as died, or a discharge to hospice as death.

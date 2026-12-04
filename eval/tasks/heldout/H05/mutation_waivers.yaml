@@ -1,0 +1,6 @@
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: "Only a readmission stamped at exactly the index discharge minute is affected. ACES merges same-minute\
+    \ events into one row (task_authoring.md \xA74, trap 2), and that readmission's own index stay would then end\
+    \ at the same minute, so the case cannot be represented cleanly; it does not occur in the demo. Checked by applying\
+    \ the mutant by hand to a copy of reference.yaml and running aces_runner on the demo data: identical rows (58\
+    \ rows, 12 positive)."

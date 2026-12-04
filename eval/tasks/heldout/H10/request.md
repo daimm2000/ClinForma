@@ -1,0 +1,1 @@
+Predict death within one year (365 days) after hospital discharge for patients with liver cirrhosis, making the prediction at discharge. Stays that end with death in the hospital are left out, a death recorded at the discharge time itself or exactly 365 days after discharge still counts, and patients whose records end earlier without a death count as survivors.

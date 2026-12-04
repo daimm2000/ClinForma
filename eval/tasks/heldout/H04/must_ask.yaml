@@ -1,0 +1,4 @@
+- key: outcome.event
+  answer: Only unplanned readmissions count; elective and surgical same-day admissions are not readmissions, while emergency, urgent and observation admissions all count.
+- key: outcome.censoring
+  answer: Patients who die within 30 days without being readmitted, and patients with no record after discharge, stay in the cohort and count as not readmitted.

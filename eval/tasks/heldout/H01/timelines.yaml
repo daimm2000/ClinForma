@@ -1,0 +1,194 @@
+# H01 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9101001
+    probes: [codes.heart_failure, outcome.event]
+    note: "prior stay coded only I11.0 (hypertensive heart disease with heart failure); dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//10CM//I110"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-06 10:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9101002
+    probes: [codes.heart_failure]
+    note: "prior stay coded hypertension and hypertensive CKD without heart failure; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//10CM//I10"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//10CM//I129"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-06 10:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9101003
+    probes: [outcome.event]
+    note: "prior heart failure; discharged alive to hospice, dies 20 days later at home"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-07 10:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-27 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9101004
+    probes: [outcome.event, outcome.censoring]
+    note: "prior heart failure; discharged home, dies 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//10CM//I5022"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-08 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-18 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9101005
+    probes: [cohort.sampling]
+    note: "prior heart failure; two later hospital stays each with an ICU stay; survives the first, dies in the second"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-10-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-10-04 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-10-04 12:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 08:00", code: "DIAGNOSIS//ICD//10CM//I5032"}
+      - {time: "2170-05-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-05-01 09:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-05-04 09:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-05-06 09:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-05-06 09:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+      - {prediction_time: "2170-05-02 09:00", label: true}
+  - subject_id: 9101006
+    probes: [cohort.exclusion.early_exit]
+    note: "prior heart failure; leaves the ICU exactly 24 h after ICU admission, dies later in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 10:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9101007
+    probes: [outcome.boundary]
+    note: "prior heart failure; discharge recorded as died, death record stamped 22 h after the discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-06 12:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: true}
+  - subject_id: 9101008
+    probes: [cohort.inclusion.heart_failure]
+    note: "no earlier stay; heart failure coded only at the current stay's discharge; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-04 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 10:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-06 10:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-06 10:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+    expected: []
+  - subject_id: 9101009
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] prior heart failure; leaves the ICU alive 24 h 30 min after ICU admission; discharged home"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 10:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-05 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 10:00", label: false}
+  - subject_id: 9101010
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] prior heart failure; death recorded 20 h after ICU admission, ICU discharge and died discharge 25 h after"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-12-05 12:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 06:00", code: "MEDS_DEATH"}
+      - {time: "2170-03-02 11:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-02 11:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+  - subject_id: 9101011
+    probes: [cohort.inclusion.adult]
+    note: "[added-after-check] ICU admission exactly 6570 days (18 x 365) after birth; prior heart failure; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2152-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-09-18 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-09-22 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-09-22 00:00", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2169-12-26 22:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-27 00:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2169-12-30 00:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-01-01 00:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-01-01 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2169-12-28 00:00", label: true}
+  - subject_id: 9101012
+    probes: [cohort.inclusion.adult]
+    note: "[added-after-check] ICU admission 1 minute before reaching 6570 days of age; prior heart failure; dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2152-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2169-09-17 23:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-09-21 23:59", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2169-09-21 23:59", code: "DIAGNOSIS//ICD//9CM//4280"}
+      - {time: "2169-12-26 21:59", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2169-12-26 23:59", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2169-12-29 23:59", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2169-12-31 23:59", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2169-12-31 23:59", code: "MEDS_DEATH"}
+    expected: []

@@ -1,0 +1,6 @@
+- key: outcome.event
+  answer: A recorded death, a discharge recorded as died, or a discharge to hospice all count as death.
+- key: codes.heart_failure
+  answer: Heart failure includes ICD-9 428 / ICD-10 I50 and the hypertensive heart (and kidney) disease codes that state heart failure (I11.0, I13.0, I13.2, 402.x1, 404.x1, 404.x3).
+- key: cohort.sampling
+  answer: Use every qualifying ICU stay; a patient can contribute several.

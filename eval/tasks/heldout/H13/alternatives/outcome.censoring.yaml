@@ -1,0 +1,51 @@
+# Other answer: Stays that end with death in the ICU stay in the cohort and are labelled by their length like any other stay.
+predicates:
+  icu_admission: {code: {regex: "^ICU_ADMISSION//.*"}}
+  icu_discharge: {code: {regex: "^ICU_DISCHARGE//.*"}}
+  hosp_discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}
+  death: {code: MEDS_DEATH}
+  early_exit:
+    expr: or(icu_discharge, hosp_discharge, death)
+  icu_death:
+    expr: or(death, died_in_hospital)
+
+trigger: icu_admission
+
+windows:
+  first_only:
+    start: null
+    end: trigger
+    start_inclusive: True
+    end_inclusive: False
+    has:
+      icu_admission: (None, 0)
+  early:
+    start: trigger
+    end: start + 24h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      early_exit: (None, 0)
+  input:
+    start: null
+    end: early.end
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  icu_stay:
+    start: trigger
+    end: start -> icu_discharge
+    start_inclusive: True
+    end_inclusive: True
+  before_discharge_72h:
+    start: end - 72h
+    end: icu_stay.end
+    start_inclusive: True
+    end_inclusive: True
+  target:
+    start: null
+    end: before_discharge_72h.start
+    start_inclusive: True
+    end_inclusive: True
+    label: icu_admission

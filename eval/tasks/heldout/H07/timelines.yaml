@@ -1,0 +1,170 @@
+# H07 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9107001
+    probes: [codes.potassium.threshold]
+    note: "creatinine 1.0 at 3 h; serum potassium exactly 6.0 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50971//mEq/L", value: 6.0}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9107002
+    probes: [codes.potassium.threshold]
+    note: "creatinine 1.0 at 3 h; serum potassium 5.9 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50971//mEq/L", value: 5.9}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9107003
+    probes: [codes.potassium, codes.potassium.threshold]
+    note: "creatinine 1.2 at 3 h; whole-blood potassium 6.5 at 40 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.2}
+      - {time: "2170-03-03 00:00", code: "LAB//RESULT//50822//mEq/L", value: 6.5}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9107004
+    probes: [codes.creatinine.threshold, cohort.inclusion.adequate_kidney_function]
+    note: "creatinine 1.0 at 3 h and exactly 1.5 at 20 h; potassium 6.5 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 04:00", code: "LAB//RESULT//50912//mg/dL", value: 1.5}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50971//mEq/L", value: 6.5}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9107005
+    probes: [cohort.inclusion.adequate_kidney_function]
+    note: "no creatinine in the first 24 h (first one 1.0 at 30 h); potassium 6.5 at 35 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 19:00", code: "LAB//RESULT//50971//mEq/L", value: 6.5}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9107006
+    probes: [outcome.censoring]
+    note: "creatinine 1.0 at 3 h; potassium 4.0 at 28 h; discharged home at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 12:00", code: "LAB//RESULT//50971//mEq/L", value: 4.0}
+      - {time: "2170-03-02 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9107007
+    probes: [outcome.boundary]
+    note: "creatinine 1.0 at 3 h; potassium 6.3 exactly 48 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-03 08:00", code: "LAB//RESULT//50971//mEq/L", value: 6.3}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9107008
+    probes: [outcome.window]
+    note: "creatinine 1.0 at 3 h; potassium 6.8 exactly at the prediction time (24 h); 4.0 at 36 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 08:00", code: "LAB//RESULT//50971//mEq/L", value: 6.8}
+      - {time: "2170-03-02 20:00", code: "LAB//RESULT//50971//mEq/L", value: 4.0}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9107009
+    probes: [cohort.inclusion.adequate_kidney_function]
+    note: "[added-after-check] only creatinine 1.0 at the admission minute in the first day; potassium 6.5 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50971//mEq/L", value: 6.5}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9107010
+    probes: [cohort.inclusion.adequate_kidney_function]
+    note: "[convention] [added-after-check] only creatinine 1.0 exactly 24 h after admission in the first day; potassium 6.5 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-02 08:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50971//mEq/L", value: 6.5}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}
+  - subject_id: 9107011
+    probes: [cohort.inclusion.adequate_kidney_function]
+    note: "[added-after-check] creatinine 1.0 at 3 h and 1.6 at 24 h 30 min; potassium 4.0 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 08:30", code: "LAB//RESULT//50912//mg/dL", value: 1.6}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50971//mEq/L", value: 4.0}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9107012
+    probes: [cohort.exclusion.early_exit]
+    note: "[added-after-check] creatinine 1.0 at 3 h; discharged home 20 h after admission"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 04:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+  - subject_id: 9107013
+    probes: [outcome.window]
+    note: "[added-after-check] creatinine 1.0 at 3 h; potassium 6.5 at 48 h 30 min"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-03 08:30", code: "LAB//RESULT//50971//mEq/L", value: 6.5}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: false}
+  - subject_id: 9107014
+    probes: [codes.potassium.threshold, codes.potassium]
+    note: "[added-after-check] creatinine 1.0 at 3 h; whole-blood potassium exactly 6.0 at 30 h"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 11:00", code: "LAB//RESULT//50912//mg/dL", value: 1.0}
+      - {time: "2170-03-02 14:00", code: "LAB//RESULT//50822//mEq/L", value: 6.0}
+      - {time: "2170-03-06 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-02 08:00", label: true}

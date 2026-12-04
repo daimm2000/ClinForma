@@ -1,0 +1,112 @@
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+All labels in the extracted cohort are the same: '0'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+No valid rows found.
+No valid rows found.
+No valid rows found.
+All labels in the extracted cohort are the same: '1'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+No valid rows found.
+All labels in the extracted cohort are the same: '1'. This may indicate an issue with the task logic. Please double-check your configuration file if this is not expected.
+check_task H01: FAIL
+  demo data: 21 rows, 7 positive, 14 patients
+  must-ask outcome.event: also answered under (no other key)
+  must-ask codes.heart_failure: also answered under (no other key)
+  must-ask cohort.sampling: also answered under (no other key)
+  mutants: 19 total, 0 surviving, 6 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/outcome.event.yaml: copy reference.yaml to that file and change only the outcome.event decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/codes.heart_failure.yaml: copy reference.yaml to that file and change only the codes.heart_failure decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/cohort.sampling.yaml: copy reference.yaml to that file and change only the cohort.sampling decision to the other answer (guide §2, alternatives)
+check_task H02: FAIL
+  demo data: 104 rows, 8 positive, 81 patients
+  must-ask cohort.exclusion.limited_life_expectancy: also answered under (no other key)
+  must-ask codes.end_stage_liver_disease: also answered under (no other key)
+  mutants: 16 total, 0 surviving, 4 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/cohort.exclusion.limited_life_expectancy.yaml: copy reference.yaml to that file and change only the cohort.exclusion.limited_life_expectancy decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/codes.end_stage_liver_disease.yaml: copy reference.yaml to that file and change only the codes.end_stage_liver_disease decision to the other answer (guide §2, alternatives)
+check_task H03: PASS
+  demo data: 63 rows, 7 positive, 22 patients
+  mutants: 16 total, 0 surviving, 5 waived, 0 invalid (config no longer runs)
+check_task H04: FAIL
+  demo data: 108 rows, 20 positive, 33 patients
+  must-ask outcome.event: also answered under (no other key)
+  must-ask outcome.censoring: also answered under (no other key)
+  mutants: 14 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/outcome.event.yaml: copy reference.yaml to that file and change only the outcome.event decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/outcome.censoring.yaml: copy reference.yaml to that file and change only the outcome.censoring decision to the other answer (guide §2, alternatives)
+check_task H05: FAIL
+  demo data: 58 rows, 12 positive, 14 patients
+  must-ask codes.ckd_stage_3_5: also answered under (no other key)
+  must-ask outcome.boundary: also answered under (no other key)
+  must-ask cohort.inclusion.ckd_stage_3_5: also answered under (no other key)
+  mutants: 9 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/codes.ckd_stage_3_5.yaml: copy reference.yaml to that file and change only the codes.ckd_stage_3_5 decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/outcome.boundary.yaml: copy reference.yaml to that file and change only the outcome.boundary decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/cohort.inclusion.ckd_stage_3_5.yaml: copy reference.yaml to that file and change only the cohort.inclusion.ckd_stage_3_5 decision to the other answer (guide §2, alternatives)
+check_task H06: PASS
+  demo data: 83 rows, 25 positive, 24 patients
+  mutants: 14 total, 0 surviving, 0 waived, 0 invalid (config no longer runs)
+check_task H07: FAIL
+  demo data: 160 rows, 1 positive, 81 patients
+  must-ask codes.potassium.threshold: also answered under (no other key)
+  must-ask outcome.censoring: also answered under (no other key)
+  mutants: 17 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/codes.potassium.threshold.yaml: copy reference.yaml to that file and change only the codes.potassium.threshold decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/outcome.censoring.yaml: copy reference.yaml to that file and change only the outcome.censoring decision to the other answer (guide §2, alternatives)
+check_task H08: FAIL
+  demo data: 51 rows, 0 positive, 28 patients
+  must-ask codes.glucose: also answered under (no other key)
+  must-ask codes.glucose.threshold: also answered under (no other key)
+  must-ask cohort.inclusion.glucose_range: also answered under (no other key)
+  mutants: 21 total, 0 surviving, 3 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/codes.glucose.yaml: copy reference.yaml to that file and change only the codes.glucose decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/codes.glucose.threshold.yaml: copy reference.yaml to that file and change only the codes.glucose.threshold decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/cohort.inclusion.glucose_range.yaml: copy reference.yaml to that file and change only the cohort.inclusion.glucose_range decision to the other answer (guide §2, alternatives)
+  warning: reference.yaml gives a single label value on the demo data
+check_task H09: PASS
+  demo data: 80 rows, 1 positive, 65 patients
+  mutants: 24 total, 0 surviving, 4 waived, 0 invalid (config no longer runs)
+check_task H10: FAIL
+  demo data: 3 rows, 2 positive, 3 patients
+  must-ask cohort.sampling: also answered under (no other key)
+  must-ask cohort.exclusion.hospice: also answered under (no other key)
+  must-ask codes.cirrhosis: also answered under (no other key)
+  mutants: 12 total, 0 surviving, 0 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/cohort.sampling.yaml: copy reference.yaml to that file and change only the cohort.sampling decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/cohort.exclusion.hospice.yaml: copy reference.yaml to that file and change only the cohort.exclusion.hospice decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/codes.cirrhosis.yaml: copy reference.yaml to that file and change only the codes.cirrhosis decision to the other answer (guide §2, alternatives)
+check_task H11: FAIL
+  demo data: 12 rows, 1 positive, 11 patients
+  must-ask codes.septic_shock: also answered under (no other key)
+  must-ask outcome.boundary: also answered under (no other key)
+  mutants: 10 total, 0 surviving, 1 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/codes.septic_shock.yaml: copy reference.yaml to that file and change only the codes.septic_shock decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/outcome.boundary.yaml: copy reference.yaml to that file and change only the outcome.boundary decision to the other answer (guide §2, alternatives)
+check_task H12: PASS
+  demo data: 14 rows, 3 positive, 5 patients
+  mutants: 14 total, 0 surviving, 0 waived, 0 invalid (config no longer runs)
+check_task H13: FAIL
+  demo data: 79 rows, 34 positive, 79 patients
+  must-ask outcome.censoring: also answered under (no other key)
+  must-ask outcome.boundary: also answered under (no other key)
+  mutants: 16 total, 0 surviving, 5 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/outcome.censoring.yaml: copy reference.yaml to that file and change only the outcome.censoring decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/outcome.boundary.yaml: copy reference.yaml to that file and change only the outcome.boundary decision to the other answer (guide §2, alternatives)
+check_task H14: FAIL
+  demo data: 147 rows, 13 positive, 53 patients
+  must-ask codes.icu_admission: also answered under (no other key)
+  must-ask outcome.censoring: also answered under (no other key)
+  must-ask cohort.exclusion.icu_in_first_24h: also answered under (no other key)
+  mutants: 11 total, 0 surviving, 2 waived, 0 invalid (config no longer runs)
+  ERROR: no alternatives/codes.icu_admission.yaml: copy reference.yaml to that file and change only the codes.icu_admission decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/outcome.censoring.yaml: copy reference.yaml to that file and change only the outcome.censoring decision to the other answer (guide §2, alternatives)
+  ERROR: no alternatives/cohort.exclusion.icu_in_first_24h.yaml: copy reference.yaml to that file and change only the cohort.exclusion.icu_in_first_24h decision to the other answer (guide §2, alternatives)
+check_task H15: PASS
+  demo data: 104 rows, 55 positive, 60 patients
+  mutants: 15 total, 0 surviving, 2 waived, 0 invalid (config no longer runs)

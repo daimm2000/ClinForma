@@ -1,0 +1,50 @@
+# Second reference for H06: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  admission:
+    code:
+      regex: "^HOSPITAL_ADMISSION//.*"
+  discharge:
+    code:
+      regex: "^HOSPITAL_DISCHARGE//.*"
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+  death:
+    code: MEDS_DEATH
+  birth:
+    code: MEDS_BIRTH
+  asthma_or_copd:
+    code:
+      regex: "^DIAGNOSIS//ICD//(9CM//(49[123]|496)|10CM//J4[45])"
+  admission_or_death:
+    expr: or(admission, death)
+trigger: admission
+windows:
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  adult:
+    start: null
+    end: trigger - 6570d
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      birth: (1, None)
+  asthma_or_copd_history:
+    start: null
+    end: index_stay.end
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      asthma_or_copd: (1, None)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: True
+    end_inclusive: True
+    label: admission_or_death

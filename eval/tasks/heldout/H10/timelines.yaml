@@ -1,0 +1,162 @@
+# H10 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9110001
+    probes: [cohort.sampling]
+    note: "first stay with alcoholic cirrhosis (K70.31); readmitted with cirrhosis 100 days later; dies 200 days after the first discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//K7031"}
+      - {time: "2170-06-13 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-06-17 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-06-17 14:00", code: "DIAGNOSIS//ICD//10CM//K7031"}
+      - {time: "2170-09-21 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: true}
+  - subject_id: 9110002
+    probes: [cohort.sampling]
+    note: "[added-after-check] first stay without cirrhosis; second stay 50 days later is the first with a cirrhosis code (571.5) and is the index stay; dies 99 days after the second discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//4019"}
+      - {time: "2170-04-24 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-04-28 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-04-28 14:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-08-06 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-04-28 14:00", label: true}
+  - subject_id: 9110003
+    probes: [cohort.exclusion.hospice]
+    note: "cirrhosis (K74.69); discharged to hospice; dies 20 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//K7469"}
+      - {time: "2170-03-25 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9110004
+    probes: [outcome.boundary]
+    note: "alcoholic cirrhosis (571.2); discharged at 00:00, dies exactly 365 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 00:00", code: "DIAGNOSIS//ICD//9CM//5712"}
+      - {time: "2171-03-05 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 00:00", label: true}
+  - subject_id: 9110005
+    probes: [outcome.boundary, outcome.window]
+    note: "cirrhosis (K74.60); discharged at 00:00, dies 366 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 00:00", code: "DIAGNOSIS//ICD//10CM//K7460"}
+      - {time: "2171-03-06 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 00:00", label: false}
+  - subject_id: 9110006
+    probes: [codes.cirrhosis]
+    note: "only alcoholic hepatitis (K70.10) coded; dies 30 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//K7010"}
+      - {time: "2170-04-04 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9110007
+    probes: [codes.cirrhosis]
+    note: "only hepatic failure (K72.90) coded; dies 30 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//K7290"}
+      - {time: "2170-04-04 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9110008
+    probes: [outcome.censoring]
+    note: "cirrhosis (571.5); record ends with a lab 100 days after discharge, no death"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-06-13 14:00", code: "LAB//RESULT//50983//mEq/L", value: 139}
+    expected:
+      - {prediction_time: "2170-03-05 14:00", label: false}
+  - subject_id: 9110009
+    probes: [cohort.exclusion.hospice, cohort.sampling]
+    note: "[added-after-check] first stay: admission, discharge to hospice and cirrhosis code all at the same minute; dies 20 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-01 08:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-03-21 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9110010
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "[added-after-check] first stay with alcoholic cirrhosis (K70.31) ends with death in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//10CM//K7031"}
+      - {time: "2170-03-05 14:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9110011
+    probes: [outcome.window]
+    note: "[added-after-check] cirrhosis (571.5); discharged home at 00:00 and the death record carries the same minute (a death on the day of discharge; counts)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-02-25 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-05 00:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-03-05 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-05 00:00", label: true}
+  - subject_id: 9110012
+    probes: [cohort.sampling]
+    note: "[added-after-check] single stay whose admission, home discharge and cirrhosis code (571.5) are at the same minute; dies 19 days 16 hours later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-01 08:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-03-21 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-01 08:00", label: true}
+  - subject_id: 9110013
+    probes: [cohort.sampling, cohort.exclusion.hospice]
+    note: "[added-after-check] first stay with cirrhosis (571.5) ends with discharge to hospice; a later stay with cirrhosis 100 days later is discharged home; dies 95 days 10 hours after the later discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-05 14:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-05 14:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-06-13 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-06-17 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-06-17 14:00", code: "DIAGNOSIS//ICD//9CM//5715"}
+      - {time: "2170-09-21 00:00", code: "MEDS_DEATH"}
+    expected: []

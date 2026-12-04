@@ -1,0 +1,34 @@
+# Second reference for H15: written by gemini-3.8-flash from hidden_spec.yaml alone
+# (python -m clinforma.eval.second_reference). Compare with: python -m clinforma.eval.compare_refs
+predicates:
+  emergency_admission:
+    code:
+      regex: '^HOSPITAL_ADMISSION//EW EMER\.//'
+  icu_admission:
+    code:
+      regex: '^ICU_ADMISSION//'
+  birth:
+    code: MEDS_BIRTH
+trigger: emergency_admission
+windows:
+  adult:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      birth: (None, 0)
+  icu_exclusion:
+    start: end - 24h
+    end: trigger
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_admission: (None, 0)
+  target:
+    start: trigger
+    end: start + 12h
+    start_inclusive: False
+    end_inclusive: True
+    index_timestamp: start
+    label: icu_admission

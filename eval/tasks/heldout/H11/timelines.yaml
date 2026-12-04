@@ -1,0 +1,182 @@
+# H11 hidden boundary patients. Written by the authoring session from hidden_spec.yaml alone;
+# event times computed with Python, expected rows assigned by hand from hidden_spec.yaml.
+patients:
+  - subject_id: 9111001
+    probes: [codes.septic_shock]
+    note: "[added-after-check] ICU stay; severe sepsis without shock (R65.20) coded, not a septic shock code; dies 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6520"}
+      - {time: "2170-03-16 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9111002
+    probes: [codes.septic_shock]
+    note: "[added-after-check] ICU stay; severe sepsis (995.92) coded, not a septic shock code; alive, lab 60 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//9CM//99592"}
+      - {time: "2170-05-05 14:00", code: "LAB//RESULT//50983//mEq/L", value: 140}
+    expected: []
+  - subject_id: 9111003
+    probes: [codes.septic_shock]
+    note: "ICU stay; only sepsis unspecified organism (A41.9) coded; dies 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//A419"}
+      - {time: "2170-03-16 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9111004
+    probes: [outcome.boundary]
+    note: "ICU stay; septic shock (R65.21); discharged at 00:00, dies exactly 30 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 00:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-04-05 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-06 00:00", label: true}
+  - subject_id: 9111005
+    probes: [outcome.boundary, outcome.window]
+    note: "ICU stay; septic shock (785.52); discharged at 00:00, dies 31 days later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 00:00", code: "DIAGNOSIS//ICD//9CM//78552"}
+      - {time: "2170-04-06 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-06 00:00", label: false}
+  - subject_id: 9111006
+    probes: [cohort.inclusion.icu_stay]
+    note: "no ICU stay; septic shock (R65.21) coded; dies 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-03-16 00:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9111007
+    probes: [cohort.inclusion.septic_shock]
+    note: "first stay: ICU and septic shock; second stay 60 days later: ICU but no septic shock code; dies 10 days after the second discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-05-05 14:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-05-05 16:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-05-07 14:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-05-10 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-05-10 14:00", code: "DIAGNOSIS//ICD//9CM//4019"}
+      - {time: "2170-05-20 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: false}
+  - subject_id: 9111008
+    probes: [cohort.exclusion.in_hospital_death]
+    note: "ICU stay; septic shock (R65.21); dies in hospital"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-03-06 14:00", code: "MEDS_DEATH"}
+    expected: []
+  - subject_id: 9111009
+    probes: [cohort.inclusion.icu_stay]
+    note: "[added-after-check] ICU admission at the same minute as the hospital admission; septic shock (R65.21); dies 10 days after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-03-16 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+  - subject_id: 9111010
+    probes: [outcome.window]
+    note: "[added-after-check] ICU stay; septic shock (R65.21); discharged home at 00:00 and the death record carries the same minute (a death on the day of discharge; counts)"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 00:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 00:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-03-06 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-06 00:00", label: true}
+  - subject_id: 9111011
+    probes: [cohort.exclusion.hospice]
+    note: "[added-after-check] ICU stay; septic shock (R65.21); discharged to hospice; dies 9 days 10 hours after discharge"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-03-16 00:00", code: "MEDS_DEATH"}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+  - subject_id: 9111012
+    probes: [outcome.censoring]
+    note: "[added-after-check] ICU stay; septic shock (785.52); discharged home; record ends with a lab 14 days after discharge, no death"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//9CM//78552"}
+      - {time: "2170-03-20 14:00", code: "LAB//RESULT//50983//mEq/L", value: 140}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: false}
+  - subject_id: 9111013
+    probes: [cohort.exclusion.acute_hospital_transfer]
+    note: "[added-after-check] ICU stay; septic shock (R65.21); transferred to another acute hospital; dies 4 days 10 hours later"
+    events:
+      - {time: null, code: "GENDER//M"}
+      - {time: "2100-01-01 00:00", code: "MEDS_BIRTH"}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 12:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//ACUTE HOSPITAL"}
+      - {time: "2170-03-06 14:00", code: "DIAGNOSIS//ICD//10CM//R6521"}
+      - {time: "2170-03-11 00:00", code: "MEDS_DEATH"}
+    expected: []

@@ -1,0 +1,4 @@
+- key: codes.icu_admission
+  answer: Only true intensive care units count; Neuro Stepdown and Neuro Intermediate admissions are not ICU admissions, for the exclusion or the outcome.
+- key: outcome.censoring
+  answer: Patients discharged or dying during the 48 hours without an ICU admission stay in and count as not transferred.
