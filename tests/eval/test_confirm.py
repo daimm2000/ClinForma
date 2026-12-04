@@ -677,6 +677,14 @@ def test_r_below_three_shows_run_zero_beside_and_the_attempt_log(tmp_path):
     assert data["runs"] == 2 and data["run0"]["P"]["k"] == 6
     md = (b / "confirm.md").read_text()
     assert "### Run 0 alone" in md and "2026-12-06T10:00:00" in md
+    # plan §14: run 0 alone is not the confirmatory data; it gets the interim words and no non-inferiority verdict
+    assert data["hypotheses"]["P"]["verdict"] == "supported"                 # R = 2: the confirmatory analysis
+    assert data["run0"]["P"]["verdict"] == "rejected in the claimed direction"
+    assert data["run0"]["H3"]["non_inferior"] is None and data["run0"]["H3"]["verdict"] != "supported"
+    assert all(data["run0"][m]["sentence"].startswith(cf.INTERIM) for m in cf.MEMBERS)
+    run0 = md.split("### Run 0 alone", 1)[1].split("\n### ", 1)[0]
+    assert "not confirmatory" in run0 and "Verdict (interim, run 1 of 3)" in run0
+    assert "supported" not in run0
 
 
 def test_s3_gives_every_table_on_the_corrected_references(tmp_path):

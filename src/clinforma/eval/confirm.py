@@ -944,8 +944,9 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
         "sensitivity": sens,
     }
     if run0_beside and not interim and 1 < runs < MAX_RUNS:
+        # run 0 alone is not the confirmatory data (plan §14): interim words, no non-inferiority verdict
         out["run0"] = analyse(rows, labels=labels, runs=1, crashed=crashed, unresolved=unresolved, coverage=coverage,
-                              run0_beside=False)["hypotheses"]
+                              interim=True, run0_beside=False)["hypotheses"]
     return out
 
 
@@ -1104,7 +1105,10 @@ def markdown(res: Mapping, title: str = "") -> str:
     if show and h2_left:
         L.append(f"\nH2 leaves out (a system has no recall on them): {', '.join(h2_left)}")
     if "run0" in res:
-        L += ["", "### Run 0 alone", ""] + _hypothesis_table(res["run0"], labels, False)
+        L += ["", f"### Run 0 alone ({INTERIM}: not confirmatory)", "",
+              "Run 0 alone is not the confirmatory data (analysis plan §14): its verdicts are worded as the interim "
+              "analysis words them, and its non-inferiority check is not made.", ""]
+        L += _hypothesis_table(res["run0"], labels, True)
     if show:
         L += ["", "### Per-task values", "",
               f"| Task | P | H1 | H2 {f} vs {s} | H2 {a} vs {s} | H3 log ratio |", "|---|---|---|---|---|---|"]
