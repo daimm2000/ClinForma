@@ -1,0 +1,238 @@
+{
+ "wave": {
+  "outcome": "repaired",
+  "reason": "attempt 1 accepted",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 59985,
+  "tokens": 28391,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": true,
+   "C": false
+  },
+  "n_patients": 2,
+  "failing": [
+   0,
+   1
+  ],
+  "verdicts": {
+   "0": "config_bug",
+   "1": "config_bug"
+  },
+  "attempts": [
+   {
+    "n": 1,
+    "base_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+    "candidate_sha": "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c",
+    "demo_ok": true,
+    "g1": true,
+    "g2": true,
+    "g3": true,
+    "accepted": true
+   }
+  ],
+  "accepted_sha": "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c"
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 8,
+  "n_rows": 7,
+  "anchors": {
+   "hospital": {
+    "inside": 7
+   },
+   "icu": {
+    "inside": 7
+   }
+  },
+  "every_stay": 7,
+  "death_after_min_minutes": 4380
+ },
+ "stays_match": "ICU",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "Spec ties the trigger, gap and outcome to ICU stays and ICU discharge."
+   },
+   {
+    "rule": "B",
+    "applies": true,
+    "reason": "The gap requires the ICU stay to continue until 48 h after admission, or stays ending earlier are left out."
+   },
+   {
+    "rule": "C",
+    "applies": false,
+    "reason": "The spec samples every ICU stay, not only the first."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "icu",
+    "probes": [
+     "outcome.censoring",
+     "timing.gap",
+     "outcome.window"
+    ],
+    "note": "Dies in the ICU on day 4, after the 48 h mark, with no ICU or hospital discharge record, so the stay lasted past 48 h and keeps its sample.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 06:00",
+      "code": "ED_REGISTRATION",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 09:00",
+      "code": "ED_OUT",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 10:00",
+      "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 14:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-02 10:00"
+    ],
+    "no_sample_at": [],
+    "no_samples": false
+   },
+   {
+    "rule": "B",
+    "record": "admitted_again_while_open",
+    "stay": "icu",
+    "probes": [
+     "timing.gap"
+    ],
+    "note": "A second ICU admission 30 h after the first, while the first stay is still open, means the first stay did not continue to 48 h, so it gives no sample.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "1970-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-06-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-06-01 10:00",
+      "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+      "value": null
+     },
+     {
+      "time": "2150-06-02 16:00",
+      "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+      "value": null
+     },
+     {
+      "time": "2150-06-05 12:00",
+      "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+      "value": null
+     },
+     {
+      "time": "2150-06-06 10:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [
+     "2150-06-02 10:00"
+    ],
+    "no_samples": false
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [],
+   "1": [
+    [
+     "2150-06-02 10:00",
+     false
+    ],
+    [
+     "2150-06-03 16:00",
+     false
+    ]
+   ]
+  },
+  "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c": {
+   "0": [
+    [
+     "2150-03-02 10:00",
+     true
+    ]
+   ],
+   "1": [
+    [
+     "2150-06-03 16:00",
+     false
+    ]
+   ]
+  }
+ },
+ "verdict_reasons": {
+  "0": {
+   "verdict": "config_bug",
+   "key": "outcome.window",
+   "reason": "Rule A: death ends the ICU stay, so the window and the 48 h requirement should end at MEDS_DEATH when no ICU discharge exists; the death on day 4 is after 48 h, so the stay keeps its sample (positive), but the config produced no rows."
+  },
+  "1": {
+   "verdict": "config_bug",
+   "key": "timing.gap",
+   "reason": "Rule B: the second ICU admission at 30 h means the first stay did not continue to 48 h, so the 48 h requirement is not met and the first stay should give no sample, but the config kept it."
+  }
+ },
+ "problems": [
+  "The auditor ran test patients with irregular stay records on your config. For each patient below, the spec read with the record rules decides whether a sample exists at the stated times, so the config must change. Only the stated times are checked; labels and other rows are not.\n\n# Record rules\n\nReal stay records are less tidy than ordinary test patients. A record can stop at a death with no end record of the stay after it; a patient can be admitted again before an earlier stay's end record, or at the same minute; an end record can appear twice. A config that is right on tidy patients can drop, keep or add samples on such records. The team reads such records with three rules. A stay is a hospital stay (from a HOSPITAL_ADMISSION// event to the next HOSPITAL_DISCHARGE// event) or an ICU stay (from an ICU_ADMISSION// event to the next ICU_DISCHARGE// event); two stays \"of one kind\" are two hospital stays or two ICU stays.\n\nA. Death ends a stay. A patient who dies during a stay has left it at the death, even when no end record of the stay follows. Whatever the spec measures until a stay ends (an outcome counted until the stay ends, a requirement that the stay lasts) takes the death as that end. A prediction time that the spec puts at an end record, such as at discharge, needs that record: a stay that ends in death without one gives no sample at a discharge. A prediction time that the spec puts at the end of the stay, whatever ends it, falls at the death.\n\nB. A new admission ends a stay that must continue. When the spec requires the patient to still be in a stay up to some time (a minimum length of stay, or a period after the prediction time that leaves out stays ending early), an admission of the same kind before that time means that the earlier stay did not continue: a patient cannot be in two stays of one kind at once, so the record treats the earlier stay as over. The requirement is then not met, as if the stay had ended at that admission. This holds for requirements that a stay continue, not for the outcome window. Such a requirement asks whether the patient was still in that stay, and a new admission answers no. The outcome window asks whether the outcome happens before the window ends; the spec names what ends the window, and a new admission is neither one of those events nor the outcome, so it neither ends nor shortens the window.\n\nC. The first stay keeps one sample. When the spec samples only each patient's first stay (or first admission), that stay starts at the earliest admission and ends at its first end record. An admission at the minute of that end record (a transfer), an admission before it (an overlapping stay), or a second end record after it with no admission between: none of these removes the first stay's sample, and none adds another sample.\n\nThe spec overrides a rule only where it states what happens on that very kind of record, for example how a transfer between units is counted. A spec that names only a discharge as the end of a stay does not say what happens when no discharge is recorded; rule A decides that case.\n\n## Patient #0 (rule A, ICU stay, death_without_discharge; tests: outcome.censoring, timing.gap, outcome.window): Dies in the ICU on day 4, after the 48 h mark, with no ICU or hospital discharge record, so the stay lasted past 48 h and keeps its sample.\n  events:\n    (static)         GENDER//M\n    1960-01-01 00:00 MEDS_BIRTH\n    2150-03-01 06:00 ED_REGISTRATION\n    2150-03-01 08:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-01 09:00 ED_OUT\n    2150-03-01 10:00 ICU_ADMISSION//Medical Intensive Care Unit (MICU)\n    2150-03-05 14:00 MEDS_DEATH\n  states: a sample at 2150-03-02 10:00\n  the config produced: no rows\n  auditor: outcome.window: Rule A: death ends the ICU stay, so the window and the 48 h requirement should end at MEDS_DEATH when no ICU discharge exists; the death on day 4 is after 48 h, so the stay keeps its sample (positive), but the config produced no rows.\n\n## Patient #1 (rule B, ICU stay, admitted_again_while_open; tests: timing.gap): A second ICU admission 30 h after the first, while the first stay is still open, means the first stay did not continue to 48 h, so it gives no sample.\n  events:\n    (static)         GENDER//F\n    1970-01-01 00:00 MEDS_BIRTH\n    2150-06-01 08:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-06-01 10:00 ICU_ADMISSION//Medical Intensive Care Unit (MICU)\n    2150-06-02 16:00 ICU_ADMISSION//Medical Intensive Care Unit (MICU)\n    2150-06-05 12:00 ICU_DISCHARGE//Medical Intensive Care Unit (MICU)\n    2150-06-06 10:00 HOSPITAL_DISCHARGE//HOME\n  states: no sample at 2150-06-02 10:00\n  the config produced: 2150-06-02 10:00 negative, 2150-06-03 16:00 negative\n  auditor: timing.gap: Rule B: the second ICU admission at 30 h means the first stay did not continue to 48 h, so the 48 h requirement is not met and the first stay should give no sample, but the config kept it.\n\nThese patients have irregular records; change only how the config handles them: its rows on ordinary patients and on the demo data must stay the same."
+ ],
+ "candidates": {
+  "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c": "predicates:\n  icu_admission: {code: {regex: \"^ICU_ADMISSION//.*\"}}\n  icu_discharge: {code: {regex: \"^ICU_DISCHARGE//.*\"}}\n  hospital_discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  icu_end:\n    expr: or(icu_discharge, death)\ntrigger: icu_admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  early_hospital_discharge:\n    start: trigger\n    end: start + 24h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      hospital_discharge: (None, 0)\n  gap:\n    start: trigger\n    end: start + 48h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      death: (None, 0)\n      icu_discharge: (None, 0)\n      icu_admission: (None, 0)\n  target:\n    start: input.end\n    end: start -> icu_end\n    start_inclusive: False\n    end_inclusive: True\n    label: death\n"
+ },
+ "guards": [
+  {
+   "n": 1,
+   "g1_failing": [],
+   "g1_error": null,
+   "demo_rows_v1": 74,
+   "demo_rows_candidate": 74,
+   "g3_failing": [],
+   "g3_error": null
+  }
+ ]
+}

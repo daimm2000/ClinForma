@@ -1,0 +1,1274 @@
+{
+ "run_id": "20261204-181220-adaptive-readmission_30d_plain-r1-f432",
+ "system": "adaptive",
+ "request": "Predict 30-day hospital readmission at the time of hospital discharge.",
+ "task_id": "readmission_30d_plain",
+ "run_index": 1,
+ "status": "done",
+ "stopped": "audit_pass",
+ "error": null,
+ "spec": {
+  "version": "1.0",
+  "request": "Predict 30-day hospital readmission at the time of hospital discharge.",
+  "fields": {
+   "cohort.trigger": {
+    "key": "cohort.trigger",
+    "value": "Hospital discharge: predicate ^HOSPITAL_DISCHARGE//.*; each discharge event is a candidate sample",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Prediction is at hospital discharge.",
+    "evidence": []
+   },
+   "cohort.sampling": {
+    "key": "cohort.sampling",
+    "value": "Use only each patient's first hospital admission; later admissions are not samples.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Should every hospital discharge be a sample, or only each patient's first discharge?",
+    "evidence": []
+   },
+   "timing.prediction_time": {
+    "key": "timing.prediction_time",
+    "value": "At the hospital discharge time (index_timestamp = end of index stay, the discharge)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Stated.",
+    "evidence": []
+   },
+   "timing.input_window": {
+    "key": "timing.input_window",
+    "value": "All data from start of record up to and including the discharge time",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Does not change any label or cohort membership.",
+    "evidence": []
+   },
+   "timing.gap": {
+    "key": "timing.gap",
+    "value": "No gap; target window begins right at discharge",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Usual default; deaths after discharge are handled by outcome.censoring.",
+    "evidence": []
+   },
+   "outcome.event": {
+    "key": "outcome.event",
+    "value": "Any hospital admission (^HOSPITAL_ADMISSION//.*) after the index discharge",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Readmission.",
+    "evidence": []
+   },
+   "outcome.window": {
+    "key": "outcome.window",
+    "value": "Starts at index discharge (exclusive), ends discharge + 30d (720 h)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "30 days after discharge.",
+    "evidence": []
+   },
+   "outcome.boundary": {
+    "key": "outcome.boundary",
+    "value": "An admission exactly 30 days after discharge is too late to count; it has to come earlier.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Does a readmission exactly 30 days (720 h) after discharge count as positive?",
+    "evidence": []
+   },
+   "outcome.censoring": {
+    "key": "outcome.censoring",
+    "value": "If the patient dies or the record ends within 30 days without a new admission, count it as not readmitted.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: If a patient is discharged alive but dies (or the record ends) within 30 days without being readmitted, should the sample be labeled negative or left out?",
+    "evidence": []
+   },
+   "cohort.exclusion.in_hospital_death": {
+    "key": "cohort.exclusion.in_hospital_death",
+    "value": "Exclude stays ending in death: no HOSPITAL_DISCHARGE//DIED in the index stay (admission to discharge, inclusive)",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Usual default for discharge prediction; a patient who died cannot be readmitted.",
+    "evidence": []
+   }
+  }
+ },
+ "questions": [
+  {
+   "draft": {
+    "key": "outcome.censoring",
+    "question": "If a patient is discharged alive but dies (or the record ends) within 30 days without being readmitted, should the sample be labeled negative or left out?",
+    "alternatives": [
+     "Label negative (keep the sample)",
+     "Leave the sample out"
+    ],
+    "patient": {
+     "note": "Discharged home, dies 15 days later, no readmission.",
+     "events": [
+      {
+       "time": "1980-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-03-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-03-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-03-20 00:00",
+       "code": "MEDS_DEATH",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "If the patient dies or the record ends within 30 days without a new admission, count it as not readmitted."
+  },
+  {
+   "draft": {
+    "key": "cohort.sampling",
+    "question": "Should every hospital discharge be a sample, or only each patient's first discharge?",
+    "alternatives": [
+     "Every discharge is a sample",
+     "Only the first discharge per patient"
+    ],
+    "patient": {
+     "note": "Two stays; the second discharge is followed by no readmission.",
+     "events": [
+      {
+       "time": "1980-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-03-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-03-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-03-20 09:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-03-25 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Use only each patient's first hospital admission; later admissions are not samples."
+  },
+  {
+   "draft": {
+    "key": "outcome.boundary",
+    "question": "Does a readmission exactly 30 days (720 h) after discharge count as positive?",
+    "alternatives": [
+     "Yes, day 30 is included",
+     "No, only strictly before day 30"
+    ],
+    "patient": {
+     "note": "Readmitted exactly 30 days after discharge.",
+     "events": [
+      {
+       "time": "1980-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-03-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-03-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-04-04 12:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "negative"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "An admission exactly 30 days after discharge is too late to count; it has to come earlier."
+  }
+ ],
+ "rejected_questions": [],
+ "configs": [
+  {
+   "version": 1,
+   "yaml": "predicates:\n  admission:\n    code: {regex: \"^HOSPITAL_ADMISSION//.*\"}\n  discharge:\n    code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}\n  died_in_hospital:\n    code: HOSPITAL_DISCHARGE//DIED\ntrigger: discharge\nwindows:\n  input:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      admission: (1, 1)\n      died_in_hospital: (None, 0)\n  target:\n    start: input.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: False\n    label: admission\n",
+   "by": "implementer",
+   "reason": "draft",
+   "demo": {
+    "ok": true,
+    "rows": 95,
+    "positive": 15,
+    "patients": 95
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 7,
+    "n_passed": 7,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.boundary",
+       "cohort.sampling"
+      ],
+      "note": "Readmission exactly 30d after first discharge does not count, so label false; second discharge is not a sample.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-10 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-10 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "outcome.boundary",
+       "outcome.window"
+      ],
+      "note": "Readmission 1 minute before day 30 counts, label true.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-10 12:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-10 12:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "cohort.sampling",
+       "outcome.event"
+      ],
+      "note": "Two stays with a readmission in 18 days: only the first discharge is a sample.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-05-02 09:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-05-02 09:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "cohort.sampling",
+       "outcome.window"
+      ],
+      "note": "Second admission far beyond 30 days: first row negative, no row for the second stay.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-05-02 09:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-05-02 09:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "cohort.exclusion.in_hospital_death"
+      ],
+      "note": "Died in the index stay: excluded.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "outcome.censoring"
+      ],
+      "note": "Discharged alive, dies 10 days later without readmission: negative, not excluded.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-07-05 10:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-07-05 10:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "outcome.censoring"
+      ],
+      "note": "Record ends at discharge: negative, not excluded.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-08-06 10:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-08-06 10:00",
+        false
+       ]
+      ],
+      "diff": ""
+     }
+    ]
+   }
+  },
+  {
+   "version": 2,
+   "yaml": "predicates:\n  admission:\n    code: {regex: \"^HOSPITAL_ADMISSION//.*\"}\n  discharge:\n    code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}\n  died_in_hospital:\n    code: HOSPITAL_DISCHARGE//DIED\ntrigger: discharge\nwindows:\n  input:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      admission: (1, None)\n      died_in_hospital: (None, 0)\n  first_stay:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: False\n    has:\n      discharge: (None, 0)\n  target:\n    start: input.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: False\n    label: admission\n",
+   "by": "implementer",
+   "reason": "repair",
+   "demo": {
+    "ok": true,
+    "rows": 95,
+    "positive": 15,
+    "patients": 95
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 7,
+    "n_passed": 7,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.boundary",
+       "cohort.sampling"
+      ],
+      "note": "Readmission exactly 30d after first discharge does not count, so label false; second discharge is not a sample.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-10 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-10 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "outcome.boundary",
+       "outcome.window"
+      ],
+      "note": "Readmission 1 minute before day 30 counts, label true.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-10 12:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-10 12:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "cohort.sampling",
+       "outcome.event"
+      ],
+      "note": "Two stays with a readmission in 18 days: only the first discharge is a sample.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-05-02 09:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-05-02 09:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "cohort.sampling",
+       "outcome.window"
+      ],
+      "note": "Second admission far beyond 30 days: first row negative, no row for the second stay.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-05-02 09:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-05-02 09:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "cohort.exclusion.in_hospital_death"
+      ],
+      "note": "Died in the index stay: excluded.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "outcome.censoring"
+      ],
+      "note": "Discharged alive, dies 10 days later without readmission: negative, not excluded.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-07-05 10:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-07-05 10:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "outcome.censoring"
+      ],
+      "note": "Record ends at discharge: negative, not excluded.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-08-06 10:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-08-06 10:00",
+        false
+       ]
+      ],
+      "diff": ""
+     }
+    ]
+   }
+  }
+ ],
+ "final_config": "predicates:\n  admission:\n    code: {regex: \"^HOSPITAL_ADMISSION//.*\"}\n  discharge:\n    code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}\n  died_in_hospital:\n    code: HOSPITAL_DISCHARGE//DIED\ntrigger: discharge\nwindows:\n  input:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      admission: (1, None)\n      died_in_hospital: (None, 0)\n  first_stay:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: False\n    has:\n      discharge: (None, 0)\n  target:\n    start: input.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: False\n    label: admission\n",
+ "pre_audit_config": "predicates:\n  admission:\n    code: {regex: \"^HOSPITAL_ADMISSION//.*\"}\n  discharge:\n    code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}\n  died_in_hospital:\n    code: HOSPITAL_DISCHARGE//DIED\ntrigger: discharge\nwindows:\n  input:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      admission: (1, 1)\n      died_in_hospital: (None, 0)\n  target:\n    start: input.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: False\n    label: admission\n",
+ "audit_patients": [
+  {
+   "probes": [
+    "outcome.boundary",
+    "cohort.sampling"
+   ],
+   "note": "Readmission exactly 30d after first discharge does not count, so label false; second discharge is not a sample.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-04-09 12:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-04-12 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-10 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary",
+    "outcome.window"
+   ],
+   "note": "Readmission 1 minute before day 30 counts, label true.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-04-09 11:59",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-04-12 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-10 12:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.sampling",
+    "outcome.event"
+   ],
+   "note": "Two stays with a readmission in 18 days: only the first discharge is a sample.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-04-28 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-05-02 09:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-05-20 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-05-25 09:00",
+     "code": "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-05-02 09:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.sampling",
+    "outcome.window"
+   ],
+   "note": "Second admission far beyond 30 days: first row negative, no row for the second stay.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-04-28 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-05-02 09:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-09-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-09-05 09:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-05-02 09:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.exclusion.in_hospital_death"
+   ],
+   "note": "Died in the index stay: excluded.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-06-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-06-04 15:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    },
+    {
+     "time": "2150-06-04 15:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "outcome.censoring"
+   ],
+   "note": "Discharged alive, dies 10 days later without readmission: negative, not excluded.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-07-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-07-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-07-15 00:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-07-05 10:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.censoring"
+   ],
+   "note": "Record ends at discharge: negative, not excluded.",
+   "events": [
+    {
+     "time": "2080-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-08-01 10:00",
+     "code": "HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL",
+     "value": null
+    },
+    {
+     "time": "2150-08-06 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-08-06 10:00",
+     "label": false
+    }
+   ]
+  }
+ ],
+ "audit_reports": [
+  {
+   "ok": true,
+   "error": null,
+   "n_patients": 7,
+   "n_passed": 7,
+   "results": [
+    {
+     "index": 0,
+     "subject_id": 9800001,
+     "probes": [
+      "outcome.boundary",
+      "cohort.sampling"
+     ],
+     "note": "Readmission exactly 30d after first discharge does not count, so label false; second discharge is not a sample.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-10 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-10 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 1,
+     "subject_id": 9800002,
+     "probes": [
+      "outcome.boundary",
+      "outcome.window"
+     ],
+     "note": "Readmission 1 minute before day 30 counts, label true.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-10 12:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-10 12:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 2,
+     "subject_id": 9800003,
+     "probes": [
+      "cohort.sampling",
+      "outcome.event"
+     ],
+     "note": "Two stays with a readmission in 18 days: only the first discharge is a sample.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-05-02 09:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-05-02 09:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 3,
+     "subject_id": 9800004,
+     "probes": [
+      "cohort.sampling",
+      "outcome.window"
+     ],
+     "note": "Second admission far beyond 30 days: first row negative, no row for the second stay.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-05-02 09:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-05-02 09:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 4,
+     "subject_id": 9800005,
+     "probes": [
+      "cohort.exclusion.in_hospital_death"
+     ],
+     "note": "Died in the index stay: excluded.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 5,
+     "subject_id": 9800006,
+     "probes": [
+      "outcome.censoring"
+     ],
+     "note": "Discharged alive, dies 10 days later without readmission: negative, not excluded.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-07-05 10:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-07-05 10:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 6,
+     "subject_id": 9800007,
+     "probes": [
+      "outcome.censoring"
+     ],
+     "note": "Record ends at discharge: negative, not excluded.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-08-06 10:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-08-06 10:00",
+       false
+      ]
+     ],
+     "diff": ""
+    }
+   ]
+  }
+ ],
+ "repair_rounds": 0,
+ "triage": {
+  "selected": [],
+  "skipped": [
+   {
+    "specialist": "cardiology",
+    "reason": "No cardiac concept in the request."
+   },
+   {
+    "specialist": "critical_care",
+    "reason": "Readmission and in-hospital death are generic events handled by the planner; no ICU or sepsis concept."
+   },
+   {
+    "specialist": "lab",
+    "reason": "No lab or vital-sign criterion."
+   },
+   {
+    "specialist": "nephrology",
+    "reason": "No kidney concept."
+   },
+   {
+    "specialist": "pharmacy",
+    "reason": "No medication criterion."
+   }
+  ],
+  "concepts": [],
+  "keys": [
+   {
+    "key": "cohort.trigger",
+    "settled": true,
+    "stated": "hospital discharge"
+   },
+   {
+    "key": "cohort.sampling",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.prediction_time",
+    "settled": true,
+    "stated": "at hospital discharge"
+   },
+   {
+    "key": "timing.input_window",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.gap",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.event",
+    "settled": true,
+    "stated": "hospital readmission"
+   },
+   {
+    "key": "outcome.window",
+    "settled": true,
+    "stated": "30 days after discharge"
+   },
+   {
+    "key": "outcome.boundary",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.censoring",
+    "settled": false,
+    "stated": ""
+   }
+  ],
+  "called": [],
+  "policy": "adaptive"
+ },
+ "nodes": [
+  {
+   "node": "triage",
+   "status": "done",
+   "summary": "open: cohort.sampling, timing.input_window, timing.gap, outcome.boundary, outcome.censoring; specialists called: none",
+   "seconds": 0.0
+  },
+  {
+   "node": "proposals",
+   "status": "done",
+   "summary": "1 proposers, 10 fields, 3 candidate questions",
+   "seconds": 0.0
+  },
+  {
+   "node": "questions",
+   "status": "done",
+   "summary": "3 asked (1 left)",
+   "seconds": 0.0
+  },
+  {
+   "node": "implement+audit",
+   "status": "done",
+   "summary": "config runs on the demo data; 7 audit patients",
+   "seconds": 0.52
+  }
+ ],
+ "usage": {
+  "token_cap": 600000,
+  "total": {
+   "input_tokens": 88302,
+   "output_tokens": 16663,
+   "calls": 8,
+   "seconds": 106.136,
+   "usd_list": 0.253246,
+   "usd_billed": 0.0,
+   "tokens": 104965
+  },
+  "by_role": {
+   "auditor": {
+    "input_tokens": 22848,
+    "output_tokens": 5863,
+    "calls": 3,
+    "seconds": 37.438,
+    "usd_list": 0.083045,
+    "usd_billed": 0.0,
+    "tokens": 28711
+   },
+   "implementer": {
+    "input_tokens": 17631,
+    "output_tokens": 1851,
+    "calls": 2,
+    "seconds": 15.083,
+    "usd_list": 0.045628,
+    "usd_billed": 0.0,
+    "tokens": 19482
+   },
+   "planner": {
+    "input_tokens": 42593,
+    "output_tokens": 8459,
+    "calls": 2,
+    "seconds": 49.468,
+    "usd_list": 0.11659,
+    "usd_billed": 0.0,
+    "tokens": 51052
+   },
+   "triage": {
+    "input_tokens": 5230,
+    "output_tokens": 490,
+    "calls": 1,
+    "seconds": 4.147,
+    "usd_list": 0.007983,
+    "usd_billed": 0.0,
+    "tokens": 5720
+   }
+  }
+ },
+ "meta": {
+  "llm": {
+   "provider": "claude_code",
+   "model": "claude-sonnet-5-5",
+   "effort": "low",
+   "max_validation_retries": 2,
+   "run_index": 1,
+   "cache": true,
+   "cache_scope": "adaptive",
+   "token_cap": 600000
+  },
+  "caps": {
+   "token_cap": 600000,
+   "max_questions": 4,
+   "max_repair_rounds": 3,
+   "max_tool_steps": 24
+  },
+  "tools_backend": "mcp",
+  "prompts": {
+   "team": "e49e6abfbe4e",
+   "triage": "17244e5afd82",
+   "planner": "55b1f93a8375",
+   "specialist": "ecf69f9c05d6",
+   "implementer": "7bdd622b1d67",
+   "implementer_fix": "07db4aac2743",
+   "auditor": "d3ccfba2b40d",
+   "auditor_review": "ba32c8f00689",
+   "reviewer": "e29706a445a6",
+   "data_guide": "4271bd4bc1b7",
+   "aces_guide": "683c08251b90",
+   "profiles/cardiology": "5aeaae0a3e4c",
+   "profiles/critical_care": "959b78532b68",
+   "profiles/lab": "ddfe1581b986",
+   "profiles/nephrology": "c517df8a3b62",
+   "profiles/pharmacy": "6f7ff8c7dd59"
+  },
+  "git_commit": "2cdfbfa",
+  "started": "2026-12-04T18:12:20",
+  "run_dir": "/private/tmp/claude-501/s/524972695661/scratchpad/wt/audit-v2/results/runs/20261204-181220-adaptive-readmission_30d_plain-r1-f432",
+  "auditor": {
+   "variant": "audit_v2",
+   "stamp": {
+    "__init__.py": "91b2dcea31c7",
+    "__main__.py": "229d2983ccb4",
+    "prompts/review.md": "107ff816270c",
+    "prompts/rules.md": "ddbc3294ef72",
+    "prompts/writer.md": "3c1ff2a9e0f7",
+    "rules.py": "843822d1be4b",
+    "schemas.py": "4f72d778ce8e",
+    "wave.py": "00b3768caa2a"
+   },
+   "wave": {
+    "outcome": "repaired",
+    "reason": "attempt 1 accepted",
+    "v1_stopped": "audit_pass",
+    "v1_final_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+    "fresh_calls_before_wave": 0,
+    "tokens_before": 76697,
+    "tokens": 28268,
+    "rounds_left": 3,
+    "rules": {
+     "A": true,
+     "B": false,
+     "C": true
+    },
+    "n_patients": 4,
+    "failing": [
+     1,
+     2,
+     3
+    ],
+    "verdicts": {
+     "1": "config_bug",
+     "2": "config_bug",
+     "3": "config_bug"
+    },
+    "attempts": [
+     {
+      "n": 1,
+      "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+      "candidate_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3",
+      "demo_ok": true,
+      "g1": true,
+      "g2": true,
+      "g3": true,
+      "accepted": true
+     }
+    ],
+    "accepted_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3"
+   }
+  }
+ },
+ "seconds": 28.474849333055317
+}

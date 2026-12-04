@@ -1,0 +1,1752 @@
+{
+ "run_id": "20261204-181400-adaptive-meds_dev_hyponatremia-r0-5370",
+ "system": "adaptive",
+ "request": "Using everything recorded up to 24 hours after a hospital admission, predict whether an adult patient will\nhave hyponatremia (a sodium below 135 mEq/L) in the following 24 hours. Only stays where the patient is still\nin the hospital and alive 48 hours after admission are included.",
+ "task_id": "meds_dev_hyponatremia",
+ "run_index": 0,
+ "status": "done",
+ "stopped": "audit_pass",
+ "error": null,
+ "spec": {
+  "version": "1.0",
+  "request": "Using everything recorded up to 24 hours after a hospital admission, predict whether an adult patient will\nhave hyponatremia (a sodium below 135 mEq/L) in the following 24 hours. Only stays where the patient is still\nin the hospital and alive 48 hours after admission are included.",
+  "fields": {
+   "cohort.trigger": {
+    "key": "cohort.trigger",
+    "value": "hospital admission",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "cohort.sampling": {
+    "key": "cohort.sampling",
+    "value": "Use every hospital admission, not just the patient's first one.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Should every qualifying hospital admission of a patient be a separate sample, or only each patient's first admission?",
+    "evidence": []
+   },
+   "timing.prediction_time": {
+    "key": "timing.prediction_time",
+    "value": "24 hours after admission",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "timing.input_window": {
+    "key": "timing.input_window",
+    "value": "everything up to 24h after admission",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "timing.gap": {
+    "key": "timing.gap",
+    "value": "No gap: outcome window starts at the prediction time (admission + 24h). Exclusion of stays not in hospital and alive at 48h is covered by outcome.censoring.",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Request gives no gap; the stated 48h survival criterion handles exclusions.",
+    "evidence": []
+   },
+   "outcome.event": {
+    "key": "outcome.event",
+    "value": "sodium below 135 mEq/L (hyponatremia)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "outcome.window": {
+    "key": "outcome.window",
+    "value": "24 hours after prediction time (24h to 48h after admission)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "outcome.boundary": {
+    "key": "outcome.boundary",
+    "value": "A low sodium measured exactly 48 hours after admission still counts.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: If a sodium below 135 is resulted exactly 48 hours after admission (the very end of the outcome window), should it count as hyponatremia (positive)?",
+    "evidence": []
+   },
+   "outcome.censoring": {
+    "key": "outcome.censoring",
+    "value": "must be in hospital and alive at 48h, otherwise excluded",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "codes.hyponatremia_sodium": {
+    "key": "codes.hyponatremia_sodium",
+    "value": "Use serum or plasma sodium and the ICU chart sodium; blood-gas (whole blood) and urine sodium do not count.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "lab",
+    "decided_by": "user",
+    "rationale": "answer to: Should sodium from whole-blood blood gas (item 50824) count toward hyponatremia, or only serum/plasma sodium (item 50983)?",
+    "evidence": [
+     "LAB//RESULT//50983//mEq/L 3006 events/100 pts",
+     "LAB//RESULT//50824//mEq/L 141 events/57 pts (excluded by default)",
+     "LAB//RESULT//51100//mEq/L urine, excluded"
+    ]
+   },
+   "cohort.inclusion.adult": {
+    "key": "cohort.inclusion.adult",
+    "value": "Adult: no MEDS_BIRTH in the 6570 days up to and including the admission time (anchored at admission).",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Request says adult.",
+    "evidence": []
+   },
+   "cohort.exclusion.not_in_hospital_alive_48h": {
+    "key": "cohort.exclusion.not_in_hospital_alive_48h",
+    "value": "Exclude stays where the patient has died (MEDS_DEATH or HOSPITAL_DISCHARGE//DIED) or been discharged (HOSPITAL_DISCHARGE//*) at or before admission+48h; implemented as no discharge or death in window admission to admission+48h (inclusive end), with the window required to remain in hospital.",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Request states in hospital and alive at 48h.",
+    "evidence": []
+   },
+   "codes.hyponatremia_sodium.threshold": {
+    "key": "codes.hyponatremia_sodium.threshold",
+    "value": "value < 135 mEq/L; 135 itself does not count (value_max_inclusive=false)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "lab",
+    "decided_by": "lab",
+    "rationale": "Request says 'below 135 mEq/L'.",
+    "evidence": [
+     "LAB//RESULT//50983//mEq/L"
+    ]
+   },
+   "cohort.inclusion.sodium_in_outcome_window": {
+    "key": "cohort.inclusion.sodium_in_outcome_window",
+    "value": "Leave out stays with no sodium measured in the 24 hours after the prediction time; do not count them as normal.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "lab",
+    "decided_by": "user",
+    "rationale": "answer to: Must a stay have at least one sodium measurement between 24h and 48h after admission to be included, or is a stay with no measurement labelled negative?",
+    "evidence": []
+   },
+   "cohort.exclusion.prior_hyponatremia": {
+    "key": "cohort.exclusion.prior_hyponatremia",
+    "value": "Default: no exclusion for sodium <135 in the first 24h; such patients stay in.",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "lab",
+    "decided_by": "lab",
+    "rationale": "Request does not exclude them; asked.",
+    "evidence": []
+   }
+  }
+ },
+ "questions": [
+  {
+   "draft": {
+    "key": "outcome.boundary",
+    "question": "If a sodium below 135 is resulted exactly 48 hours after admission (the very end of the outcome window), should it count as hyponatremia (positive)?",
+    "alternatives": [
+     "Yes, a result exactly at 48h counts",
+     "No, only results strictly before 48h count"
+    ],
+    "patient": {
+     "note": "Adult, in hospital at 48h; the only low sodium is exactly at admission+48h.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//F",
+       "value": null
+      },
+      {
+       "time": "1970-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-03-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-03-02 12:00",
+       "code": "LAB//RESULT//50983//mEq/L",
+       "value": 140.0
+      },
+      {
+       "time": "2020-03-03 08:00",
+       "code": "LAB//RESULT//50983//mEq/L",
+       "value": 132.0
+      },
+      {
+       "time": "2020-03-06 10:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "negative"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "A low sodium measured exactly 48 hours after admission still counts."
+  },
+  {
+   "draft": {
+    "key": "codes.hyponatremia_sodium",
+    "question": "Should sodium from whole-blood blood gas (item 50824) count toward hyponatremia, or only serum/plasma sodium (item 50983)?",
+    "alternatives": [
+     "Serum/plasma sodium only (50983)",
+     "Serum/plasma plus whole-blood sodium (50983 and 50824)"
+    ],
+    "patient": {
+     "note": "Serum sodium normal in the outcome window but a blood-gas sodium is low.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//F",
+       "value": null
+      },
+      {
+       "time": "1970-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-01-02 12:00",
+       "code": "LAB//RESULT//50983//mEq/L",
+       "value": 138.0
+      },
+      {
+       "time": "2020-01-02 15:00",
+       "code": "LAB//RESULT//50824//mEq/L",
+       "value": 131.0
+      },
+      {
+       "time": "2020-01-05 10:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "positive"
+    ]
+   },
+   "asked_by": "lab",
+   "answer": "Use serum or plasma sodium and the ICU chart sodium; blood-gas (whole blood) and urine sodium do not count."
+  },
+  {
+   "draft": {
+    "key": "cohort.sampling",
+    "question": "Should every qualifying hospital admission of a patient be a separate sample, or only each patient's first admission?",
+    "alternatives": [
+     "Every qualifying admission is a sample",
+     "Only the first admission per patient"
+    ],
+    "patient": {
+     "note": "Adult with two stays; first has normal sodium, second has low sodium in 24-48h.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//M",
+       "value": null
+      },
+      {
+       "time": "1960-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-01-02 20:00",
+       "code": "LAB//RESULT//50983//mEq/L",
+       "value": 140.0
+      },
+      {
+       "time": "2020-01-05 10:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-06-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-06-02 20:00",
+       "code": "LAB//RESULT//50983//mEq/L",
+       "value": 130.0
+      },
+      {
+       "time": "2020-06-05 10:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "negative"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Use every hospital admission, not just the patient's first one."
+  },
+  {
+   "draft": {
+    "key": "cohort.inclusion.sodium_in_outcome_window",
+    "question": "Must a stay have at least one sodium measurement between 24h and 48h after admission to be included, or is a stay with no measurement labelled negative?",
+    "alternatives": [
+     "No measurement needed; unmeasured stays are negative",
+     "At least one measurement needed; otherwise left out"
+    ],
+    "patient": {
+     "note": "No sodium measured in the 24-48h window.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//M",
+       "value": null
+      },
+      {
+       "time": "1960-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-01-01 14:00",
+       "code": "LAB//RESULT//50983//mEq/L",
+       "value": 139.0
+      },
+      {
+       "time": "2020-01-05 10:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "lab",
+   "answer": "Leave out stays with no sodium measured in the 24 hours after the prediction time; do not count them as normal."
+  }
+ ],
+ "rejected_questions": [],
+ "configs": [
+  {
+   "version": 1,
+   "yaml": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  birth: {code: MEDS_BIRTH}\n  sodium_serum_any: {code: LAB//RESULT//50983//mEq/L}\n  sodium_icu_any: {code: ICU_CHART//220645//mEq/L}\n  sodium_any:\n    expr: or(sodium_serum_any, sodium_icu_any)\n  sodium_serum_low:\n    code: LAB//RESULT//50983//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  sodium_icu_low:\n    code: ICU_CHART//220645//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  hyponatremia:\n    expr: or(sodium_serum_low, sodium_icu_low)\ntrigger: admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  adult:\n    start: trigger - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  in_hospital_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      discharge: (None, 0)\n      death: (None, 0)\n  target:\n    start: input.end\n    end: start + 24h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      sodium_any: (1, None)\n    label: hyponatremia\n",
+   "by": "implementer",
+   "reason": "draft",
+   "demo": {
+    "ok": false,
+    "error": "ValueError: Exactly one of the start or end of the window must reference the other. Got: trigger - 6570d -> trigger"
+   },
+   "audit": null
+  },
+  {
+   "version": 2,
+   "yaml": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  birth: {code: MEDS_BIRTH}\n  sodium_serum_any: {code: LAB//RESULT//50983//mEq/L}\n  sodium_icu_any: {code: ICU_CHART//220645//mEq/L}\n  sodium_any:\n    expr: or(sodium_serum_any, sodium_icu_any)\n  sodium_serum_low:\n    code: LAB//RESULT//50983//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  sodium_icu_low:\n    code: ICU_CHART//220645//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  hyponatremia:\n    expr: or(sodium_serum_low, sodium_icu_low)\ntrigger: admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  in_hospital_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      discharge: (None, 0)\n      death: (None, 0)\n  target:\n    start: input.end\n    end: start + 24h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      sodium_any: (1, None)\n    label: hyponatremia\n",
+   "by": "implementer",
+   "reason": "repair",
+   "demo": {
+    "ok": true,
+    "rows": 199,
+    "positive": 50,
+    "patients": 92
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 11,
+    "n_passed": 11,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.event",
+       "timing.prediction_time"
+      ],
+      "note": "Low sodium inside the outcome window, stay continues past 48h: positive.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "codes.hyponatremia_sodium.threshold"
+      ],
+      "note": "Sodium exactly 135 is not hyponatremia but a measurement exists: included, negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "outcome.boundary"
+      ],
+      "note": "Low sodium exactly at admission+48h counts (user answer).",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "outcome.boundary"
+      ],
+      "note": "Low sodium 1 minute after 48h is outside the window; normal sodium inside: negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "cohort.inclusion.sodium_in_outcome_window",
+       "cohort.exclusion.prior_hyponatremia"
+      ],
+      "note": "Only a low sodium in the first 24h, none in the outcome window: left out.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "cohort.exclusion.prior_hyponatremia"
+      ],
+      "note": "Low sodium in first 24h stays in cohort; normal in window: negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "cohort.exclusion.not_in_hospital_alive_48h"
+      ],
+      "note": "Discharge exactly at admission+48h: not in hospital after 48h, excluded.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 7,
+      "subject_id": 9800008,
+      "probes": [
+       "cohort.exclusion.not_in_hospital_alive_48h"
+      ],
+      "note": "Discharge 1 minute after 48h: included, low sodium in window positive.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 8,
+      "subject_id": 9800009,
+      "probes": [
+       "codes.hyponatremia_sodium"
+      ],
+      "note": "Only blood-gas sodium (50824) low in window: does not count as measurement, left out.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 9,
+      "subject_id": 9800010,
+      "probes": [
+       "cohort.sampling"
+      ],
+      "note": "Two admissions each qualify: two rows (every admission).",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ],
+       [
+        "2150-05-02 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ],
+       [
+        "2150-05-02 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 10,
+      "subject_id": 9800011,
+      "probes": [
+       "cohort.inclusion.adult"
+      ],
+      "note": "Patient aged 10 at admission: excluded as non-adult.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     }
+    ]
+   }
+  },
+  {
+   "version": 3,
+   "yaml": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  birth: {code: MEDS_BIRTH}\n  sodium_serum_any: {code: LAB//RESULT//50983//mEq/L}\n  sodium_icu_any: {code: ICU_CHART//220645//mEq/L}\n  sodium_any:\n    expr: or(sodium_serum_any, sodium_icu_any)\n  sodium_serum_low:\n    code: LAB//RESULT//50983//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  sodium_icu_low:\n    code: ICU_CHART//220645//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  hyponatremia:\n    expr: or(sodium_serum_low, sodium_icu_low)\ntrigger: admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  in_hospital_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      discharge: (None, 0)\n      death: (None, 0)\n      admission: (None, 1)\n  target:\n    start: input.end\n    end: start + 24h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      sodium_any: (1, None)\n    label: hyponatremia\n",
+   "by": "implementer",
+   "reason": "repair",
+   "demo": {
+    "ok": true,
+    "rows": 199,
+    "positive": 50,
+    "patients": 92
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 11,
+    "n_passed": 11,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.event",
+       "timing.prediction_time"
+      ],
+      "note": "Low sodium inside the outcome window, stay continues past 48h: positive.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "codes.hyponatremia_sodium.threshold"
+      ],
+      "note": "Sodium exactly 135 is not hyponatremia but a measurement exists: included, negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "outcome.boundary"
+      ],
+      "note": "Low sodium exactly at admission+48h counts (user answer).",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "outcome.boundary"
+      ],
+      "note": "Low sodium 1 minute after 48h is outside the window; normal sodium inside: negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "cohort.inclusion.sodium_in_outcome_window",
+       "cohort.exclusion.prior_hyponatremia"
+      ],
+      "note": "Only a low sodium in the first 24h, none in the outcome window: left out.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "cohort.exclusion.prior_hyponatremia"
+      ],
+      "note": "Low sodium in first 24h stays in cohort; normal in window: negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "cohort.exclusion.not_in_hospital_alive_48h"
+      ],
+      "note": "Discharge exactly at admission+48h: not in hospital after 48h, excluded.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 7,
+      "subject_id": 9800008,
+      "probes": [
+       "cohort.exclusion.not_in_hospital_alive_48h"
+      ],
+      "note": "Discharge 1 minute after 48h: included, low sodium in window positive.",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 8,
+      "subject_id": 9800009,
+      "probes": [
+       "codes.hyponatremia_sodium"
+      ],
+      "note": "Only blood-gas sodium (50824) low in window: does not count as measurement, left out.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 9,
+      "subject_id": 9800010,
+      "probes": [
+       "cohort.sampling"
+      ],
+      "note": "Two admissions each qualify: two rows (every admission).",
+      "passed": true,
+      "expected": [
+       [
+        "2150-03-11 08:00",
+        true
+       ],
+       [
+        "2150-05-02 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2150-03-11 08:00",
+        true
+       ],
+       [
+        "2150-05-02 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 10,
+      "subject_id": 9800011,
+      "probes": [
+       "cohort.inclusion.adult"
+      ],
+      "note": "Patient aged 10 at admission: excluded as non-adult.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     }
+    ]
+   }
+  }
+ ],
+ "final_config": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  birth: {code: MEDS_BIRTH}\n  sodium_serum_any: {code: LAB//RESULT//50983//mEq/L}\n  sodium_icu_any: {code: ICU_CHART//220645//mEq/L}\n  sodium_any:\n    expr: or(sodium_serum_any, sodium_icu_any)\n  sodium_serum_low:\n    code: LAB//RESULT//50983//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  sodium_icu_low:\n    code: ICU_CHART//220645//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  hyponatremia:\n    expr: or(sodium_serum_low, sodium_icu_low)\ntrigger: admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  in_hospital_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      discharge: (None, 0)\n      death: (None, 0)\n      admission: (None, 1)\n  target:\n    start: input.end\n    end: start + 24h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      sodium_any: (1, None)\n    label: hyponatremia\n",
+ "pre_audit_config": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  birth: {code: MEDS_BIRTH}\n  sodium_serum_any: {code: LAB//RESULT//50983//mEq/L}\n  sodium_icu_any: {code: ICU_CHART//220645//mEq/L}\n  sodium_any:\n    expr: or(sodium_serum_any, sodium_icu_any)\n  sodium_serum_low:\n    code: LAB//RESULT//50983//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  sodium_icu_low:\n    code: ICU_CHART//220645//mEq/L\n    value_max: 135\n    value_max_inclusive: False\n  hyponatremia:\n    expr: or(sodium_serum_low, sodium_icu_low)\ntrigger: admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  in_hospital_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      discharge: (None, 0)\n      death: (None, 0)\n  target:\n    start: input.end\n    end: start + 24h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      sodium_any: (1, None)\n    label: hyponatremia\n",
+ "audit_patients": [
+  {
+   "probes": [
+    "outcome.event",
+    "timing.prediction_time"
+   ],
+   "note": "Low sodium inside the outcome window, stay continues past 48h: positive.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 130.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "codes.hyponatremia_sodium.threshold"
+   ],
+   "note": "Sodium exactly 135 is not hyponatremia but a measurement exists: included, negative.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 135.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary"
+   ],
+   "note": "Low sodium exactly at admission+48h counts (user answer).",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 139.0
+    },
+    {
+     "time": "2150-03-12 08:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 131.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary"
+   ],
+   "note": "Low sodium 1 minute after 48h is outside the window; normal sodium inside: negative.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 140.0
+    },
+    {
+     "time": "2150-03-12 08:01",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 128.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.inclusion.sodium_in_outcome_window",
+    "cohort.exclusion.prior_hyponatremia"
+   ],
+   "note": "Only a low sodium in the first 24h, none in the outcome window: left out.",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 18:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 128.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "cohort.exclusion.prior_hyponatremia"
+   ],
+   "note": "Low sodium in first 24h stays in cohort; normal in window: negative.",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 18:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 128.0
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 138.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.exclusion.not_in_hospital_alive_48h"
+   ],
+   "note": "Discharge exactly at admission+48h: not in hospital after 48h, excluded.",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 130.0
+    },
+    {
+     "time": "2150-03-12 08:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "cohort.exclusion.not_in_hospital_alive_48h"
+   ],
+   "note": "Discharge 1 minute after 48h: included, low sodium in window positive.",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 130.0
+    },
+    {
+     "time": "2150-03-12 08:01",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "codes.hyponatremia_sodium"
+   ],
+   "note": "Only blood-gas sodium (50824) low in window: does not count as measurement, left out.",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50824//mEq/L",
+     "value": 125.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "cohort.sampling"
+   ],
+   "note": "Two admissions each qualify: two rows (every admission).",
+   "events": [
+    {
+     "time": "2100-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 20:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 130.0
+    },
+    {
+     "time": "2150-03-14 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2150-05-01 12:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-05-02 20:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 140.0
+    },
+    {
+     "time": "2150-05-06 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2150-03-11 08:00",
+     "label": true
+    },
+    {
+     "prediction_time": "2150-05-02 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.inclusion.adult"
+   ],
+   "note": "Patient aged 10 at admission: excluded as non-adult.",
+   "events": [
+    {
+     "time": "2140-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2150-03-10 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2150-03-11 14:00",
+     "code": "LAB//RESULT//50983//mEq/L",
+     "value": 130.0
+    },
+    {
+     "time": "2150-03-15 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": []
+  }
+ ],
+ "audit_reports": [
+  {
+   "ok": true,
+   "error": null,
+   "n_patients": 11,
+   "n_passed": 11,
+   "results": [
+    {
+     "index": 0,
+     "subject_id": 9800001,
+     "probes": [
+      "outcome.event",
+      "timing.prediction_time"
+     ],
+     "note": "Low sodium inside the outcome window, stay continues past 48h: positive.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 1,
+     "subject_id": 9800002,
+     "probes": [
+      "codes.hyponatremia_sodium.threshold"
+     ],
+     "note": "Sodium exactly 135 is not hyponatremia but a measurement exists: included, negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 2,
+     "subject_id": 9800003,
+     "probes": [
+      "outcome.boundary"
+     ],
+     "note": "Low sodium exactly at admission+48h counts (user answer).",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 3,
+     "subject_id": 9800004,
+     "probes": [
+      "outcome.boundary"
+     ],
+     "note": "Low sodium 1 minute after 48h is outside the window; normal sodium inside: negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 4,
+     "subject_id": 9800005,
+     "probes": [
+      "cohort.inclusion.sodium_in_outcome_window",
+      "cohort.exclusion.prior_hyponatremia"
+     ],
+     "note": "Only a low sodium in the first 24h, none in the outcome window: left out.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 5,
+     "subject_id": 9800006,
+     "probes": [
+      "cohort.exclusion.prior_hyponatremia"
+     ],
+     "note": "Low sodium in first 24h stays in cohort; normal in window: negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 6,
+     "subject_id": 9800007,
+     "probes": [
+      "cohort.exclusion.not_in_hospital_alive_48h"
+     ],
+     "note": "Discharge exactly at admission+48h: not in hospital after 48h, excluded.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 7,
+     "subject_id": 9800008,
+     "probes": [
+      "cohort.exclusion.not_in_hospital_alive_48h"
+     ],
+     "note": "Discharge 1 minute after 48h: included, low sodium in window positive.",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 8,
+     "subject_id": 9800009,
+     "probes": [
+      "codes.hyponatremia_sodium"
+     ],
+     "note": "Only blood-gas sodium (50824) low in window: does not count as measurement, left out.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 9,
+     "subject_id": 9800010,
+     "probes": [
+      "cohort.sampling"
+     ],
+     "note": "Two admissions each qualify: two rows (every admission).",
+     "passed": true,
+     "expected": [
+      [
+       "2150-03-11 08:00",
+       true
+      ],
+      [
+       "2150-05-02 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2150-03-11 08:00",
+       true
+      ],
+      [
+       "2150-05-02 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 10,
+     "subject_id": 9800011,
+     "probes": [
+      "cohort.inclusion.adult"
+     ],
+     "note": "Patient aged 10 at admission: excluded as non-adult.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    }
+   ]
+  }
+ ],
+ "repair_rounds": 0,
+ "triage": {
+  "selected": [
+   {
+    "specialist": "lab",
+    "reason": "Owns the sodium lab concept, item codes, units and the <135 threshold."
+   }
+  ],
+  "skipped": [
+   {
+    "specialist": "cardiology",
+    "reason": "No cardiac concept in the request."
+   },
+   {
+    "specialist": "critical_care",
+    "reason": "No ICU concept; alive and in hospital at 48h is a generic death/discharge exclusion for the planner."
+   },
+   {
+    "specialist": "nephrology",
+    "reason": "Sodium is requested as a lab value, not a kidney diagnosis or concept."
+   },
+   {
+    "specialist": "pharmacy",
+    "reason": "No medication concept."
+   }
+  ],
+  "concepts": [
+   {
+    "name": "hyponatremia_sodium",
+    "description": "Serum sodium lab result(s) used to define hyponatremia (value < 135 mEq/L)",
+    "role": "outcome",
+    "owner": "lab"
+   }
+  ],
+  "keys": [
+   {
+    "key": "cohort.trigger",
+    "settled": true,
+    "stated": "hospital admission"
+   },
+   {
+    "key": "cohort.sampling",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.prediction_time",
+    "settled": true,
+    "stated": "24 hours after admission"
+   },
+   {
+    "key": "timing.input_window",
+    "settled": true,
+    "stated": "everything up to 24h after admission"
+   },
+   {
+    "key": "timing.gap",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.event",
+    "settled": true,
+    "stated": "sodium below 135 mEq/L (hyponatremia)"
+   },
+   {
+    "key": "outcome.window",
+    "settled": true,
+    "stated": "24 hours after prediction time (24h to 48h after admission)"
+   },
+   {
+    "key": "outcome.boundary",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.censoring",
+    "settled": true,
+    "stated": "must be in hospital and alive at 48h, otherwise excluded"
+   }
+  ],
+  "called": [
+   "lab"
+  ],
+  "policy": "adaptive"
+ },
+ "nodes": [
+  {
+   "node": "triage",
+   "status": "done",
+   "summary": "open: cohort.sampling, timing.gap, outcome.boundary; specialists called: lab",
+   "seconds": 0.0
+  },
+  {
+   "node": "proposals",
+   "status": "done",
+   "summary": "2 proposers, 9 fields, 5 candidate questions",
+   "seconds": 0.04
+  },
+  {
+   "node": "questions",
+   "status": "done",
+   "summary": "4 asked (0 left)",
+   "seconds": 0.0
+  },
+  {
+   "node": "implement+audit",
+   "status": "done",
+   "summary": "config runs on the demo data; 11 audit patients",
+   "seconds": 0.5
+  }
+ ],
+ "usage": {
+  "token_cap": 600000,
+  "total": {
+   "input_tokens": 137399,
+   "output_tokens": 20940,
+   "calls": 14,
+   "seconds": 144.483,
+   "usd_list": 0.423504,
+   "usd_billed": 0.0,
+   "tokens": 158339
+  },
+  "by_role": {
+   "auditor": {
+    "input_tokens": 42836,
+    "output_tokens": 9059,
+    "calls": 5,
+    "seconds": 57.189,
+    "usd_list": 0.153702,
+    "usd_billed": 0.0,
+    "tokens": 51895
+   },
+   "implementer": {
+    "input_tokens": 27778,
+    "output_tokens": 3587,
+    "calls": 3,
+    "seconds": 25.795,
+    "usd_list": 0.083099,
+    "usd_billed": 0.0,
+    "tokens": 31365
+   },
+   "planner": {
+    "input_tokens": 9300,
+    "output_tokens": 2085,
+    "calls": 1,
+    "seconds": 14.146,
+    "usd_list": 0.024715,
+    "usd_billed": 0.0,
+    "tokens": 11385
+   },
+   "specialist:lab": {
+    "input_tokens": 45635,
+    "output_tokens": 4646,
+    "calls": 4,
+    "seconds": 36.369,
+    "usd_list": 0.136332,
+    "usd_billed": 0.0,
+    "tokens": 50281
+   },
+   "triage": {
+    "input_tokens": 11850,
+    "output_tokens": 1563,
+    "calls": 1,
+    "seconds": 10.983,
+    "usd_list": 0.025656,
+    "usd_billed": 0.0,
+    "tokens": 13413
+   }
+  }
+ },
+ "meta": {
+  "llm": {
+   "provider": "claude_code",
+   "model": "claude-sonnet-5-5",
+   "effort": "low",
+   "max_validation_retries": 2,
+   "run_index": 0,
+   "cache": true,
+   "cache_scope": "adaptive",
+   "token_cap": 600000
+  },
+  "caps": {
+   "token_cap": 600000,
+   "max_questions": 4,
+   "max_repair_rounds": 3,
+   "max_tool_steps": 24
+  },
+  "tools_backend": "mcp",
+  "prompts": {
+   "team": "e49e6abfbe4e",
+   "triage": "17244e5afd82",
+   "planner": "55b1f93a8375",
+   "specialist": "ecf69f9c05d6",
+   "implementer": "7bdd622b1d67",
+   "implementer_fix": "07db4aac2743",
+   "auditor": "d3ccfba2b40d",
+   "auditor_review": "ba32c8f00689",
+   "reviewer": "e29706a445a6",
+   "data_guide": "4271bd4bc1b7",
+   "aces_guide": "683c08251b90",
+   "profiles/cardiology": "5aeaae0a3e4c",
+   "profiles/critical_care": "959b78532b68",
+   "profiles/lab": "ddfe1581b986",
+   "profiles/nephrology": "c517df8a3b62",
+   "profiles/pharmacy": "6f7ff8c7dd59"
+  },
+  "git_commit": "2cdfbfa",
+  "started": "2026-12-04T18:14:00",
+  "run_dir": "/private/tmp/claude-501/s/524972695661/scratchpad/wt/audit-v2/results/runs/20261204-181400-adaptive-meds_dev_hyponatremia-r0-5370",
+  "auditor": {
+   "variant": "audit_v2",
+   "stamp": {
+    "__init__.py": "91b2dcea31c7",
+    "__main__.py": "229d2983ccb4",
+    "prompts/review.md": "107ff816270c",
+    "prompts/rules.md": "ddbc3294ef72",
+    "prompts/writer.md": "3c1ff2a9e0f7",
+    "rules.py": "843822d1be4b",
+    "schemas.py": "4f72d778ce8e",
+    "wave.py": "00b3768caa2a"
+   },
+   "wave": {
+    "outcome": "repaired",
+    "reason": "attempt 1 accepted",
+    "v1_stopped": "audit_pass",
+    "v1_final_sha": "c497d9058f1ae9ef8b45698d814f0fce8dd4e431cab97bfd7df2ec5fc9a70042",
+    "fresh_calls_before_wave": 0,
+    "tokens_before": 107912,
+    "tokens": 50427,
+    "rounds_left": 3,
+    "rules": {
+     "A": true,
+     "B": true,
+     "C": false
+    },
+    "n_patients": 2,
+    "failing": [
+     1
+    ],
+    "verdicts": {
+     "1": "config_bug"
+    },
+    "attempts": [
+     {
+      "n": 1,
+      "base_sha": "c497d9058f1ae9ef8b45698d814f0fce8dd4e431cab97bfd7df2ec5fc9a70042",
+      "candidate_sha": "7537e0717fd40a120b83f99b12a23ecdda293b8b67e1dee6587b85abacc6bf89",
+      "demo_ok": true,
+      "g1": true,
+      "g2": true,
+      "g3": true,
+      "accepted": true
+     }
+    ],
+    "accepted_sha": "7537e0717fd40a120b83f99b12a23ecdda293b8b67e1dee6587b85abacc6bf89"
+   }
+  }
+ },
+ "seconds": 45.604380041826516
+}

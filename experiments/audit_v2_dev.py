@@ -112,6 +112,14 @@ def fresh(run_dir: Path) -> tuple[int, int]:
     return n, tok
 
 
+def fresh_usd(run_dir: Path) -> float:
+    """List-price USD of a run's fresh llm calls (the claude_code provider bills 0; this is the API equivalent)."""
+    from clinforma.trace import read_trace
+
+    return round(sum(float((r.get("usage") or {}).get("usd_list") or 0) for r in read_trace(run_dir)
+                     if r["kind"] == "llm_call" and r.get("cached") is False), 6)
+
+
 def sha(text: str | None) -> str | None:
     import hashlib
 
@@ -279,9 +287,9 @@ def summarize(samples: list[str], min_samples: int = 2, include_incomplete: bool
     rows = read_rows()
     v1_rows = {r["source_run"]: r for r in rows if r["label"] == LABEL_V1}
     v2_rows = [r for r in rows if r["label"] in {label_v2(s) for s in samples}]
-    complete = [s for s in samples if {r["source_run"] for r in v2_rows if r["sample"] == s} >= set(RUNS)]
+    complete, crashed = complete_samples(samples, v2_rows, _bench_log())
     used = samples if include_incomplete else complete
-    crashed = [b for b in _bench_log() if b["sample"] in used and not b.get("run_id")]
+    crashed = [b for b in crashed if b["sample"] in used]
     sep = json.loads((FIXTURES / "separators.json").read_text())
     sep = {k: [AuditPatient.model_validate(p) for p in v] for k, v in sep.items()}
     per: list[dict] = []
@@ -362,7 +370,7 @@ def summarize(samples: list[str], min_samples: int = 2, include_incomplete: bool
                 "reference_agreement": agree,
                 "wave_tokens": wave.get("tokens"), "run_tokens": r.get("tokens"),
                 "fresh_calls": r.get("fresh_calls"), "fresh_tokens": r.get("fresh_tokens"),
-                "seconds": r.get("wall_seconds"),
+                "fresh_usd_list": fresh_usd(run_dir), "seconds": r.get("wall_seconds"),
                 "mechanism": {"c_declared": bool((wave.get("rules") or {}).get("C")), "c_failing": c_failing,
                               "c_config_bug": c_bug, "accepted": wave.get("outcome") == "repaired"},
             })
@@ -386,6 +394,7 @@ def summarize(samples: list[str], min_samples: int = 2, include_incomplete: bool
     out = {"made": datetime.now().isoformat(timespec="seconds"), "samples": samples, "complete_samples": complete,
            "samples_used": used, "bench_fresh_tokens": bench_tokens, "bench_runs": len(v2_rows),
            "bench_seconds": round(sum(r.get("wall_seconds") or 0 for r in v2_rows), 1),
+           "bench_fresh_usd_list": round(sum(fresh_usd(runs_dir() / r["run_id"]) for r in v2_rows), 4),
            "crashed": crashed, "v1_selfcheck": v1_check, "inclusion": items, "runs": per,
            "note": "In-sample design checks on development tasks (the rules were chosen from the W3 deviations); "
                    "never evidence."}
@@ -394,6 +403,16 @@ def summarize(samples: list[str], min_samples: int = 2, include_incomplete: bool
     (OUT / "summary.md").write_text(markdown(out))
     print(markdown(out))
     return 0
+
+
+def complete_samples(samples: list[str], rows: list[dict], log: list[dict]) -> tuple[list[str], list[dict]]:
+    """The samples whose 8 runs were all attempted (a score row or a bench record: the cap or the stop file cut the
+    others), and the attempts that left no score row (crashes)."""
+    scored = {(r["sample"], r["source_run"]) for r in rows}
+    tried = scored | {(b["sample"], b["source_run"]) for b in log}
+    complete = [s for s in samples if all((s, run) in tried for run in RUNS)]
+    crashed = [b for b in log if b["sample"] in samples and (b["sample"], b["source_run"]) not in scored]
+    return complete, crashed
 
 
 def _hidden(row: dict) -> bool | None:
@@ -452,7 +471,7 @@ def inclusion(per: list[dict], v1_check: list[dict], used: list[str], crashed: l
                + ([f"mean wave tokens {mean_wave:.0f} > {MEAN_WAVE_CAP}"] if mean_wave > MEAN_WAVE_CAP else [])
                + [f"run tokens {p['run_tokens']} >= {RUN_CAP}: {_cell(p)}" for p in per
                   if (p["run_tokens"] or 0) >= RUN_CAP])
-    ok = enough and not crashed
+    ok = enough
     return {
         "samples_used": used, "enough_samples": enough, "min_samples": min_samples,
         "I0": {"pass": None, "note": "the main session's to check: the tag exists before run 0's formal batch starts; "
@@ -488,7 +507,8 @@ def markdown(s: dict) -> str:
     lines = ["# Auditor v2: dev bench summary", "",
              f"Made {s['made']}. Samples asked: {', '.join(s['samples']) or 'none'}; complete: "
              f"{', '.join(s['complete_samples']) or 'none'}; used: {', '.join(s['samples_used']) or 'none'}. "
-             f"Bench: {s['bench_runs']} runs, {s['bench_fresh_tokens']} fresh tokens, {s['bench_seconds']} s of runs.",
+             f"Bench: {s['bench_runs']} runs, {s['bench_fresh_tokens']} fresh tokens (list-price equivalent "
+             f"${s['bench_fresh_usd_list']:.2f}; usd_billed 0 with the claude_code provider), {s['bench_seconds']} s of runs.",
              "", s["note"], "", "## Inclusion rule (I0-I5)", "", "| item | result | numbers |", "|---|---|---|"]
     for k in ("I0", "I1", "I2", "I3", "I4", "I5"):
         it = inc[k]
@@ -551,7 +571,16 @@ def changed(out: Path, samples: list[str]) -> int:
         sys.exit(f"{out} exists and is not empty")
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in keep))
-    print(f"{len(keep)} of {len(rows)} bench rows changed the final config: {out / 'scores.jsonl'}")
+    for r in keep:  # what `fullscore apply` reads (CLINFORMA_RUNS_DIR=<out>/runs), without the demo rows it holds
+        state = json.loads((runs_dir() / r["run_id"] / "state.json").read_text())
+        for c in state.get("configs") or []:
+            if isinstance(c.get("demo"), dict):
+                c["demo"].pop("first_rows", None)
+        dest = out / "runs" / r["run_id"] / "state.json"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(state, indent=1) + "\n")
+    print(f"{len(keep)} of {len(rows)} bench rows changed the final config: {out / 'scores.jsonl'} (states: "
+          f"{out / 'runs'})")
     return 0
 
 

@@ -1,0 +1,73 @@
+# The other answer to cohort.inclusion.sodium_measured: Stays with no sodium measured in the outcome window stay in the cohort, as negatives.
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  hospital_admission:
+    code:
+      regex: ^HOSPITAL_ADMISSION//.*
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  birth:
+    code:
+      regex: MEDS_BIRTH.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+  discharge_or_death:
+    expr: or(death, hospital_discharge)
+  sodium_1:
+    code: ICU_CHART//220645//mEq/L
+  sodium_2:
+    code: LAB//RESULT//50983//mEq/L
+  sodium_3:
+    code: LAB//RESULT//52623//mEq/L
+  abnormally_low_sodium_1:
+    code: ICU_CHART//220645//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: false
+  abnormally_low_sodium_2:
+    code: LAB//RESULT//50983//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: false
+  abnormally_low_sodium_3:
+    code: LAB//RESULT//52623//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: false
+  sodium:
+    expr: or(sodium_1, sodium_2, sodium_3)
+  abnormally_low_sodium:
+    expr: or(abnormally_low_sodium_1, abnormally_low_sodium_2, abnormally_low_sodium_3)
+trigger: hospital_admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      abnormally_low_sodium: (None, 0)
+  no_discharge:
+    start: trigger
+    end: start + 48h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_admission: (None, 0)
+      discharge_or_death: (None, 0)
+  no_children:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    has:
+      birth: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: false
+    end_inclusive: true
+    label: abnormally_low_sodium

@@ -1,0 +1,120 @@
+{
+ "wave": {
+  "outcome": "clean",
+  "reason": "every statement holds on v1's config",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "dfdb32fcdccdbe543a408173c6120e4e2ca57c4609412e8e6bef3d3ef5eab526",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 84165,
+  "tokens": 9887,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": false,
+   "C": false
+  },
+  "n_patients": 1,
+  "failing": [],
+  "verdicts": {},
+  "attempts": [],
+  "accepted_sha": null
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 9,
+  "n_rows": 6,
+  "anchors": {
+   "hospital": {
+    "at_end": 6
+   }
+  },
+  "every_stay": 0,
+  "death_after_min_minutes": 58440
+ },
+ "stays_match": "admission",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "Spec ties the trigger and prediction time to hospital stays and their discharge records."
+   },
+   {
+    "rule": "B",
+    "applies": false,
+    "reason": "No requirement that a stay continue to some time; the only window is the outcome window."
+   },
+   {
+    "rule": "C",
+    "applies": false,
+    "reason": "Spec samples every admission, and another patient already expects rows for two stays."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.trigger",
+     "timing.prediction_time"
+    ],
+    "note": "Second admission ends in MEDS_DEATH with no discharge record, so no sample may exist for it; the earlier HF stay still gives its own negative sample.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "1950-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2023-01-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2023-01-10 12:00",
+      "code": "DIAGNOSIS//ICD//10CM//I5022",
+      "value": null
+     },
+     {
+      "time": "2023-01-10 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2023-03-01 09:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2023-03-05 06:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2023-01-10 12:00"
+    ],
+    "no_sample_at": [
+     "2023-03-05 06:00"
+    ],
+    "no_samples": false
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [
+    [
+     "2023-01-10 12:00",
+     false
+    ]
+   ]
+  }
+ }
+}

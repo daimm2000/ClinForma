@@ -1,0 +1,253 @@
+{
+ "wave": {
+  "outcome": "clean",
+  "reason": "every statement holds on v1's config",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "1f5cd3d1ad492296cddf616ddd801018bbdd8b6f667f11a0d22116c1b1f08eec",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 36103,
+  "tokens": 9601,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": false,
+   "C": true
+  },
+  "n_patients": 4,
+  "failing": [],
+  "verdicts": {},
+  "attempts": [],
+  "accepted_sha": null
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 8,
+  "n_rows": 7,
+  "anchors": {
+   "hospital": {
+    "at_end": 7
+   }
+  },
+  "every_stay": null,
+  "death_after_min_minutes": 4320
+ },
+ "stays_match": "discharge",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "Spec ties the trigger and prediction time to hospital discharge, so stays and their end records matter."
+   },
+   {
+    "rule": "B",
+    "applies": false,
+    "reason": "No requirement that a stay continue up to some time (no minimum stay, no gap leaving out early-ending stays)."
+   },
+   {
+    "rule": "C",
+    "applies": true,
+    "reason": "cohort.sampling uses only each patient's first hospital admission, and the other patients show no rows for two stays of one patient."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.trigger",
+     "timing.prediction_time"
+    ],
+    "note": "Patient dies during the first hospital stay with no HOSPITAL_DISCHARGE record, so there is no discharge and no sample.",
+    "events": [
+     {
+      "time": "2100-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-04 10:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [],
+    "no_samples": true
+   },
+   {
+    "rule": "C",
+    "record": "admitted_at_discharge_minute",
+    "stay": "hospital",
+    "probes": [
+     "cohort.sampling"
+    ],
+    "note": "A second admission starts at the minute of the first discharge; only the first discharge keeps a sample.",
+    "events": [
+     {
+      "time": "2100-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-09 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-05 12:00"
+    ],
+    "no_sample_at": [
+     "2150-03-09 12:00"
+    ],
+    "no_samples": false
+   },
+   {
+    "rule": "C",
+    "record": "admitted_again_while_open",
+    "stay": "hospital",
+    "probes": [
+     "cohort.sampling"
+    ],
+    "note": "A second admission starts before the first discharge record; only the first discharge keeps a sample.",
+    "events": [
+     {
+      "time": "2100-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-03 09:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-03-09 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-05 12:00"
+    ],
+    "no_sample_at": [
+     "2150-03-09 12:00"
+    ],
+    "no_samples": false
+   },
+   {
+    "rule": "C",
+    "record": "second_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.sampling"
+    ],
+    "note": "A second discharge record follows the first with no admission between; only the first discharge keeps a sample.",
+    "events": [
+     {
+      "time": "2100-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-03-07 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-05 12:00"
+    ],
+    "no_sample_at": [
+     "2150-03-07 12:00"
+    ],
+    "no_samples": false
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [],
+   "1": [
+    [
+     "2150-03-05 12:00",
+     false
+    ]
+   ],
+   "2": [
+    [
+     "2150-03-05 12:00",
+     false
+    ]
+   ],
+   "3": [
+    [
+     "2150-03-05 12:00",
+     false
+    ]
+   ]
+  }
+ }
+}

@@ -1,0 +1,325 @@
+{
+ "wave": {
+  "outcome": "repaired",
+  "reason": "attempt 1 accepted",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 76697,
+  "tokens": 28268,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": false,
+   "C": true
+  },
+  "n_patients": 4,
+  "failing": [
+   1,
+   2,
+   3
+  ],
+  "verdicts": {
+   "1": "config_bug",
+   "2": "config_bug",
+   "3": "config_bug"
+  },
+  "attempts": [
+   {
+    "n": 1,
+    "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+    "candidate_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3",
+    "demo_ok": true,
+    "g1": true,
+    "g2": true,
+    "g3": true,
+    "accepted": true
+   }
+  ],
+  "accepted_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3"
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 7,
+  "n_rows": 6,
+  "anchors": {
+   "hospital": {
+    "at_end": 6
+   }
+  },
+  "every_stay": null,
+  "death_after_min_minutes": 13800
+ },
+ "stays_match": "discharge",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "Spec ties the trigger, prediction time and outcome to hospital stays and discharges."
+   },
+   {
+    "rule": "B",
+    "applies": false,
+    "reason": "No requirement that a stay continue up to some time (no minimum stay, gap is zero)."
+   },
+   {
+    "rule": "C",
+    "applies": true,
+    "reason": "cohort.sampling uses only each patient's first hospital admission."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.trigger",
+     "timing.prediction_time",
+     "cohort.exclusion.in_hospital_death"
+    ],
+    "note": "Patient dies during the only hospital stay with no discharge record, so there is no discharge to put a prediction time at.",
+    "events": [
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-04 06:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [],
+    "no_samples": true
+   },
+   {
+    "rule": "C",
+    "record": "admitted_at_discharge_minute",
+    "stay": "hospital",
+    "probes": [
+     "cohort.sampling",
+     "cohort.trigger"
+    ],
+    "note": "A second admission starts at the minute of the first stay's discharge; only the first discharge gives a sample.",
+    "events": [
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-09 10:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-05 12:00"
+    ],
+    "no_sample_at": [
+     "2150-03-09 10:00"
+    ],
+    "no_samples": false
+   },
+   {
+    "rule": "C",
+    "record": "admitted_again_while_open",
+    "stay": "hospital",
+    "probes": [
+     "cohort.sampling",
+     "cohort.trigger"
+    ],
+    "note": "A second admission occurs before the first stay's discharge; the first discharge keeps the only sample.",
+    "events": [
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-03 09:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-03-08 10:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-05 12:00"
+    ],
+    "no_sample_at": [
+     "2150-03-08 10:00"
+    ],
+    "no_samples": false
+   },
+   {
+    "rule": "C",
+    "record": "second_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.sampling",
+     "cohort.trigger"
+    ],
+    "note": "The first stay has a second discharge record with no admission between; only the first discharge gives a sample.",
+    "events": [
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 18:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-05 12:00"
+    ],
+    "no_sample_at": [
+     "2150-03-05 18:00"
+    ],
+    "no_samples": false
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [],
+   "1": [],
+   "2": [],
+   "3": [
+    [
+     "2150-03-05 12:00",
+     false
+    ],
+    [
+     "2150-03-05 18:00",
+     false
+    ]
+   ]
+  },
+  "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3": {
+   "0": [],
+   "1": [
+    [
+     "2150-03-05 12:00",
+     false
+    ]
+   ],
+   "2": [
+    [
+     "2150-03-05 12:00",
+     false
+    ]
+   ],
+   "3": [
+    [
+     "2150-03-05 12:00",
+     false
+    ]
+   ]
+  }
+ },
+ "verdict_reasons": {
+  "1": {
+   "verdict": "config_bug",
+   "key": "cohort.sampling",
+   "reason": "Rule C: the first stay keeps its sample when a new admission falls at its discharge minute, but the config produced no rows."
+  },
+  "2": {
+   "verdict": "config_bug",
+   "key": "cohort.sampling",
+   "reason": "Rule C: an overlapping admission before the first discharge must not remove the first stay's sample, but the config produced no rows."
+  },
+  "3": {
+   "verdict": "config_bug",
+   "key": "cohort.sampling",
+   "reason": "Rule C: a second discharge record with no admission between must not add a sample, but the config produced a second row at 18:00."
+  }
+ },
+ "problems": [
+  "The auditor ran test patients with irregular stay records on your config. For each patient below, the spec read with the record rules decides whether a sample exists at the stated times, so the config must change. Only the stated times are checked; labels and other rows are not.\n\n# Record rules\n\nReal stay records are less tidy than ordinary test patients. A record can stop at a death with no end record of the stay after it; a patient can be admitted again before an earlier stay's end record, or at the same minute; an end record can appear twice. A config that is right on tidy patients can drop, keep or add samples on such records. The team reads such records with three rules. A stay is a hospital stay (from a HOSPITAL_ADMISSION// event to the next HOSPITAL_DISCHARGE// event) or an ICU stay (from an ICU_ADMISSION// event to the next ICU_DISCHARGE// event); two stays \"of one kind\" are two hospital stays or two ICU stays.\n\nA. Death ends a stay. A patient who dies during a stay has left it at the death, even when no end record of the stay follows. Whatever the spec measures until a stay ends (an outcome counted until the stay ends, a requirement that the stay lasts) takes the death as that end. A prediction time that the spec puts at an end record, such as at discharge, needs that record: a stay that ends in death without one gives no sample at a discharge. A prediction time that the spec puts at the end of the stay, whatever ends it, falls at the death.\n\nB. A new admission ends a stay that must continue. When the spec requires the patient to still be in a stay up to some time (a minimum length of stay, or a period after the prediction time that leaves out stays ending early), an admission of the same kind before that time means that the earlier stay did not continue: a patient cannot be in two stays of one kind at once, so the record treats the earlier stay as over. The requirement is then not met, as if the stay had ended at that admission. This holds for requirements that a stay continue, not for the outcome window. Such a requirement asks whether the patient was still in that stay, and a new admission answers no. The outcome window asks whether the outcome happens before the window ends; the spec names what ends the window, and a new admission is neither one of those events nor the outcome, so it neither ends nor shortens the window.\n\nC. The first stay keeps one sample. When the spec samples only each patient's first stay (or first admission), that stay starts at the earliest admission and ends at its first end record. An admission at the minute of that end record (a transfer), an admission before it (an overlapping stay), or a second end record after it with no admission between: none of these removes the first stay's sample, and none adds another sample.\n\nThe spec overrides a rule only where it states what happens on that very kind of record, for example how a transfer between units is counted. A spec that names only a discharge as the end of a stay does not say what happens when no discharge is recorded; rule A decides that case.\n\n## Patient #1 (rule C, hospital stay, admitted_at_discharge_minute; tests: cohort.sampling, cohort.trigger): A second admission starts at the minute of the first stay's discharge; only the first discharge gives a sample.\n  events:\n    1960-01-01 00:00 MEDS_BIRTH\n    (static)         GENDER//M\n    2150-03-01 08:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-05 12:00 HOSPITAL_DISCHARGE//HOME\n    2150-03-05 12:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-09 10:00 HOSPITAL_DISCHARGE//HOME\n  states: a sample at 2150-03-05 12:00; no sample at 2150-03-09 10:00\n  the config produced: no rows\n  auditor: cohort.sampling: Rule C: the first stay keeps its sample when a new admission falls at its discharge minute, but the config produced no rows.\n\n## Patient #2 (rule C, hospital stay, admitted_again_while_open; tests: cohort.sampling, cohort.trigger): A second admission occurs before the first stay's discharge; the first discharge keeps the only sample.\n  events:\n    1960-01-01 00:00 MEDS_BIRTH\n    (static)         GENDER\n    2150-03-01 08:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-03 09:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-05 12:00 HOSPITAL_DISCHARGE//HOME\n    2150-03-08 10:00 HOSPITAL_DISCHARGE//HOME\n  states: a sample at 2150-03-05 12:00; no sample at 2150-03-08 10:00\n  the config produced: no rows\n  auditor: cohort.sampling: Rule C: an overlapping admission before the first discharge must not remove the first stay's sample, but the config produced no rows.\n\n## Patient #3 (rule C, hospital stay, second_discharge; tests: cohort.sampling, cohort.trigger): The first stay has a second discharge record with no admission between; only the first discharge gives a sample.\n  events:\n    1960-01-01 00:00 MEDS_BIRTH\n    (static)         GENDER//F\n    2150-03-01 08:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-05 12:00 HOSPITAL_DISCHARGE//HOME\n    2150-03-05 18:00 HOSPITAL_DISCHARGE//HOME\n  states: a sample at 2150-03-05 12:00; no sample at 2150-03-05 18:00\n  the config produced: 2150-03-05 12:00 negative, 2150-03-05 18:00 negative\n  auditor: cohort.sampling: Rule C: a second discharge record with no admission between must not add a sample, but the config produced a second row at 18:00.\n\nThese patients have irregular records; change only how the config handles them: its rows on ordinary patients and on the demo data must stay the same."
+ ],
+ "candidates": {
+  "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3": "predicates:\n  admission:\n    code: {regex: \"^HOSPITAL_ADMISSION//.*\"}\n  discharge:\n    code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}\n  died_in_hospital:\n    code: HOSPITAL_DISCHARGE//DIED\ntrigger: discharge\nwindows:\n  input:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      admission: (1, None)\n      died_in_hospital: (None, 0)\n  first_stay:\n    start: null\n    end: trigger\n    start_inclusive: True\n    end_inclusive: False\n    has:\n      discharge: (None, 0)\n  target:\n    start: input.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: False\n    label: admission\n"
+ },
+ "guards": [
+  {
+   "n": 1,
+   "g1_failing": [],
+   "g1_error": null,
+   "demo_rows_v1": 95,
+   "demo_rows_candidate": 95,
+   "g3_failing": [],
+   "g3_error": null
+  }
+ ]
+}

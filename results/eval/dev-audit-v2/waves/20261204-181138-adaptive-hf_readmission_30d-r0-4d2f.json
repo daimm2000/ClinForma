@@ -1,0 +1,107 @@
+{
+ "wave": {
+  "outcome": "clean",
+  "reason": "every statement holds on v1's config",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "34f723becc299488cd8b6ad0ac94f520204b29d9b7949a0c59e9aea06b378e29",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 107658,
+  "tokens": 9532,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": false,
+   "C": false
+  },
+  "n_patients": 1,
+  "failing": [],
+  "verdicts": {},
+  "attempts": [],
+  "accepted_sha": null
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 7,
+  "n_rows": 5,
+  "anchors": {
+   "hospital": {
+    "at_end": 5
+   }
+  },
+  "every_stay": 0,
+  "death_after_min_minutes": null
+ },
+ "stays_match": "admission",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "Spec ties the prediction time to hospital admission/discharge stays."
+   },
+   {
+    "rule": "B",
+    "applies": false,
+    "reason": "No requirement that a stay continue to some time (no minimum stay, no post-prediction gap exclusion)."
+   },
+   {
+    "rule": "C",
+    "applies": false,
+    "reason": "Spec samples every admission, not only the first stay."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.trigger",
+     "timing.prediction_time",
+     "cohort.exclusion.in_hospital_death"
+    ],
+    "note": "Adult HF patient dies during the only admission with no HOSPITAL_DISCHARGE record, so there is no discharge at which to predict.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "1950-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "ED_REGISTRATION",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 10:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "DIAGNOSIS//ICD//9CM//4280",
+      "value": null
+     },
+     {
+      "time": "2150-03-06 10:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [],
+    "no_samples": true
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": []
+  }
+ }
+}

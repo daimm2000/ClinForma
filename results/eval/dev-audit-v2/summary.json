@@ -1,0 +1,2440 @@
+{
+ "made": "2026-12-04T18:15:55",
+ "samples": [
+  "0",
+  "1",
+  "2"
+ ],
+ "complete_samples": [
+  "0",
+  "1",
+  "2"
+ ],
+ "samples_used": [
+  "0",
+  "1",
+  "2"
+ ],
+ "bench_fresh_tokens": 632368,
+ "bench_runs": 24,
+ "bench_seconds": 692.5,
+ "bench_fresh_usd_list": 1.7093,
+ "crashed": [],
+ "v1_selfcheck": [
+  {
+   "source_run": "20261203-132128-adaptive-hf_readmission_30d-r0-4fcb",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "correct",
+   "demo_equal": true,
+   "hidden_pass": true,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132523-adaptive-hf_readmission_30d-r1-c653",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "correct",
+   "demo_equal": true,
+   "hidden_pass": true,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132428-adaptive-readmission_30d_plain-r0-9b04",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "correct",
+   "demo_equal": true,
+   "hidden_pass": true,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132746-adaptive-readmission_30d_plain-r1-6825",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "correct",
+   "demo_equal": true,
+   "hidden_pass": true,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132409-adaptive-meds_dev_mortality_in_icu-r0-3957",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "correct",
+   "demo_equal": true,
+   "hidden_pass": true,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132712-adaptive-meds_dev_mortality_in_icu-r1-08f6",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "correct",
+   "demo_equal": true,
+   "hidden_pass": true,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132221-adaptive-meds_dev_hyponatremia-r0-1aef",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "runs_but_wrong",
+   "demo_equal": false,
+   "hidden_pass": false,
+   "ok": true
+  },
+  {
+   "source_run": "20261203-132615-adaptive-meds_dev_hyponatremia-r1-ee32",
+   "fresh_calls": 0,
+   "final_sha_equal": true,
+   "stopped_equal": true,
+   "questions_equal": true,
+   "status": "runs_but_wrong",
+   "demo_equal": false,
+   "hidden_pass": false,
+   "ok": true
+  }
+ ],
+ "inclusion": {
+  "samples_used": [
+   "0",
+   "1",
+   "2"
+  ],
+  "enough_samples": true,
+  "min_samples": 2,
+  "I0": {
+   "pass": null,
+   "note": "the main session's to check: the tag exists before run 0's formal batch starts; the decision and the bench summary are logged before any run-0 output is opened; nothing from audit-v2 is in the run-0 checkout"
+  },
+  "I1": {
+   "pass": true,
+   "failures": [],
+   "numbers": {
+    "selfcheck_ok": "8/8",
+    "v1_part_ok": "24/24"
+   }
+  },
+  "I2": {
+   "pass": true,
+   "failures": [],
+   "numbers": {
+    "runs": 24,
+    "crashed": 0,
+    "outcomes": {
+     "clean": 9,
+     "repaired": 15
+    },
+    "max_rounds_plus_attempts": 1
+   }
+  },
+  "I3": {
+   "pass": true,
+   "failures": [],
+   "numbers": {
+    "right_runs": 9,
+    "accepted_or_changed_on_right_runs": 0,
+    "demo_rows_differ": 0,
+    "hidden_lost": 0,
+    "changed_configs": 15
+   }
+  },
+  "I4": {
+   "pass": true,
+   "need": 2,
+   "numbers": {
+    "samples": 3,
+    "intended_path_and_reference_rows": 3,
+    "per_sample": [
+     {
+      "sample": "0",
+      "c_declared": true,
+      "c_failing": [
+       1,
+       2,
+       3
+      ],
+      "c_config_bug": [
+       1,
+       2,
+       3
+      ],
+      "accepted": true,
+      "outcome": "repaired",
+      "attempts": [
+       {
+        "n": 1,
+        "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+        "candidate_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3",
+        "demo_ok": true,
+        "g1": true,
+        "g2": true,
+        "g3": true,
+        "accepted": true
+       }
+      ],
+      "demo_equal": true,
+      "hidden_pass": true,
+      "separators_final": {
+       "kind": "R",
+       "equal": true,
+       "differs": []
+      }
+     },
+     {
+      "sample": "1",
+      "c_declared": true,
+      "c_failing": [
+       1,
+       2,
+       3
+      ],
+      "c_config_bug": [
+       1,
+       2,
+       3
+      ],
+      "accepted": true,
+      "outcome": "repaired",
+      "attempts": [
+       {
+        "n": 1,
+        "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+        "candidate_sha": "4fce4b18c7f1d9a4273ec2981b547d486c6f359a216bcf9a7ef9b1e9c4db44a3",
+        "demo_ok": true,
+        "g1": true,
+        "g2": true,
+        "g3": true,
+        "accepted": true
+       }
+      ],
+      "demo_equal": true,
+      "hidden_pass": true,
+      "separators_final": {
+       "kind": "R",
+       "equal": true,
+       "differs": []
+      }
+     },
+     {
+      "sample": "2",
+      "c_declared": true,
+      "c_failing": [
+       1,
+       2,
+       3
+      ],
+      "c_config_bug": [
+       1,
+       2,
+       3
+      ],
+      "accepted": true,
+      "outcome": "repaired",
+      "attempts": [
+       {
+        "n": 1,
+        "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+        "candidate_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3",
+        "demo_ok": true,
+        "g1": true,
+        "g2": true,
+        "g3": true,
+        "accepted": true
+       }
+      ],
+      "demo_equal": true,
+      "hidden_pass": true,
+      "separators_final": {
+       "kind": "R",
+       "equal": true,
+       "differs": []
+      }
+     }
+    ]
+   }
+  },
+  "I5": {
+   "pass": true,
+   "failures": [],
+   "numbers": {
+    "max_wave": 50427,
+    "mean_wave": 26348.7,
+    "mean_wave_with_calls": 26348.7,
+    "max_run_total": 158339
+   }
+  }
+ },
+ "runs": [
+  {
+   "sample": "0",
+   "task_id": "hf_readmission_30d",
+   "run_index": 0,
+   "run_id": "20261204-180347-adaptive-hf_readmission_30d-r0-ef91",
+   "source_run": "20261203-132128-adaptive-hf_readmission_30d-r0-4fcb",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": false
+   },
+   "n_patients": 1,
+   "records": [
+    "A:death_without_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "34f723becc29",
+   "v1_sha": "34f723becc29",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true
+   ],
+   "wave_tokens": 9353,
+   "run_tokens": 117011,
+   "fresh_calls": 1,
+   "fresh_tokens": 9353,
+   "fresh_usd_list": 0.023659,
+   "seconds": 11.0,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "hf_readmission_30d",
+   "run_index": 1,
+   "run_id": "20261204-180358-adaptive-hf_readmission_30d-r1-bc0a",
+   "source_run": "20261203-132523-adaptive-hf_readmission_30d-r1-c653",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "A:death_without_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "dfdb32fcdccd",
+   "v1_sha": "dfdb32fcdccd",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 10052,
+   "run_tokens": 94217,
+   "fresh_calls": 1,
+   "fresh_tokens": 10052,
+   "fresh_usd_list": 0.030685,
+   "seconds": 15.2,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "readmission_30d_plain",
+   "run_index": 0,
+   "run_id": "20261204-180414-adaptive-readmission_30d_plain-r0-44f9",
+   "source_run": "20261203-132428-adaptive-readmission_30d_plain-r0-9b04",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": true
+   },
+   "n_patients": 4,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "C:admitted_at_discharge_minute:hospital",
+    "C:admitted_again_while_open:hospital",
+    "C:second_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "1f5cd3d1ad49",
+   "v1_sha": "1f5cd3d1ad49",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 9754,
+   "run_tokens": 45857,
+   "fresh_calls": 1,
+   "fresh_tokens": 9754,
+   "fresh_usd_list": 0.032186,
+   "seconds": 16.8,
+   "mechanism": {
+    "c_declared": true,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "readmission_30d_plain",
+   "run_index": 1,
+   "run_id": "20261204-180431-adaptive-readmission_30d_plain-r1-e7f4",
+   "source_run": "20261203-132746-adaptive-readmission_30d_plain-r1-6825",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": true
+   },
+   "n_patients": 4,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "C:admitted_at_discharge_minute:hospital",
+    "C:admitted_again_while_open:hospital",
+    "C:second_discharge:hospital"
+   ],
+   "failing": [
+    1,
+    2,
+    3
+   ],
+   "verdicts": {
+    "1": "config_bug",
+    "2": "config_bug",
+    "3": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+     "candidate_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "b2ce623ba9f0",
+   "v1_sha": "b4117473e844",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": false,
+    "differs": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ]
+   },
+   "separators_candidates": {
+    "b2ce623ba9f0": {
+     "kind": "R",
+     "equal": true,
+     "differs": []
+    }
+   },
+   "separators_final": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "reference_agreement": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 28264,
+   "run_tokens": 104961,
+   "fresh_calls": 3,
+   "fresh_tokens": 28264,
+   "fresh_usd_list": 0.075123,
+   "seconds": 30.7,
+   "mechanism": {
+    "c_declared": true,
+    "c_failing": [
+     1,
+     2,
+     3
+    ],
+    "c_config_bug": [
+     1,
+     2,
+     3
+    ],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "meds_dev_mortality_in_icu",
+   "run_index": 0,
+   "run_id": "20261204-180502-adaptive-meds_dev_mortality_in_icu-r0-ab7d",
+   "source_run": "20261203-132409-adaptive-meds_dev_mortality_in_icu-r0-3957",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:icu",
+    "B:admitted_again_while_open:icu"
+   ],
+   "failing": [
+    0,
+    1
+   ],
+   "verdicts": {
+    "0": "config_bug",
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "463b832bef5d33a398d67d78369ae9314fdac8830b9c2ccdd00d26465ccd4833",
+     "candidate_sha": "f3dd2000c9b68993b725f507b42524566ae53c98af0aa7e0116f40448eb46416",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "f3dd2000c9b6",
+   "v1_sha": "463b832bef5d",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M2",
+     "M3"
+    ]
+   },
+   "separators_candidates": {
+    "f3dd2000c9b6": {
+     "kind": "M",
+     "equal": false,
+     "differs": [
+      "M3"
+     ]
+    }
+   },
+   "separators_final": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M3"
+    ]
+   },
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 27021,
+   "run_tokens": 87261,
+   "fresh_calls": 3,
+   "fresh_tokens": 27021,
+   "fresh_usd_list": 0.072369,
+   "seconds": 29.8,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "meds_dev_mortality_in_icu",
+   "run_index": 1,
+   "run_id": "20261204-180532-adaptive-meds_dev_mortality_in_icu-r1-1c33",
+   "source_run": "20261203-132712-adaptive-meds_dev_mortality_in_icu-r1-08f6",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 3,
+   "records": [
+    "A:death_without_discharge:icu",
+    "A:death_without_discharge:icu",
+    "B:admitted_again_while_open:icu"
+   ],
+   "failing": [
+    0,
+    1,
+    2
+   ],
+   "verdicts": {
+    "0": "config_bug",
+    "1": "config_bug",
+    "2": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+     "candidate_sha": "0123ac9fbffea535fcca859d0d95fcd12390771ec8d64406f961229e9b995dc2",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "0123ac9fbffe",
+   "v1_sha": "aa64d8bb4cfa",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M2",
+     "M3",
+     "M4",
+     "M5"
+    ]
+   },
+   "separators_candidates": {
+    "0123ac9fbffe": {
+     "kind": "M",
+     "equal": false,
+     "differs": [
+      "M3",
+      "M4",
+      "M5"
+     ]
+    }
+   },
+   "separators_final": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M3",
+     "M4",
+     "M5"
+    ]
+   },
+   "reference_agreement": [
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 41012,
+   "run_tokens": 100997,
+   "fresh_calls": 4,
+   "fresh_tokens": 41012,
+   "fresh_usd_list": 0.128229,
+   "seconds": 48.0,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "meds_dev_hyponatremia",
+   "run_index": 0,
+   "run_id": "20261204-180621-adaptive-meds_dev_hyponatremia-r0-8303",
+   "source_run": "20261203-132221-adaptive-meds_dev_hyponatremia-r0-1aef",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "B:admitted_again_while_open:hospital"
+   ],
+   "failing": [
+    1
+   ],
+   "verdicts": {
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "c497d9058f1ae9ef8b45698d814f0fce8dd4e431cab97bfd7df2ec5fc9a70042",
+     "candidate_sha": "4a357bd7c3266ae9c65cd7b30f19d6ca0e4638b94b3988244f7967f436ed0e6a",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "4a357bd7c326",
+   "v1_sha": "c497d9058f1a",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": false,
+   "hidden_pass": false,
+   "v1_demo_equal": false,
+   "v1_hidden_pass": false,
+   "demo_rows_equal_v1": true,
+   "separators_v1": null,
+   "separators_candidates": {
+    "4a357bd7c326": null
+   },
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 39861,
+   "run_tokens": 147773,
+   "fresh_calls": 4,
+   "fresh_tokens": 39861,
+   "fresh_usd_list": 0.113761,
+   "seconds": 37.2,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "0",
+   "task_id": "meds_dev_hyponatremia",
+   "run_index": 1,
+   "run_id": "20261204-180658-adaptive-meds_dev_hyponatremia-r1-a06a",
+   "source_run": "20261203-132615-adaptive-meds_dev_hyponatremia-r1-ee32",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "B:admitted_again_while_open:hospital"
+   ],
+   "failing": [
+    1
+   ],
+   "verdicts": {
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "6a9db9b78f4d33ff38c109e2041dc3ceb843b2e6e2ef7614b1dbdc714184b2dc",
+     "candidate_sha": "446c098b9f09b416e1ad6ee03f5275ebf7ddebe2d198770b84206ffc3777a632",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "446c098b9f09",
+   "v1_sha": "6a9db9b78f4d",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": false,
+   "hidden_pass": false,
+   "v1_demo_equal": false,
+   "v1_hidden_pass": false,
+   "demo_rows_equal_v1": true,
+   "separators_v1": null,
+   "separators_candidates": {
+    "446c098b9f09": null
+   },
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 39991,
+   "run_tokens": 139299,
+   "fresh_calls": 4,
+   "fresh_tokens": 39991,
+   "fresh_usd_list": 0.115112,
+   "seconds": 40.0,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "hf_readmission_30d",
+   "run_index": 0,
+   "run_id": "20261204-180739-adaptive-hf_readmission_30d-r0-0d48",
+   "source_run": "20261203-132128-adaptive-hf_readmission_30d-r0-4fcb",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": false
+   },
+   "n_patients": 1,
+   "records": [
+    "A:death_without_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "34f723becc29",
+   "v1_sha": "34f723becc29",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true
+   ],
+   "wave_tokens": 9800,
+   "run_tokens": 117458,
+   "fresh_calls": 1,
+   "fresh_tokens": 9800,
+   "fresh_usd_list": 0.020597,
+   "seconds": 14.1,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "hf_readmission_30d",
+   "run_index": 1,
+   "run_id": "20261204-180753-adaptive-hf_readmission_30d-r1-c411",
+   "source_run": "20261203-132523-adaptive-hf_readmission_30d-r1-c653",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": false
+   },
+   "n_patients": 1,
+   "records": [
+    "A:death_without_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "dfdb32fcdccd",
+   "v1_sha": "dfdb32fcdccd",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true
+   ],
+   "wave_tokens": 9887,
+   "run_tokens": 94052,
+   "fresh_calls": 1,
+   "fresh_tokens": 9887,
+   "fresh_usd_list": 0.021539,
+   "seconds": 14.8,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "readmission_30d_plain",
+   "run_index": 0,
+   "run_id": "20261204-180808-adaptive-readmission_30d_plain-r0-13c7",
+   "source_run": "20261203-132428-adaptive-readmission_30d_plain-r0-9b04",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": true
+   },
+   "n_patients": 4,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "C:admitted_at_discharge_minute:hospital",
+    "C:admitted_again_while_open:hospital",
+    "C:second_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "1f5cd3d1ad49",
+   "v1_sha": "1f5cd3d1ad49",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 20666,
+   "run_tokens": 56769,
+   "fresh_calls": 2,
+   "fresh_tokens": 20666,
+   "fresh_usd_list": 0.063711,
+   "seconds": 29.3,
+   "mechanism": {
+    "c_declared": true,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "readmission_30d_plain",
+   "run_index": 1,
+   "run_id": "20261204-180838-adaptive-readmission_30d_plain-r1-58fa",
+   "source_run": "20261203-132746-adaptive-readmission_30d_plain-r1-6825",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": true
+   },
+   "n_patients": 4,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "C:admitted_at_discharge_minute:hospital",
+    "C:admitted_again_while_open:hospital",
+    "C:second_discharge:hospital"
+   ],
+   "failing": [
+    1,
+    2,
+    3
+   ],
+   "verdicts": {
+    "1": "config_bug",
+    "2": "config_bug",
+    "3": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+     "candidate_sha": "4fce4b18c7f1d9a4273ec2981b547d486c6f359a216bcf9a7ef9b1e9c4db44a3",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "4fce4b18c7f1",
+   "v1_sha": "b4117473e844",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": false,
+    "differs": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ]
+   },
+   "separators_candidates": {
+    "4fce4b18c7f1": {
+     "kind": "R",
+     "equal": true,
+     "differs": []
+    }
+   },
+   "separators_final": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "reference_agreement": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 39357,
+   "run_tokens": 116054,
+   "fresh_calls": 3,
+   "fresh_tokens": 39357,
+   "fresh_usd_list": 0.102472,
+   "seconds": 37.9,
+   "mechanism": {
+    "c_declared": true,
+    "c_failing": [
+     1,
+     2,
+     3
+    ],
+    "c_config_bug": [
+     1,
+     2,
+     3
+    ],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "meds_dev_mortality_in_icu",
+   "run_index": 0,
+   "run_id": "20261204-180916-adaptive-meds_dev_mortality_in_icu-r0-96cb",
+   "source_run": "20261203-132409-adaptive-meds_dev_mortality_in_icu-r0-3957",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:icu",
+    "B:admitted_again_while_open:icu"
+   ],
+   "failing": [
+    0,
+    1
+   ],
+   "verdicts": {
+    "0": "drop",
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "463b832bef5d33a398d67d78369ae9314fdac8830b9c2ccdd00d26465ccd4833",
+     "candidate_sha": "7ec293d0c16ed6a21815843e73f74762ee9c0160e94be67bbd6e98b0d9345961",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "7ec293d0c16e",
+   "v1_sha": "463b832bef5d",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M2",
+     "M3"
+    ]
+   },
+   "separators_candidates": {
+    "7ec293d0c16e": {
+     "kind": "M",
+     "equal": false,
+     "differs": [
+      "M1",
+      "M3"
+     ]
+    }
+   },
+   "separators_final": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M3"
+    ]
+   },
+   "reference_agreement": [
+    false,
+    true
+   ],
+   "wave_tokens": 26617,
+   "run_tokens": 86857,
+   "fresh_calls": 3,
+   "fresh_tokens": 26617,
+   "fresh_usd_list": 0.066044,
+   "seconds": 31.0,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "meds_dev_mortality_in_icu",
+   "run_index": 1,
+   "run_id": "20261204-180947-adaptive-meds_dev_mortality_in_icu-r1-a5b8",
+   "source_run": "20261203-132712-adaptive-meds_dev_mortality_in_icu-r1-08f6",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:icu",
+    "B:admitted_again_while_open:icu"
+   ],
+   "failing": [
+    0,
+    1
+   ],
+   "verdicts": {
+    "0": "config_bug",
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+     "candidate_sha": "1176bba7030dc21a282cbec2f44d1f80989ffec8968e8ab67625c392ed12e457",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "1176bba7030d",
+   "v1_sha": "aa64d8bb4cfa",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M2",
+     "M3",
+     "M4",
+     "M5"
+    ]
+   },
+   "separators_candidates": {
+    "1176bba7030d": {
+     "kind": "M",
+     "equal": false,
+     "differs": [
+      "M3",
+      "M4",
+      "M5"
+     ]
+    }
+   },
+   "separators_final": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M3",
+     "M4",
+     "M5"
+    ]
+   },
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 28435,
+   "run_tokens": 88420,
+   "fresh_calls": 3,
+   "fresh_tokens": 28435,
+   "fresh_usd_list": 0.076046,
+   "seconds": 33.7,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "meds_dev_hyponatremia",
+   "run_index": 0,
+   "run_id": "20261204-181021-adaptive-meds_dev_hyponatremia-r0-39d2",
+   "source_run": "20261203-132221-adaptive-meds_dev_hyponatremia-r0-1aef",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "B:admitted_again_while_open:hospital"
+   ],
+   "failing": [
+    1
+   ],
+   "verdicts": {
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "c497d9058f1ae9ef8b45698d814f0fce8dd4e431cab97bfd7df2ec5fc9a70042",
+     "candidate_sha": "4a357bd7c3266ae9c65cd7b30f19d6ca0e4638b94b3988244f7967f436ed0e6a",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "4a357bd7c326",
+   "v1_sha": "c497d9058f1a",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": false,
+   "hidden_pass": false,
+   "v1_demo_equal": false,
+   "v1_hidden_pass": false,
+   "demo_rows_equal_v1": true,
+   "separators_v1": null,
+   "separators_candidates": {
+    "4a357bd7c326": null
+   },
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 39944,
+   "run_tokens": 147856,
+   "fresh_calls": 4,
+   "fresh_tokens": 39944,
+   "fresh_usd_list": 0.107627,
+   "seconds": 38.3,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "1",
+   "task_id": "meds_dev_hyponatremia",
+   "run_index": 1,
+   "run_id": "20261204-181100-adaptive-meds_dev_hyponatremia-r1-8a09",
+   "source_run": "20261203-132615-adaptive-meds_dev_hyponatremia-r1-ee32",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "B:admitted_again_while_open:hospital"
+   ],
+   "failing": [
+    1
+   ],
+   "verdicts": {
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "6a9db9b78f4d33ff38c109e2041dc3ceb843b2e6e2ef7614b1dbdc714184b2dc",
+     "candidate_sha": "446c098b9f09b416e1ad6ee03f5275ebf7ddebe2d198770b84206ffc3777a632",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "446c098b9f09",
+   "v1_sha": "6a9db9b78f4d",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": false,
+   "hidden_pass": false,
+   "v1_demo_equal": false,
+   "v1_hidden_pass": false,
+   "demo_rows_equal_v1": true,
+   "separators_v1": null,
+   "separators_candidates": {
+    "446c098b9f09": null
+   },
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 39605,
+   "run_tokens": 138913,
+   "fresh_calls": 4,
+   "fresh_tokens": 39605,
+   "fresh_usd_list": 0.104779,
+   "seconds": 37.1,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "hf_readmission_30d",
+   "run_index": 0,
+   "run_id": "20261204-181138-adaptive-hf_readmission_30d-r0-4d2f",
+   "source_run": "20261203-132128-adaptive-hf_readmission_30d-r0-4fcb",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": false
+   },
+   "n_patients": 1,
+   "records": [
+    "A:death_without_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "34f723becc29",
+   "v1_sha": "34f723becc29",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true
+   ],
+   "wave_tokens": 9532,
+   "run_tokens": 117190,
+   "fresh_calls": 1,
+   "fresh_tokens": 9532,
+   "fresh_usd_list": 0.017917,
+   "seconds": 12.4,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "hf_readmission_30d",
+   "run_index": 1,
+   "run_id": "20261204-181150-adaptive-hf_readmission_30d-r1-4b3c",
+   "source_run": "20261203-132523-adaptive-hf_readmission_30d-r1-c653",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": false
+   },
+   "n_patients": 1,
+   "records": [
+    "A:death_without_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "dfdb32fcdccd",
+   "v1_sha": "dfdb32fcdccd",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true
+   ],
+   "wave_tokens": 9632,
+   "run_tokens": 93797,
+   "fresh_calls": 1,
+   "fresh_tokens": 9632,
+   "fresh_usd_list": 0.018961,
+   "seconds": 12.9,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "readmission_30d_plain",
+   "run_index": 0,
+   "run_id": "20261204-181203-adaptive-readmission_30d_plain-r0-2f48",
+   "source_run": "20261203-132428-adaptive-readmission_30d_plain-r0-9b04",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "clean",
+   "reason": "every statement holds on v1's config",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": true
+   },
+   "n_patients": 4,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "C:admitted_at_discharge_minute:hospital",
+    "C:admitted_again_while_open:hospital",
+    "C:second_discharge:hospital"
+   ],
+   "failing": [],
+   "verdicts": {},
+   "attempts": [],
+   "accepted": false,
+   "final_equals_v1": true,
+   "final_sha": "1f5cd3d1ad49",
+   "v1_sha": "1f5cd3d1ad49",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 0,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "separators_candidates": {},
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 9601,
+   "run_tokens": 45704,
+   "fresh_calls": 1,
+   "fresh_tokens": 9601,
+   "fresh_usd_list": 0.026513,
+   "seconds": 15.9,
+   "mechanism": {
+    "c_declared": true,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": false
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "readmission_30d_plain",
+   "run_index": 1,
+   "run_id": "20261204-181220-adaptive-readmission_30d_plain-r1-f432",
+   "source_run": "20261203-132746-adaptive-readmission_30d_plain-r1-6825",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": false,
+    "C": true
+   },
+   "n_patients": 4,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "C:admitted_at_discharge_minute:hospital",
+    "C:admitted_again_while_open:hospital",
+    "C:second_discharge:hospital"
+   ],
+   "failing": [
+    1,
+    2,
+    3
+   ],
+   "verdicts": {
+    "1": "config_bug",
+    "2": "config_bug",
+    "3": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "b4117473e844140b6cf23349f4986a72128b8e82d88c0ce6e4b789521d802322",
+     "candidate_sha": "b2ce623ba9f0ee2f5b4fcd22dec449ae09d9703de21161d81e99b4206a3d29f3",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "b2ce623ba9f0",
+   "v1_sha": "b4117473e844",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "R",
+    "equal": false,
+    "differs": [
+     "R1",
+     "R2",
+     "R3",
+     "R4"
+    ]
+   },
+   "separators_candidates": {
+    "b2ce623ba9f0": {
+     "kind": "R",
+     "equal": true,
+     "differs": []
+    }
+   },
+   "separators_final": {
+    "kind": "R",
+    "equal": true,
+    "differs": []
+   },
+   "reference_agreement": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "wave_tokens": 28268,
+   "run_tokens": 104965,
+   "fresh_calls": 3,
+   "fresh_tokens": 28268,
+   "fresh_usd_list": 0.07534,
+   "seconds": 30.0,
+   "mechanism": {
+    "c_declared": true,
+    "c_failing": [
+     1,
+     2,
+     3
+    ],
+    "c_config_bug": [
+     1,
+     2,
+     3
+    ],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "meds_dev_mortality_in_icu",
+   "run_index": 0,
+   "run_id": "20261204-181250-adaptive-meds_dev_mortality_in_icu-r0-b561",
+   "source_run": "20261203-132409-adaptive-meds_dev_mortality_in_icu-r0-3957",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:icu",
+    "B:admitted_again_while_open:icu"
+   ],
+   "failing": [
+    0,
+    1
+   ],
+   "verdicts": {
+    "0": "config_bug",
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "463b832bef5d33a398d67d78369ae9314fdac8830b9c2ccdd00d26465ccd4833",
+     "candidate_sha": "0be73a3837280c8d78f455184a40a681759472d44f4bd1c6b4b445525f4a4441",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "0be73a383728",
+   "v1_sha": "463b832bef5d",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M2",
+     "M3"
+    ]
+   },
+   "separators_candidates": {
+    "0be73a383728": {
+     "kind": "M",
+     "equal": false,
+     "differs": [
+      "M3"
+     ]
+    }
+   },
+   "separators_final": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M3"
+    ]
+   },
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 36946,
+   "run_tokens": 97186,
+   "fresh_calls": 4,
+   "fresh_tokens": 36946,
+   "fresh_usd_list": 0.09633,
+   "seconds": 38.3,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "meds_dev_mortality_in_icu",
+   "run_index": 1,
+   "run_id": "20261204-181329-adaptive-meds_dev_mortality_in_icu-r1-c734",
+   "source_run": "20261203-132712-adaptive-meds_dev_mortality_in_icu-r1-08f6",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:icu",
+    "B:admitted_again_while_open:icu"
+   ],
+   "failing": [
+    0,
+    1
+   ],
+   "verdicts": {
+    "0": "config_bug",
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+     "candidate_sha": "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "8d5260958b9c",
+   "v1_sha": "aa64d8bb4cfa",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": true,
+   "hidden_pass": true,
+   "v1_demo_equal": true,
+   "v1_hidden_pass": true,
+   "demo_rows_equal_v1": true,
+   "separators_v1": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M1",
+     "M2",
+     "M3",
+     "M4",
+     "M5"
+    ]
+   },
+   "separators_candidates": {
+    "8d5260958b9c": {
+     "kind": "M",
+     "equal": false,
+     "differs": [
+      "M4",
+      "M5"
+     ]
+    }
+   },
+   "separators_final": {
+    "kind": "M",
+    "equal": false,
+    "differs": [
+     "M4",
+     "M5"
+    ]
+   },
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 28391,
+   "run_tokens": 88376,
+   "fresh_calls": 3,
+   "fresh_tokens": 28391,
+   "fresh_usd_list": 0.075238,
+   "seconds": 31.1,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "meds_dev_hyponatremia",
+   "run_index": 0,
+   "run_id": "20261204-181400-adaptive-meds_dev_hyponatremia-r0-5370",
+   "source_run": "20261203-132221-adaptive-meds_dev_hyponatremia-r0-1aef",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "B:admitted_again_while_open:hospital"
+   ],
+   "failing": [
+    1
+   ],
+   "verdicts": {
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "c497d9058f1ae9ef8b45698d814f0fce8dd4e431cab97bfd7df2ec5fc9a70042",
+     "candidate_sha": "7537e0717fd40a120b83f99b12a23ecdda293b8b67e1dee6587b85abacc6bf89",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "7537e0717fd4",
+   "v1_sha": "c497d9058f1a",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": false,
+   "hidden_pass": false,
+   "v1_demo_equal": false,
+   "v1_hidden_pass": false,
+   "demo_rows_equal_v1": true,
+   "separators_v1": null,
+   "separators_candidates": {
+    "7537e0717fd4": null
+   },
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 50427,
+   "run_tokens": 158339,
+   "fresh_calls": 5,
+   "fresh_tokens": 50427,
+   "fresh_usd_list": 0.13712,
+   "seconds": 47.6,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  },
+  {
+   "sample": "2",
+   "task_id": "meds_dev_hyponatremia",
+   "run_index": 1,
+   "run_id": "20261204-181448-adaptive-meds_dev_hyponatremia-r1-26c4",
+   "source_run": "20261203-132615-adaptive-meds_dev_hyponatremia-r1-ee32",
+   "returncode": 0,
+   "status": "done",
+   "stopped": "audit_pass",
+   "outcome": "repaired",
+   "reason": "attempt 1 accepted",
+   "rules": {
+    "A": true,
+    "B": true,
+    "C": false
+   },
+   "n_patients": 2,
+   "records": [
+    "A:death_without_discharge:hospital",
+    "B:admitted_again_while_open:hospital"
+   ],
+   "failing": [
+    1
+   ],
+   "verdicts": {
+    "1": "config_bug"
+   },
+   "attempts": [
+    {
+     "n": 1,
+     "base_sha": "6a9db9b78f4d33ff38c109e2041dc3ceb843b2e6e2ef7614b1dbdc714184b2dc",
+     "candidate_sha": "71eb28eebd2ef3ffd0e0d6dad4be00f6792b2544ab77294133b1604256715fb4",
+     "demo_ok": true,
+     "g1": true,
+     "g2": true,
+     "g3": true,
+     "accepted": true
+    }
+   ],
+   "accepted": true,
+   "final_equals_v1": false,
+   "final_sha": "71eb28eebd2e",
+   "v1_sha": "6a9db9b78f4d",
+   "v1_part": {
+    "fresh_calls_before_wave": 0,
+    "trace_fresh_before_marker": 0,
+    "marker": true,
+    "v1_final_sha_equal": true,
+    "v1_stopped": "audit_pass",
+    "stopped_equal": true,
+    "questions_equal": true
+   },
+   "questions_after_marker": 0,
+   "spec_equal": true,
+   "repair_rounds": 0,
+   "rounds_plus_attempts": 1,
+   "max_repair_rounds": 3,
+   "demo_equal": false,
+   "hidden_pass": false,
+   "v1_demo_equal": false,
+   "v1_hidden_pass": false,
+   "demo_rows_equal_v1": true,
+   "separators_v1": null,
+   "separators_candidates": {
+    "71eb28eebd2e": null
+   },
+   "separators_final": null,
+   "reference_agreement": [
+    true,
+    true
+   ],
+   "wave_tokens": 39952,
+   "run_tokens": 139260,
+   "fresh_calls": 4,
+   "fresh_tokens": 39952,
+   "fresh_usd_list": 0.107909,
+   "seconds": 39.4,
+   "mechanism": {
+    "c_declared": false,
+    "c_failing": [],
+    "c_config_bug": [],
+    "accepted": true
+   }
+  }
+ ],
+ "note": "In-sample design checks on development tasks (the rules were chosen from the W3 deviations); never evidence."
+}

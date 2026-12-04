@@ -1,0 +1,1465 @@
+{
+ "run_id": "20261204-181329-adaptive-meds_dev_mortality_in_icu-r1-c734",
+ "system": "adaptive",
+ "request": "Using everything recorded up to 24 hours after a patient is admitted to the ICU, predict whether the\npatient dies during that ICU stay.",
+ "task_id": "meds_dev_mortality_in_icu",
+ "run_index": 1,
+ "status": "done",
+ "stopped": "audit_pass",
+ "error": null,
+ "spec": {
+  "version": "1.0",
+  "request": "Using everything recorded up to 24 hours after a patient is admitted to the ICU, predict whether the\npatient dies during that ICU stay.",
+  "fields": {
+   "cohort.trigger": {
+    "key": "cohort.trigger",
+    "value": "ICU admission",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "cohort.sampling": {
+    "key": "cohort.sampling",
+    "value": "Every ICU stay counts, not just the patient's first one.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: If a patient has several ICU stays, should each ICU admission give one sample, or only the patient's first ICU admission?",
+    "evidence": []
+   },
+   "timing.prediction_time": {
+    "key": "timing.prediction_time",
+    "value": "24 hours after ICU admission",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "timing.input_window": {
+    "key": "timing.input_window",
+    "value": "everything up to 24 h after ICU admission",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "timing.gap": {
+    "key": "timing.gap",
+    "value": "Stays that end by death or ICU discharge within 48 hours of ICU admission are left out, so the outcome is about the rest of the stay.",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: If a patient dies or leaves the ICU before the 24 h prediction time, should they be left out of the cohort, or kept with the death still counted as the outcome?",
+    "evidence": []
+   },
+   "outcome.event": {
+    "key": "outcome.event",
+    "value": "death during the ICU stay",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "outcome.window": {
+    "key": "outcome.window",
+    "value": "anchored to the ICU stay (until ICU discharge)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "triage",
+    "rationale": "",
+    "evidence": []
+   },
+   "outcome.boundary": {
+    "key": "outcome.boundary",
+    "value": "Window end is inclusive: a death exactly at the ICU discharge minute counts as positive (end_inclusive True); start (24 h mark) exclusive.",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "In-ICU deaths are recorded before ICU discharge, so the boundary rarely matters.",
+    "evidence": []
+   },
+   "outcome.censoring": {
+    "key": "outcome.censoring",
+    "value": "Window ends at ICU discharge, so a death after ICU discharge is not counted and there is no censoring; death inside the ICU window is positive, any other stay is negative. No followup window is required.",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "The window is bounded by the ICU stay, so the end of the record is not a censoring issue.",
+    "evidence": []
+   },
+   "codes.icu_stay": {
+    "key": "codes.icu_stay",
+    "value": "All ICU types count (medical, surgical, cardiac, trauma and so on).",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "critical_care",
+    "decided_by": "user",
+    "rationale": "answer to: Should borderline units (e.g. neuro stepdown / neuro intermediate) count as ICU stays for the trigger?",
+    "evidence": []
+   },
+   "cohort.exclusion.death_or_discharge_before_24h": {
+    "key": "cohort.exclusion.death_or_discharge_before_24h",
+    "value": "Exclude ICU stays where MEDS_DEATH, ICU_DISCHARGE or HOSPITAL_DISCHARGE occurs before ICU admission + 24h, since prediction cannot be made",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "critical_care",
+    "decided_by": "critical_care",
+    "rationale": "Standard requirement that the patient is still in the ICU at prediction time.",
+    "evidence": []
+   }
+  }
+ },
+ "questions": [
+  {
+   "draft": {
+    "key": "cohort.sampling",
+    "question": "If a patient has several ICU stays, should each ICU admission give one sample, or only the patient's first ICU admission?",
+    "alternatives": [
+     "Every ICU admission is a sample",
+     "Only the first ICU admission per patient"
+    ],
+    "patient": {
+     "note": "Patient has two ICU stays and dies during the second.",
+     "events": [
+      {
+       "time": "1960-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2150-03-01 08:00",
+       "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+       "value": null
+      },
+      {
+       "time": "2150-03-05 08:00",
+       "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+       "value": null
+      },
+      {
+       "time": "2150-04-01 08:00",
+       "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+       "value": null
+      },
+      {
+       "time": "2150-04-04 12:00",
+       "code": "MEDS_DEATH",
+       "value": null
+      },
+      {
+       "time": "2150-04-04 12:00",
+       "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "excluded"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Every ICU stay counts, not just the patient's first one."
+  },
+  {
+   "draft": {
+    "key": "codes.icu_stay",
+    "question": "Should borderline units (e.g. neuro stepdown / neuro intermediate) count as ICU stays for the trigger?",
+    "alternatives": [
+     "All care units including neuro stepdown/intermediate count as ICU",
+     "Only true ICUs (MICU, SICU, CVICU, TSICU, Neuro SICU); exclude stepdown/intermediate"
+    ],
+    "patient": {
+     "note": "Patient with a neuro intermediate stay who dies on day 2 of that stay.",
+     "events": [
+      {
+       "time": "2150-01-01 08:00",
+       "code": "ICU_ADMISSION//Neuro Intermediate",
+       "value": null
+      },
+      {
+       "time": "2150-01-03 10:00",
+       "code": "MEDS_DEATH",
+       "value": null
+      },
+      {
+       "time": "2150-01-03 11:00",
+       "code": "ICU_DISCHARGE//Neuro Intermediate",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "excluded"
+    ]
+   },
+   "asked_by": "critical_care",
+   "answer": "All ICU types count (medical, surgical, cardiac, trauma and so on)."
+  },
+  {
+   "draft": {
+    "key": "timing.gap",
+    "question": "If a patient dies or leaves the ICU before the 24 h prediction time, should they be left out of the cohort, or kept with the death still counted as the outcome?",
+    "alternatives": [
+     "Leave out patients who die or leave the ICU within the first 24 h",
+     "Keep them; a death in the ICU stay counts as positive"
+    ],
+    "patient": {
+     "note": "Patient dies 12 h after ICU admission, before the 24 h prediction time.",
+     "events": [
+      {
+       "time": "1960-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2150-03-01 08:00",
+       "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+       "value": null
+      },
+      {
+       "time": "2150-03-01 20:00",
+       "code": "MEDS_DEATH",
+       "value": null
+      },
+      {
+       "time": "2150-03-01 20:00",
+       "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "excluded",
+     "positive"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Stays that end by death or ICU discharge within 48 hours of ICU admission are left out, so the outcome is about the rest of the stay."
+  }
+ ],
+ "rejected_questions": [],
+ "configs": [
+  {
+   "version": 1,
+   "yaml": "predicates:\n  icu_admission: {code: {regex: \"^ICU_ADMISSION//.*\"}}\n  icu_discharge: {code: {regex: \"^ICU_DISCHARGE//.*\"}}\n  hospital_discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\ntrigger: icu_admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  early_hospital_discharge:\n    start: trigger\n    end: start + 24h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      hospital_discharge: (None, 0)\n  gap:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      death: (None, 0)\n      icu_discharge: (None, 0)\n  target:\n    start: input.end\n    end: start -> icu_discharge\n    start_inclusive: False\n    end_inclusive: True\n    label: death\n",
+   "by": "implementer",
+   "reason": "draft",
+   "demo": {
+    "ok": true,
+    "rows": 74,
+    "positive": 9,
+    "patients": 56
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 8,
+    "n_passed": 8,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.event",
+       "timing.prediction_time"
+      ],
+      "note": "Survivor with a 5-day ICU stay: one row at ICU admission + 24h, label false.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "outcome.event",
+       "outcome.window"
+      ],
+      "note": "Death in the ICU on day 4 (after the gap): positive at ICU admission + 24h.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "outcome.boundary"
+      ],
+      "note": "Death exactly at the ICU discharge minute counts (inclusive end).",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "outcome.window",
+       "outcome.censoring"
+      ],
+      "note": "Death after ICU discharge is outside the ICU outcome window: negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "timing.gap"
+      ],
+      "note": "Death 1 minute before 48h after ICU admission: stay left out by the gap.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "timing.gap"
+      ],
+      "note": "ICU discharge 1 minute after the 48h mark: kept, negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "timing.gap",
+       "cohort.exclusion.death_or_discharge_before_24h"
+      ],
+      "note": "Death at 36h (between prediction time and 48h) leaves the stay out.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 7,
+      "subject_id": 9800008,
+      "probes": [
+       "cohort.sampling",
+       "codes.icu_stay",
+       "outcome.event"
+      ],
+      "note": "Two ICU stays (different units): each gives a row; first survives, second ends in death.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ],
+       [
+        "2020-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ],
+       [
+        "2020-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     }
+    ]
+   }
+  },
+  {
+   "version": 2,
+   "yaml": "predicates:\n  icu_admission: {code: {regex: \"^ICU_ADMISSION//.*\"}}\n  icu_discharge: {code: {regex: \"^ICU_DISCHARGE//.*\"}}\n  hospital_discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  icu_end:\n    expr: or(icu_discharge, death)\ntrigger: icu_admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  early_hospital_discharge:\n    start: trigger\n    end: start + 24h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      hospital_discharge: (None, 0)\n  gap:\n    start: trigger\n    end: start + 48h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      death: (None, 0)\n      icu_discharge: (None, 0)\n      icu_admission: (None, 0)\n  target:\n    start: input.end\n    end: start -> icu_end\n    start_inclusive: False\n    end_inclusive: True\n    label: death\n",
+   "by": "implementer",
+   "reason": "repair",
+   "demo": {
+    "ok": true,
+    "rows": 74,
+    "positive": 9,
+    "patients": 56
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 8,
+    "n_passed": 8,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.event",
+       "timing.prediction_time"
+      ],
+      "note": "Survivor with a 5-day ICU stay: one row at ICU admission + 24h, label false.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "outcome.event",
+       "outcome.window"
+      ],
+      "note": "Death in the ICU on day 4 (after the gap): positive at ICU admission + 24h.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "outcome.boundary"
+      ],
+      "note": "Death exactly at the ICU discharge minute counts (inclusive end).",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "outcome.window",
+       "outcome.censoring"
+      ],
+      "note": "Death after ICU discharge is outside the ICU outcome window: negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "timing.gap"
+      ],
+      "note": "Death 1 minute before 48h after ICU admission: stay left out by the gap.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "timing.gap"
+      ],
+      "note": "ICU discharge 1 minute after the 48h mark: kept, negative.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "timing.gap",
+       "cohort.exclusion.death_or_discharge_before_24h"
+      ],
+      "note": "Death at 36h (between prediction time and 48h) leaves the stay out.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 7,
+      "subject_id": 9800008,
+      "probes": [
+       "cohort.sampling",
+       "codes.icu_stay",
+       "outcome.event"
+      ],
+      "note": "Two ICU stays (different units): each gives a row; first survives, second ends in death.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-02 08:00",
+        false
+       ],
+       [
+        "2020-03-11 08:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-02 08:00",
+        false
+       ],
+       [
+        "2020-03-11 08:00",
+        true
+       ]
+      ],
+      "diff": ""
+     }
+    ]
+   }
+  }
+ ],
+ "final_config": "predicates:\n  icu_admission: {code: {regex: \"^ICU_ADMISSION//.*\"}}\n  icu_discharge: {code: {regex: \"^ICU_DISCHARGE//.*\"}}\n  hospital_discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  icu_end:\n    expr: or(icu_discharge, death)\ntrigger: icu_admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  early_hospital_discharge:\n    start: trigger\n    end: start + 24h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      hospital_discharge: (None, 0)\n  gap:\n    start: trigger\n    end: start + 48h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      death: (None, 0)\n      icu_discharge: (None, 0)\n      icu_admission: (None, 0)\n  target:\n    start: input.end\n    end: start -> icu_end\n    start_inclusive: False\n    end_inclusive: True\n    label: death\n",
+ "pre_audit_config": "predicates:\n  icu_admission: {code: {regex: \"^ICU_ADMISSION//.*\"}}\n  icu_discharge: {code: {regex: \"^ICU_DISCHARGE//.*\"}}\n  hospital_discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\ntrigger: icu_admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  early_hospital_discharge:\n    start: trigger\n    end: start + 24h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      hospital_discharge: (None, 0)\n  gap:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      death: (None, 0)\n      icu_discharge: (None, 0)\n  target:\n    start: input.end\n    end: start -> icu_discharge\n    start_inclusive: False\n    end_inclusive: True\n    label: death\n",
+ "audit_patients": [
+  {
+   "probes": [
+    "outcome.event",
+    "timing.prediction_time"
+   ],
+   "note": "Survivor with a 5-day ICU stay: one row at ICU admission + 24h, label false.",
+   "events": [
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-06 10:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-08 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-02 08:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.event",
+    "outcome.window"
+   ],
+   "note": "Death in the ICU on day 4 (after the gap): positive at ICU admission + 24h.",
+   "events": [
+    {
+     "time": "1945-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 11:50",
+     "code": "MEDS_DEATH",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 12:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-02 08:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary"
+   ],
+   "note": "Death exactly at the ICU discharge minute counts (inclusive end).",
+   "events": [
+    {
+     "time": "1940-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 12:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 12:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-02 08:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.window",
+    "outcome.censoring"
+   ],
+   "note": "Death after ICU discharge is outside the ICU outcome window: negative.",
+   "events": [
+    {
+     "time": "1948-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-04 10:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-06 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-03-08 00:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-02 08:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "timing.gap"
+   ],
+   "note": "Death 1 minute before 48h after ICU admission: stay left out by the gap.",
+   "events": [
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-03 07:59",
+     "code": "MEDS_DEATH",
+     "value": null
+    },
+    {
+     "time": "2020-03-03 07:59",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-03 07:59",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "timing.gap"
+   ],
+   "note": "ICU discharge 1 minute after the 48h mark: kept, negative.",
+   "events": [
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-03 08:01",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 08:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-02 08:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "timing.gap",
+    "cohort.exclusion.death_or_discharge_before_24h"
+   ],
+   "note": "Death at 36h (between prediction time and 48h) leaves the stay out.",
+   "events": [
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-02 20:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    },
+    {
+     "time": "2020-03-02 20:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-02 20:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "cohort.sampling",
+    "codes.icu_stay",
+    "outcome.event"
+   ],
+   "note": "Two ICU stays (different units): each gives a row; first survives, second ends in death.",
+   "events": [
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 06:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 08:00",
+     "code": "ICU_ADMISSION//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 08:00",
+     "code": "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-10 08:00",
+     "code": "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-14 09:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    },
+    {
+     "time": "2020-03-14 10:00",
+     "code": "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)",
+     "value": null
+    },
+    {
+     "time": "2020-03-14 10:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-02 08:00",
+     "label": false
+    },
+    {
+     "prediction_time": "2020-03-11 08:00",
+     "label": true
+    }
+   ]
+  }
+ ],
+ "audit_reports": [
+  {
+   "ok": true,
+   "error": null,
+   "n_patients": 8,
+   "n_passed": 8,
+   "results": [
+    {
+     "index": 0,
+     "subject_id": 9800001,
+     "probes": [
+      "outcome.event",
+      "timing.prediction_time"
+     ],
+     "note": "Survivor with a 5-day ICU stay: one row at ICU admission + 24h, label false.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-02 08:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-02 08:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 1,
+     "subject_id": 9800002,
+     "probes": [
+      "outcome.event",
+      "outcome.window"
+     ],
+     "note": "Death in the ICU on day 4 (after the gap): positive at ICU admission + 24h.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-02 08:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-02 08:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 2,
+     "subject_id": 9800003,
+     "probes": [
+      "outcome.boundary"
+     ],
+     "note": "Death exactly at the ICU discharge minute counts (inclusive end).",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-02 08:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-02 08:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 3,
+     "subject_id": 9800004,
+     "probes": [
+      "outcome.window",
+      "outcome.censoring"
+     ],
+     "note": "Death after ICU discharge is outside the ICU outcome window: negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-02 08:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-02 08:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 4,
+     "subject_id": 9800005,
+     "probes": [
+      "timing.gap"
+     ],
+     "note": "Death 1 minute before 48h after ICU admission: stay left out by the gap.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 5,
+     "subject_id": 9800006,
+     "probes": [
+      "timing.gap"
+     ],
+     "note": "ICU discharge 1 minute after the 48h mark: kept, negative.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-02 08:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-02 08:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 6,
+     "subject_id": 9800007,
+     "probes": [
+      "timing.gap",
+      "cohort.exclusion.death_or_discharge_before_24h"
+     ],
+     "note": "Death at 36h (between prediction time and 48h) leaves the stay out.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 7,
+     "subject_id": 9800008,
+     "probes": [
+      "cohort.sampling",
+      "codes.icu_stay",
+      "outcome.event"
+     ],
+     "note": "Two ICU stays (different units): each gives a row; first survives, second ends in death.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-02 08:00",
+       false
+      ],
+      [
+       "2020-03-11 08:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-02 08:00",
+       false
+      ],
+      [
+       "2020-03-11 08:00",
+       true
+      ]
+     ],
+     "diff": ""
+    }
+   ]
+  }
+ ],
+ "repair_rounds": 0,
+ "triage": {
+  "selected": [
+   {
+    "specialist": "critical_care",
+    "reason": "Task centers on ICU admission/discharge and in-ICU mortality; the outcome and cohort definitions are in its domain, though no code concepts are needed."
+   }
+  ],
+  "skipped": [
+   {
+    "specialist": "cardiology",
+    "reason": "No cardiac concept in the request."
+   },
+   {
+    "specialist": "lab",
+    "reason": "No lab or vital-sign criterion; the input window is generic."
+   },
+   {
+    "specialist": "nephrology",
+    "reason": "No kidney concept in the request."
+   },
+   {
+    "specialist": "pharmacy",
+    "reason": "No medication concept in the request."
+   }
+  ],
+  "concepts": [],
+  "keys": [
+   {
+    "key": "cohort.trigger",
+    "settled": true,
+    "stated": "ICU admission"
+   },
+   {
+    "key": "cohort.sampling",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.prediction_time",
+    "settled": true,
+    "stated": "24 hours after ICU admission"
+   },
+   {
+    "key": "timing.input_window",
+    "settled": true,
+    "stated": "everything up to 24 h after ICU admission"
+   },
+   {
+    "key": "timing.gap",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.event",
+    "settled": true,
+    "stated": "death during the ICU stay"
+   },
+   {
+    "key": "outcome.window",
+    "settled": true,
+    "stated": "anchored to the ICU stay (until ICU discharge)"
+   },
+   {
+    "key": "outcome.boundary",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.censoring",
+    "settled": false,
+    "stated": ""
+   }
+  ],
+  "called": [
+   "critical_care"
+  ],
+  "policy": "adaptive"
+ },
+ "nodes": [
+  {
+   "node": "triage",
+   "status": "done",
+   "summary": "open: cohort.sampling, timing.gap, outcome.boundary, outcome.censoring; specialists called: critical_care",
+   "seconds": 0.0
+  },
+  {
+   "node": "proposals",
+   "status": "done",
+   "summary": "2 proposers, 6 fields, 3 candidate questions",
+   "seconds": 0.0
+  },
+  {
+   "node": "questions",
+   "status": "done",
+   "summary": "3 asked (1 left)",
+   "seconds": 0.0
+  },
+  {
+   "node": "implement+audit",
+   "status": "done",
+   "summary": "config runs on the demo data; 8 audit patients",
+   "seconds": 0.53
+  }
+ ],
+ "usage": {
+  "token_cap": 600000,
+  "total": {
+   "input_tokens": 74918,
+   "output_tokens": 13458,
+   "calls": 8,
+   "seconds": 93.671,
+   "usd_list": 0.206142,
+   "usd_billed": 0.0,
+   "tokens": 88376
+  },
+  "by_role": {
+   "auditor": {
+    "input_tokens": 23062,
+    "output_tokens": 6520,
+    "calls": 3,
+    "seconds": 40.535,
+    "usd_list": 0.089994,
+    "usd_billed": 0.0,
+    "tokens": 29582
+   },
+   "implementer": {
+    "input_tokens": 17818,
+    "output_tokens": 2507,
+    "calls": 2,
+    "seconds": 19.59,
+    "usd_list": 0.053129,
+    "usd_billed": 0.0,
+    "tokens": 20325
+   },
+   "planner": {
+    "input_tokens": 9204,
+    "output_tokens": 2067,
+    "calls": 1,
+    "seconds": 15.496,
+    "usd_list": 0.024427,
+    "usd_billed": 0.0,
+    "tokens": 11271
+   },
+   "specialist:critical_care": {
+    "input_tokens": 13610,
+    "output_tokens": 1198,
+    "calls": 1,
+    "seconds": 9.906,
+    "usd_list": 0.02044,
+    "usd_billed": 0.0,
+    "tokens": 14808
+   },
+   "triage": {
+    "input_tokens": 11224,
+    "output_tokens": 1166,
+    "calls": 1,
+    "seconds": 8.144,
+    "usd_list": 0.018152,
+    "usd_billed": 0.0,
+    "tokens": 12390
+   }
+  }
+ },
+ "meta": {
+  "llm": {
+   "provider": "claude_code",
+   "model": "claude-sonnet-5-5",
+   "effort": "low",
+   "max_validation_retries": 2,
+   "run_index": 1,
+   "cache": true,
+   "cache_scope": "adaptive",
+   "token_cap": 600000
+  },
+  "caps": {
+   "token_cap": 600000,
+   "max_questions": 4,
+   "max_repair_rounds": 3,
+   "max_tool_steps": 24
+  },
+  "tools_backend": "mcp",
+  "prompts": {
+   "team": "e49e6abfbe4e",
+   "triage": "17244e5afd82",
+   "planner": "55b1f93a8375",
+   "specialist": "ecf69f9c05d6",
+   "implementer": "7bdd622b1d67",
+   "implementer_fix": "07db4aac2743",
+   "auditor": "d3ccfba2b40d",
+   "auditor_review": "ba32c8f00689",
+   "reviewer": "e29706a445a6",
+   "data_guide": "4271bd4bc1b7",
+   "aces_guide": "683c08251b90",
+   "profiles/cardiology": "5aeaae0a3e4c",
+   "profiles/critical_care": "959b78532b68",
+   "profiles/lab": "ddfe1581b986",
+   "profiles/nephrology": "c517df8a3b62",
+   "profiles/pharmacy": "6f7ff8c7dd59"
+  },
+  "git_commit": "2cdfbfa",
+  "started": "2026-12-04T18:13:29",
+  "run_dir": "/private/tmp/claude-501/s/524972695661/scratchpad/wt/audit-v2/results/runs/20261204-181329-adaptive-meds_dev_mortality_in_icu-r1-c734",
+  "auditor": {
+   "variant": "audit_v2",
+   "stamp": {
+    "__init__.py": "91b2dcea31c7",
+    "__main__.py": "229d2983ccb4",
+    "prompts/review.md": "107ff816270c",
+    "prompts/rules.md": "ddbc3294ef72",
+    "prompts/writer.md": "3c1ff2a9e0f7",
+    "rules.py": "843822d1be4b",
+    "schemas.py": "4f72d778ce8e",
+    "wave.py": "00b3768caa2a"
+   },
+   "wave": {
+    "outcome": "repaired",
+    "reason": "attempt 1 accepted",
+    "v1_stopped": "audit_pass",
+    "v1_final_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+    "fresh_calls_before_wave": 0,
+    "tokens_before": 59985,
+    "tokens": 28391,
+    "rounds_left": 3,
+    "rules": {
+     "A": true,
+     "B": true,
+     "C": false
+    },
+    "n_patients": 2,
+    "failing": [
+     0,
+     1
+    ],
+    "verdicts": {
+     "0": "config_bug",
+     "1": "config_bug"
+    },
+    "attempts": [
+     {
+      "n": 1,
+      "base_sha": "aa64d8bb4cfa7446d8b6216ea0d9fffea243e0d61cc6d638850613800b9683be",
+      "candidate_sha": "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c",
+      "demo_ok": true,
+      "g1": true,
+      "g2": true,
+      "g3": true,
+      "accepted": true
+     }
+    ],
+    "accepted_sha": "8d5260958b9c00cdc0bae92f3b92f37e2f69f29c122fdccac319bc5eb603468c"
+   }
+  }
+ },
+ "seconds": 29.55156037537381
+}

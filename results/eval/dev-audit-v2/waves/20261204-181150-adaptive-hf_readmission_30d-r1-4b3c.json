@@ -1,0 +1,119 @@
+{
+ "wave": {
+  "outcome": "clean",
+  "reason": "every statement holds on v1's config",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "dfdb32fcdccdbe543a408173c6120e4e2ca57c4609412e8e6bef3d3ef5eab526",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 84165,
+  "tokens": 9632,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": false,
+   "C": false
+  },
+  "n_patients": 1,
+  "failing": [],
+  "verdicts": {},
+  "attempts": [],
+  "accepted_sha": null
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 9,
+  "n_rows": 6,
+  "anchors": {
+   "hospital": {
+    "at_end": 6
+   }
+  },
+  "every_stay": 0,
+  "death_after_min_minutes": 58440
+ },
+ "stays_match": "admission",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "The spec ties the trigger, the prediction time and the outcome to hospital admissions and discharges."
+   },
+   {
+    "rule": "B",
+    "applies": false,
+    "reason": "No requirement that a stay continue up to some time. The spec has no minimum stay and no gap exclusions."
+   },
+   {
+    "rule": "C",
+    "applies": false,
+    "reason": "The spec samples every admission, not only the first, and the team's patient #0 expects rows for two stays."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.trigger",
+     "timing.prediction_time",
+     "cohort.exclusion.in_hospital_death"
+    ],
+    "note": "The patient dies during a second admission with no discharge record, so that admission has no discharge and gives no sample.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "1950-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-06 12:00",
+      "code": "DIAGNOSIS//ICD//10CM//I5023",
+      "value": null
+     },
+     {
+      "time": "2150-03-06 12:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-06-01 09:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-06-10 15:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [
+     "2150-06-10 15:00"
+    ],
+    "no_samples": false
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [
+    [
+     "2150-03-06 12:00",
+     false
+    ]
+   ]
+  }
+ }
+}

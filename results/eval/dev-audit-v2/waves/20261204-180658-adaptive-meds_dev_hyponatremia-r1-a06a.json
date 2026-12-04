@@ -1,0 +1,218 @@
+{
+ "wave": {
+  "outcome": "repaired",
+  "reason": "attempt 1 accepted",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "6a9db9b78f4d33ff38c109e2041dc3ceb843b2e6e2ef7614b1dbdc714184b2dc",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 99308,
+  "tokens": 39991,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": true,
+   "C": false
+  },
+  "n_patients": 2,
+  "failing": [
+   1
+  ],
+  "verdicts": {
+   "1": "config_bug"
+  },
+  "attempts": [
+   {
+    "n": 1,
+    "base_sha": "6a9db9b78f4d33ff38c109e2041dc3ceb843b2e6e2ef7614b1dbdc714184b2dc",
+    "candidate_sha": "446c098b9f09b416e1ad6ee03f5275ebf7ddebe2d198770b84206ffc3777a632",
+    "demo_ok": true,
+    "g1": true,
+    "g2": true,
+    "g3": true,
+    "accepted": true
+   }
+  ],
+  "accepted_sha": "446c098b9f09b416e1ad6ee03f5275ebf7ddebe2d198770b84206ffc3777a632"
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 10,
+  "n_rows": 6,
+  "anchors": {
+   "hospital": {
+    "inside": 6
+   }
+  },
+  "every_stay": 7,
+  "death_after_min_minutes": null
+ },
+ "stays_match": "admission",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "The spec ties the cohort to hospital admissions and requires the patient to be in hospital and alive 48 h after admission."
+   },
+   {
+    "rule": "B",
+    "applies": true,
+    "reason": "The spec requires the stay to continue up to 48 h after admission, so a new admission before 48 h means the earlier stay did not continue."
+   },
+   {
+    "rule": "C",
+    "applies": false,
+    "reason": "The spec samples every hospital admission, not only the first, and patient #7 has rows for two stays."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.exclusion.not_in_hospital_at_48h",
+     "outcome.censoring"
+    ],
+    "note": "Patient is alive and in hospital at 48 h, then dies with no discharge record, so the stay qualifies and gives a sample at admission+24h.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 12:00",
+      "code": "LAB//RESULT//50983//mEq/L",
+      "value": 138.0
+     },
+     {
+      "time": "2150-03-02 14:00",
+      "code": "LAB//RESULT//50983//mEq/L",
+      "value": 131.0
+     },
+     {
+      "time": "2150-03-04 10:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [
+     "2150-03-02 08:00"
+    ],
+    "no_sample_at": [],
+    "no_samples": false
+   },
+   {
+    "rule": "B",
+    "record": "admitted_again_while_open",
+    "stay": "hospital",
+    "probes": [
+     "cohort.exclusion.not_in_hospital_at_48h"
+    ],
+    "note": "A second hospital admission occurs 36 h after the first while the first stay is open, so the first stay did not continue to 48 h and gives no sample at its 24 h prediction time.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "1960-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 12:00",
+      "code": "LAB//RESULT//50983//mEq/L",
+      "value": 138.0
+     },
+     {
+      "time": "2150-03-02 14:00",
+      "code": "LAB//RESULT//50983//mEq/L",
+      "value": 131.0
+     },
+     {
+      "time": "2150-03-02 20:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-10 09:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [
+     "2150-03-02 08:00"
+    ],
+    "no_samples": false
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [
+    [
+     "2150-03-02 08:00",
+     true
+    ]
+   ],
+   "1": [
+    [
+     "2150-03-02 08:00",
+     true
+    ]
+   ]
+  },
+  "446c098b9f09b416e1ad6ee03f5275ebf7ddebe2d198770b84206ffc3777a632": {
+   "0": [
+    [
+     "2150-03-02 08:00",
+     true
+    ]
+   ],
+   "1": []
+  }
+ },
+ "verdict_reasons": {
+  "1": {
+   "verdict": "config_bug",
+   "key": "cohort.exclusion.not_in_hospital_at_48h",
+   "reason": "The spec requires the patient to still be in the stay at 48h, and under rule B a second hospital admission at 36h means the first stay did not continue, so the first stay must be excluded and give no 24h sample, but the config kept it."
+  }
+ },
+ "problems": [
+  "The auditor ran test patients with irregular stay records on your config. For each patient below, the spec read with the record rules decides whether a sample exists at the stated times, so the config must change. Only the stated times are checked; labels and other rows are not.\n\n# Record rules\n\nReal stay records are less tidy than ordinary test patients. A record can stop at a death with no end record of the stay after it; a patient can be admitted again before an earlier stay's end record, or at the same minute; an end record can appear twice. A config that is right on tidy patients can drop, keep or add samples on such records. The team reads such records with three rules. A stay is a hospital stay (from a HOSPITAL_ADMISSION// event to the next HOSPITAL_DISCHARGE// event) or an ICU stay (from an ICU_ADMISSION// event to the next ICU_DISCHARGE// event); two stays \"of one kind\" are two hospital stays or two ICU stays.\n\nA. Death ends a stay. A patient who dies during a stay has left it at the death, even when no end record of the stay follows. Whatever the spec measures until a stay ends (an outcome counted until the stay ends, a requirement that the stay lasts) takes the death as that end. A prediction time that the spec puts at an end record, such as at discharge, needs that record: a stay that ends in death without one gives no sample at a discharge. A prediction time that the spec puts at the end of the stay, whatever ends it, falls at the death.\n\nB. A new admission ends a stay that must continue. When the spec requires the patient to still be in a stay up to some time (a minimum length of stay, or a period after the prediction time that leaves out stays ending early), an admission of the same kind before that time means that the earlier stay did not continue: a patient cannot be in two stays of one kind at once, so the record treats the earlier stay as over. The requirement is then not met, as if the stay had ended at that admission. This holds for requirements that a stay continue, not for the outcome window. Such a requirement asks whether the patient was still in that stay, and a new admission answers no. The outcome window asks whether the outcome happens before the window ends; the spec names what ends the window, and a new admission is neither one of those events nor the outcome, so it neither ends nor shortens the window.\n\nC. The first stay keeps one sample. When the spec samples only each patient's first stay (or first admission), that stay starts at the earliest admission and ends at its first end record. An admission at the minute of that end record (a transfer), an admission before it (an overlapping stay), or a second end record after it with no admission between: none of these removes the first stay's sample, and none adds another sample.\n\nThe spec overrides a rule only where it states what happens on that very kind of record, for example how a transfer between units is counted. A spec that names only a discharge as the end of a stay does not say what happens when no discharge is recorded; rule A decides that case.\n\n## Patient #1 (rule B, hospital stay, admitted_again_while_open; tests: cohort.exclusion.not_in_hospital_at_48h): A second hospital admission occurs 36 h after the first while the first stay is open, so the first stay did not continue to 48 h and gives no sample at its 24 h prediction time.\n  events:\n    (static)         GENDER//M\n    1960-01-01 00:00 MEDS_BIRTH\n    2150-03-01 08:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-01 12:00 LAB//RESULT//50983//mEq/L = 138.0\n    2150-03-02 14:00 LAB//RESULT//50983//mEq/L = 131.0\n    2150-03-02 20:00 HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM\n    2150-03-10 09:00 HOSPITAL_DISCHARGE//HOME\n  states: no sample at 2150-03-02 08:00\n  the config produced: 2150-03-02 08:00 positive\n  auditor: cohort.exclusion.not_in_hospital_at_48h: The spec requires the patient to still be in the stay at 48h, and under rule B a second hospital admission at 36h means the first stay did not continue, so the first stay must be excluded and give no 24h sample, but the config kept it.\n\nThese patients have irregular records; change only how the config handles them: its rows on ordinary patients and on the demo data must stay the same."
+ ],
+ "candidates": {
+  "446c098b9f09b416e1ad6ee03f5275ebf7ddebe2d198770b84206ffc3777a632": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  death: {code: MEDS_DEATH}\n  birth: {code: MEDS_BIRTH}\n  sodium_lab: {code: \"LAB//RESULT//50983//mEq/L\"}\n  sodium_icu: {code: \"ICU_CHART//220645//mEq/L\"}\n  any_sodium:\n    expr: or(sodium_lab, sodium_icu)\n  low_sodium_lab: {code: \"LAB//RESULT//50983//mEq/L\", value_max: 135, value_max_inclusive: False}\n  low_sodium_icu: {code: \"ICU_CHART//220645//mEq/L\", value_max: 135, value_max_inclusive: False}\n  low_sodium:\n    expr: or(low_sodium_lab, low_sodium_icu)\ntrigger: admission\nwindows:\n  input:\n    start: null\n    end: trigger + 24h\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  in_hospital_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      discharge: (None, 0)\n      death: (None, 0)\n  no_readmit_48h:\n    start: trigger\n    end: start + 48h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      admission: (None, 0)\n  target:\n    start: input.end\n    end: start + 24h\n    start_inclusive: False\n    end_inclusive: True\n    has:\n      any_sodium: (1, None)\n    label: low_sodium\n"
+ },
+ "guards": [
+  {
+   "n": 1,
+   "g1_failing": [],
+   "g1_error": null,
+   "demo_rows_v1": 199,
+   "demo_rows_candidate": 199,
+   "g3_failing": [],
+   "g3_error": null
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+metadata:
+  description: >-
+    30-day readmission at the discharge of each patient's first hospital admission. In-hospital deaths are
+    excluded. The outcome window is (discharge, discharge + 30 days): an admission exactly 30 days later does
+    not count. Deaths and record ends after discharge are not excluded (label false).
+
+predicates:
+  admission:
+    code: {regex: "^HOSPITAL_ADMISSION//.*"}
+  discharge:
+    code: {regex: "^HOSPITAL_DISCHARGE//.*"}
+  died_in_hospital:
+    code: HOSPITAL_DISCHARGE//DIED
+
+trigger: admission
+
+windows:
+  first_only:
+    start: null
+    end: trigger
+    start_inclusive: True
+    end_inclusive: False
+    has:
+      admission: (None, 0)
+  index_stay:
+    start: trigger
+    end: start -> discharge
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: False
+    label: admission

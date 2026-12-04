@@ -1,0 +1,152 @@
+{
+ "wave": {
+  "outcome": "clean",
+  "reason": "every statement holds on v1's config",
+  "v1_stopped": "audit_pass",
+  "v1_final_sha": "dfdb32fcdccdbe543a408173c6120e4e2ca57c4609412e8e6bef3d3ef5eab526",
+  "fresh_calls_before_wave": 0,
+  "tokens_before": 84165,
+  "tokens": 10052,
+  "rounds_left": 3,
+  "rules": {
+   "A": true,
+   "B": false,
+   "C": false
+  },
+  "n_patients": 2,
+  "failing": [],
+  "verdicts": {},
+  "attempts": [],
+  "accepted_sha": null
+ },
+ "errors": [],
+ "facts": {
+  "n_patients": 9,
+  "n_rows": 6,
+  "anchors": {
+   "hospital": {
+    "at_end": 6
+   }
+  },
+  "every_stay": 0,
+  "death_after_min_minutes": 58440
+ },
+ "stays_match": "admission",
+ "writer": {
+  "rules": [
+   {
+    "rule": "A",
+    "applies": true,
+    "reason": "Spec ties the trigger, prediction time and outcome to hospital admissions and discharges."
+   },
+   {
+    "rule": "B",
+    "applies": false,
+    "reason": "No minimum stay length or post-prediction period requires the stay to continue; the window starts at discharge."
+   },
+   {
+    "rule": "C",
+    "applies": false,
+    "reason": "Spec samples every admission, and other patients expect rows for two stays of one patient."
+   }
+  ],
+  "patients": [
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "cohort.trigger",
+     "timing.prediction_time"
+    ],
+    "note": "Patient dies during the only admission with no discharge record, so no discharge exists to place a prediction time.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//M",
+      "value": null
+     },
+     {
+      "time": "1950-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-03-01 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "DIAGNOSIS//ICD//10CM//I5022",
+      "value": null
+     },
+     {
+      "time": "2150-03-05 12:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [],
+    "no_samples": true
+   },
+   {
+    "rule": "A",
+    "record": "death_without_discharge",
+    "stay": "hospital",
+    "probes": [
+     "outcome.censoring",
+     "timing.prediction_time"
+    ],
+    "note": "After a first discharge the patient is readmitted within 30 days and dies in that stay with no discharge record, so the first discharge is left out and the second stay has no discharge.",
+    "events": [
+     {
+      "time": null,
+      "code": "GENDER//F",
+      "value": null
+     },
+     {
+      "time": "1945-01-01 00:00",
+      "code": "MEDS_BIRTH",
+      "value": null
+     },
+     {
+      "time": "2150-01-10 08:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-01-15 10:00",
+      "code": "DIAGNOSIS//ICD//9CM//4280",
+      "value": null
+     },
+     {
+      "time": "2150-01-15 10:00",
+      "code": "HOSPITAL_DISCHARGE//HOME",
+      "value": null
+     },
+     {
+      "time": "2150-01-25 09:00",
+      "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+      "value": null
+     },
+     {
+      "time": "2150-02-02 06:00",
+      "code": "MEDS_DEATH",
+      "value": null
+     }
+    ],
+    "sample_at": [],
+    "no_sample_at": [],
+    "no_samples": true
+   }
+  ]
+ },
+ "rows": {
+  "v1": {
+   "0": [],
+   "1": []
+  }
+ }
+}
