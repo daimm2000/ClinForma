@@ -1045,7 +1045,8 @@ def test_a_heldout_batch_prints_counts_only_and_records_where_it_came_from(make_
     assert code == 1
     assert not [word for word in HIDDEN if word in out]
     # no demo-based report from the first session on (analysis plan §3): counts, and the way to the full data
-    assert "attempts this session: settled 3, not settled 1" in out and "complete" not in out and "| System" not in out
+    assert "[4/4] complete 3, infra 1" in out and "attempts this session: complete 3, infra 1" in out
+    assert "cells: scored 3, rerun 1" in out and "| System" not in out
     assert not (lab.out / "table.md").exists() and not (lab.out / "summary.json").exists()
     assert "No report is built or printed for a held-out batch" in out and "fullscore export" in out
     session = lab.resolved()["sessions"][0]
@@ -1330,7 +1331,7 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
     lab.manifest()
     code, out = lab.run()                                       # run index 0: no demo-based report (plan §3)
-    assert code == 0 and "| System |" not in out and "cells: settled 4, not settled 0" in out
+    assert code == 0 and "| System |" not in out and "cells: scored 4" in out
     assert not (lab.out / "table.md").exists() and not (lab.out / "summary.json").exists()
     assert "fullscore export" in out and "goes beyond" not in out
 
@@ -1514,15 +1515,32 @@ def test_a_development_batch_has_no_dec_12_deadline(lab, monkeypatch):
     assert lab.run()[0] == 0 and len(lab.started()) == 4
 
 
-def test_no_report_on_a_heldout_batch_shows_settled_counts_only(make_lab):
+def test_no_report_on_a_heldout_batch_shows_counts_by_class_during_run_0(make_lab):
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
     lab.plan({"single/aki_stage2/r0": ["crash"], "fixed/aki_stage2/r0": ["unscored"]})
     code, out = lab.run("--no-report")
-    assert code == 1 and not [word for word in SHOWN + HIDDEN if word in out]
-    assert "[2/2] settled 1, not settled 1" in out and "cells: settled 1, not settled 1" in out
-    assert "unscored" in out                                    # the operator must know that a re-score is due
+    assert code == 1 and not [word for word in HIDDEN if word in out]
+    assert "[2/2] crash_system 1, unscored 1" in out and "cells: crash_system 1, unscored 1" in out
+    assert "crash_system: the run died on an error of the system" in out
+    assert "--score-unscored" in out                            # the operator must know that a re-score is due
     assert not (lab.out / "summary.json").exists()
+
+
+def test_a_heldout_session_of_run_0_shows_its_attempts_and_cells_by_class(make_lab):
+    # a cell that is run again and again must be visible while run 0 runs (review finding 1/11); a task never is
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    lab.plan({"fixed/aki_stage2/r0": ["limit"], "single/aki_stage2/r0": ["validation"]})
+    outs = [lab.run() for _ in range(4)]
+    assert [code for code, _ in outs] == [1, 1, 0, 0]
+    assert not [word for _, out in outs for word in HIDDEN if word in out]
+    first, second, third, fourth = (out for _, out in outs)
+    assert "[2/2] system_error 1, infra 1" in first and "cells: scored 1, rerun 1" in first
+    assert "1 runs to do: 0 first attempts, 1 reruns (1 cells already scored)" in second
+    assert "attempts this session: infra 1" in second and "cells: scored 1, rerun 1" in second
+    assert "cells: scored 1, exhausted 1" in third and "exhausted: every attempt ended" in third
+    assert "cells without a score that are not run again: exhausted 1" in fourth and "0 runs to do" in fourth
 
 
 def test_extended_compares_the_runs_with_those_of_the_first_session():
@@ -2214,8 +2232,10 @@ def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
     assert [line.split(":")[0] for line in blind] == ["unscored", "Run the same command again for the cells that are left."]
     assert ev.guidance({"scored": 3, "rerun": 1}, None, "x") == ["Run the same command again for the cells that are left."]
     [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/b")
-    assert "results/eval/b/attempts.jsonl" in line
+    assert "results/eval/b/attempts.jsonl" in line and "Howie" not in line
     assert "python scripts/preflight.py" in line and "live reply" in line       # analysis plan §9
+    [line] = ev.guidance({"new": 2}, "provider_unavailable", "results/eval/heldout", heldout=True)
+    assert "results/eval/heldout/attempts.jsonl" in line and "names held-out tasks: for Howie's eyes only" in line
     assert "MAX_USD" in ev.guidance({"new": 2}, "max_usd", "x")[0]
     assert "interrupted" in ev.guidance({"new": 2}, "interrupted", "x")[0]
     lines = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1}, None, "x")

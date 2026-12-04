@@ -102,7 +102,9 @@ match its MANIFEST.sha256, the systems' code must equal git tag ``system-freeze`
 equal git tag ``heldout-freeze``. Stdout shows counts and aggregate scores only (CLAUDE.md hard rule 2).
 
 No report (``--no-report``; automatic for every session of a held-out batch): the session builds no summary.json,
-table.md or figure and prints no table. A held-out batch then shows only how many attempts and cells are settled.
+table.md or figure and prints no table. A held-out batch shows counts only, never a task: during run 0 its attempts
+and cells by class (so that a cell that is run again and again shows), and from the first session that extends it
+only how many attempts and cells are settled (analysis plan §2: between the two locks).
 Its rows hold correctness on the demo data, and held-out results are reported on full MIMIC-IV (analysis plan §3),
 so the session ends with the commands that score the batch on the full data (``fulldata.refusal``: rescore,
 ``fullscore`` export, labels, compare and apply); the report is built from the folder that ``fullscore apply``
@@ -905,9 +907,11 @@ def session_notes(session: dict, earlier: list[dict], after: str | None = None) 
     return notes
 
 
-def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool = False) -> list[str]:
+def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool = False,
+             heldout: bool = False) -> list[str]:
     """The closing lines: what the cells without a score mean, and what to do next. ``where`` is the batch folder.
-    ``blind`` leaves out the lines that say how runs ended."""
+    ``blind`` leaves out the lines that say how runs ended. For a ``heldout`` batch the attempt log, which names its
+    tasks, is pointed out as a file for Howie's eyes only."""
     lines = []
     if count.get("crash_system") and not blind:
         lines.append("crash_system: the run died on an error of the system; it has no score row and counts as an "
@@ -919,7 +923,8 @@ def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool
         lines.append("unscored: the run ended but was not scored, and it is never run again. Score its saved state: "
                      f"python experiments/evaluate.py --score-unscored {where}")
     if stop == "provider_unavailable":
-        lines.append(f"Stopped early; the error of each attempt is in {where}/attempts.jsonl. Before the same command "
+        log = f"{where}/attempts.jsonl" + (", which names held-out tasks: for Howie's eyes only" if heldout else "")
+        lines.append(f"Stopped early; the error of each attempt is in {log}. Before the same command "
                      "resumes the batch, `python scripts/preflight.py` must get a live reply. An attempt in which "
                      f"the provider answers no model call does not use up one of a cell's {failures.MAX_ATTEMPTS}, but a "
                      f"cell gets no more than {failures.MAX_TOTAL_ATTEMPTS} attempts in all.")
@@ -1130,7 +1135,9 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     # beyond the runs of its first session, run indices that stay unseen until the lock (analysis plan §2).
     beyond = heldout and extended(resolved, runs)
     no_report = a.no_report or heldout
-    blind = heldout
+    # Counts only for a held-out batch, never a task. During run 0 they are by class, so that a cell that is run again
+    # and again shows; between the two locks (the extension) only how many cells are settled (analysis plan §2).
+    blind = beyond
     first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
     done = (f"{sum(count[s] for s in SETTLED_STATES)} cells already settled" if blind     # scored or crashed: one number
             else f"{count['scored']} cells already scored")
@@ -1249,7 +1256,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
                   + "; ".join(session["checks_at_end"]["problems"] or ["the task manifest changed"]), flush=True)
     count = Counter("waiting" if c in waiting else s for c, s in states.items())
     print("cells: " + (settled_counts(count, SETTLED_STATES) if blind else _counts(count, CELL_STATES)), flush=True)
-    for line in guidance(count, stop, show(out), blind):
+    for line in guidance(count, stop, show(out), blind, heldout):
         print(line, flush=True)
     return exit_code(stop, states, waiting)
 
@@ -1425,9 +1432,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--per-task", action="store_true",
                     help="add the task x system matrix to table.md (always on for dev tasks)")
     ap.add_argument("--no-report", action="store_true",
-                    help="do not build or print summary.json, table.md and the figures after this session; a "
-                         "held-out batch then shows settled counts only (automatic once a held-out batch runs "
-                         "more run indices than in its first session)")
+                    help="do not build or print summary.json, table.md and the figures after this session "
+                         "(automatic for a held-out batch, which shows counts only: by class during run 0, and only "
+                         "how many cells are settled once it runs more run indices than in its first session)")
     ap.add_argument("--table", help="rebuild table.md / summary.json for this results folder and exit")
     ap.add_argument("--after-lock", action="store_true",
                     help="with --table: accepted for older notes and changes nothing. A held-out folder that holds run "
