@@ -24,9 +24,14 @@ every value, both tables and both native charts into the slides, so a re-run rep
 placeholders are filled by hand (the last table below). Then publish the changed files.
 
 `slides` refuses a folder whose inputs were made from other rows (it redoes confirm's interim analysis of the
-present rows and compares the counts, splits and estimates it shows), a `describe.json` whose gate counts a fixed
-or adaptive run that ended in a system failure by its config rather than as failed (analysis plan §9), a held-out
-folder with rows of a later run index, and a held-out folder not scored on the full data. `--demo-preview` lets such a folder through as a
+present rows and compares the counts, splits and estimates it shows), and a held-out folder not scored on the full
+data. A folder with rows of a later run index is read as run 0 alone, with a note: the slides make the tables of
+`describe.json` and `summary.json` from run 0 themselves. They warn, and are still made (Howie, Dec 4), when
+`error_counts.json` is missing, when `describe.json` was made before describe counted confirm's cells (rerun
+`python -m clinforma.eval.describe` on the folder), when its gate counts a fixed or adaptive run that ended in a
+system failure by its config rather than as failed (analysis plan §9), and when `describe.json` or
+`error_counts.json` counts other runs, failed runs or wrong runs than `confirm_interim.json`. Every warning is on
+stderr and in the fill sheet. `--demo-preview` lets a folder not scored on the full data through as a
 preview, and `--allow-dev` writes a development batch into a copy of the deck (a batch is held-out only when its
 folder name, the task set of every row and `fullscore.json` all say so); both put a red line at the top of every
 slide they write. Never present a slide with that line. Development numbers never go on the slides,
@@ -71,7 +76,8 @@ The rules of plan §14, which `slides` applies:
 - The talk shows run 0, one run per system and task, so every statement about a claim is labelled "interim,
   run 1 of 3". The confirmatory analysis of three runs is in the report, and only it gives final verdicts.
 - "Supported" is kept for the confirmatory data. "Matches", "tie", "same accuracy" and "no difference" are
-  never used. `slides` refuses to write a slide or a fill sheet that holds one of them.
+  never used. Nothing `slides` words holds one of them; a value from an input that holds one is written as it is,
+  with a warning that names the slide and the word (Howie, Dec 4). Reword it by hand before the talk.
 - Every accuracy carries its 95% interval and the number of tasks. Every comparison carries its split: the
   tasks that went the claimed way and the other way.
 - H3 reads "[ratio] of the tokens; correctness difference X points (interval); the non-inferiority check is
