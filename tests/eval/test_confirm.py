@@ -241,6 +241,61 @@ def test_counted_rows_are_the_cells_confirm_keeps_with_a_crashed_cell_as_a_faile
     assert not other.computed and other.reason == cf.NOT_ONE_LABEL and len(other.rows) == 9
 
 
+def test_a_crashed_cell_in_a_dropped_pair_is_not_counted_and_is_named_apart(tmp_path, monkeypatch, capsys):
+    """Plan §9: a crashed cell whose task and run index pair is dropped (another system has no usable cell there) is
+    no run of the analysis. confirm.md counts the crashed cells the analysis keeps, as describe and errors do, and
+    says how many fall in dropped pairs."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    out = {(A, "t00"), (S, "t00"), (X, "t01"), (S, "t01"), (X, "t02")}
+    rows = [r for r in _six_up() if (r["label"], r["task_id"]) not in out]
+    attempts = [{"label": A, "system": A, "task_id": "t00", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "gone-a"},
+                {"label": S, "system": S, "task_id": "t00", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": X, "system": X, "task_id": "t01", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "crash-x"},
+                {"label": S, "system": S, "task_id": "t01", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": X, "system": X, "task_id": "t02", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "gone-x"}]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    (tmp_path / "runs" / "crash-x").mkdir(parents=True)
+    (tmp_path / "runs" / "crash-x" / "state.json").write_text("{}")
+
+    def scored(run_dir, task_dir, spans, before_audit):
+        r = row(X, "t01", recall=0.5, status="failed")
+        del r["label"], r["failure_class"]
+        return r
+
+    monkeypatch.setattr(cf, "score_crashed", scored)
+    res, _, _ = cf.confirm(b)
+    assert res["dropped"] == [["t00", 0, [S]], ["t01", 0, [S]]]
+    assert res["crashed_without_row"] == {S: 0, X: 1, A: 0} and res["crashed_from_state"] == {S: 0, X: 0, A: 0}
+    assert res["crashed_dropped"] == {S: 0, X: 1, A: 1}
+    assert res["system_failures"] == {S: 0, X: 1, A: 0}
+    md = (b / "confirm.md").read_text()
+    assert "1 crashed cell has no saved state" in md and "scored from" not in md
+    assert "2 crashed cells fall in dropped task and run index pairs and are not counted" in md
+    counted = cf.counted_rows(b)
+    assert (counted.crash_from_state, counted.crash_without_state, counted.crash_dropped) == (0, 1, 2)
+    note = cf.selection_note(counted.record(heldout=True))
+    assert "2 task and run index pairs without a cell of every system dropped (2 rows, 2 crashed cells)" in note
+    assert "1 crashed cell counted as a failed run" in note
+    # a saved state that cannot be scored is counted only when its cell is kept
+    attempts[2]["run_id"], attempts[4]["run_id"] = "bad-x1", "bad-x2"
+    b2 = _write(tmp_path / "dev-y", rows, attempts=attempts)
+    for run_id in ("bad-x1", "bad-x2"):
+        (tmp_path / "runs" / run_id).mkdir(parents=True)
+        (tmp_path / "runs" / run_id / "state.json").write_text("{}")
+
+    def broken(run_dir, task_dir, spans, before_audit):
+        raise ValueError("cannot be scored")
+
+    monkeypatch.setattr(cf, "score_crashed", broken)
+    res, _, _ = cf.confirm(b2)
+    assert res["crashed_without_row"] == {S: 0, X: 1, A: 0} and res["crashed_dropped"] == {S: 0, X: 1, A: 1}
+    assert res["crash_states_not_scored"] == 1
+    assert "1 crashed cell has no saved state or one that could not be scored (1)" in (b2 / "confirm.md").read_text()
+
+
 def test_counted_rows_never_count_a_run_index_at_or_above_the_r_of_the_lock(tmp_path, monkeypatch):
     """Plan §2: once lock.json gives R, cells with a run index of R or more are not used, whatever R a caller gives:
     the R counted is the given one, at most the lock's, and its rule says so."""

@@ -824,7 +824,12 @@ class Inputs:
     sessions: list[dict] | None = None              # attempt_sessions of the attempt log; None without one
     coverage: list[dict] | None = None              # the objects of coverage.jsonl; None without one
     attempt_lines_skipped: int = 0                  # lines of the attempt log that are no JSON object (lock.read_log)
-    crash_not_scored: int = 0                       # saved states of crashed cells that could not be scored
+    not_scored: set[Cell] = field(default_factory=set)  # crashed cells whose saved state could not be scored
+
+    @property
+    def crash_not_scored(self) -> int:
+        """The number of crashed cells whose saved state could not be scored (``crash_rows``)."""
+        return len(self.not_scored)
 
     @property
     def score_rows(self) -> list[dict]:
@@ -894,13 +899,18 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
             crashed: Iterable[Cell] = (), unresolved: Iterable[Cell] = (), unscored: Iterable[Cell] = (),
             coverage: Sequence[Mapping] | None = None, interim: bool = False,
             s1_rows: Sequence[Mapping] | Inputs | None = None, s3_rows: Sequence[Mapping] | Inputs | None = None,
-            run0_beside: bool = True, s2_reason: str | None = None) -> dict:
+            run0_beside: bool = True, s2_reason: str | None = None, not_scored: Iterable[Cell] = ()) -> dict:
     """Everything of plan §4-§8 for one set of score rows. Values that are shares stay exact fractions.
 
     ``crashed`` and ``unresolved`` name cells without a row (``attempt_cells``); ``coverage`` holds the objects
     of ``coverage.jsonl``; ``s1_rows`` and ``s3_rows`` the rows of the S1 and S3 batches. With ``interim`` only
     run 0 is used and no non-inferiority verdict, no "supported" and no "robust" are given. ``s2_reason``, when
     given, says why S2a and S2b are not run although ``coverage`` exists (``s2_not_from_these_rows``).
+    ``not_scored`` names the crashed cells whose saved state could not be scored (``Inputs.not_scored``).
+
+    The crashed cells are counted as the analysis counts them (plan §9): ``crashed_from_state``,
+    ``crashed_without_row`` and ``crashed_before_unknown`` count those it keeps, and ``crashed_dropped`` those
+    below R in a dropped task and run index pair (every pair of a task left out is one), which no table counts.
     """
     labels = tuple(labels)
     if interim:
@@ -935,18 +945,27 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
     _robust(h, sens, interim)
     _sentences(h, labels, interim)
     kept = sum(len(v) for v in sel.cells.values())
+    kept_cells = {r.cell for rs in sel.cells.values() for r in rs}
+    by_cell = {cell(r): r for r in rows}
+    from_state = {c for c, r in by_cell.items() if r.get(CRASH_FROM_STATE) and 0 <= c[2] < runs}
+    without = {c for c in crashed if c[0] in labels and 0 <= c[2] < runs and c not in by_cell}
+
+    def per_label(cells: Iterable[Cell]) -> dict[str, int]:
+        cells = list(cells)
+        return {lab: sum(1 for c in cells if c[0] == lab) for lab in labels}
+
     out = {
         "interim": interim, "labels": dict(zip(SYSTEMS, labels)), "runs": runs, "runs_rule": rule,
         "n_tasks": len(sel.tasks), "n_underspecified": len(sel.underspecified), "n_cells": kept,
         "tasks": sel.tasks, "dropped": [[t, i, list(m)] for t, i, m in sel.dropped], "n_dropped": len(sel.dropped),
         "left_out": sel.left_out, "n_left_out": len(sel.left_out),
         "system_failures": {lab: sum(1 for r in sel.of(lab) if r.system_failure) for lab in labels},
-        "crashed_without_row": {lab: sum(1 for c in crashed if c[0] == lab and c[2] < runs) for lab in labels},
-        "crashed_from_state": {lab: sum(1 for r in rows if r.get(CRASH_FROM_STATE) and cell(r)[0] == lab
-                                        and cell(r)[2] < runs) for lab in labels},
-        "crashed_before_unknown": {lab: sum(1 for r in rows if r.get(CRASH_FROM_STATE) and cell(r)[0] == lab
-                                            and cell(r)[2] < runs and r.get("audited")
-                                            and r.get("pre_audit_status") is None) for lab in labels},
+        "crashed_without_row": per_label(without & kept_cells),
+        "crashed_from_state": per_label(from_state & kept_cells),
+        "crashed_before_unknown": per_label(c for c in from_state & kept_cells if by_cell[c].get("audited")
+                                            and by_cell[c].get("pre_audit_status") is None),
+        "crashed_dropped": per_label((from_state | without) - kept_cells),
+        "crash_states_not_scored": sum(1 for c in set(not_scored) if c in without & kept_cells),
         "unresolved": {lab: sum(1 for c in unresolved if c[0] == lab and c[2] < runs) for lab in labels},
         "unscored": sum(1 for c in unscored if c[2] < runs),
         "dropped_cells": _dropped_cells(sel, rows),
@@ -1071,14 +1090,16 @@ def _accuracy_table(sec: Mapping, labels: Sequence[str]) -> list[str]:
 
 
 def _crash_text(res: Mapping) -> str:
-    """The crashed cells (system failures without a score row, plan §9): those scored from their saved state and
-    those without one; empty when there is none."""
+    """The crashed cells (system failures without a score row, plan §9) that the analysis counts: those scored from
+    their saved state and those without one; then those it does not count, in dropped task and run index pairs.
+    Empty when there is none."""
     def n_cells(n: int) -> str:
         return f"{n} crashed cell{'' if n == 1 else 's'}"
 
     scored = sum((res.get("crashed_from_state") or {}).values())
     without = sum((res.get("crashed_without_row") or {}).values())
     unknown = sum((res.get("crashed_before_unknown") or {}).values())
+    dropped = sum((res.get("crashed_dropped") or {}).values())
     parts = []
     if scored:
         parts.append(f"{n_cells(scored)} {'was' if scored == 1 else 'were'} scored from "
@@ -1091,6 +1112,10 @@ def _crash_text(res: Mapping) -> str:
         parts.append(f"{n_cells(without)} {'has' if without == 1 else 'have'} no saved state"
                      + (f" or one that could not be scored ({not_scored})" if not_scored else "")
                      + ": failed before and after the audit, without a recall")
+    if dropped:
+        parts.append(f"{n_cells(dropped)} "
+                     + ("falls in a dropped task and run index pair and is" if dropped == 1 else
+                        "fall in dropped task and run index pairs and are") + " not counted")
     return ("; ".join(parts) + " (analysis plan §3, §9).") if parts else ""
 
 
@@ -1305,9 +1330,9 @@ def _config_task_set(batch: str | Path) -> str | None:
 
 
 def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable[Cell],
-               rows: Sequence[Mapping]) -> tuple[list[dict], int]:
-    """Rows for the crashed cells whose saved state exists (plan §3, §9), and the number of saved states that could
-    not be scored.
+               rows: Sequence[Mapping]) -> tuple[list[dict], set[Cell]]:
+    """Rows for the crashed cells whose saved state exists (plan §3, §9), and the crashed cells whose saved state
+    could not be scored.
 
     A run that crashed in system code has no score row, but the orchestrator saved its state before the exception
     went up. Its row is scored from that state (``score_crashed``), as ``--score-unscored`` scores an unscored cell,
@@ -1321,7 +1346,7 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
     printed: the scoring's library messages are silenced, as for a held-out batch."""
     crashed = sorted(set(crashed), key=lambda c: (str(c[0]), str(c[1]), c[2]))
     if not crashed:
-        return [], 0
+        return [], set()
     from clinforma.eval.errors import scored_against, task_folder
     from clinforma.eval.rows import library_messages_silenced
     from clinforma.paths import runs_dir
@@ -1332,7 +1357,7 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
     root, spans = scored_against(batch)
     before_audit = not fulldata.scored_on_full_data(batch, rows)
     sets = {r.get("task_id"): r.get("task_set") for r in rows if r.get("task_set")}
-    out, not_scored = [], 0
+    out, not_scored = [], set()
     for c in crashed:
         rec = last.get(c) or {}
         run_dir = runs_dir() / str(rec["run_id"]) if rec.get("run_id") else None
@@ -1340,14 +1365,14 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
             continue
         task_set = sets.get(c[1]) or _config_task_set(batch)
         if root is None and task_set is None:
-            not_scored += 1
+            not_scored.add(c)
             continue
         task_dir = root / c[1] if root is not None else task_folder(task_set, c[1])
         try:
             with library_messages_silenced():
                 row = score_crashed(run_dir, task_dir, spans, before_audit)
         except Exception:               # a state that cannot be scored stays a crashed cell without a row
-            not_scored += 1
+            not_scored.add(c)
             continue
         row.update(label=c[0], task_id=c[1], run_index=c[2], task_set=task_set, failure_class="crash_system",
                    attempt=rec.get("attempt"), returncode=rec.get("returncode"), **{CRASH_FROM_STATE: True})
@@ -1427,6 +1452,7 @@ class Counted:
     left_out: list = field(default_factory=list)         # tasks that keep no run index
     crash_from_state: int = 0        # crashed cells counted by the row scored from their saved state
     crash_without_state: int = 0     # crashed cells counted by a placeholder (``crash_placeholder``)
+    crash_dropped: int = 0           # crashed cells below R in a dropped task and run index pair: not counted
 
     def record(self, heldout: bool) -> dict:
         """What describe.json and error_counts.json say of the runs they count; counts only for a held-out batch."""
@@ -1434,7 +1460,7 @@ class Counted:
                "runs_counted": len(self.rows), "rows_read": self.rows_read, "rows_beyond_r": self.rows_beyond_r,
                "rows_dropped": self.rows_dropped, "dropped_pairs": len(self.dropped),
                "left_out_tasks": len(self.left_out), "crash_from_state": self.crash_from_state,
-               "crash_without_state": self.crash_without_state}
+               "crash_without_state": self.crash_without_state, "crash_dropped": self.crash_dropped}
         if not heldout:
             out["dropped"] = [[t, i, list(m)] for t, i, m in self.dropped]
             out["left_out"] = list(self.left_out)
@@ -1478,6 +1504,8 @@ def counted_rows(batch: str | Path, *, runs: int | None = None) -> Counted:
         r_, rule = choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), SETTLED_RULE
     sel = select(inputs.rows, labels, r_, inputs.crashed, inputs.unresolved)
     kept = {r.cell for rs in sel.cells.values() for r in rs}
+    crashed = {cell(r) for r in inputs.rows if r.get(CRASH_FROM_STATE)} | set(inputs.crashed)
+    crash_dropped = sum(1 for c in crashed if c[0] in labels and 0 <= c[2] < r_ and c not in kept)
     rows = [r for r in inputs.rows if cell(r) in kept]
     open_ = kept - {cell(r) for r in rows}                  # kept without a row: crashed cells without a state
     system = dict(zip(labels, SYSTEMS))
@@ -1490,7 +1518,8 @@ def counted_rows(batch: str | Path, *, runs: int | None = None) -> Counted:
     counted = sum(1 for r in rows if not r.get(CRASH_FROM_STATE) and not r.get("no_row"))
     return Counted(rows, runs=r_, runs_rule=rule, rows_read=len(read), rows_beyond_r=beyond,
                    rows_dropped=len(read) - beyond - counted, dropped=list(sel.dropped), left_out=list(sel.left_out),
-                   crash_from_state=sum(1 for r in rows if r.get(CRASH_FROM_STATE)), crash_without_state=len(open_))
+                   crash_from_state=sum(1 for r in rows if r.get(CRASH_FROM_STATE)), crash_without_state=len(open_),
+                   crash_dropped=crash_dropped)
 
 
 def _count(n: int, one: str, many: str | None = None) -> str:
@@ -1511,8 +1540,10 @@ def selection_note(sel: dict | None) -> str | None:
     if sel["dropped_pairs"]:
         listed = ": " + "; ".join(f"{t} run {i} (no cell for {', '.join(m)})" for t, i, m in sel["dropped"]) \
             if sel.get("dropped") else ""
+        crashes = sel.get("crash_dropped") or 0          # absent from a record made before it was counted
         parts.append(f"{_count(sel['dropped_pairs'], 'task and run index pair')} without a cell of every system "
-                     f"dropped ({_count(sel['rows_dropped'], 'row')}){listed}")
+                     f"dropped ({_count(sel['rows_dropped'], 'row')}"
+                     + (f", {_count(crashes, 'crashed cell')}" if crashes else "") + f"){listed}")
     if sel["left_out_tasks"]:
         listed = ": " + ", ".join(sel["left_out"]) if sel.get("left_out") else ""
         parts.append(f"{_count(sel['left_out_tasks'], 'task')} left out{listed}")
@@ -1580,9 +1611,8 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
             stamp = fulldata.check(folder, others[name].score_rows, heldout=heldout, demo_preview=demo_preview) or stamp
     res = analyse(inputs.rows, labels=labels, runs=runs if runs is not None else lock_r, crashed=inputs.crashed,
                   unresolved=inputs.unresolved, unscored=inputs.unscored, coverage=cov, interim=interim,
-                  s1_rows=others.get("s1"), s3_rows=others.get("s3"),
+                  s1_rows=others.get("s1"), s3_rows=others.get("s3"), not_scored=inputs.not_scored,
                   s2_reason=s2_not_from_these_rows(batch, cov, fulldata.scored_on_full_data(batch, inputs.score_rows)))
-    res["crash_states_not_scored"] = inputs.crash_not_scored
     if lock_r is not None and runs is None:
         res["runs_rule"] = f"R of the lock of the confirmatory data, {locked.get('locked_at')} ({locked.get('condition')})"
     res = {"batch": batch.name, "heldout": heldout, "coverage": cov is not None,
