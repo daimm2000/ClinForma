@@ -361,11 +361,28 @@ def test_a_rescored_batch_is_read_with_the_task_folders_and_spans_it_was_scored_
 
 
 def test_a_heldout_batch_without_full_data_scores_is_refused_before_any_analysis(tmp_path, runs, capsys):
-    batch = _batch(tmp_path / "heldout-x", [_row(run_id="r1", task_set="heldout")])
+    batch = _batch(tmp_path / "heldout-x", [_row(run_id="r1")])          # held-out by its name
     assert coverage.main([str(batch)]) == 3                     # no saved state needed: nothing is analysed
     err = capsys.readouterr().err
     assert "fullscore export" in err and "--demo-preview" in err and HF.name not in err
     assert not (batch / coverage.OUTPUT).exists()
+
+
+def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, capsys, monkeypatch):
+    batch = _batch(tmp_path / "heldout-x", [_row(run_id="r1"), _row(run_id="r2", run_index=1)])
+    assert coverage.main([str(batch), "--demo-preview"]) == 3            # run index 1 stays unseen until the lock
+    err = capsys.readouterr().err
+    assert "python -m clinforma.eval.lock" in err and HF.name not in err and not (batch / coverage.OUTPUT).exists()
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 3}))
+
+    def reached(*args, **kwargs):
+        raise RuntimeError("the analysis was reached")
+
+    monkeypatch.setattr(coverage, "coverage_rows", reached)
+    assert coverage.main([str(batch), "--demo-preview"]) == 1            # past the lock, on to the analysis
+    assert "RuntimeError" in capsys.readouterr().err
+    run0 = _batch(tmp_path / "heldout-y", [_row(run_id="r1")])            # run index 0 alone needs no lock
+    assert coverage.main([str(run0), "--demo-preview"]) == 1 and "RuntimeError" in capsys.readouterr().err
 
 
 @pytest.mark.demo_data

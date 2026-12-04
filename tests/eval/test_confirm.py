@@ -430,6 +430,11 @@ def test_cli_heldout_batch_shows_counts_only(tmp_path, capsys):
     rows = [r for r in rows if not (r["label"] == S and r["task_id"] == "secret06")]
     b = _write(tmp_path / "heldout", rows, attempts=[
         {"label": S, "task_id": "secret06", "run_index": 0, "attempt": 1, "class": "infra"}])
+    assert cf.main([str(b), "--out", str(tmp_path / "o"), "--demo-preview"]) == 3     # not locked yet
+    refusal = capsys.readouterr()
+    assert "python -m clinforma.eval.lock" in refusal.err and "--interim" in refusal.err and "secret" not in refusal.err
+    assert not (tmp_path / "o").exists()
+    _lock(b, 1)
     assert cf.main([str(b), "--out", str(tmp_path / "o"), "--demo-preview"]) == 0
     text = capsys.readouterr().out + (tmp_path / "o" / "confirm.md").read_text() + \
         (tmp_path / "o" / "confirm.json").read_text()
@@ -437,6 +442,43 @@ def test_cli_heldout_batch_shows_counts_only(tmp_path, capsys):
     data = json.loads((tmp_path / "o" / "confirm.json").read_text())
     assert data["n_dropped"] == 1 and "dropped" not in data
     assert data["sensitivity"]["S4"]["run"] is True               # the unresolved cell is put back in S4
+    assert data["runs"] == 1 and data["lock"] == {"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
+
+
+def _lock(folder, r, condition="settled"):
+    """lock.json as ``python -m clinforma.eval.lock`` writes it (the fields that confirm reads)."""
+    (folder / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": condition,
+                                                  "R": r}))
+
+
+def test_a_locked_batch_is_analysed_with_the_r_of_the_lock(tmp_path, capsys):
+    rows = _six_up() + [dict(r, run_index=1) for r in _six_up()]
+    b = _write(tmp_path / "dev-x", rows)
+    assert cf.main([str(b)]) == 0 and json.loads((b / "confirm.json").read_text())["runs"] == 2     # no lock: rows
+    _lock(b, 1, "deadline")
+    assert cf.main([str(b)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["runs"] == 1 and "R of the lock" in data["runs_rule"] and "2026-12-10" in data["runs_rule"]
+    assert "R of the lock" in (b / "confirm.md").read_text()
+    capsys.readouterr()
+    assert cf.main([str(b), "--runs", "2"]) == 3                  # cells at or above R are not used (plan §2)
+    assert "goes beyond R = 1" in capsys.readouterr().err
+    assert cf.main([str(b), "--runs", "1"]) == 0 and json.loads((b / "confirm.json").read_text())["runs_rule"] == "given"
+    assert cf.main([str(b), "--interim"]) == 0                    # an interim reads run 0, lock or no lock
+    (b / "lock.json").write_text("{}")
+    assert cf.main([str(b)]) == 3 and "gives no R" in capsys.readouterr().err
+
+
+def test_the_lock_note_in_the_attempt_log_is_no_attempt(tmp_path):
+    rows = [r for r in _six_up() if not (r["label"] == S and r["task_id"] == "t06")]
+    attempts = [{"label": S, "task_id": "t06", "run_index": 0, "attempt": 1, "class": "crash_system", "session": "s1",
+                 "started": "2026-12-06T10:00:00"}]
+    note = {"kind": "lock", "at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
+    one = cf.read_batch(_write(tmp_path / "a", rows, attempts=attempts))
+    two = cf.read_batch(_write(tmp_path / "b", rows, attempts=attempts + [note]))
+    assert (two.crashed, two.unresolved, two.unscored, two.sessions) == (one.crashed, one.unresolved, one.unscored,
+                                                                         one.sessions)
+    assert one.crashed == {(S, "t06", 0)} and not one.unresolved and len(two.sessions) == 1
 
 
 def test_cli_reads_unresolved_cells_from_the_command_line(tmp_path):

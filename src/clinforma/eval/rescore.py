@@ -21,14 +21,19 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   old and new status), and how many runs the batch runner attempted that have no score row
   (``runs_without_row``). The error analysis reads it to analyse the new batch the way it was scored;
 - ``attempts.jsonl`` and ``errors.jsonl``: the batch runner's own lines about its attempts and its crashed runs,
-  when the batch has them (with ``--only-labels``, the lines of those labels). A run that crashed has no score
-  row, so without them the new folder could not tell that the run was ever tried;
+  when the batch has them (with ``--only-labels``, the lines of those labels, and every note such as the lock's).
+  A run that crashed has no score row, so without them the new folder could not tell that the run was ever tried;
+- ``lock.json``: a copy of the batch's, once its confirmatory data are locked (``eval/lock.py``), so that the
+  steps after the lock find it in the new folder;
 - ``summary.json``, ``table.md`` and the figures: the usual report (``eval/report.py``) of the new rows. The new
   rows hold correctness on the demo data and the hidden patients, which is a development preview (plan §3;
   ``fulldata.check``): ``table.md`` and stdout start with ``fulldata.PREVIEW_STAMP`` and ``summary.json`` gets
   ``"preview"`` first. For a held-out batch no report is written unless ``--demo-preview`` is given (then without
   figures, which cannot carry the stamp); stdout names the commands that score the new folder on the full data
-  (``eval/fullscore.py``). ``rescore.json`` records whether a report was written (``report``).
+  (``eval/fullscore.py``). A held-out batch that holds run index 1 or 2 gets no report before the lock of its
+  confirmatory data either, ``--demo-preview`` or not (``lock.needs_lock``; plan §2: until the lock no table or
+  figure that includes those run indices is built). ``rescore.json`` records whether a report was written
+  (``report``) and whether it waits for the lock (``report_waits_for_lock``).
 
 Options:
 
@@ -61,7 +66,8 @@ from pathlib import Path
 
 import yaml
 
-from clinforma.eval import fulldata
+from clinforma.eval import failures, fulldata
+from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import task_folder
 from clinforma.eval.report import write_report
@@ -199,7 +205,9 @@ def runner_records(source: Path, name: str, only_labels: list[str] | None = None
 
     Left out: a line that is not a JSON object (a killed runner can cut its last line short); a record of the
     error analysis, which once wrote under the crash log's name ``errors.jsonl`` and gives every record a
-    ``category``; and, with ``only_labels``, the records of other labels.
+    ``category``; and, with ``only_labels``, the records of other labels. A note in the attempt log (a record with
+    ``kind``, such as the lock's) is about the whole batch and is kept whatever ``only_labels`` says; it is no
+    attempt, and every reader of the log skips it (``failures.is_attempt``).
     """
     path = source / name
     if not path.is_file():
@@ -212,7 +220,8 @@ def runner_records(source: Path, name: str, only_labels: list[str] | None = None
             continue
         if not isinstance(rec, dict) or "category" in rec:
             continue
-        if only_labels is not None and (rec.get("label") or rec.get("system")) not in only_labels:
+        if (only_labels is not None and failures.is_attempt(rec)
+                and (rec.get("label") or rec.get("system")) not in only_labels):
             continue
         out.append(rec)
     return out
@@ -221,7 +230,8 @@ def runner_records(source: Path, name: str, only_labels: list[str] | None = None
 def without_row(records: Iterable[dict], rows: list[dict]) -> int:
     """How many runs the batch runner's records name that have no score row among ``rows``: runs that crashed or
     ended without a score and were not redone since. A record that names no run is passed over."""
-    named = {(r.get("label") or r.get("system"), r.get("task_id"), r.get("run_index", 0)) for r in records}
+    named = {(r.get("label") or r.get("system"), r.get("task_id"), r.get("run_index", 0))
+             for r in records if failures.is_attempt(r)}
     return len({c for c in named if c[0] is not None and c[1] is not None} - {cell(r) for r in rows})
 
 
@@ -315,6 +325,8 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool,
         (out / "config.resolved.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     elif (source / "config.resolved.yaml").is_file():
         shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
+    if (source / data_lock.LOCK).is_file():     # the lock of the confirmatory data goes with the data
+        shutil.copyfile(source / data_lock.LOCK, out / data_lock.LOCK)
     (out / RESCORE_INFO).write_text(json.dumps(info, indent=1) + "\n")
     if info.get("report", True):
         write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
@@ -357,7 +369,8 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     rescoring itself.
 
     The new rows hold demo-based correctness, so the report is a preview (``fulldata.check`` on ``out``): stamped,
-    and for a held-out batch written only with ``demo_preview`` (and then without figures).
+    and for a held-out batch written only with ``demo_preview`` (and then without figures), and only when the batch
+    holds run index 0 alone or its confirmatory data are locked (``lock.needs_lock``, plan §2).
 
     Everything that can be checked is checked before the first row is scored, and nothing is written until every
     row is scored, so a rescoring that is refused or fails on a row leaves no folder behind. When the writing
@@ -397,7 +410,9 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
                         verdict_changes=res.verdict_changes(),
                         runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
             stamp, report = report_stamp(out, res.rows, heldout, demo_preview)
-            info["report"] = report
+            waits = data_lock.needs_lock(source, heldout, rows)
+            info["report"] = report and not waits
+            info["report_waits_for_lock"] = waits
             try:
                 _write(source, out, res, info, figures and not heldout, logs, stamp)
             except BaseException:                              # an interrupt too: a half-built folder blocks the retry
@@ -435,7 +450,7 @@ def _counts(changed: dict[str, int]) -> str:
     return ", ".join(f"{f} {n}" for f, n in changed.items())
 
 
-def _print_result(info: dict, res: Rescored, out: Path) -> None:
+def _print_result(info: dict, res: Rescored, out: Path, source: Path | None = None) -> None:
     """What changed: counts for every batch, and the changed rows themselves for a development batch. The new rows
     are demo-based, so the output starts with the preview stamp."""
     print(fulldata.PREVIEW_STAMP + "\n")
@@ -465,6 +480,8 @@ def _print_result(info: dict, res: Rescored, out: Path) -> None:
         for (label, task_id, run_index), changes in by_cell.items():
             print(f"  {label} {task_id} r{run_index}: " + ", ".join(f"{c.field} {c.old} -> {c.new}" for c in changes))
     if not info.get("report", True):
+        if info.get("report_waits_for_lock") and source is not None:
+            print("\nno report is written before the lock: " + data_lock.lock_first(source))
         print("\n" + next_steps(out))
         print(f"wrote scores.jsonl and rescore.json to {_shown(out)}")
         return
@@ -500,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     if info["missing_run"]:
         print(f"warning: {_n(info['missing_run'], 'row')} without a saved run under {_shown(runs_dir())}: "
               "copied unchanged, not rescored", file=sys.stderr)
-    _print_result(info, res, Path(args.out))
+    _print_result(info, res, Path(args.out), Path(args.batch))
     return 0
 
 

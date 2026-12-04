@@ -580,6 +580,26 @@ def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
     assert "Rescore the batch first" in md and "not recorded" in md and "Not computed (`--no-aces`)" in md
 
 
+def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, capsys, monkeypatch):
+    batch = tmp_path / "heldout-x"
+    batch.mkdir()
+    rows = [{"task_id": "secret_t", "system": "single", "run_id": f"r{i}", "run_index": i, "status": "correct",
+             "correct": True, "task_set": "dev"} for i in (0, 1)]
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert describe.main([str(batch), "--demo-preview"]) == 3             # run index 1 stays unseen until the lock
+    refusal = capsys.readouterr()
+    assert "python -m clinforma.eval.lock" in refusal.err and "secret_t" not in refusal.out + refusal.err
+    assert not (batch / describe.DESCRIBE_MD).exists()
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 3}))
+
+    def reached(*args, **kwargs):
+        raise RuntimeError("the description was reached")
+
+    monkeypatch.setattr(describe, "describe_batch", reached)
+    assert describe.main([str(batch), "--demo-preview"]) == 1             # past the lock, on to the description
+    assert "RuntimeError" in capsys.readouterr().err
+
+
 @pytest.mark.demo_data
 def test_a_heldout_batch_shows_no_key_question_request_or_patient(m8f, tmp_path, capsys):
     """A batch the rows call held-out gives aggregate tables only (task ids may appear)."""
@@ -594,6 +614,10 @@ def test_a_heldout_batch_shows_no_key_question_request_or_patient(m8f, tmp_path,
     refusal = capsys.readouterr()
     assert "fullscore export" in refusal.err and "hf_readmission_30d" not in refusal.out + refusal.err
     assert not (batch / describe.DESCRIBE_MD).exists()
+    assert describe.main([str(batch), "--demo-preview"]) == 3     # it holds run index 1: not before the lock
+    assert "clinforma.eval.lock" in capsys.readouterr().err and not (batch / describe.DESCRIBE_MD).exists()
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled",
+                                                 "R": 3}))
     assert describe.main([str(batch), "--demo-preview"]) == 0
     printed = capsys.readouterr()
     assert printed.out.startswith(fulldata.PREVIEW_STAMP)

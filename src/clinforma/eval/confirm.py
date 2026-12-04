@@ -10,10 +10,16 @@ comparisons and the sensitivity table) into the batch folder or ``--out``; with 
 All statistics come from ``eval/analysis.py``.
 
 Which runs are used (plan §2, §9)
-- Run indices 0..R-1. By default R is the largest of 3, 2, 1 for which every cell with a lower run index is
-  *settled*: it has a score row, or the attempt log shows that it was attempted (at the lock such a cell is a
-  system crash or unresolved), or it is named with ``--unresolved``. ``--interim`` uses run 0 only, and rows,
-  attempts and coverage of later run indices are dropped as they are read.
+- Run indices 0..R-1. With ``lock.json`` in the folder (``eval/lock.py``: the lock of the confirmatory data), R is
+  the lock's, and ``--runs`` may not go beyond it. Without it, R is the largest of 3, 2, 1 for which every cell
+  with a lower run index is *settled*: it has a score row, or the attempt log shows that it was attempted (at the
+  lock such a cell is a system crash or unresolved), or it is named with ``--unresolved``. ``--interim`` uses run
+  0 only, and rows, attempts and coverage of later run indices are dropped as they are read.
+- A held-out batch is analysed only once its confirmatory data are locked: without ``lock.json`` in the folder it
+  reads, the analysis is refused (exit 3) unless it is ``--interim`` (run 0, plan §14). The lock is taken on the
+  batch the runner wrote; ``rescore`` and ``fullscore apply`` copy ``lock.json`` into the folders they write.
+- The attempt log's notes (the lock's, ``{"kind": ...}``) are no attempts and are skipped as the log is read
+  (``failures.attempt_records``).
 - A system failure is an incorrect, failed run: a row whose ``failure_class`` is ``system_error``, and a cell
   without a row whose last attempt is ``crash_system``. It is left out of the token comparison.
 - A task and run index for which a system has no usable cell is dropped for all three systems and listed. A
@@ -56,12 +62,13 @@ from fractions import Fraction
 from pathlib import Path
 
 from clinforma.eval import analysis as an
-from clinforma.eval import fulldata
+from clinforma.eval import failures, fulldata
+from clinforma.eval import lock as data_lock
 from clinforma.eval.rows import Cell, cell, is_heldout, load_rows, stamped, stamped_json
 from clinforma.eval.stats import quantile
 
 SYSTEMS = ("single", "fixed", "adaptive")
-EXIT_REFUSED = 3                    # refused before anything was written (a held-out batch without full-data scores)
+EXIT_REFUSED = 3                    # refused before anything was written (no full-data scores, or no lock; see confirm)
 SYSTEM_FAILURE_CLASSES = ("system_error", "crash_system")
 CORRECT, RBW, FAILED = "correct", "runs_but_wrong", "failed"
 STATUSES = (CORRECT, RBW, FAILED)
@@ -1112,7 +1119,7 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     they are read."""
     keep = (lambda c: c[2] < 1) if interim else (lambda c: True)
     rows = [r for r in load_rows(batch) if cell(r)[0] in labels and keep(cell(r))]
-    attempts = [a for a in (read_jsonl(Path(batch) / ATTEMPTS) or [])
+    attempts = [a for a in failures.attempt_records(read_jsonl(Path(batch) / ATTEMPTS) or [])
                 if keep((None, None, a.get("run_index", 0)))]
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
@@ -1142,13 +1149,25 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     """Read the batch, run the analysis and write confirm(.json, .md). Returns (result, held-out, folder).
 
     Raises ``fulldata.DemoPreviewRefused`` before anything is written when the batch, or the ``s1`` or ``s3`` batch,
-    is a held-out folder without full-data scores and ``demo_preview`` is not set (plan §3).
+    is a held-out folder without full-data scores and ``demo_preview`` is not set (plan §3). Raises
+    ``lock.LockRefused`` before anything is written when a held-out batch has no ``lock.json`` and the analysis is
+    not ``interim``, or when ``runs`` goes beyond the lock's R (plan §2: the confirmatory data are those locked).
     """
     batch = Path(batch)
     inputs = read_batch(batch, labels, interim, unresolved)
     if not inputs.rows:
         raise ValueError(f"no score rows for {', '.join(labels)}")
     heldout = is_heldout(inputs.rows, batch)
+    locked = None if interim else data_lock.read_lock(batch)
+    if heldout and not interim and locked is None:
+        raise data_lock.LockRefused(data_lock.lock_first(batch) + " Before the lock, --interim analyses run 0.")
+    lock_r = data_lock.lock_r(batch) if locked is not None else None
+    if locked is not None and lock_r is None:
+        raise data_lock.LockRefused(f"{batch.name}/{data_lock.LOCK} gives no R: lock the batch again from its "
+                                    "attempt log, or repair the file")
+    if lock_r is not None and runs is not None and runs > lock_r:
+        raise data_lock.LockRefused(f"--runs {runs} goes beyond R = {lock_r} of the lock ({data_lock.LOCK}): cells "
+                                    "with a run index of R or more are not used (analysis plan §2)")
     cov = inputs.coverage
     others = {}
     for name, folder in (("s1", s1), ("s3", s3)):
@@ -1159,12 +1178,15 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     for name, folder in (("s1", s1), ("s3", s3)):
         if folder is not None:
             stamp = fulldata.check(folder, others[name].rows, heldout=heldout, demo_preview=demo_preview) or stamp
-    res = analyse(inputs.rows, labels=labels, runs=runs, crashed=inputs.crashed, unresolved=inputs.unresolved,
-                  unscored=inputs.unscored, coverage=cov, interim=interim, s1_rows=others.get("s1"),
-                  s3_rows=others.get("s3"))
+    res = analyse(inputs.rows, labels=labels, runs=runs if runs is not None else lock_r, crashed=inputs.crashed,
+                  unresolved=inputs.unresolved, unscored=inputs.unscored, coverage=cov, interim=interim,
+                  s1_rows=others.get("s1"), s3_rows=others.get("s3"))
+    if lock_r is not None and runs is None:
+        res["runs_rule"] = f"R of the lock of the confirmatory data, {locked.get('locked_at')} ({locked.get('condition')})"
     res = {"batch": batch.name, "heldout": heldout, "coverage": cov is not None,
            "s1": None if s1 is None else Path(s1).name, "s3": None if s3 is None else Path(s3).name, **res,
-           "attempt_log": inputs.sessions}
+           "attempt_log": inputs.sessions,
+           "lock": None if locked is None else {k: locked.get(k) for k in ("locked_at", "condition", "R")}}
     if heldout and not list_tasks:
         res = redact(res)
     res = stamped_json(res, stamp)
@@ -1217,7 +1239,7 @@ def main(argv: list[str] | None = None) -> int:
         res, heldout, folder = confirm(batch, runs=args.runs, interim=args.interim, out=args.out, s1=args.s1,
                                        s3=args.s3, labels=args.labels, unresolved=args.unresolved,
                                        list_tasks=args.list_tasks, demo_preview=args.demo_preview)
-    except fulldata.DemoPreviewRefused as e:      # names folders and commands only, so it is shown for any batch
+    except (fulldata.DemoPreviewRefused, data_lock.LockRefused) as e:   # folders and commands only: any batch
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_REFUSED
     except Exception as e:

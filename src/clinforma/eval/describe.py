@@ -45,7 +45,9 @@ Correctness is the folder's (``fulldata.check``, plan §3): in a folder that ``f
 here is the full data's, and nothing is stamped. Any other folder holds correctness on the demo data and the hidden
 patients: a held-out one is refused (exit 3; the message names the commands that score it on the full data) unless
 ``--demo-preview`` is given, and for any such folder ``describe.json`` gets ``"preview"`` as its first key and
-``describe.md`` (which is also what is printed) starts with ``fulldata.PREVIEW_STAMP``.
+``describe.md`` (which is also what is printed) starts with ``fulldata.PREVIEW_STAMP``. A held-out folder that holds
+run index 1 or 2 is described only once the confirmatory data are locked, with ``lock.json`` in it (exit 3 before;
+``lock.needs_lock``, plan §2: until the lock no table that includes those run indices is built).
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ from pathlib import Path
 import yaml
 
 from clinforma.eval import fulldata
+from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import scored_against, task_folder
 from clinforma.eval.rows import (Cell, cell, is_heldout, library_messages_silenced, load_rows, rescore_info, stamped,
@@ -1129,6 +1132,9 @@ def main(argv: list[str] | None = None) -> int:
         stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
     except fulldata.DemoPreviewRefused as e:          # names folders and commands only
         print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    if data_lock.needs_lock(batch, heldout, rows):    # the later run indices stay unseen until the lock (plan §2)
+        print(f"refused: {data_lock.lock_first(batch)}", file=sys.stderr)
         return EXIT_REFUSED
     try:
         with library_messages_silenced(heldout):

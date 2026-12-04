@@ -457,6 +457,45 @@ def test_only_labels_keeps_the_runner_s_lines_of_those_labels(tmp_path, runs):
     assert info["runs_without_row"] == 1 and not (out / "attempts.jsonl").exists()
 
 
+LOCK_NOTE = {"kind": "lock", "at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 1}
+
+
+def test_a_note_in_the_attempt_log_comes_along_and_names_no_run(tmp_path, runs):
+    src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single")])
+    (src / "attempts.jsonl").write_text(lines([attempt("fixed"), LOCK_NOTE]))
+    assert rescore.runner_records(src, "attempts.jsonl", only_labels=["single"]) == [LOCK_NOTE]   # the whole batch's
+    assert rescore.without_row([dict(LOCK_NOTE, label="fixed", task_id="t", run_index=0)], []) == 0
+    out = tmp_path / "dev-x-single"
+    info, _ = rescore.rescore_batch(src, out, only_labels=["single"], figures=False)
+    assert [json.loads(x) for x in (out / "attempts.jsonl").read_text().splitlines()] == [LOCK_NOTE]
+    assert info["runs_without_row"] == 0
+
+
+def test_a_heldout_batch_with_later_runs_gets_no_report_before_the_lock(tmp_path, runs, capsys):
+    """Rows of run index 1 in a held-out batch: no table before the lock, even as a preview (plan §2). The lock's
+    file comes along into the new folder, and with it the preview is written."""
+    src = write_batch(tmp_path / "heldout-x", [old_row("r-gone-1", "single"), old_row("r-gone-2", "fixed", run_index=1)])
+    out = tmp_path / "heldout-x-r1"
+    assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
+    printed = capsys.readouterr().out
+    assert "no report is written before the lock" in printed and f"python -m clinforma.eval.lock {src}" in printed
+    assert PLAIN.name not in printed and not (out / "table.md").exists() and not (out / "lock.json").exists()
+    info = json.loads((out / "rescore.json").read_text())
+    assert info["report"] is False and info["report_waits_for_lock"] is True
+    (src / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T00:00:00-05:00", "condition": "settled", "R": 3}))
+    out = tmp_path / "heldout-x-r2"
+    assert rescore.main([str(src), "--out", str(out), "--demo-preview"]) == 0
+    printed = capsys.readouterr().out
+    assert "before the lock" not in printed and PLAIN.name not in printed
+    assert (out / "table.md").read_text().startswith(fulldata.PREVIEW_STAMP) and not list(out.glob("fig_*"))
+    assert (out / "lock.json").read_bytes() == (src / "lock.json").read_bytes()
+    info = json.loads((out / "rescore.json").read_text())
+    assert info["report"] is True and info["report_waits_for_lock"] is False
+    run0 = write_batch(tmp_path / "heldout-y", [old_row("r-gone-1", "single")])     # run index 0 alone: no lock needed
+    assert rescore.main([str(run0), "--out", str(tmp_path / "heldout-y-r1"), "--demo-preview"]) == 0
+    assert (tmp_path / "heldout-y-r1" / "table.md").exists()
+
+
 def test_an_earlier_error_analysis_under_the_crash_log_s_name_is_not_taken_for_crashes(tmp_path, runs, capsys):
     # dev-ablation and dev-m8f still hold that analysis as errors.jsonl (finding M1)
     src = write_batch(tmp_path / "dev-x", [old_row("r-gone-1", "single")])

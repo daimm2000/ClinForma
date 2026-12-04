@@ -37,6 +37,12 @@ What the runner does with a class
 
 The patterns come from llm.py's own strings (``_LIMIT_WORDS``, the exception names, ``_backend_call``); the tests
 build every fixture by making llm.py raise.
+
+The attempt log (``attempts.jsonl``) also holds notes that are not attempts: the lock of the confirmatory data
+(``eval/lock.py``) appends ``{"kind": "lock", ...}``. An attempt record never has ``kind``, and every reader of the log
+keeps the attempt records only (``is_attempt``, ``attempt_records``): the batch runner, the confirmatory analysis,
+the rescoring, and the rules here. ``grid_states`` is where every planned cell stands by these rules: what the batch
+runner plans by, and what the lock reads (``SETTLED_STATES``).
 """
 
 from __future__ import annotations
@@ -58,6 +64,8 @@ RERUN = ("infra", "infra_missing")
 NEVER_RERUN = ("crash_system", "unscored")
 MAX_ATTEMPTS = 3            # one first attempt and at most two reruns per cell, among the attempts that count
 MAX_TOTAL_ATTEMPTS = 6      # every attempt of a cell, counted or not (the keyboard's interrupts apart)
+SETTLED_STATES = ("scored", "crash_system", "exhausted")    # cells that no command will run or score again
+NOTE_KEY = "kind"           # a record of the attempt log that has this key is a note (the lock), not an attempt
 ERROR_CHARS = 500           # how much of a run's error text an attempt record keeps
 _REPLY_CHARS = 400          # a provider's limit message is short; a model's reply about the task is not
 _KEEP_REPLIES = 6           # replies kept per role while reading a trace (validation retries are fewer)
@@ -388,7 +396,7 @@ def _ended(rec: Mapping) -> datetime | None:
 
 def provider_answered_since(attempts: Iterable[Mapping], moment: datetime, cell: tuple) -> bool:
     """True when an attempt of another cell that started after ``moment`` got a fresh (uncached) model reply."""
-    for rec in attempts:
+    for rec in attempt_records(attempts):
         if _cell(rec) == tuple(cell):
             continue
         try:
@@ -409,7 +417,7 @@ def repeated_system_failure(attempts: Iterable[Mapping], current: Mapping) -> bo
     the previous attempt ended, nothing separates a failure of the system from an outage that is still on, and
     the attempt stays ``infra``.
     """
-    attempts = list(attempts)
+    attempts = attempt_records(attempts)
     mine = [r for r in attempts if _cell(r) == _cell(current)]
     previous = mine[-1] if mine else None
     if not same_failure(previous, current):
@@ -463,3 +471,44 @@ def cell_state(scored: bool, attempts: list[Mapping]) -> str:
     if last in NEVER_RERUN:
         return last
     return "rerun" if attempts_left(attempts) else "exhausted"
+
+
+# ---------------------------------------------------------------------------
+# The attempt log as a whole
+# ---------------------------------------------------------------------------
+
+def is_attempt(rec: object) -> bool:
+    """True for an attempt record: a JSON object without ``kind``. A record with ``kind`` is a note in the log (the
+    lock of the confirmatory data, ``eval/lock.py``) and is no attempt of any cell."""
+    return isinstance(rec, Mapping) and NOTE_KEY not in rec
+
+
+def attempt_records(records: Iterable[object]) -> list[dict]:
+    """The attempt records among the records of an attempt log, in order (``is_attempt``)."""
+    return [r for r in records if is_attempt(r)]
+
+
+def record_cell(rec: Mapping) -> tuple:
+    """The cell of a score row or an attempt record: (label, task, run index). Rows from before labels existed fall
+    back to the system."""
+    return (rec.get("label") or rec.get("system"), rec.get("task_id"), rec.get("run_index", 0))
+
+
+def grid_states(cells: Iterable[tuple], scored: Iterable[tuple], attempts: Iterable[object]) -> dict[tuple, str]:
+    """Where every cell of a grid stands: ``cell_state`` of its attempts that the keyboard did not interrupt, and
+    ``rerun`` for a cell whose only attempts the keyboard ended (they are not held against it).
+
+    ``scored`` are the cells with a score row; ``attempts`` the batch's attempt log (notes are skipped). This is the
+    rule the batch runner plans by (``experiments/evaluate.py``, ``plan_jobs``) and the rule the lock reads; the
+    settled states are ``SETTLED_STATES``.
+    """
+    scored = set(scored)
+    by_cell: dict[tuple, list[dict]] = defaultdict(list)
+    for rec in attempt_records(attempts):
+        by_cell[record_cell(rec)].append(rec)
+    out = {}
+    for c in cells:
+        mine = by_cell.get(c, [])
+        state = cell_state(c in scored, [r for r in mine if not r.get("interrupted")])
+        out[c] = "rerun" if state == "new" and mine else state
+    return out

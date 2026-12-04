@@ -58,7 +58,9 @@ S2a and S2b read the status of the run's score row, so the records are only as f
 (``fulldata.check``, plan §3). In a folder that ``fullscore apply`` wrote it is the full data's. Any other folder holds
 the demo data's: a held-out one is refused (exit 3; the message names the commands that score it on the full data)
 unless ``--demo-preview`` is given, and for any such folder every record gets ``"preview"`` as its first key and the
-terminal output starts with ``fulldata.PREVIEW_STAMP``.
+terminal output starts with ``fulldata.PREVIEW_STAMP``. A held-out folder that holds run index 1 or 2 is analysed only
+once the confirmatory data are locked, with ``lock.json`` in it (exit 3 before; ``lock.needs_lock``, plan §2: until
+the lock their score rows are not read).
 """
 
 from __future__ import annotations
@@ -77,6 +79,7 @@ from pathlib import Path
 import yaml
 
 from clinforma.eval import fulldata
+from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
 from clinforma.eval.decisions import carriers, carries
@@ -494,6 +497,9 @@ def main(argv: list[str] | None = None) -> int:
         stamp = fulldata.check(batch, rows, heldout=counts_only, demo_preview=args.demo_preview)
     except fulldata.DemoPreviewRefused as e:          # names folders and commands only
         print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    if data_lock.needs_lock(batch, counts_only, rows):     # the later run indices stay unseen until the lock (§2)
+        print(f"refused: {data_lock.lock_first(batch)}", file=sys.stderr)
         return EXIT_REFUSED
     try:
         with library_messages_silenced(True):        # ACES warnings quote configs; failures still raise
