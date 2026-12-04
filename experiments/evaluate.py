@@ -36,7 +36,10 @@ the six. A run that reaches MAX_USD stops the batch in the same way.
 
 Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``, and a row
-                          that ``--score-unscored`` added carries ``scored_later`` (the time)
+                          that ``--score-unscored`` added carries ``scored_later`` (the time). A last line that a
+                          stopped runner left unfinished is ignored with a warning (its cell has no row and is run or
+                          scored again), and moved to ``scores.jsonl.cut`` before the next row is appended; the
+                          session or ``scored_later`` entry records its number (``scores_line_set_aside``)
 - attempts.jsonl          one line per attempt: cell, attempt number, class, exit status, seconds, run id, log,
                           start time, how the run ended, how many of its model calls were replayed from the
                           response cache of an earlier process (``calls_cached_cross_run``), how many the
@@ -55,7 +58,8 @@ Files in results/eval/<name>/
                           change: after ``--runs 3`` the top-level ``runs`` still names the first session's.
                           The batch's run indices are the largest ``runs`` of ``sessions`` (``runs_before``),
                           which summary.json repeats as ``cells.runs``. ``scored_later``: one entry per
-                          ``--score-unscored`` call that scored a cell (time, cells, git commit, held-out checks)
+                          ``--score-unscored`` call that scored a cell or set a cut line aside (time, cells, git
+                          commit, held-out checks)
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
 - summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report. The
                           rows hold correctness on the 100 demo patients and the hidden patients, a development
@@ -173,7 +177,7 @@ from clinforma.eval.lock import (  # noqa: E402
 )
 from clinforma.eval.lock import append_line as _append  # noqa: E402
 from clinforma.eval.report import load_rows, markdown, write_report  # noqa: E402
-from clinforma.eval.rows import stamp_report, stamped  # noqa: E402
+from clinforma.eval.rows import CUT_SUFFIX, set_aside_cut_line, stamp_report, stamped  # noqa: E402
 from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
 from clinforma.llm import LLMConfig, SpendCapReached  # noqa: E402
 from clinforma.state import SYSTEMS, RunState  # noqa: E402
@@ -361,6 +365,21 @@ def write_resolved(out: Path, resolved: dict) -> None:
     tmp = out / "config.resolved.yaml.tmp"
     tmp.write_text(yaml.safe_dump(resolved, sort_keys=False))
     os.replace(tmp, out / "config.resolved.yaml")
+
+
+def set_aside_cut_row(out: Path) -> int | None:
+    """Before a row is appended to a batch's scores.jsonl: move a last line that a stopped runner left unfinished to
+    ``scores.jsonl.cut`` (``rows.set_aside_cut_line``) and say so; returns its line number, None when there was none.
+
+    Such a row was being written when its runner stopped, before the attempt's record: its cell is not settled, and
+    it is run or scored again. Left in place, the line would end up in the middle of the file once the next row is
+    appended, where every reader stops on it. The line names a task, so only its number is printed.
+    """
+    line = set_aside_cut_line(out / "scores.jsonl")
+    if line is not None:
+        print(f"WARNING: line {line} of {show(out)}/scores.jsonl was cut short (a runner was stopped while it wrote it): "
+              f"it is moved to scores.jsonl{CUT_SUFFIX}, and its cell has no score row", flush=True)
+    return line
 
 
 def set_aside_limit_replies(cache: str | Path, keys: Iterable[str]) -> int:
@@ -1153,11 +1172,14 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             cleanup.callback(lock.release)
             if load_attempts(out) or load_rows(out):
                 return refuse(BUSY.format(out=show(out)))
+        cut = set_aside_cut_row(out)
         before = runs_before(resolved)
         kept = snapshot(out, before) if 0 < before < runs else None
         if kept:
             print(f"runs raised from {before} to {runs}: the report so far is kept in {show(kept)}", flush=True)
         session = new_session(cfg, llm, jobs, heldout, checks, a)
+        if cut is not None:
+            session["scores_line_set_aside"] = cut
         resolved = resolved or {**cfg, "started": session["started"]}
         resolved["sessions"] = earlier + [session]
         write_resolved(out, resolved)
@@ -1301,7 +1323,8 @@ def score_unscored(d: Path) -> int:
     The run of an unscored cell ended, but its process died before the score was written (it was killed, or the
     scoring raised). The analysis plan (§9) scores such a run from its saved state and never runs it again. No
     attempt is made, so attempts.jsonl stays as it is; config.resolved.yaml gets one ``scored_later`` entry per
-    call that scored a cell (time, git commit, and for a held-out batch the checks). A held-out batch must pass
+    call that scored a cell or set a cut last line of scores.jsonl aside (time, git commit, the line's number, and
+    for a held-out batch the checks). A held-out batch must pass
     the checks of a session first, and only counts are printed for it. No report is built here; the last line says
     what comes next (``after_scoring``).
     """
@@ -1334,6 +1357,7 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
             return refuse("held-out batch refused", problems)
     _, states = plan_jobs(entries, tasks, runs, rows, attempts)
     todo, scored, stateless = unscored_attempts(states, attempts), 0, 0
+    cut = set_aside_cut_row(d) if todo else None
     by_label, by_task = {e.label: e for e in entries}, {t.name: t for t in tasks}
     for rec in todo:
         label, task_id, run_index = cell_of(rec)
@@ -1343,11 +1367,13 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
         if not heldout:                 # counts only for a held-out batch: no task, no outcome
             print(f"  {label} {task_id} r{run_index} (attempt {rec.get('attempt')}): "
                   + (note if row else f"not scored: {note}"), flush=True)
-    if scored:
+    if scored or cut is not None:
         git = provenance.git_state()
-        resolved.setdefault("scored_later", []).append(
-            {"at": datetime.now().isoformat(), "cells": len(todo), "scored": scored, "git_commit": git["commit"],
-             "git_dirty": git["dirty"], **checks})
+        entry = {"at": datetime.now().isoformat(), "cells": len(todo), "scored": scored, "git_commit": git["commit"],
+                 "git_dirty": git["dirty"], **checks}
+        if cut is not None:
+            entry["scores_line_set_aside"] = cut
+        resolved.setdefault("scored_later", []).append(entry)
         write_resolved(d, resolved)
     left = len(todo) - scored
     why = (f" ({stateless} without a saved state, {left - stateless} whose scoring failed: see "

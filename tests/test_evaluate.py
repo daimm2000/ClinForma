@@ -722,6 +722,43 @@ def test_a_cut_short_last_line_does_not_swallow_the_next_record(lab):
     assert lab.ev.load_attempts(lab.tmp / "nowhere") == []
 
 
+CUT_ROW = '{"task_id": "t2", "system": "fixed", "run_id": "20261206-100000-fixed-t2-r0-ab12", "run_in'
+
+
+def test_a_cut_last_score_row_is_ignored_and_set_aside_before_the_next_row(lab):
+    # a runner stopped while it wrote fixed/t2's row: the row has no attempt record, so the cell is run again
+    # (review finding 1/12: every resume, --table and --score-unscored stopped on a traceback)
+    lab.plan({"fixed/t2/r0": ["limit", "complete"]})
+    assert lab.run()[0] == 1
+    with (lab.out / "scores.jsonl").open("a") as f:
+        f.write(CUT_ROW)
+    code, out = lab.run("--dry-run")                        # read, and left as it is
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns (3 cells already scored)" in out
+    assert (lab.out / "scores.jsonl").read_text().endswith('"run_in') and "WARNING: line 4 of" not in out
+    code, out = lab.run()
+    [warning] = [line for line in out.splitlines() if line.startswith("WARNING: line 4 of")]
+    assert code == 0 and "scores.jsonl.cut" in warning and "t2" not in warning and "fixed" not in warning
+    assert (lab.out / "scores.jsonl.cut").read_text() == CUT_ROW + "\n"
+    assert sorted(cell(r) for r in lab.rows()) == [("fixed", "t1", 0), ("fixed", "t2", 0), ("single", "t1", 0),
+                                                   ("single", "t2", 0)]
+    assert lab.resolved()["sessions"][-1]["scores_line_set_aside"] == 4
+    assert lab.run("--table", str(lab.out))[0] == 0
+
+
+def test_table_and_score_unscored_read_past_a_cut_last_row(lab):
+    lab.plan({"single/t1/r0": ["unscored"]})
+    lab.run()
+    with (lab.out / "scores.jsonl").open("a") as f:
+        f.write(CUT_ROW)
+    code = lab.ev.main(["--table", str(lab.out)])
+    captured = lab.capsys.readouterr()
+    assert code == 0 and "| single |" in captured.out and "line 4" in captured.err and "run_in" not in captured.err
+    assert (lab.out / "scores.jsonl").read_text().endswith('"run_in')       # the table appends nothing
+    code, out = lab.score()
+    assert code == 0 and "scored from the saved state: 1" in out and "WARNING: line 4 of" in out
+    assert len(lab.rows()) == 4 and lab.resolved()["scored_later"][0]["scores_line_set_aside"] == 4
+
+
 def test_a_run_that_cannot_be_started_is_an_attempt_without_a_run(make_lab):
     lab = make_lab(tasks=("t1",), systems=("single",))
     lab.monkeypatch.setattr(lab.ev, "command", lambda job, cfg, score_out: [str(lab.tmp / "no-such-python"), "-m", "x"])
