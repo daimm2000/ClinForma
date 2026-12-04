@@ -33,7 +33,9 @@ The talk uses run 0 only (plan §2): ``confirm_interim.json`` must be the interi
 held-out folder may hold no row of a later run index, because ``describe.json`` and ``summary.json`` count every
 row. Each input must have been made from the folder's present rows (``SlidesError`` says which is out of date and
 the command that remakes it); for ``confirm_interim.json`` the slides redo confirm's interim analysis of those rows
-and compare what the talk shows of it (``confirm_drift``).
+and compare what the talk shows of it (``confirm_drift``). A ``describe.json`` that counts a fixed or adaptive run
+that ended in a system failure by its config's status, not as failed (plan §9), is refused too: its gate of the
+auditor would disagree with the H1 counts beside it (``gate_without_plan_9``).
 
 The fill sheet gives every value with its source (``KEYS``). ``--into`` writes them into the slides of
 ``docs/slides/project/slides``: every element marked ``data-fill="KEY"`` (a value, a table or a chart), so a
@@ -58,10 +60,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from clinforma.eval.confirm import analyse, jsonable, read_batch
+from clinforma.eval.confirm import SYSTEM_FAILURE_CLASSES, analyse, jsonable, read_batch
 from clinforma.eval.errors import COUNTS_JSON, FULL_ONLY, NO_STATE, system_failure
 from clinforma.eval.fulldata import PREVIEW_OPTION, PROVENANCE, DemoPreviewRefused, check
-from clinforma.eval.rows import is_heldout, load_rows
+from clinforma.eval.rows import cell, is_heldout, load_rows
 
 CONFIRM, DESCRIBE, SUMMARY, ERRORS = "confirm_interim.json", "describe.json", "summary.json", COUNTS_JSON
 SYSTEMS = ("single", "fixed", "adaptive")
@@ -279,6 +281,23 @@ def confirm_drift(folder: str | Path, conf: dict) -> list[str]:
     return out
 
 
+def gate_without_plan_9(rows: list[dict], desc: dict, labels: dict) -> int:
+    """The runs of the fixed workflow and the adaptive graph that ended in a system failure and that
+    ``describe.json`` counts by their config's status rather than as failed. Plan §9 counts them as failed, and so
+    does confirm's H1, whose before and after counts stand beside the gate on the auditor slide. Whether describe
+    follows §9 shows in its outcome table, which counts every row: a system's failed runs are its rows whose status
+    is failed, plus, under §9, its other system failures. 0 when it follows §9 or there is no such run."""
+    n = 0
+    for s in AUDITED:
+        lab = labels.get(s, s)
+        mine = [r for r in rows if cell(r)[0] == lab]
+        extra = sum(1 for r in mine if r.get("failure_class") in SYSTEM_FAILURE_CLASSES and r.get("status") != "failed")
+        failed = sum(1 for r in mine if r.get("status") == "failed")
+        if extra and ((desc.get("outcome") or {}).get(lab) or {}).get("failed") != failed + extra:
+            n += extra
+    return n
+
+
 def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False,
                 need_errors: bool = False) -> Inputs:
     """The four inputs, each checked against the folder's present rows (``confirm_drift`` for the interim
@@ -311,6 +330,13 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
     if desc.get("batch") != folder.name or desc.get("n_rows") != len(rows):
         raise SlidesError(f"{DESCRIBE} is out of date: it counts {desc.get('n_rows')} rows of {desc.get('batch')}, "
                           f"and {folder.name} holds {len(rows)}: run python -m clinforma.eval.describe {folder}")
+    off = gate_without_plan_9(rows, desc, conf.get("labels") or {})
+    if off:
+        runs = "run that ended in a system failure by its config's status" if off == 1 else \
+            "runs that ended in a system failure by their config's status"
+        raise SlidesError(f"{DESCRIBE} counts {off} fixed or adaptive {runs}, not as failed as analysis plan §9 and "
+                          f"{CONFIRM} do, so its gate of the auditor would disagree with the H1 counts beside it on "
+                          f"the auditor slide: clinforma.eval.describe must count system failures as failed first")
     summary = _json(folder, SUMMARY, f"python experiments/evaluate.py --table {folder}")
     if "preview" not in summary or summary["preview"] != stamp:
         raise SlidesError(f"{SUMMARY} was not written for {folder.name} as it is now scored: run python "

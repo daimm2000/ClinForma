@@ -500,6 +500,27 @@ def test_an_interim_analysis_of_other_rows_is_refused_when_the_counts_of_rows_an
     assert not any(t in err for t in PATTERN)                      # counts only: no task of a held-out folder
 
 
+def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, capsys):
+    # plan §9: a run that ended in a system failure is failed, whatever its config earned. confirm's H1 counts it
+    # so; a describe.json that counts it by its config's status gives the auditor slide a gate that disagrees
+    rs = rows()
+    for r in rs:
+        if (r["label"], r["task_id"]) == ("fixed", "h03"):              # correct before and after on its row
+            r["failure_class"] = "system_error"
+    d = analysed(tmp_path / "heldout-full", rs)
+    desc = json.loads((d / "describe.json").read_text())
+    capsys.readouterr()
+    if desc["outcome"]["fixed"]["failed"] == 0:                         # describe counts it as correct
+        with pytest.raises(SystemExit):
+            main([str(d)])
+        err = capsys.readouterr().err
+        assert "describe.json counts 1 fixed or adaptive run that ended in a system failure" in err
+        assert "analysis plan §9" in err and "h03" not in err
+    desc["outcome"]["fixed"]["failed"] = 1                              # as a describe that follows plan §9
+    (d / "describe.json").write_text(json.dumps(desc))
+    assert main([str(d)]) == 0
+
+
 def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):
     # the rows of a later run come after the analysis (describe and confirm have guards of their own for such a
     # folder): the slides refuse it before they look at any input
