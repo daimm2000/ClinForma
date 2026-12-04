@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from clinforma.audit import run_audit
 from clinforma.eval.check_task import TaskFolder
 from clinforma.eval.compare import compare_rows, jaccard, per_patient_diffs, row_counter
+from clinforma.eval.decisions import answers_must_ask, received_must_ask
 from clinforma.paths import demo_data_path
 from clinforma.spec import match_key
 from clinforma.state import RunState
@@ -154,11 +155,18 @@ class Score(BaseModel):
 
 
 def clarification(task: TaskFolder, asked: list[str]) -> tuple[dict[str, str | None], float | None, float | None]:
-    aliases = task.hidden_spec.aliases()
-    matched = {k: match_key(k, aliases) for k in asked}
+    """Matched hidden key per asked key, recall and precision.
+
+    A must-ask decision counts as asked when a question matched a hidden-spec key whose note carries that
+    decision's note sentence: the key itself, or another key under which the author filed the same sentence
+    (``eval/decisions.py``). A question counts as needed when the answer it received carries a must-ask
+    decision. With one key per decision this is the brief's definition (§5.4).
+    """
+    hidden = task.hidden_spec
+    matched = {k: match_key(k, hidden.aliases()) for k in asked}
     must = [m.key for m in task.must_ask]
-    recall = (sum(1 for m in must if m in matched.values()) / len(must)) if must else None
-    precision = (sum(1 for k in asked if matched[k] in must) / len(asked)) if asked else None
+    recall = (len(received_must_ask(hidden, must, list(matched.values()))) / len(must)) if must else None
+    precision = (sum(1 for k in asked if answers_must_ask(hidden, must, matched[k])) / len(asked)) if asked else None
     return matched, recall, precision
 
 

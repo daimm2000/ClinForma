@@ -5,9 +5,14 @@ Each mutant makes one change to the reference config:
 - shift_duration: shift one duration in a window bound by +1 or -1 of its own unit;
 - drop_has: drop one ``has`` constraint.
 
-A mutant "survives" when its output on the hidden patients equals the expected rows,
-i.e. no hidden patient catches the change. Authors add patients until none survive,
-or record a waiver (``mutation_waivers.yaml``) for a mutant that cannot change any label.
+A mutant "survives" when its output on the hidden patients equals the reference's own
+output on them (``check_task`` makes the comparison), i.e. no hidden patient catches the
+change. Authors add patients until none survive, or record a waiver
+(``mutation_waivers.yaml``) for a mutant that cannot change any label.
+
+A value threshold whose ``value_*_inclusive`` flag is left out is exclusive in ACES
+(es-aces 0.8.2 reads a missing flag as false), so its mutant sets the flag to true.
+Window bounds always carry their flags: ACES rejects a window without them.
 """
 
 from __future__ import annotations
@@ -83,9 +88,13 @@ def mutants(config_yaml: str) -> list[Mutant]:
         if not isinstance(p, dict):
             continue
         for flag, bound in (("value_min_inclusive", "value_min"), ("value_max_inclusive", "value_max")):
-            if flag in p and p.get(bound) is not None:
-                m = copy.deepcopy(cfg)
-                m["predicates"][pname][flag] = not bool(p[flag])
-                out.append(Mutant(f"flip_inclusive:predicates.{pname}.{flag}", "flip_inclusive",
-                                  f"predicates.{pname}.{flag}: {p[flag]} -> {not bool(p[flag])}", _dump(m)))
+            if p.get(bound) is None:
+                continue
+            # a missing (or null) flag means exclusive in ACES, so the threshold still has a flip
+            current = bool(p.get(flag))
+            shown = p[flag] if p.get(flag) is not None else "not set (exclusive)"
+            m = copy.deepcopy(cfg)
+            m["predicates"][pname][flag] = not current
+            out.append(Mutant(f"flip_inclusive:predicates.{pname}.{flag}", "flip_inclusive",
+                              f"predicates.{pname}.{flag}: {shown} -> {not current}", _dump(m)))
     return out

@@ -26,6 +26,7 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from clinforma.eval.compare import compare_rows, per_patient_diffs, row_counter
+from clinforma.eval.decisions import carriers
 from clinforma.eval.mutation import mutants
 from clinforma.spec import HiddenSpec, MustAskItem, Timelines
 from clinforma.tools.aces_runner import AcesError, load_config, run_aces_df
@@ -57,6 +58,7 @@ class CheckReport:
     demo_positives: int | None = None
     demo_subjects: int | None = None
     timeline_mismatches: dict[int, str] = field(default_factory=dict)
+    also_answered_under: dict[str, list[str]] = field(default_factory=dict)   # must-ask key -> other keys with its note
     n_mutants: int = 0
     surviving_mutants: list[str] = field(default_factory=list)
     waived_mutants: list[str] = field(default_factory=list)
@@ -70,6 +72,8 @@ class CheckReport:
         lines = [f"check_task {self.task}: {'PASS' if self.ok else 'FAIL'}"]
         if self.demo_rows is not None:
             lines.append(f"  demo data: {self.demo_rows} rows, {self.demo_positives} positive, {self.demo_subjects} patients")
+        for key, others in self.also_answered_under.items():
+            lines.append(f"  must-ask {key}: also answered under {', '.join(others) if others else '(no other key)'}")
         if self.n_mutants:
             lines.append(f"  mutants: {self.n_mutants} total, {len(self.surviving_mutants)} surviving, "
                          f"{len(self.waived_mutants)} waived, {len(self.invalid_mutants)} invalid (config no longer runs)")
@@ -143,6 +147,9 @@ def check_task(folder: str | Path, run_mutation: bool = True) -> CheckReport:
     for item in task.must_ask:
         if item.key not in hidden_keys:
             rep.fail(f"must_ask key {item.key} is not in hidden_spec.yaml")
+    for item in task.must_ask:
+        if item.key in hidden_keys:
+            rep.also_answered_under[item.key] = carriers(task.hidden_spec, item.key)[1:]
     probed = {k for p in task.timelines.patients for k in p.probes}
     for item in task.must_ask:
         if item.key not in probed:

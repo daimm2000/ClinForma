@@ -18,6 +18,8 @@ $PY -m clinforma.tools.lookup_codes "creatinine" --prefix LAB   # search the dem
 $PY -m clinforma.tools.aces_runner H01/reference.yaml             # run a config on the demo data
 $PY -m clinforma.eval.check_task H01                              # validate one task folder
 $PY -m clinforma.eval.check_task H*/                              # validate every task folder
+$PY -m clinforma.eval.second_reference H*/                        # a second model writes reference_g.yaml (§5)
+$PY -m clinforma.eval.compare_refs H*/ --other reference_g.yaml   # patients whose rows differ between the two
 ```
 
 The data is the public MIMIC-IV demo (100 patients) in MEDS format, built with MIMIC_IV_MEDS 0.5.0.
@@ -35,7 +37,10 @@ Never use full MIMIC-IV.
   timelines.yaml           hidden boundary patients and their expected rows, written from hidden_spec.yaml alone
   notes.md                 source criterion, who wrote what, disagreements and how they were settled
   mutation_waivers.yaml    optional: mutants that cannot change any label, each with a reason
+  reference_g.yaml         second reference, written by another model from hidden_spec.yaml alone (§5)
 ```
+
+A set of tasks also has one file next to the task folders, `tasks.yaml` (§2, "tasks.yaml").
 
 ### request.md
 
@@ -66,7 +71,26 @@ fields:
   this sentence** when a system asks about the key, so write it as the user's answer, without ACES terms.
   Questions about keys that are not in `hidden_spec.yaml` get "No preference; use the usual definition."
 - `aliases`: only on parametric keys. List other names a system might use for the same concept
-  (`hf`, `chf`). Fixed keys always match exactly, and `check_task` rejects aliases on them.
+  (`hf`, `chf`): synonyms, abbreviations, another word order, the negated wording. Give every parametric
+  key four to eight, each specific enough that it cannot match another key of the same task. Fixed keys
+  always match exactly, and `check_task` rejects aliases on them.
+
+**One decision, several keys.** The simulated user answers by key, so a question filed under a key that
+`hidden_spec.yaml` does not have gets "No preference; use the usual definition", even when it asks about a
+decision the task settles. Some decisions can honestly be filed under more than one key:
+- leaving out samples whose stay ends, or who die, before the outcome window starts:
+  `cohort.exclusion.<name>` or `timing.gap`;
+- what happens when the patient dies, leaves, or has no measurement inside the outcome window:
+  `outcome.censoring`, or `cohort.exclusion.<name>` / `cohort.inclusion.<name>`;
+- a criterion that can be worded as an inclusion or as an exclusion (measured or not measured, adult or
+  minor): `cohort.inclusion.<name>` or `cohort.exclusion.<name>`.
+
+For every must-ask decision, list each key under which a careful reader of `decision_point_keys.md` could
+file a question about it, and put the decision's note sentence, word for word, into the `note` of each of
+those keys. A key that also has a decision of its own gets its own sentence followed by the shared one. Give
+an added key the same `value`, starting with "Same decision as <key>:". `must_ask.yaml` still lists the
+decision once. The scorer counts a must-ask decision as asked when the system received its sentence under
+any key, and `check_task` prints the other keys that carry each must-ask sentence, so check that list.
 
 ### must_ask.yaml
 
@@ -119,6 +143,9 @@ patients:
   and just outside the code set, a lab value exactly at the threshold, a death inside the gap, a record that
   ends early. Start with 4-8 patients per task and add more until no mutant survives (§5).
 - Avoid events at the same minute unless the decision is about them (§4, trap 2).
+- Start a patient's `note` with `[convention]` when its expected rows depend on a convention that neither
+  `request.md` nor any hidden-spec note states (for example counting 18 years as 6570 days), and with
+  `[added-after-check]` when the patient was written after the first `check_task` run on the task.
 
 ### notes.md
 
@@ -128,6 +155,23 @@ patients:
 - Every `check_task` disagreement between the reference and the expected rows, and how it was settled
   against `hidden_spec.yaml`.
 - Waived mutants, if any, are explained in `mutation_waivers.yaml`.
+
+### tasks.yaml (one per task set, next to the task folders)
+
+```yaml
+H01:
+  type: readmission                 # mortality | readmission | abnormal_lab | post_discharge_mortality | icu_stay
+  clinical_areas: [cardiology, nephrology]   # areas the eligibility criteria and the outcome draw on
+  resembles_guide_example: false    # same trigger, outcome and cohort concept as this guide's worked example
+  defaults:                         # every must_ask key: is the hidden answer the common default?
+    outcome.boundary: non-default
+    cohort.sampling: default
+```
+
+The common default is what a careful analyst would assume without asking. This file fixes, before any
+system runs, the groups the results are reported by. The worked examples in this guide (the heart-failure
+readmission values, patient 9101001, the config in §4) come from a development task: do not reuse them as a
+task.
 
 ### mutation_waivers.yaml
 
@@ -274,7 +318,8 @@ It takes about a second per task. Its checks, in order:
    count as a difference.
 5. `reference.yaml` on the demo data: rows, positives and patients. It warns on 0 rows or a single label value.
 6. The mutation check. Each mutant makes one change to the reference:
-   - `flip_inclusive:windows.<w>.<flag>` or `flip_inclusive:predicates.<p>.<flag>`: flip one `*_inclusive` flag;
+   - `flip_inclusive:windows.<w>.<flag>` or `flip_inclusive:predicates.<p>.<flag>`: flip one `*_inclusive` flag
+     (a threshold whose `value_*_inclusive` flag is left out is exclusive in ACES, and its mutant makes it inclusive);
    - `shift_duration:windows.<w>.<bound>#<i>+1` or `-1`: shift one duration by one of its own units;
    - `drop_has:windows.<w>.has.<predicate>`: drop one `has` constraint.
 
@@ -285,11 +330,32 @@ Example output:
 ```
 check_task hf_readmission_30d: PASS
   demo data: 81 rows, 21 positive, 22 patients
+  must-ask outcome.boundary: also answered under (no other key)
   mutants: 15 total, 0 surviving, 2 waived, 0 invalid (config no longer runs)
 ```
 
 When a patient's rows differ from the expected rows, decide against `hidden_spec.yaml` which side is
 wrong, fix that side, and record the disagreement in `notes.md`.
+
+**The second reference.** `check_task` compares the reference with the expected rows on the hidden
+patients only; on the demo data the reference's own rows are the answer. To check those too, a model of
+another family writes a second config from `hidden_spec.yaml` alone, and the two are compared row by row:
+
+```bash
+$PY -m clinforma.eval.second_reference H*/                        # writes H*/reference_g.yaml (1-6 minutes per task)
+$PY -m clinforma.eval.compare_refs H*/ --other reference_g.yaml   # exit code 0 same, 1 different, 2 error
+```
+
+`compare_refs` lists every demo patient and hidden patient whose rows differ, with the rows of each config
+and, for hidden patients, the expected rows. Settle each difference against `hidden_spec.yaml`:
+- `reference.yaml` is wrong: fix it and run `check_task` again;
+- the second config is wrong: leave `reference.yaml` as it is;
+- `hidden_spec.yaml` does not determine the rows: make its `value` precise, and add a hidden patient if a
+  label depends on it.
+
+Record every difference and how it was settled in `notes.md`, also when the reference was right, and keep
+`reference_g.yaml` in the task folder. If `second_reference` fails for a task, a fresh subagent that sees
+only `hidden_spec.yaml` and §4 writes `reference_b.yaml` instead (`--other reference_b.yaml`).
 
 ## 6. Tools
 
