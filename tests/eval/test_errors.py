@@ -6,7 +6,7 @@ from datetime import datetime
 import pytest
 import yaml
 
-from clinforma.eval import errors
+from clinforma.eval import errors, fulldata
 from clinforma.eval.check_task import load_task
 from clinforma.eval.scorer import Span
 from clinforma.paths import REPO_ROOT
@@ -92,6 +92,23 @@ def test_run_category_priority():
     assert errors.run_category(True, {"a": "settled_wrong"}, False, False) == "settled_wrong"
     assert errors.run_category(True, {}, True, False) == "demo_only"
     assert errors.run_category(True, {}, False, True) == "other"
+
+
+def test_full_data_only_comes_after_the_causes_and_before_demo_only():
+    # wrong only beyond the hidden patients: on a full-data folder, every hidden patient passes and the full rows differ
+    assert errors.CATEGORIES.index("full_data_only") == errors.CATEGORIES.index("settled_wrong") + 1
+    assert errors.CATEGORIES.index("full_data_only") + 1 == errors.CATEGORIES.index("demo_only")
+    assert errors.DESCRIPTIONS["full_data_only"].startswith("wrong only beyond the hidden patients")
+    assert errors.run_category(True, {}, True, True, full_equal=False) == "full_data_only"
+    assert errors.run_category(True, {}, True, False, full_equal=False) == "full_data_only"     # demo rows: no say
+    assert errors.run_category(True, {"a": "settled_wrong"}, False, True, full_equal=False) == "settled_wrong"
+    assert errors.run_category(True, {}, False, True, full_equal=False) == "other"
+    assert errors.run_category(False, {}, None, None, full_equal=False) == "failed"
+    assert errors.run_category(True, {}, True, False) == "demo_only"            # a demo-scored folder, as before
+
+
+def test_banded_counts_keep_one_to_nine_as_a_range():
+    assert [errors.band(n) for n in (None, 0, 1, 9, 10, "1-9")] == [None, 0, "1-9", "1-9", 10, "1-9"]
 
 
 def test_task_folder_follows_the_batch_runner(tmp_path):
@@ -218,10 +235,18 @@ def runs(tmp_path, monkeypatch):
     return tmp_path / "runs"
 
 
-def _write_batch(folder, rows):
+def _write_batch(folder, rows, full=False):
+    """A batch folder; with ``full``, the file that ``fullscore apply`` writes (its rows carry ``full_equal``)."""
     folder.mkdir()
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    if full:
+        (folder / fulldata.PROVENANCE).write_text("{}")
     return folder
+
+
+def _args(batch, *more):
+    """The command line; a held-out folder that is not scored on the full data needs --demo-preview."""
+    return [str(batch), *more] + ([fulldata.PREVIEW_OPTION] if "heldout" in batch.name else [])
 
 
 @pytest.mark.demo_data
@@ -235,7 +260,7 @@ def test_main_writes_files_and_hides_heldout_details(tmp_path, runs, capsys):
     for name, per_run_shown in (("dev-x", True), ("heldout-x", False)):
         batch = _write_batch(tmp_path / name, rows)
         (batch / "errors.jsonl").write_text(crash_log)        # the batch runner's crash log (finding M1)
-        assert errors.main([str(batch)]) == 0
+        assert errors.main(_args(batch)) == 0
         printed = capsys.readouterr()
         assert ("readmission_30d_plain" in printed.out) is per_run_shown
         assert "1 duplicate" in printed.err and "readmission_30d_plain" not in printed.err
@@ -255,7 +280,7 @@ def test_per_run_shows_a_heldout_batch_in_full(tmp_path, runs, capsys):
     task = load_task(PLAIN)
     _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
     batch = _write_batch(tmp_path / "heldout-x", [_row()])
-    assert errors.main([str(batch), "--per-run"]) == 0
+    assert errors.main(_args(batch, "--per-run")) == 0
     assert "| adaptive | readmission_30d_plain |" in capsys.readouterr().out
     assert "| adaptive | readmission_30d_plain |" in (batch / "error_analysis.md").read_text()
 
@@ -268,7 +293,7 @@ def test_a_row_the_current_scorer_no_longer_calls_wrong_is_flagged_as_stale(tmp_
     _save_state(runs, "r2", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
     for name, shown in (("dev-x", True), ("heldout-x", False)):
         batch = _write_batch(tmp_path / name, [_row(), _row(run_id="r2", run_index=1)])
-        assert errors.main([str(batch)]) == 0
+        assert errors.main(_args(batch)) == 0
         printed = capsys.readouterr()
         assert "1 of the 2 wrong runs" in printed.err and "rescore" in printed.err and PLAIN.name not in printed.err
         records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
@@ -307,7 +332,7 @@ def test_a_batch_that_was_rescored_as_heldout_stays_counts_only(tmp_path, runs, 
     _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
     batch = _write_batch(tmp_path / "formal-r1", [_row()])        # neither its name nor its rows say held-out
     (batch / "rescore.json").write_text(json.dumps({"heldout": True, "task_root": None}))
-    assert errors.main([str(batch)]) == 0
+    assert errors.main([str(batch), fulldata.PREVIEW_OPTION]) == 0
     out = capsys.readouterr().out
     assert PLAIN.name not in out and "adaptive {'missed_question': 1}" in out
     assert "| adaptive | readmission_30d_plain |" not in (batch / "error_analysis.md").read_text()
@@ -328,7 +353,7 @@ def test_main_stops_when_a_wrong_run_has_no_saved_state_or_the_batch_has_no_scor
         batch = _write_batch(tmp_path / name, [_row(run_id="gone-1"), _row(run_id="gone-2", run_index=1),
                                                _row(run_id="r3", status="correct", run_index=2)])
         with pytest.raises(SystemExit):
-            errors.main([str(batch)])
+            errors.main(_args(batch))
         err = capsys.readouterr().err
         assert "2 of the 2 wrong runs" in err and "gone-1" not in err and PLAIN.name not in err
         assert "--allow-missing" in err                           # the way to go on without them
@@ -378,9 +403,9 @@ def test_allow_missing_analyses_the_runs_that_have_a_state_and_counts_the_others
     for name, per_run_shown in (("dev-x", True), ("heldout-x", False)):
         batch = _write_batch(tmp_path / name, rows)
         with pytest.raises(SystemExit):                           # the refusal stays the default
-            errors.main([str(batch)])
+            errors.main(_args(batch))
         capsys.readouterr()
-        assert errors.main([str(batch), "--allow-missing"]) == 0
+        assert errors.main(_args(batch, "--allow-missing")) == 0
         printed = capsys.readouterr()
         records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
         assert [(r["run_id"], r["category"]) for r in records] == [
@@ -407,13 +432,120 @@ def test_a_failure_on_a_heldout_batch_shows_no_details(tmp_path, runs, monkeypat
 
     monkeypatch.setattr(errors, "load_task", boom)
     batch = _write_batch(tmp_path / "heldout-x", [_row()])
-    assert errors.main([str(batch)]) == 1
+    assert errors.main(_args(batch)) == 1
     printed = capsys.readouterr()
     assert "ValueError" in printed.err and "secret" not in printed.out + printed.err
     assert PLAIN.name not in printed.out + printed.err and "a_quoted_predicate" not in caplog.text
     assert sorted(p.name for p in batch.iterdir()) == ["scores.jsonl"]
     with pytest.raises(ValueError, match="a secret detail"):                 # asked for in full: shown in full
-        errors.main([str(batch), "--per-run"])
+        errors.main(_args(batch, "--per-run"))
     with pytest.raises(ValueError, match="a secret detail"):                 # a dev batch always fails in full view
         errors.main([str(_write_batch(tmp_path / "dev-x", [_row()]))])
     assert "a_quoted_predicate" in caplog.text
+
+
+# ---------------------------------------------------------------------------------------------- the full data
+
+FULL = {"full_variant": "strict", "full_runs": True, "full_equal": False, "full_n_only_reference": "1-9",
+        "full_n_only_config": 0, "full_n_label_differs": 12, "full_equal_s1": False, "full_n_only_reference_s1": 0,
+        "full_n_only_config_s1": 0, "full_n_label_differs_s1": "1-9", "demo_status": "correct", "runs": True}
+
+
+@pytest.mark.demo_data
+def test_a_full_data_row_that_passes_every_hidden_patient_is_wrong_only_beyond_them():
+    task = load_task(PLAIN)
+    rec = errors.analyse_run(_row(**FULL), task, task.reference_yaml)     # the demo rows and every hidden patient agree
+    assert rec["category"] == "full_data_only" and rec["causes"] == {} and rec["hidden_failed"] == 0
+    assert (rec["full_variant"], rec["full_n_only_reference"], rec["full_n_only_config"],
+            rec["full_n_label_differs"]) == ("strict", "1-9", 0, 12)
+    assert (rec["status"], rec["demo_status"], rec["status_now"]) == ("runs_but_wrong", "correct", "correct")
+    assert errors.stale_note([rec]) is None              # the status found again is the demo's: compared with it
+    s1 = errors.analyse_run(_row(**dict(FULL, full_variant="s1", full_n_only_config_s1=4)), task, task.reference_yaml)
+    assert (s1["full_n_only_reference"], s1["full_n_only_config"], s1["full_n_label_differs"]) == (0, "1-9", "1-9")
+    # a config that does not run on the full data failed, although it runs on the demo
+    gone = dict(FULL, runs=False, status="failed", full_runs=False, full_equal=None, full_n_only_reference=None)
+    failed = errors.analyse_run(_row(**gone), task, task.reference_yaml)
+    assert failed["category"] == "failed" and failed["causes"] == {} and failed["full_n_only_reference"] is None
+    # a failing hidden patient still names the decision, on the full data as on the demo
+    day30 = task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE)
+    assert errors.analyse_run(_row(**FULL), task, day30)["category"] == "missed_question"
+
+
+@pytest.mark.demo_data
+def test_main_on_a_full_data_folder_gives_the_banded_counts_per_run_and_counts_only_for_heldout(tmp_path, runs,
+                                                                                               capsys):
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml)
+    _save_state(runs, "r2", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    rows = [_row(**FULL), _row(run_id="r2", run_index=1, **dict(FULL, demo_status="runs_but_wrong")),
+            _row(run_id="r3", run_index=2, **dict(FULL, status="correct", full_equal=True))]
+    dev = _write_batch(tmp_path / "dev-x-full", rows, full=True)
+    assert errors.main([str(dev)]) == 0
+    printed = capsys.readouterr()
+    md = (dev / ANALYSIS_MD).read_text()
+    for text in (printed.out, md):
+        assert "DEMO PREVIEW" not in text and "| System | Wrong runs | missed_question | full_data_only |" in text
+        assert "| adaptive | 2 | 1 | 1 |" in text
+        assert "| adaptive | readmission_30d_plain | 0 | full_data_only | - | 1-9 / 0 / 12 |" in text
+    assert "rescore" not in printed.err                    # the full-data status is not compared with the demo's
+    records = [json.loads(line) for line in (dev / errors.ANALYSIS_JSONL).read_text().splitlines()]
+    assert [(r["category"], r["full_n_label_differs"], r["preview"]) for r in records] == [
+        ("full_data_only", 12, None), ("missed_question", 12, None)]
+
+    held = _write_batch(tmp_path / "heldout-full", rows, full=True)
+    assert errors.main([str(held)]) == 0                   # scored on the full data: no --demo-preview needed
+    printed = capsys.readouterr()
+    md = (held / ANALYSIS_MD).read_text()
+    assert "adaptive {'missed_question': 1, 'full_data_only': 1}" in printed.out
+    for text in (printed.out, md):
+        assert PLAIN.name not in text and "1-9 / 0 / 12" not in text and "DEMO PREVIEW" not in text
+
+
+ANALYSIS_MD = errors.ANALYSIS_MD
+
+
+def test_a_preview_is_stamped_at_the_top_of_what_it_writes_and_prints(tmp_path, runs, capsys):
+    batch = _write_batch(tmp_path / "dev-x", [_row(run_id="gone")])
+    assert errors.main([str(batch), "--allow-missing"]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP + "\n")
+    assert (batch / ANALYSIS_MD).read_text().startswith(fulldata.PREVIEW_STAMP + "\n")
+    [line] = (batch / errors.ANALYSIS_JSONL).read_text().splitlines()
+    rec = json.loads(line)
+    assert list(rec)[0] == "preview" and rec["preview"] == fulldata.PREVIEW_STAMP
+    assert rec["category"] == "no_saved_state"
+    empty = _write_batch(tmp_path / "dev-y", [_row(status="correct")])
+    assert errors.main([str(empty)]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP + "\n")
+    assert (empty / ANALYSIS_MD).read_text().startswith(fulldata.PREVIEW_STAMP + "\n")
+
+
+def test_a_heldout_folder_not_scored_on_the_full_data_is_refused_without_demo_preview(tmp_path, runs, capsys):
+    for batch in (_write_batch(tmp_path / "heldout-x", [_row(run_id="gone")]),
+                  _write_batch(tmp_path / "formal-r1", [_row(run_id="gone")])):     # held-out as the rescoring saw it
+        (batch / "rescore.json").write_text(json.dumps({"heldout": True, "task_root": None}))
+        with pytest.raises(SystemExit):
+            errors.main([str(batch), "--allow-missing"])
+        err = capsys.readouterr().err
+        assert "fullscore apply" in err and fulldata.PREVIEW_OPTION in err and PLAIN.name not in err
+        assert sorted(p.name for p in batch.iterdir()) == ["rescore.json", "scores.jsonl"]
+        assert errors.main([str(batch), "--allow-missing", fulldata.PREVIEW_OPTION]) == 0
+        out = capsys.readouterr().out
+        assert out.startswith(fulldata.PREVIEW_STAMP + "\n") and PLAIN.name not in out
+
+
+def test_a_run_that_ended_in_a_system_failure_is_a_wrong_run(tmp_path, runs):
+    # plan §9: incorrect whatever its last config earned; its category is failed (analyse_run) or, without a state,
+    # it is still counted
+    rows = [_row(run_id="gone", status="correct", failure_class="system_error"),
+            _row(run_id="fine", status="correct", run_index=1, failure_class="complete")]
+    assert [(r["run_id"], r["category"]) for r in errors.analyse_rows(rows, allow_missing=True)] == [
+        ("gone", "no_saved_state")]
+
+
+@pytest.mark.demo_data
+def test_analyse_run_calls_a_system_failure_failed():
+    task = load_task(PLAIN)
+    rec = errors.analyse_run(_row(status="correct", failure_class="system_error"), task, task.reference_yaml)
+    assert rec["category"] == "failed" and rec["causes"] == {} and rec["status_now"] == "correct"
+    assert errors.stale_note([rec]) is None                # a system failure is not a stale row
