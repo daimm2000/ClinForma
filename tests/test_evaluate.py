@@ -59,7 +59,7 @@ ENDS = {
     "complete": ("done", "audit_pass", None),
     "budget": ("done", "budget", "token cap 600000 reached (601234 tokens)"),
     "validation": ("failed", "error", "LLMValidationError: planner: no valid reply after 3 attempts: 1 validation error"),
-    "limit": ("failed", "error", "LLMError: giving up after 3 attempts: claude CLI error (success): You've hit your "
+    "limit": ("failed", "error", "LLMError: giving up after 4 attempts: claude CLI error (success): You've hit your "
                                  "limit - resets 3pm"),
     "reject": ("failed", "error", "LLMError: claude CLI error (error_during_execution): Prompt is too long"),
     "reject2": ("failed", "error", "LLMError: claude CLI error (error_during_execution): Invalid request"),
@@ -593,6 +593,19 @@ def test_a_log_left_by_a_runner_that_died_is_kept_aside(lab):
     assert lab.logs("single__t1__r0*") == ["single__t1__r0.a1.log", "single__t1__r0.a1.orphan1.log"]
     assert (lab.out / "logs" / "single__t1__r0.a1.orphan1.log").read_text() == "left by a killed runner\n"
     assert "fake run single t1 r0 attempt 1" in (lab.out / "logs" / "single__t1__r0.a1.log").read_text()
+
+
+def test_a_score_file_left_by_an_orphaned_attempt_is_not_this_attempts_score(make_lab):
+    lab = make_lab(tasks=("t1",), systems=("single",))
+    stale = lab.out / "scores" / "single__t1__r0.a1.json"       # a runner died before it recorded this attempt
+    stale.parent.mkdir(parents=True)
+    stale.write_text(json.dumps({"task_id": "t1", "system": "single", "run_id": "gone", "run_index": 0,
+                                 "status": "correct", "correct": True, "stopped": "audit_pass"}))
+    lab.plan({"single/t1/r0": ["vanish"]})                      # the new attempt 1 leaves nothing at all
+    code, _ = lab.run()
+    [a] = lab.attempts()
+    assert code == 1 and (a["class"], a["scored"], a["run_id"]) == ("infra_missing", False, None)
+    assert lab.rows() == [] and not stale.exists()
 
 
 def test_a_cut_short_last_line_does_not_swallow_the_next_record(lab):
@@ -1236,6 +1249,21 @@ def test_config_resolved_keeps_the_first_content_and_gains_a_session_per_invocat
     assert not list(lab.out.glob("*.tmp"))
 
 
+def test_the_session_is_on_record_before_the_first_run_starts(lab):
+    real, seen = lab.ev.command, []
+
+    def command(job, cfg, score_out):       # called just before each run is started
+        seen.append(lab.resolved()["sessions"])
+        return real(job, cfg, score_out)
+    lab.monkeypatch.setattr(lab.ev, "command", command)
+    assert lab.run()[0] == 0 and len(seen) == 4
+    for [session] in seen:                  # a runner that is killed mid-batch has still said where it came from
+        assert session["ended"] is None and session["cli_version_start"] == "9.9.9 (Fake Code)"
+        assert session["git_commit"] == provenance.git_state()["commit"]
+        assert session["llm"]["single"]["model"] == "model-x" and session["queued_first"] == 4
+    assert lab.resolved()["sessions"][0]["ended"] is not None
+
+
 def test_resolved_llm_follows_the_config_then_the_environment_like_a_run(monkeypatch):
     ev = load_evaluate()
     for key, value in {"LLM_PROVIDER": "claude_code", "LLM_MODEL": "model-x", "LLM_EFFORT": "low",
@@ -1344,6 +1372,12 @@ def test_raising_runs_snapshots_the_report_of_the_earlier_runs(lab):
     assert json.loads((lab.out / "snapshots" / "runs3" / "summary.json").read_text())["systems"]["single"]["n_runs"] == 6
 
 
+def test_lowering_runs_snapshots_nothing(lab):
+    assert lab.run("--runs", "2")[0] == 0
+    code, out = lab.run()                                       # the config's one run again
+    assert code == 0 and "runs raised" not in out and not (lab.out / "snapshots").exists()
+
+
 def test_snapshot_never_replaces_an_existing_one(tmp_path):
     ev = load_evaluate()
     (tmp_path / "table.md").write_text("first")
@@ -1410,6 +1444,21 @@ def test_table_of_a_folder_without_a_resolved_config_reads_the_rows(tmp_path, ca
     assert ev.main(["--table", str(tmp_path)]) == 0
     assert "### Per task" not in (tmp_path / "table.md").read_text() and rows[0]["task_id"] not in capsys.readouterr().out
     assert ev.main(["--table", str(tmp_path / "missing")]) == 3
+
+
+def test_table_reads_heldout_from_the_resolved_config_when_the_rows_do_not_say(tmp_path, capsys):
+    ev = load_evaluate()
+    rows = [{k: v for k, v in json.loads(line).items() if k != "task_set"} for line in    # rows that do not say
+            (REPO_ROOT / "results" / "eval" / "dev-m8f" / "scores.jsonl").read_text().splitlines()[:6]]
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "config.resolved.yaml").write_text(yaml.safe_dump(
+        {"name": "formal", "task_set": str(tmp_path / "tasks" / "heldout"), "runs": 1, "systems": ["single", "fixed", "adaptive"]}))
+    real = ev.write_report
+    ev.write_report = lambda *a, **k: real(*a, **{**k, "figures": False})
+    assert ev.main(["--table", str(tmp_path)]) == 0
+    assert "### Per task" not in (tmp_path / "table.md").read_text() and rows[0]["task_id"] not in capsys.readouterr().out
+    assert ev.main(["--table", str(tmp_path), "--per-task"]) == 0
+    assert "### Per task" in (tmp_path / "table.md").read_text() and rows[0]["task_id"] not in capsys.readouterr().out
 
 
 def test_task_base_and_heldout_task_set():

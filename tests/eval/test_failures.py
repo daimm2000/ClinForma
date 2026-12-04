@@ -199,6 +199,40 @@ def test_codes_that_look_like_status_numbers_do_not_make_a_validation_failure_in
     assert classify_attempt(scored(run_dir), run_dir, "") == "system_error"
 
 
+def test_a_long_reply_that_mentions_a_limit_is_the_models_own(tmp_path):
+    # a provider's limit message is short; 2000 characters about the task that name a rate limit are a model's reply
+    def essay(system, prompt, schema):
+        return ("The cohort is every adult admission. " * 60)[:1959] + " The API rate limit is not relevant here."
+
+    run_dir, _ = run_with(tmp_path, FakeBackend(essay))
+    end = failures.read_run_end(run_dir)
+    assert len(essay("", "", {})) == 2000 and failures.limit_wording(essay("", "", {}))
+    assert not end.limit_replies and end.limit_reply_keys == () and end.calls_fresh == 3
+    assert classify_attempt(scored(run_dir), run_dir, "") == "system_error"
+
+
+def test_one_limit_message_among_the_rejected_replies_is_enough(tmp_path):
+    # the limit message came first and the model's two answers to the retry prompt (which quotes it) were rejected
+    run_dir, _ = run_with(tmp_path, FakeBackend([HIT_YOUR_LIMIT, "{}", "{}"]))
+    end = failures.read_run_end(run_dir)
+    assert end.limit_replies and len(end.limit_reply_keys) == 1 and (end.calls, end.calls_fresh) == (3, 2)
+    assert classify_attempt(scored(run_dir), run_dir, "") == "infra"
+
+
+def test_the_failing_role_comes_from_the_error_not_from_the_last_call(tmp_path):
+    # another role's call returned after the planner's last rejected reply (roles can overlap in the trace)
+    records = [{"kind": "run_start"}] + [_call("planner", f"k{i}", output=HIT_YOUR_LIMIT) for i in range(3)] + [
+        _call("specialist", "k9", output={"ok": True})]
+    (tmp_path / "trace.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    state = {"status": "failed", "stopped": "error",
+             "error": "LLMValidationError: planner: no valid reply after 3 attempts: - (root): Invalid JSON"}
+    (tmp_path / "state.json").write_text(json.dumps(state))
+    end = failures.read_run_end(tmp_path)
+    assert end.role == "planner" and end.limit_replies and end.limit_reply_keys == ("k0", "k1", "k2")
+    assert (end.calls, end.calls_fresh) == (4, 1)
+    assert classify_attempt({"run_id": "x", "stopped": "error", "error": "no config"}, tmp_path, "") == "infra"
+
+
 def test_a_scored_run_without_its_folder_is_classified_from_the_row(tmp_path):
     missing = tmp_path / "gone"
     assert classify_attempt({"run_id": "gone", "stopped": "audit_pass"}, missing, "") == "complete"
