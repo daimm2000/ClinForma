@@ -759,7 +759,9 @@ def _skip_counts(pairs: list[dict], unpaired: int) -> dict:
 def skip_table(facts: list[RunFacts], labels: list[str]) -> dict:
     """Section d. For each adaptive label, per task over its pairs with the fixed workflow (``skipped_pair``), and
     in total: the fixed workflow's tokens on the specialists the adaptive graph skipped, and the pairs in which the
-    fixed run got a field, a question or a must-ask answer from them that the adaptive run lacks."""
+    fixed run got a field, a question or a must-ask answer from them that the adaptive run lacks. A task's
+    ``decisions_lacking`` is over the pairs whose must-ask answers are known (``pairs_decision_unknown`` are not),
+    and None when no pair's are."""
     fixed = next(iter(_labels_of(facts, labels, "fixed")), None)
     entries, totals = [], {}
     for lab in _labels_of(facts, labels, "adaptive") if fixed else []:
@@ -767,10 +769,11 @@ def skip_table(facts: list[RunFacts], labels: list[str]) -> dict:
         rows = [skipped_pair(a, f) for a, f in pairs]
         for task_id in sorted({p["task_id"] for p in rows}):
             mine = [p for p in rows if p["task_id"] == task_id]
+            known = [p["decisions_lacking"] for p in mine if p.get("decisions_lacking") is not None]
             entries.append({"label": lab, "task_id": task_id, "pairs": mine, **{
                 k: v for k, v in _skip_counts(mine, 0).items() if k not in ("pairs", "unpaired")},
                 "n_pairs": len(mine), "skipped": sorted({s for p in mine for s in p.get("skipped") or []}),
-                "decisions_lacking": sorted({d for p in mine for d in p.get("decisions_lacking") or []})})
+                "decisions_lacking": sorted({d for lacking in known for d in lacking}) if known else None})
         totals[lab] = _skip_counts(rows, unpaired)
     return {"fixed_label": fixed, "tasks": entries, "totals": totals}
 
@@ -969,6 +972,27 @@ def _runs_cell(t: dict) -> str:
     return f"{t['runs']} ({n} without a saved state)" if n else str(t["runs"])
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'s' if n != 1 else ''}"
+
+
+def _pairs_cell(t: dict) -> str:
+    """Pairs; how many of them lack a saved state (their counts are not recorded); and how many runs of the two
+    labels have no partner of the same task and run index (a crash, an unresolved cell), so are in no pair."""
+    notes = ([f"{t['pairs_not_recorded']} not recorded"] if t.get("pairs_not_recorded") else []) + (
+        [_plural(t["unpaired"], "run") + " without a partner"] if t.get("unpaired") else [])
+    return f"{t['pairs']} ({'; '.join(notes)})" if notes else str(t["pairs"])
+
+
+def _decisions_cell(e: dict) -> str:
+    """The must-ask answers a task's adaptive runs got only through the skipped specialists, over the pairs whose
+    answers are known, and how many pairs' answers are not (``skip_table``)."""
+    if e["decisions_lacking"] is None:
+        return NOT_RECORDED
+    k = e["pairs_decision_unknown"]
+    return _names(e["decisions_lacking"]) + (f" ({_plural(k, 'pair')} not recorded)" if k else "")
+
+
 def _intro(desc: dict) -> list[str]:
     labels = desc["labels"]
     data = ("Correct means correct on full MIMIC-IV and the hidden patients: the folder's full-data verdicts, as in "
@@ -1143,17 +1167,20 @@ def _audit_md(desc: dict, counts: bool) -> list[str]:
 def _skipping_md(desc: dict, counts: bool) -> list[str]:
     sk = desc["skipping"]
     out = ["## d. The cost of skipping", "",
-           "Each adaptive run beside the fixed run of the same task and run index. *Skipped*: the specialists the "
+           "Each adaptive run beside the fixed run of the same task and run index; a run without such a partner (a "
+           "crash, an unresolved cell) is in no pair, and the totals say how many. *Skipped*: the specialists the "
            "adaptive run did not call (the fixed workflow calls every one). The tokens the fixed run spent on them, "
            "and whether it got from them something the adaptive run lacks: a field of the final spec (no field under "
            "a matching key), a question (no question under a matching key), or a must-ask answer (a decision the "
-           "adaptive run did not receive).", ""]
+           "adaptive run did not receive; not recorded for a pair whose answers cannot be scored, such as one whose "
+           "task folder was not found).", ""]
     if not sk["totals"]:
         return out + ["No fixed and adaptive runs to pair.", ""]
     measure = desc["token_measure"]
-    rows = [[lab, _with_missing(t["pairs"], t["pairs_not_recorded"]), f"{t['fixed_tokens_on_skipped']:,} "
+    rows = [[lab, _pairs_cell(t), f"{t['fixed_tokens_on_skipped']:,} "
              f"({ds._num(t['fixed_tokens_on_skipped_per_pair'], '{:,.0f}')} per pair)", t["pairs_field_lacking"],
-             t["pairs_question_lacking"], t["pairs_decision_lacking"]] for lab, t in sk["totals"].items()]
+             t["pairs_question_lacking"], _with_missing(t["pairs_decision_lacking"], t["pairs_decision_unknown"])]
+            for lab, t in sk["totals"].items()]
     out += ds._table(["Adaptive label", "Pairs", f"Fixed tokens on the skipped specialists ({measure})",
                       "Pairs: a field from them the adaptive run lacks", "... a question", "... a must-ask answer"],
                      rows)
@@ -1169,7 +1196,7 @@ def _skipping_md(desc: dict, counts: bool) -> list[str]:
                      f"{e['pairs_field_lacking']}" + (f" ({', '.join(f'`{k}`' for k in fields)})" if fields else ""),
                      f"{e['pairs_question_lacking']}" + (f" ({', '.join(f'`{k}`' for k in questions)})"
                                                          if questions else ""),
-                     _names(e["decisions_lacking"])])
+                     _decisions_cell(e)])
     out += ds._table(["Adaptive label", "Task", "Pairs", "Skipped (in any pair)",
                       f"Fixed tokens on them per pair ({measure})", "Pairs: a field the adaptive run lacks",
                       "Pairs: a question", "Must-ask answers only through them"], rows)
@@ -1181,10 +1208,11 @@ def _paired_md(desc: dict, counts: bool) -> list[str]:
     out = ["## e. Adaptive and fixed side by side", "",
            "Per task and run index: correct, the specialists called, the questions, the must-ask answers received "
            "(key-matched) and, with coverage.jsonl, the decisions asked about (by example patient), and tokens. "
-           "*Differs*: what differs between the two runs.", ""]
+           "*Differs*: what differs between the two runs. A run without a partner of the same task and run index is "
+           "in no pair; the totals say how many.", ""]
     if not pt["totals"]:
         return out + ["No fixed and adaptive runs to pair.", ""]
-    rows = [[lab, t["pairs"], t["adaptive_only_correct"], t["fixed_only_correct"], t["differ_in_received"],
+    rows = [[lab, _pairs_cell(t), t["adaptive_only_correct"], t["fixed_only_correct"], t["differ_in_received"],
              t["differ_in_covered"], t["candidate_tasks"]] for lab, t in pt["totals"].items()]
     out += ds._table(["Adaptive label", "Pairs", "Only the adaptive run correct", "Only the fixed run correct",
                       "Differ in must-ask answers received", "Differ in decisions asked about (by example patient)",

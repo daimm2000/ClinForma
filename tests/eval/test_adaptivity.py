@@ -703,6 +703,32 @@ def test_section_c_counts_the_repair_round_a_run_stopped_in(tmp_path, monkeypatc
     assert "| adaptive | 0 | 0 / 1 / 0 / 0 | 0 / 0 / 0 / 1 | 0 / 1 | 1 | 1 | 1, 1 with a must-ask answer |" in md
 
 
+def test_unknown_must_ask_answers_and_runs_without_a_partner_are_named_beside_the_pairs(tmp_path, monkeypatch, capsys):
+    ghost, hf = "no_such_dev_task", "hf_readmission_30d"
+    everyone = ["cardiology", "critical_care", "lab", "nephrology", "pharmacy"]
+    runs = [mk_run("adaptive", ghost, 0, called=["cardiology"]),       # no task folder: answers cannot be scored
+            mk_run("fixed", ghost, 0, called=everyone, questions=[asked("codes.heart_failure", "lab")]),
+            mk_run("adaptive", hf, 0, called=["cardiology"]),          # its fixed run is missing
+            mk_run("adaptive", hf, 1, called=["cardiology"]),
+            mk_run("fixed", hf, 1, called=everyone)]
+    batch = write_batch(tmp_path, monkeypatch, "dev-w", runs)
+    assert ad.main([str(batch)]) == 0
+    js = json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
+    t = js["skipping"]["totals"]["adaptive"]
+    assert (t["pairs"], t["unpaired"], t["pairs_decision_lacking"], t["pairs_decision_unknown"]) == (2, 1, 0, 1)
+    assert [(e["task_id"], e["decisions_lacking"]) for e in js["skipping"]["tasks"]] == [(hf, []), (ghost, None)]
+    md = (batch / ad.ADAPTIVITY_MD).read_text()
+    skipping, paired = md.split("## d.")[1].split("## e.")
+    assert "| adaptive | 2 (1 run without a partner) | 0 (0 per pair) | 0 | 1 | 0 (1 not recorded) |" in skipping
+    assert f"| adaptive | {ghost} | 1 |" in skipping and skipping.count("| not recorded |") == 1
+    assert f"| adaptive | {hf} | 1 |" in skipping and "| none |" in skipping
+    assert "| adaptive | 2 (1 run without a partner) |" in paired
+    # a task some of whose pairs have unknown answers gives those it knows and how many it does not
+    assert ad._decisions_cell({"decisions_lacking": ["outcome.censoring"], "pairs_decision_unknown": 1}) == (
+        "outcome.censoring (1 pair not recorded)")
+    assert ad._decisions_cell({"decisions_lacking": None, "pairs_decision_unknown": 2}) == "not recorded"
+
+
 def test_runs_without_a_saved_state_are_named_beside_the_counts_they_are_missing_from(tmp_path, monkeypatch, capsys):
     runs = batch_runs()
     batch = write_batch(tmp_path, monkeypatch, "dev-v", runs)
