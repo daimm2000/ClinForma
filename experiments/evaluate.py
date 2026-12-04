@@ -19,6 +19,8 @@ What an attempt was is decided by code from its run folder and its log (``clinfo
   again with the same run index and the response cache on, so the rerun replays the calls that were answered.
   A cell gets at most three attempts in which the provider answered a model call (``counted`` in the attempt
   record) and at most six attempts in all; an attempt that the keyboard interrupted is not held against it.
+  A cell out of attempts (``exhausted``) is run again only when ``--retry-exhausted`` asks for it (Howie, Dec 4:
+  a limit on retries warns and stamps): one more attempt per command, with a WARNING, stamped ``retry_exhausted``.
   When the provider's limit message came back as if it were the model's reply, llm.py has cached it; the runner
   renames those entries of the response cache to ``<key>.json.limit-reply``, so that the rerun asks again.
 - crash_system: the run died on an error of the system, or the same infrastructure failure without a score row
@@ -40,7 +42,9 @@ Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``, and a row
                           that ``--score-unscored`` added carries ``scored_later`` (the time). A row carries the
                           stamps of its attempt (``forced``: run again by ``--force``; ``after_cutoff``: a
-                          held-out attempt that started after Dec 12, 23:59). A last line that a
+                          held-out attempt that started after Dec 12, 23:59; ``after_lock``: made in a locked
+                          folder; ``retry_exhausted``: a cell that was out of attempts, run again by
+                          ``--retry-exhausted`` or ``--force``). A last line that a
                           stopped runner left unfinished is ignored with a warning (its cell has no row and is run or
                           scored again), and moved to ``scores.jsonl.cut`` before the next row is appended; the
                           session or ``scored_later`` entry records its number (``scores_line_set_aside``)
@@ -58,7 +62,8 @@ Files in results/eval/<name>/
 - scores/<label>__<task>__r<i>.a<attempt>.json   the score file the attempt wrote
 - config.resolved.yaml    the config of the first session, and ``sessions``: one entry per invocation that ran
                           jobs (model, claude CLI version at start and end, git commit, response cache, and for
-                          held-out batches the manifest digest and the freeze checks). The top-level keys never
+                          held-out batches the manifest digest and the freeze checks; ``force``, and
+                          ``retry_exhausted``: how many cells out of attempts it ran again). The top-level keys never
                           change: after ``--runs 3`` the top-level ``runs`` still names the first session's.
                           The batch's run indices are the largest ``runs`` of ``sessions`` (``runs_before``),
                           which summary.json repeats as ``cells.runs``. ``scored_later``: one entry per
@@ -241,6 +246,7 @@ class Job:
     task_id: str
     run_index: int
     attempt: int = 1                 # 1 for a cell's first attempt; counts every attempt record of the cell
+    retry_exhausted: bool = False    # the cell was out of attempts (exhausted) when it was queued
 
 
 def parse_systems(items: list) -> list[SystemEntry]:
@@ -456,21 +462,26 @@ def uninterrupted(attempts: Iterable[dict]) -> list[dict]:
 
 
 def plan_jobs(entries: list[SystemEntry], tasks: list[Path], runs: int, rows: list[dict], attempts: list[dict],
-              force: bool = False) -> tuple[list[Job], dict[tuple, str]]:
+              force: bool = False, retry_exhausted: bool = False) -> tuple[list[Job], dict[tuple, str]]:
     """The attempts to start now, and where every cell of the grid stands.
 
     The grid goes run index, then task, then system, so the systems stay interleaved and drift over a batch
     reaches all of them alike. A cell is queued when it was never attempted (``new``) or when its last attempt
     may be run again (``rerun``); the other states are those of ``failures.cell_state``. An attempt that the
     keyboard interrupted is not held against the cell, and one in which the provider answered no model call
-    does not use up one of its three (``failures.counted``). ``force`` queues every cell. Where a cell stands is
+    does not use up one of its three (``failures.counted``). ``force`` queues every cell. ``retry_exhausted``
+    (``--retry-exhausted``) also queues every cell that is out of attempts (``exhausted``), for one more attempt:
+    the limit on retries is a process rule, lifted only when asked for (Howie, Dec 4). Such a job, also one that
+    ``force`` queued, has ``retry_exhausted`` set, and its attempt and row are stamped so. Where a cell stands is
     ``failures.grid_states``, the rule that the lock of the confirmatory data reads as well (``eval/lock.py``).
     """
     grid = [(e, t, i) for i in range(runs) for t in tasks for e in entries]
     states = failures.grid_states([(e.label, t.name, i) for e, t, i in grid], {cell_of(r) for r in rows}, attempts)
     by_cell = attempts_by_cell(failures.attempt_records(attempts))
-    jobs = [Job(e, t, t.name, i, attempt=len(by_cell.get((e.label, t.name, i), [])) + 1) for e, t, i in grid
-            if force or states[(e.label, t.name, i)] in ("new", "rerun")]
+    queued = ("new", "rerun") + (("exhausted",) if retry_exhausted else ())
+    jobs = [Job(e, t, t.name, i, attempt=len(by_cell.get((e.label, t.name, i), [])) + 1,
+                retry_exhausted=states[(e.label, t.name, i)] == "exhausted")
+            for e, t, i in grid if force or states[(e.label, t.name, i)] in queued]
     return jobs, states
 
 
@@ -669,7 +680,8 @@ class Runner:
             if cls in failures.RERUN and (rc == -signal.SIGINT or pid in self.killed):
                 rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
             stamps = {k: True for k, on in (("forced", self.forced), ("after_cutoff", late),
-                                            ("after_lock", self.after_lock)) if on}
+                                            ("after_lock", self.after_lock),
+                                            ("retry_exhausted", job.retry_exhausted)) if on}
             rec.update(stamps)                      # the stamps go on the attempt record and on its row
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls in failures.RERUN and end is not None and end.limit_reply_keys:
@@ -923,7 +935,8 @@ def new_session(cfg: dict, llm: dict[str, dict], jobs: list[Job], heldout: bool,
                "cache_dir_from_env": "CLINFORMA_CACHE_DIR" in os.environ,
                "cache_entries_start": sum(1 for _ in cache.glob("*/*.json")) if cache.is_dir() else 0,
                "heldout": heldout, **checks}
-    for key, value in (("only_systems", a.only_systems), ("only_tasks", a.only_tasks), ("force", a.force)):
+    for key, value in (("only_systems", a.only_systems), ("only_tasks", a.only_tasks), ("force", a.force),
+                       ("retry_exhausted", sum(j.retry_exhausted for j in jobs))):
         if value:
             session[key] = value
     return session
@@ -977,7 +990,9 @@ def guidance(count: Mapping[str, int], stop: str | None, where: str, blind: bool
                      "incorrect run.")
     if count.get("exhausted") and not blind:
         lines.append(f"exhausted: every attempt ended on an infrastructure failure ({failures.MAX_ATTEMPTS} in which the "
-                     f"provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all); the cell has no score row.")
+                     f"provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all); the cell has no score row and is not "
+                     "run again by itself: the same command with --retry-exhausted runs it once more, and its attempt "
+                     "and row are stamped retry_exhausted.")
     if count.get("unscored"):
         lines.append("unscored: the run ended but was not scored, and it is never run again. Score its saved state: "
                      f"python experiments/evaluate.py --score-unscored {where}")
@@ -1166,6 +1181,12 @@ CUTOFF_WARNING = ("WARNING: Dec 12, 23:59 (New York) has passed: the confirmator
                   "confirmatory data (the lock leaves it out with its row).")
 
 
+RETRY_EXHAUSTED_WARNING = (f"WARNING: --retry-exhausted: {{n}}cells that are out of attempts ({failures.MAX_ATTEMPTS} in "
+                           f"which the provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all) are run once more "
+                           "(Howie, Dec 4: a limit on retries warns and stamps). Their attempts and rows are stamped "
+                           "retry_exhausted.")
+
+
 def past_deadline() -> bool:
     """True once Dec 12, 23:59 (New York, ``lock.LATEST``) has passed by the clock of the lock (``lock.clock``): an
     attempt of a held-out batch that starts after it is stamped ``after_cutoff``."""
@@ -1226,7 +1247,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         runs = cfg["runs"] = begun
 
     attempts = load_attempts(out)
-    jobs, states = plan_jobs(entries, tasks, runs, rows, attempts, force=a.force)
+    jobs, states = plan_jobs(entries, tasks, runs, rows, attempts, force=a.force, retry_exhausted=a.retry_exhausted)
     waiting: set[tuple] = set()
     if cfg.get("after"):
         jobs, held_back = split_after(jobs, load_rows(RESULTS / cfg["after"]))
@@ -1249,6 +1270,11 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)) and not blind:
         print(f"cells without a score that are not run again: {_counts(count, ('crash_system', 'exhausted', 'unscored'))}",
               flush=True)
+    retried = sum(j.retry_exhausted for j in jobs)
+    if retried:             # a limit on retries warns and stamps (Howie, Dec 4); between the locks: no count
+        print(RETRY_EXHAUSTED_WARNING.format(n="" if blind else f"{retried} "), flush=True)
+    elif a.retry_exhausted and not blind:
+        print("note: --retry-exhausted: no cell is out of attempts", flush=True)
     by_cell = attempts_by_cell(attempts)
     last = sum(failures.attempts_left(uninterrupted(by_cell.get((j.entry.label, j.task_id, j.run_index), []))) == 1
                for j in jobs)
@@ -1278,7 +1304,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     if a.dry_run:
         if not heldout:
             for j in jobs:
-                print(f"  {j.entry.label} {j.task_id} r{j.run_index}" + (f" (attempt {j.attempt})" if j.attempt > 1 else ""))
+                print(f"  {j.entry.label} {j.task_id} r{j.run_index}" + (f" (attempt {j.attempt})" if j.attempt > 1 else "")
+                      + (" retry_exhausted" if j.retry_exhausted else ""))
         return EXIT_OK
 
     stop, session = None, None
@@ -1544,6 +1571,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true",
                     help="run every cell again, also the scored ones; the attempts and rows are stamped forced "
                          "(a held-out batch: with a warning)")
+    ap.add_argument("--retry-exhausted", action="store_true",
+                    help="also run every cell that is out of attempts (exhausted) once more, with a warning; its "
+                         "attempt and row are stamped retry_exhausted")
     ap.add_argument("--dry-run", action="store_true", help="list the jobs (counts only for held-out tasks)")
     ap.add_argument("--per-task", action="store_true",
                     help="add the task x system matrix to table.md (always on for dev tasks)")

@@ -454,6 +454,41 @@ def test_a_cell_gets_three_attempts_and_no_more(lab):
     assert len(lab.started()) == 4 + 2 and ("fixed", "t1", 0) not in {cell(r) for r in lab.rows()}
 
 
+def test_an_exhausted_cell_runs_again_only_with_retry_exhausted_and_is_stamped(lab):
+    # Howie, Dec 4: a limit on retries warns and stamps; an exhausted cell is run again only when that is asked for
+    lab.plan({"fixed/t1/r0": ["limit", "limit", "limit", "limit", "complete"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    code, out = lab.run()                                       # out of attempts: not run again by itself
+    assert code == 0 and "0 runs to do" in out and "--retry-exhausted" in out and "WARNING: --retry" not in out
+    code, out = lab.run("--retry-exhausted")                    # one more attempt per command, stamped
+    assert code == 0 and "1 runs to do: 0 first attempts, 1 reruns" in out
+    assert "WARNING: --retry-exhausted: 1 cells that are out of attempts" in out and "cells: scored 3, exhausted 1" in out
+    retry = lab.of("fixed", "t1")[-1]
+    assert (retry["attempt"], retry["class"], retry["retry_exhausted"]) == (4, "infra", True)
+    assert lab.resolved()["sessions"][-1]["retry_exhausted"] == 1
+    code, out = lab.run("--retry-exhausted")
+    assert code == 0 and "cells: scored 4" in out
+    [row] = [r for r in lab.rows() if cell(r) == ("fixed", "t1", 0)]
+    assert (row["attempt"], row["retry_exhausted"]) == (5, True) and lab.of("fixed", "t1")[-1]["retry_exhausted"]
+    assert not [r for r in lab.rows() + lab.attempts() if r.get("retry_exhausted") and cell(r) != ("fixed", "t1", 0)]
+    assert "retry_exhausted" not in lab.resolved()["sessions"][0]
+    code, out = lab.run("--retry-exhausted")                    # nothing is exhausted any more
+    assert code == 0 and "0 runs to do" in out and "no cell is out of attempts" in out
+
+
+def test_a_heldout_extension_retries_an_exhausted_cell_without_showing_how_many(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2",))
+    lab.manifest()
+    assert lab.run()[0] == 0
+    lab.plan({"single/aki_stage2/r1": ["limit", "limit", "limit", "complete"]})
+    assert [lab.run("--runs", "2")[0] for _ in range(3)] == [1, 1, 0]   # the extension: settled counts only
+    code, out = lab.run("--runs", "2", "--retry-exhausted")
+    assert code == 0 and "WARNING: --retry-exhausted: cells that are out of attempts" in out
+    named = out.replace("--retry-exhausted", "").replace("stamped retry_exhausted", "")   # the flag and the stamp
+    assert not [word for word in SHOWN + HIDDEN if word in named]
+    assert lab.attempts()[-1]["retry_exhausted"] is True and lab.rows()[-1]["retry_exhausted"] is True
+
+
 def test_the_last_attempt_is_announced(lab):
     lab.plan({"fixed/t1/r0": ["limit"]})
     outs = [lab.run()[1] for _ in range(3)]
@@ -2272,6 +2307,12 @@ def test_plan_jobs_queues_new_cells_and_reruns_in_grid_order():
     forced, _ = ev.plan_jobs(entries, tasks, 1, rows, attempts, force=True)
     assert [(j.entry.label, j.task_id, j.attempt) for j in forced] == [("single", "a", 1), ("fixed", "a", 2),
                                                                       ("single", "b", 4), ("fixed", "b", 2)]
+    assert [j.retry_exhausted for j in forced] == [False, False, True, False]   # --force runs it again: marked so
+    retried, again = ev.plan_jobs(entries, tasks, 2, rows, attempts, retry_exhausted=True)
+    assert again == states and [j for j in retried if not j.retry_exhausted] == jobs    # the rest as without it
+    assert [(j.entry.label, j.task_id, j.run_index, j.attempt, j.retry_exhausted) for j in retried] == [   # grid order
+        ("fixed", "a", 0, 2, False), ("single", "b", 0, 4, True), ("fixed", "a", 1, 2, False),
+        ("single", "b", 1, 1, False), ("fixed", "b", 1, 1, False)]
 
 
 def test_plan_jobs_counts_only_attempts_that_got_a_fresh_reply():
@@ -2323,6 +2364,7 @@ def test_guidance_says_what_the_open_cells_mean_and_what_to_do_next():
     assert "interrupted" in ev.guidance({"new": 2}, "interrupted", "x")[0]
     lines = ev.guidance({"crash_system": 1, "exhausted": 1, "unscored": 1}, None, "x")
     assert [line.split(":")[0] for line in lines] == ["crash_system", "exhausted", "unscored"]
+    assert "the same command with --retry-exhausted" in lines[1] and "retry_exhausted" in lines[1]
     assert "python experiments/evaluate.py --score-unscored x" in lines[2] == blind[0]
 
 
