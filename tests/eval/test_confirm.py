@@ -161,7 +161,8 @@ def test_a_crashed_cell_is_scored_from_the_saved_state_the_orchestrator_left(tmp
     RunState(run_id="crash-hf", system=X, request=task.request, task_id=task.task_id,
              spec=TaskSpec(request=task.request), final_config=None, status="failed", stopped="crash",
              error="KeyError: 'x'", pre_audit_config=task.reference_yaml,
-             questions=[AskedQuestion(draft=draft, asked_by="planner", answer=answer)]).save(tmp_path / "runs" / "crash-hf")
+             questions=[AskedQuestion(draft=draft, asked_by="planner", answer=answer)]).save(
+        tmp_path / "runs" / "crash-hf")
     rows = [row(lab, task.task_id, recall=0.5, must_ask=["k"]) for lab in (S, A)]
     b = _write(tmp_path / "dev-x", rows, attempts=[{"label": X, "system": X, "task_id": task.task_id, "run_index": 0,
                                                     "attempt": 1, "class": "crash_system", "run_id": "crash-hf"}])

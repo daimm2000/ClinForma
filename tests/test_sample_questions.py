@@ -189,8 +189,8 @@ def _two_runs(tmp_path, monkeypatch, name, task_set=None):
         for system in ("single", "fixed", "adaptive"):
             run_id = f"{system}-{i}"
             states[run_id] = [{"draft": {"key": "k", "question": f"{system} run {i}"}, "answer": "A"}]
-            rows.append({"run_id": run_id, "system": system, "task_id": "t", "run_index": i, "asked_matched": {"k": "k"},
-                         **({"task_set": task_set} if task_set else {})})
+            rows.append({"run_id": run_id, "system": system, "task_id": "t", "run_index": i,
+                         "asked_matched": {"k": "k"}, **({"task_set": task_set} if task_set else {})})
     batch = _batch(tmp_path, monkeypatch, states, rows)
     return batch.rename(batch.parent / name)
 
@@ -220,7 +220,8 @@ def test_a_wider_draw_from_a_heldout_batch_before_the_lock_warns_and_is_stamped(
     assert sq.main([str(batch), "--runs", "2"]) == 0
     printed = capsys.readouterr()
     assert printed.out.startswith(sq.PRELOCK_STAMP + "\n") and " run 1 |" in printed.out
-    assert "warning: " in printed.err and "not locked yet" in printed.err and "python -m clinforma.eval.lock" in printed.err
+    assert "warning: " in printed.err and "not locked yet" in printed.err
+    assert "python -m clinforma.eval.lock" in printed.err
     # once locked, the draw keeps the run indices below R; a wider one is stamped as beyond R
     (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
     assert sq.main([str(batch), "--runs", "2"]) == 0

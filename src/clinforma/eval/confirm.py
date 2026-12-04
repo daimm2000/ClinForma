@@ -1081,9 +1081,9 @@ def _crash_text(res: Mapping) -> str:
     unknown = sum((res.get("crashed_before_unknown") or {}).values())
     parts = []
     if scored:
-        parts.append(f"{n_cells(scored)} {'was' if scored == 1 else 'were'} scored from {'its' if scored == 1 else 'their'} "
-                     "saved state: the recall and the status before the audit come from it, and the run counts as "
-                     "failed and incorrect"
+        parts.append(f"{n_cells(scored)} {'was' if scored == 1 else 'were'} scored from "
+                     f"{'its' if scored == 1 else 'their'} saved state: the recall and the status before the audit "
+                     "come from it, and the run counts as failed and incorrect"
                      + (f" ({unknown} of them audited, whose status before the audit is not evaluated in a folder "
                         "scored on the full data and counts as failed)" if unknown else ""))
     if without:
@@ -1359,8 +1359,9 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
     they are read. A crashed cell whose saved state exists gets the row scored from that state (``crash_rows``),
-    among ``rows`` (``Inputs.score_rows`` leaves them out); ``crashed`` holds the crashed cells without one. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
-    JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted.
+    among ``rows`` (``Inputs.score_rows`` leaves them out); ``crashed`` holds the crashed cells without one. The
+    attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a JSON object, such as
+    the last line of a runner that was killed while writing it, is passed over and counted.
     Once the folder is locked, the attempts that ended after the time of the lock are not read, nor are their rows
     (``lock.after_lock``: outside the confirmatory data); a cell whose rerun ended later had it outstanding at the
     lock, and is unresolved."""
@@ -1495,16 +1496,17 @@ def selection_note(sel: dict | None) -> str | None:
     if sel["dropped_pairs"]:
         listed = ": " + "; ".join(f"{t} run {i} (no cell for {', '.join(m)})" for t, i, m in sel["dropped"]) \
             if sel.get("dropped") else ""
-        parts.append(f"{_count(sel['dropped_pairs'], 'task and run index pair')} without a cell of every system dropped "
-                     f"({_count(sel['rows_dropped'], 'row')}){listed}")
+        parts.append(f"{_count(sel['dropped_pairs'], 'task and run index pair')} without a cell of every system "
+                     f"dropped ({_count(sel['rows_dropped'], 'row')}){listed}")
     if sel["left_out_tasks"]:
         listed = ": " + ", ".join(sel["left_out"]) if sel.get("left_out") else ""
         parts.append(f"{_count(sel['left_out_tasks'], 'task')} left out{listed}")
     crashed = sel["crash_from_state"] + sel["crash_without_state"]
     if crashed:
-        parts.append(f"{_count(crashed, 'crashed cell')} counted as {'a failed run' if crashed == 1 else 'failed runs'} "
-                     f"({sel['crash_from_state']} scored from {'its' if crashed == 1 else 'their'} saved state, "
-                     f"{sel['crash_without_state']} without one, failed before and after the audit)")
+        parts.append(f"{_count(crashed, 'crashed cell')} counted as "
+                     f"{'a failed run' if crashed == 1 else 'failed runs'} ({sel['crash_from_state']} scored from "
+                     f"{'its' if crashed == 1 else 'their'} saved state, {sel['crash_without_state']} without one, "
+                     "failed before and after the audit)")
     return "; ".join(parts) + "."
 
 
