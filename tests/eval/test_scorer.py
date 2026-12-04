@@ -1,16 +1,43 @@
-import pytest
+import dataclasses
+import json
+import shutil
 
+import polars as pl
+import pytest
+import yaml
+
+from clinforma.agents.profiles import load_profiles
 from clinforma.agents.questions import AskedQuestion, RejectedQuestion
-from clinforma.agents.schemas import QuestionDraft
+from clinforma.agents.schemas import AuditPatient, QuestionDraft
+from clinforma.audit import AuditReport
 from clinforma.eval.check_task import load_task
 from clinforma.eval.mutation import mutants
-from clinforma.eval.scorer import clarification, score_run
+from clinforma.eval.scorer import (
+    SPECIALIST_ROLE,
+    Score,
+    cache_use,
+    clarification,
+    evaluate_config,
+    first_audited_config,
+    n_specialists,
+    prepare,
+    question_credit,
+    role_tokens,
+    same_minute_subjects,
+    score_run,
+    trace_file,
+    without_subjects,
+)
+from clinforma.llm import FakeBackend, LLMClient, LLMConfig, TransientLLMError
 from clinforma.paths import REPO_ROOT
 from clinforma.spec import TaskSpec
-from clinforma.state import RunState
+from clinforma.state import ConfigVersion, RunState
+from clinforma.trace import Trace
 from tests.test_audit import hidden_as_audit
 
-HF = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
+DEV = REPO_ROOT / "eval" / "tasks" / "dev"
+HF = DEV / "hf_readmission_30d"
+SAME_MINUTE = 10002930          # the public demo subject of finding CV1
 
 
 def asked(key):
@@ -21,8 +48,9 @@ def asked(key):
 
 
 def state(task, config, **kw):
+    kw.setdefault("status", "done")
     return RunState(run_id="r1", system="single", request=task.request, task_id=task.task_id,
-                    spec=TaskSpec(request=task.request), final_config=config, status="done", **kw)
+                    spec=TaskSpec(request=task.request), final_config=config, **kw)
 
 
 @pytest.fixture(scope="module")
@@ -66,8 +94,11 @@ def test_audit_quality_and_repair(task, wrong_config):
     s = score_run(task, st)
     assert s.audit_n == len(task.timelines.patients) and s.audit_agree == 1.0
     assert s.pre_audit_correct is False and s.repaired is True and s.regressed is False
+    assert s.audited is True and s.pre_audit_status == "runs_but_wrong"
     assert s.n_questions == 2 and s.n_rejected == 1
     assert s.recall == pytest.approx(1 / 3) and s.precision == pytest.approx(1 / 2)
+    assert s.asked_received == ["outcome.boundary"] and s.recall_one_key == pytest.approx(1 / 3)
+    assert s.n_unmatched == 0 and s.n_carrier_credits == 0
 
 
 def test_clarification_matching(task):
@@ -75,3 +106,315 @@ def test_clarification_matching(task):
     assert matched["codes.hf"] == "codes.heart_failure"
     assert recall == pytest.approx(2 / 3) and precision == pytest.approx(2 / 3)
     assert clarification(task, []) == ({}, 0.0, None)
+
+
+# ---------------------------------------------------------------------------
+# The run's own error, and the config before the audit (findings M2, M3, M7)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.demo_data
+def test_run_error_is_kept_apart_from_the_config_error(task):
+    why = "LLMValidationError: planner: no valid reply after 3 attempts"
+    s = score_run(task, state(task, None, status="failed", stopped="error", error=why))
+    assert s.error == "no config" and s.run_error == why          # `error` alone hides why the run stopped
+    s = score_run(task, state(task, task.reference_yaml))
+    assert s.error is None and s.run_error is None
+
+
+def test_first_audited_config():
+    st = RunState(run_id="r", system="fixed", request="q", spec=TaskSpec(request="q"))
+    assert first_audited_config(st) is None
+    could_not_run = AuditReport(ok=False, error="config failed on the test patients")
+    st.configs = [ConfigVersion(version=1, yaml="draft", by="implementer"),
+                  ConfigVersion(version=2, yaml="first audited", by="implementer", audit=could_not_run),
+                  ConfigVersion(version=3, yaml="later", by="implementer", audit=could_not_run)]
+    assert first_audited_config(st) == "first audited"
+    st.pre_audit_config = "set by the system"                     # what the systems record wins
+    assert first_audited_config(st) == "set by the system"
+
+
+@pytest.mark.demo_data
+def test_a_run_that_was_never_audited_has_its_final_config_as_its_pre_audit_config(task, wrong_config):
+    # Without an audit the system returns what it had: a correct config is not a repair (finding M3).
+    s = score_run(task, state(task, task.reference_yaml))
+    assert s.audited is False and s.pre_audit_status == "correct"
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (True, False, False)
+    s = score_run(task, state(task, wrong_config))
+    assert s.audited is False and s.pre_audit_status == "runs_but_wrong"
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, False, False)
+    s = score_run(task, state(task, None, status="failed", stopped="error", error="LLMError: gave up"))
+    assert s.audited is False and s.pre_audit_status == "failed"
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, False, False)
+
+
+@pytest.mark.demo_data
+def test_when_no_audit_round_could_run_the_first_audited_config_is_the_pre_audit_config(task, wrong_config):
+    could_not_run = AuditReport(ok=False, error="config failed on the test patients", n_patients=3)
+    configs = [ConfigVersion(version=1, yaml=wrong_config, by="implementer", audit=could_not_run),
+               ConfigVersion(version=2, yaml=task.reference_yaml, by="implementer", audit=could_not_run)]
+    s = score_run(task, state(task, task.reference_yaml, configs=configs, audit_reports=[could_not_run] * 2))
+    assert s.audited is True and s.pre_audit_status == "runs_but_wrong"
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, True, False)
+    # audit reports, but no config carries one: there is nothing to compare the final config with
+    s = score_run(task, state(task, task.reference_yaml, audit_reports=[could_not_run]))
+    assert s.audited is True and s.pre_audit_status is None
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (None, None, None)
+
+
+@pytest.mark.demo_data
+def test_a_regression_is_still_scored_from_the_recorded_pre_audit_config(task, wrong_config):
+    s = score_run(task, state(task, wrong_config, pre_audit_config=task.reference_yaml,
+                              audit_reports=[AuditReport(ok=True, n_patients=1, n_passed=0)]))
+    assert s.audited is True and s.pre_audit_status == "correct"
+    assert (s.pre_audit_correct, s.repaired, s.regressed) == (True, False, True)
+
+
+@pytest.mark.demo_data
+def test_audit_agreement_is_missing_when_the_reference_cannot_run_on_the_audit_patients(task):
+    bad = [AuditPatient(probes=[], note="n", events=[{"time": "2170-01-01 00:00", "code": "NOT_A_CODE"}], expected=[])]
+    s = score_run(task, state(task, task.reference_yaml, audit_patients=bad))
+    assert s.audit_n == 1 and s.audit_agree is None               # nothing was compared: that is not 0% (finding M7)
+
+
+# ---------------------------------------------------------------------------
+# How the questions were credited (finding CL8 and the carrier rule of eval/decisions.py)
+# ---------------------------------------------------------------------------
+
+def _icu_with_the_gap_under_two_keys(tmp_path):
+    """The dev ICU task with the gap's note also filed under an exclusion key, as authors are asked to do."""
+    folder = tmp_path / "meds_dev_mortality_in_icu"
+    shutil.copytree(DEV / "meds_dev_mortality_in_icu", folder)
+    spec = yaml.safe_load((folder / "hidden_spec.yaml").read_text())
+    spec["fields"]["cohort.exclusion.early_exit"] = {
+        "value": "Same decision as timing.gap", "note": spec["fields"]["timing.gap"]["note"],
+        "aliases": ["early_end", "early_death"]}
+    (folder / "hidden_spec.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+    return load_task(folder)
+
+
+def test_question_credit_tells_exact_matches_from_carrier_credits(tmp_path):
+    task = _icu_with_the_gap_under_two_keys(tmp_path)             # must-ask: timing.gap, cohort.sampling
+    keys = ["cohort.exclusion.early_death_or_discharge", "cohort.sampling", "codes.vasopressors"]
+    matched, recall, _ = clarification(task, keys)
+    assert matched == {keys[0]: "cohort.exclusion.early_exit", keys[1]: "cohort.sampling", keys[2]: None}
+    assert recall == 1.0                                          # the current rule credits the gap through its carrier
+    assert question_credit(task, keys, matched) == {
+        "n_unmatched": 1, "asked_received": ["timing.gap", "cohort.sampling"], "recall_one_key": 0.5,
+        "n_carrier_credits": 1}
+    assert question_credit(task, [], {}) == {
+        "n_unmatched": 0, "asked_received": [], "recall_one_key": 0.0, "n_carrier_credits": 0}
+    nothing_open = dataclasses.replace(task, must_ask=[])
+    assert question_credit(nothing_open, keys, matched)["recall_one_key"] is None
+
+
+# ---------------------------------------------------------------------------
+# Tokens per role and the specialists that worked
+# ---------------------------------------------------------------------------
+
+def test_role_tokens_and_specialist_count():
+    usage = {"total": {"tokens": 30, "calls": 4},
+             "by_role": {"planner": {"tokens": 10, "calls": 1}, "specialist:lab": {"tokens": 12, "calls": 2},
+                         "specialist:cardiology": {"tokens": 8, "calls": 1}}}
+    assert role_tokens(usage) == {"planner": 10, "specialist:lab": 12, "specialist:cardiology": 8}
+    assert n_specialists(usage) == 2
+    assert role_tokens({}) == {} and n_specialists({}) == 0
+    assert n_specialists({"by_role": {"single": {"tokens": 99, "calls": 7}}}) == 0
+    # the systems meter a specialist under this prefix plus its profile name (agents/profiles.py)
+    assert load_profiles() and all(p.role == SPECIALIST_ROLE + p.name for p in load_profiles().values())
+
+
+# ---------------------------------------------------------------------------
+# Cache use, from the run's trace (finding M8)
+# ---------------------------------------------------------------------------
+
+def write_trace(folder, records):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "trace.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    return folder / "trace.jsonl"
+
+
+def call(key, cached, tokens):
+    return {"kind": "llm_call", "cache_key": key, "cached": cached, "usage": {"tokens": tokens}}
+
+
+def test_cache_use_separates_replays_within_the_run_from_replies_of_an_earlier_process(tmp_path):
+    records = [{"kind": "run_start"}, call("k1", False, 100), call("k2", True, 50),
+               {"kind": "llm_retry", "attempt": 1, "delay_s": 5.0}, call("k1", True, 100), call("k2", True, 50),
+               call("k3", False, 7), {"kind": "run_end"}]
+    use = cache_use(write_trace(tmp_path, records))
+    assert (use.calls_cached, use.calls_cached_within_run, use.calls_cached_cross_run) == (3, 2, 1)
+    assert use.tokens_replayed_within_run == 150 and use.llm_retries == 1
+    assert cache_use(tmp_path / "missing" / "trace.jsonl") is None and cache_use(None) is None
+
+
+def test_cache_use_skips_a_broken_line_and_derives_an_identity_without_a_cache_key(tmp_path):
+    def old(prompt, cached):
+        return {"kind": "llm_call", "role": "auditor", "system_sha": "abc", "schema": "AuditorOut", "prompt": prompt,
+                "cached": cached, "usage": {"tokens": 10}}
+    odd = [["not", "a", "record"], {"kind": "llm_call", "cache_key": "k", "cached": False, "usage": None},
+           {"kind": "llm_call", "cache_key": "k", "cached": True, "usage": "?"}]
+    path = write_trace(tmp_path, [old("p1", False), old("p2", True), old("p1", True)] + odd)
+    with path.open("a") as f:
+        f.write('{"kind": "llm_call", "cached": tr')              # a line cut off by a crash
+    use = cache_use(path)                                         # scoring must never fail on a trace
+    assert (use.calls_cached, use.calls_cached_within_run, use.tokens_replayed_within_run) == (3, 2, 10)
+
+
+def test_cache_use_reads_what_the_llm_client_writes(tmp_path):
+    """The frozen client names the trace fields. A prompt repeated inside a run is served from the cache it just wrote."""
+    schema = {"title": "Reply", "type": "object"}
+    backend = FakeBackend([TransientLLMError("overloaded"), {"x": 1}, {"x": 2}])
+
+    def client(run):
+        return LLMClient(LLMConfig(provider="fake", model="fake"), trace=Trace(tmp_path / run),
+                         cache_root=tmp_path / "cache", backend=backend, retry_delays=())
+
+    first = client("run1")
+    a = first.call_raw("auditor", "system", "prompt A", schema)   # live, after one transient failure
+    first.call_raw("auditor", "system", "prompt B", schema)       # live
+    first.call_raw("auditor", "system", "prompt A", schema)       # the auditor's fallback: the same prompt again
+    use = cache_use(tmp_path / "run1" / "trace.jsonl")
+    assert (use.calls_cached, use.calls_cached_within_run, use.calls_cached_cross_run) == (1, 1, 0)
+    assert use.tokens_replayed_within_run == a.usage.tokens > 0 and use.llm_retries == 1
+    assert first.budget.total.calls == 3 and len(backend.calls) == 3      # three metered calls, two replies bought
+
+    second = client("run2")                                       # a later process with the same cache
+    second.call_raw("auditor", "system", "prompt A", schema)
+    second.call_raw("auditor", "system", "prompt A", schema)
+    use = cache_use(tmp_path / "run2" / "trace.jsonl")
+    assert (use.calls_cached, use.calls_cached_within_run, use.calls_cached_cross_run) == (2, 1, 1)
+    assert use.tokens_replayed_within_run == a.usage.tokens and use.llm_retries == 0
+
+
+def test_trace_file_prefers_the_run_folder_and_falls_back_to_the_runs_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    st = RunState(run_id="r9", system="single", request="q", spec=TaskSpec(request="q"))
+    assert trace_file(st) is None
+    kept = write_trace(tmp_path / "runs" / "r9", [])
+    assert trace_file(st) == kept
+    st.meta["run_dir"] = str(tmp_path / "moved")                  # the folder the run wrote to is gone
+    assert trace_file(st) == kept
+    assert trace_file(st) != write_trace(tmp_path / "moved", []) == trace_file(st)
+
+
+@pytest.mark.demo_data
+def test_score_reports_cache_use_tokens_spent_and_tokens_by_role(task, tmp_path):
+    write_trace(tmp_path / "run", [call("k1", False, 100), call("k1", True, 100), call("k2", True, 40)])
+    usage = {"total": {"tokens": 240, "calls": 3},
+             "by_role": {"auditor": {"tokens": 200, "calls": 2}, "specialist:lab": {"tokens": 40, "calls": 1}}}
+    s = score_run(task, state(task, task.reference_yaml, usage=usage, meta={"run_dir": str(tmp_path / "run")}))
+    assert (s.calls_cached, s.calls_cached_within_run, s.calls_cached_cross_run) == (2, 1, 1)
+    assert s.tokens_replayed_within_run == 100 and s.tokens_spent == 140 and s.llm_retries == 0
+    assert s.tokens_by_role == {"auditor": 200, "specialist:lab": 40} and s.n_specialists == 1
+    # without a trace the cache use is unknown, not zero
+    s = score_run(task, state(task, task.reference_yaml, usage=usage))
+    assert (s.calls_cached, s.calls_cached_within_run, s.calls_cached_cross_run, s.tokens_replayed_within_run,
+            s.tokens_spent, s.llm_retries) == (None,) * 6
+    assert s.tokens == 240 and s.tokens_by_role == {"auditor": 200, "specialist:lab": 40}
+
+
+def test_rows_scored_before_the_new_fields_still_validate():
+    old = json.loads((REPO_ROOT / "results" / "eval" / "dev-m8f" / "scores.jsonl").read_text().splitlines()[0])
+    assert "audited" not in old and "label" in old                # an old row, with the runner's own keys
+    s = Score.model_validate(old)
+    assert s.status == old["status"] and s.tokens == old["tokens"]
+    assert (s.run_error, s.audited, s.pre_audit_status, s.asked_received, s.n_unmatched, s.recall_one_key,
+            s.n_carrier_credits, s.tokens_by_role, s.n_specialists, s.calls_cached, s.tokens_spent) == (None,) * 11
+    assert s.demo_subjects_excluded == 0
+
+
+# ---------------------------------------------------------------------------
+# Leaving demo subjects out of both row sets (finding CV1)
+# ---------------------------------------------------------------------------
+
+# One task, two structures: every admission, predicted at its discharge, positive on a readmission within 30 days.
+EVERY_ADMISSION = """
+predicates:
+  admission: {{code: {{regex: "^HOSPITAL_ADMISSION//.*"}}}}
+  discharge: {{code: {{regex: "^HOSPITAL_DISCHARGE//.*"}}}}
+  died_in_hospital: {{code: HOSPITAL_DISCHARGE//DIED}}
+trigger: {trigger}
+windows:
+  index_stay:
+    start: {start}
+    end: {end}
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+    has:
+      died_in_hospital: (None, 0)
+  target:
+    start: index_stay.end
+    end: start + 30d
+    start_inclusive: False
+    end_inclusive: True
+    label: admission
+"""
+ADMISSION_TRIGGERED = EVERY_ADMISSION.format(trigger="admission", start="trigger", end="start -> discharge")
+DISCHARGE_TRIGGERED = EVERY_ADMISSION.format(trigger="discharge", start="end <- admission", end="trigger")
+
+
+def test_without_subjects():
+    rows = {(1, "t1", True): 2, (2, "t1", False): 1, (3, "t2", True): 1}
+    from collections import Counter
+    assert without_subjects(Counter(rows), frozenset({2, 9})) == Counter({(1, "t1", True): 2, (3, "t2", True): 1})
+    assert without_subjects(Counter(rows), frozenset()) == Counter(rows)
+
+
+def test_same_minute_subjects_reads_minutes_and_stays_of_one_kind(tmp_path):
+    from datetime import datetime as dt
+    events = [
+        (1, dt(2170, 1, 5, 10, 0), "HOSPITAL_DISCHARGE//HOME"), (1, dt(2170, 1, 5, 10, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
+        (2, dt(2170, 1, 5, 10, 0, 5), "ICU_DISCHARGE//MICU"), (2, dt(2170, 1, 5, 10, 0, 40), "ICU_ADMISSION//SICU"),
+        (3, dt(2170, 1, 5, 10, 0), "HOSPITAL_DISCHARGE//HOME"), (3, dt(2170, 1, 5, 11, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
+        (4, dt(2170, 1, 5, 10, 0), "ICU_DISCHARGE//MICU"), (4, dt(2170, 1, 5, 10, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
+        (5, None, "GENDER//F"), (5, dt(2170, 1, 5, 10, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
+    ]
+    data = tmp_path / "meds.parquet"
+    pl.DataFrame({"subject_id": [e[0] for e in events], "time": [e[1] for e in events],
+                  "code": [e[2] for e in events]}).write_parquet(data)
+    assert same_minute_subjects(data) == {1, 2}
+
+
+@pytest.mark.demo_data
+def test_same_minute_subjects_on_the_demo():
+    assert same_minute_subjects() == {SAME_MINUTE}
+
+
+@pytest.fixture(scope="module")
+def every_admission_task():
+    """An every-admission task whose reference has the template structure (admission trigger)."""
+    return dataclasses.replace(load_task(DEV / "readmission_30d_plain"), reference_yaml=ADMISSION_TRIGGERED)
+
+
+@pytest.mark.demo_data
+def test_leaving_out_the_same_minute_subject_removes_the_structure_artifact(every_admission_task):
+    task = every_admission_task
+    strict = evaluate_config(prepare(task), DISCHARGE_TRIGGERED)
+    assert strict.runs and strict.demo_equal is False and strict.jaccard < 1.0       # finding CV1
+    free = evaluate_config(prepare(task, {SAME_MINUTE}), DISCHARGE_TRIGGERED)
+    assert free.demo_equal is True and free.jaccard == 1.0 and free.demo_rows < strict.demo_rows
+    assert free.hidden_equal == strict.hidden_equal and free.hidden_failed == strict.hidden_failed
+    # the reference loses the subject's rows too, and nothing else
+    ref, ref_free = prepare(task).ref_demo, prepare(task, {SAME_MINUTE}).ref_demo
+    assert ref_free == without_subjects(ref, frozenset({SAME_MINUTE})) != ref
+    # the caches tell the variants apart, in either order, and a set given to evaluate_config decides
+    assert evaluate_config(prepare(task), DISCHARGE_TRIGGERED).demo_equal is False
+    assert evaluate_config(prepare(task), DISCHARGE_TRIGGERED, exclude_demo_subjects={SAME_MINUTE}).demo_equal is True
+    assert evaluate_config(prepare(task, {SAME_MINUTE}), DISCHARGE_TRIGGERED, exclude_demo_subjects=()).demo_equal is False
+    assert prepare(task, {SAME_MINUTE}) is prepare(task, [SAME_MINUTE]) is not prepare(task)
+    assert prepare(task) is prepare(task, set()) is prepare(task, None)
+
+
+@pytest.mark.demo_data
+def test_score_run_under_the_same_minute_free_variant(every_admission_task):
+    task = every_admission_task
+    strict = score_run(task, state(task, DISCHARGE_TRIGGERED))
+    assert strict.demo_equal is False and strict.demo_subjects_excluded == 0
+    free = score_run(task, state(task, DISCHARGE_TRIGGERED), exclude_demo_subjects={SAME_MINUTE})
+    assert free.demo_equal is True and free.jaccard == 1.0 and free.demo_subjects_excluded == 1
+    assert free.ref_rows == free.demo_rows < strict.ref_rows and free.ref_positive == free.demo_positive
+    assert (free.hidden_equal, free.hidden_failed) == (strict.hidden_equal, strict.hidden_failed)
+    # the reference scored against itself is right under both
+    assert score_run(task, state(task, ADMISSION_TRIGGERED)).demo_equal is True
+    assert score_run(task, state(task, ADMISSION_TRIGGERED), exclude_demo_subjects={SAME_MINUTE}).demo_equal is True
