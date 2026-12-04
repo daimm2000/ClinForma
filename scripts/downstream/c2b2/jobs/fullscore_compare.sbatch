@@ -5,11 +5,14 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
 #SBATCH --time=04:00:00
+#SBATCH --kill-on-invalid-dep=yes
 #SBATCH --output=/groups/mm6677_gp/hg2817/clinforma/logs/private/slurm-%x-%j.out
 # Full-data scoring step 3 (scripts/downstream/README.md, "Full-data scoring"): every config against its task's
 # reference, from the rows of step 2; writes the scores file (aggregates only, small counts as "1-9"). Submit it when
 # every array task of step 2 has a status file with "ok": true, or with --dependency=afterok:<array job id>; else
-# first wait until `squeue -j <array job id>` lists no task of the array. Raw output goes to the private log;
+# first wait until `squeue -j <array job id>` lists no task of the array. Under afterok, an array task that fails
+# (OUT_OF_MEMORY or TIMEOUT, say) makes Slurm cancel this job (--kill-on-invalid-dep=yes) instead of leaving it
+# pending for ever; then wait the same way and submit it without --dependency. Raw output goes to the private log;
 # guard.py writes the status file. An older scores file is moved aside (full_scores.before-<time>.json) when compare
 # starts, so a file at SCORES is always the last compare's.
 #   sbatch --export=ALL,NAME=<batch>,EXPORT_DIR=<folder with configs/ and manifest.json>,MEDS_ROOT=<MEDS root> \

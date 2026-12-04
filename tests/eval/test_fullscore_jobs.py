@@ -77,6 +77,28 @@ def exported(sbatch_args: list[str]) -> dict[str, str]:
 BASE = {"NAME": "dev-x", "EXPORT_DIR": "/e", "MEDS_ROOT": "/d/mimiciv_full"}
 
 
+def directives(name: str) -> list[str]:
+    """The ``#SBATCH`` options of a job script as sbatch reads them: those before the first line that is neither
+    blank nor a comment (sbatch ignores any later one)."""
+    out = []
+    for line in (fs.JOBS / name).read_text().splitlines()[1:]:
+        if line.startswith("#SBATCH"):
+            out += line[len("#SBATCH"):].split()
+        elif line.strip() and not line.lstrip().startswith("#"):
+            break
+    return out
+
+
+@pytest.mark.parametrize("name", ["fullscore_compare.sbatch", "fullscore_labels.sbatch"])
+def test_a_job_whose_dependency_can_no_longer_be_met_is_cancelled_not_left_pending(name):
+    # compare waits for the labels array with --dependency=afterok (README step 3): an array task that ends
+    # OUT_OF_MEMORY or TIMEOUT would leave it pending for ever (PROGRESS, C2B2 Dec 4 (4); ROADMAP W3). Labels is
+    # submitted without a dependency in the README and in the repeat, but sbatch takes one (after the MEDS build, say),
+    # and the option does nothing without one.
+    assert "--kill-on-invalid-dep=yes" in directives(name)
+    assert {"--account=mm6677_gp", "--partition=cpu"} <= set(directives(name))        # the reader reads the header
+
+
 def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(stubs):
     tmp = stubs[0]
     guard, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE))

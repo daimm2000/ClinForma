@@ -115,8 +115,10 @@ JOB=$(sbatch --parsable \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch)
 
-# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok). Submitted without
-#    --dependency, wait first until `squeue -j <array job id>` lists no task of the array.
+# 3. C2B2: the scores file, once every array task of step 2 has ended well (afterok). If a task of the array
+#    fails, Slurm cancels this job instead of leaving it pending (the job script sets --kill-on-invalid-dep=yes):
+#    see "When the labels job stops". Submitted without --dependency, wait first until `squeue -j <array job id>`
+#    lists no task of the array.
 sbatch --dependency=afterok:${JOB%%;*} \
     --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
     $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
@@ -166,10 +168,12 @@ gives. A config that stops again does not run. Code decides each case:
   failed for memory, time or the file system (`MemoryError`, `OSError` or a subclass of either, `TimeoutError`
   included, also inside ACES's error). A config with any other error on any shard does not run, without a repeat.
 - A shard with neither rows nor an error record means that its array task was killed for memory or time: also a
-  failure of the job. Such a task ends as OUT_OF_MEMORY or TIMEOUT, so the compare job of step 3 never starts
-  (`afterok`: Slurm shows the reason DependencyNeverSatisfied, or cancels it): cancel it if it is still pending
-  (`scancel <job id>`), wait until `squeue -j <array job id>` lists no task of the array, and submit step 3 again
-  without `--dependency`.
+  failure of the job. Such a task ends as OUT_OF_MEMORY or TIMEOUT, so the compare job of step 3 never starts:
+  its `afterok` dependency can no longer be met, and Slurm cancels it (`fullscore_compare.sbatch` sets
+  `--kill-on-invalid-dep=yes`; without it the job would stay pending for ever, with the reason
+  DependencyNeverSatisfied). Wait until `squeue -j <array job id>` lists no task of the array, and submit step 3
+  again without `--dependency`. A compare job submitted with an older copy of the script, without the option, may
+  still be pending: cancel it first (`scancel <job id>`).
 - `compare` refuses (exit code 2), at any attempt, a config that no labels call has started on (no rows, no
   error record, no recorded attempt): step 2 has not run for it, or still runs. A repeat would be its first try.
 - `compare --attempt 1` (the default) with any such config writes no scores file and exits with code 3. It writes
