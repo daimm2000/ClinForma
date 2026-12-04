@@ -21,12 +21,16 @@ spans whose demo rows were left out, which are then left out of the demo rows of
 here too); ``--task-root DIR`` takes the task folders from ``DIR/<task_id>``.
 
 A folder that holds no full-data scores (a development batch scored on the demo data only) falls back to the rows on
-the demo data and the hidden patients, which can miss a task whose configs differ only on the full data and can
-group configs that differ there; the terminal output, ``items.md``, ``key.json`` and the corrections of ``--apply``
-then start with the preview stamp of ``eval/fulldata.py`` and a line that says so. A held-out folder without
-full-data scores is refused, as by every tool that reads a batch (``fulldata.check``), unless ``--demo-preview`` is
-given. A folder that apply wrote from scores of another build is checked on its digests and stamped with the build.
+the demo data and the hidden patients, which can miss a task whose configs differ only on the full data and can group
+configs that differ there; the terminal output, ``items.md``, ``key.json`` and the corrections of ``--apply`` then
+start with the preview stamp of ``eval/fulldata.py`` and a line that says so. A held-out folder without full-data
+scores is refused, as by every tool that reads a batch (``fulldata.check``), unless ``--demo-preview`` is given. A
+folder that apply wrote from scores of another build is checked on its digests and stamped with the build.
 ``key.json`` records the trigger (``full_data`` or ``demo``) and the scores file (its path, SHA-256 and variant).
+Plan §13 looks at run 0. A check of another run index is made, with a warning, and is exploratory: the terminal
+output, ``items.md``, ``key.json`` and the corrections of ``--apply`` then carry the line "exploratory: plan §13 uses
+run 0; these items come from run index N" as the last line of their stamp (as the stamp, when there is no other), and
+``corrections.json`` records the run index.
 
 **Which patients are shown.** Every hidden patient on which the two labellings differ, and one demo patient for each
 kind of difference. The kinds, in this order: ``reference_only`` (a row only the reference has), ``systems_only`` (a
@@ -167,6 +171,19 @@ NO_FULL_SCORES = ("this folder holds no full-data scores (python -m clinforma.ev
 """Why a check picks its tasks on the demo data: the batch folder holds no full-data scores."""
 NO_TRIGGER = "key.json records no trigger, so the check was made before this script could read the full data"
 """Why the check of a ``key.json`` that records no trigger picked its tasks on the demo data (``--apply``)."""
+EXPLORATORY = "exploratory: plan §13 uses run 0; these items come from run index {n}"
+"""The last line of the stamp of a check of another run index than 0 (``--runs``), and of its corrections."""
+
+
+def exploratory(run_index: int) -> str:
+    return EXPLORATORY.format(n=run_index)
+
+
+def with_line(stamp: str | None, line: str) -> str:
+    """``stamp`` with ``line`` as its last line, once; ``line`` alone when there is no stamp."""
+    if stamp is None:
+        return line
+    return stamp if line in stamp.splitlines() else f"{stamp}\n{line}"
 
 
 class CheckError(Exception):
@@ -975,11 +992,15 @@ def _inside(path: Path, folder: Path) -> bool:
 def check_stamp(key: dict) -> tuple[str | None, str | None]:
     """The stamp that the corrections of a check carry, and the check's trigger: ``key.json``'s own. A ``key.json``
     that records no trigger was written before this script could read the full data, so its check picked the tasks
-    on the demo data: it gets the preview stamp and the line of such a check."""
+    on the demo data: it gets the preview stamp and the line of such a check. A check of another run index than 0
+    ends with the exploratory line (``EXPLORATORY``)."""
     stamp, trigger = key.get(PREVIEW_KEY), key.get("trigger")
     if trigger is None:
         trigger = DEMO
         stamp = f"{stamp or fulldata.PREVIEW_STAMP}\n{DEMO_TRIGGER.format(why=NO_TRIGGER)}"
+    run_index = key.get("run_index", 0)
+    if isinstance(run_index, int) and run_index != 0:
+        stamp = with_line(stamp, exploratory(run_index))
     return stamp, trigger
 
 
@@ -1023,7 +1044,7 @@ def apply(answers_path: Path, copy_to: Path) -> int:
 
     stamp, trigger = check_stamp(key)          # a check on the demo data: its corrections are a preview too
     record = {
-        "copy": str(target), "task_set": str(source), "trigger": trigger,
+        "copy": str(target), "task_set": str(source), "trigger": trigger, "run_index": key.get("run_index"),
         "corrected": [{"task_id": t, "config_label": key["tasks"][t]["config_label"],
                        "hidden_patients_changed": rewritten[t][1], "decided_by": decided_by(t),
                        "answers": answers_of(t)} for t in corrected],
@@ -1056,7 +1077,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("batch", nargs="?", help="a batch folder: the one fullscore apply wrote, e.g. "
                                              "results/eval/heldout-full")
     ap.add_argument("--out", help="a new or empty folder for items.md, answers.json and key.json")
-    ap.add_argument("--runs", type=int, default=0, help="the run index whose final configs are compared (default 0)")
+    ap.add_argument("--runs", type=int, default=0, help="the run index whose final configs are compared (default 0, "
+                                                        "the one plan §13 uses; any other gives an exploratory check, "
+                                                        "and everything it writes says so)")
     ap.add_argument("--seed", type=int, help="the seed of the A/B letters and of the order of the items (default: a "
                                              "fresh one; key.json records it, and nothing else shows it)")
     ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (default: as the batch was scored)")
@@ -1105,6 +1128,10 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"--scores is for a folder that fullscore apply wrote, and {batch} holds no {fulldata.PROVENANCE}")
     else:
         stamp = f"{stamp}\n{DEMO_TRIGGER.format(why=NO_FULL_SCORES)}"
+    if args.runs != 0:                         # a process rule: it warns and labels (Dec 4), it does not refuse
+        print(f"warning: analysis plan §13 looks at run 0; this check of run index {args.runs} is exploratory, and "
+              "everything it writes says so", file=sys.stderr)
+        stamp = with_line(stamp, exploratory(args.runs))
     seed = args.seed if args.seed is not None else fresh_seed()
     meta = {"batch": str(batch), "run_index": args.runs, "seed": seed, "trigger": FULL_DATA if full else DEMO,
             "scores": {"file": str(full.file), "sha256": full.sha256, "variant": full.variant} if full else None,

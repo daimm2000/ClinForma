@@ -300,6 +300,43 @@ def test_only_the_chosen_run_index_counts(tmp_path, runs):
     assert _key(tmp_path / "r1")["items"] and _key(tmp_path / "r1")["run_index"] == 1
 
 
+EXPLORATORY_1 = "exploratory: plan §13 uses run 0; these items come from run index 1"
+
+
+@pytest.mark.demo_data
+def test_a_check_of_another_run_index_than_0_warns_and_everything_it_writes_says_so(tmp_path, runs, capsys):
+    # plan §13 looks at run 0: another run index is not refused (Dec 4: a process rule warns and labels) but is
+    # labelled exploratory, up to the corrections it leads to
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, run_index=1, task_set=str(tasks))
+    _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
+    out = tmp_path / "check"
+    capsys.readouterr()
+    assert rc.main([str(batch), "--runs", "1", "--out", str(out)]) == 0
+    printed = capsys.readouterr()
+    key = _key(out)
+    assert "warning" in printed.err and "run index 1" in printed.err and list(key["tasks"]) == [HF.name]
+    assert printed.out.startswith(EXPLORATORY_1 + "\n") and (out / "items.md").read_text().startswith(EXPLORATORY_1)
+    assert key["preview"] == EXPLORATORY_1 and key["run_index"] == 1 and key["trigger"] == "full_data"
+    _answer(out, key, {HF.name: "systems"})
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")]) == 0
+    assert capsys.readouterr().out.startswith(EXPLORATORY_1 + "\n")
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert corrections["preview"] == EXPLORATORY_1 and corrections["run_index"] == 1
+    assert [c["task_id"] for c in corrections["corrected"]] == [HF.name]
+
+
+def test_the_stamp_of_the_corrections_says_what_makes_a_check_other_than_plan_13_s():
+    full = {"trigger": "full_data", "run_index": 0}
+    assert rc.check_stamp(full) == (None, "full_data")
+    assert rc.check_stamp({**full, "run_index": 1}) == (EXPLORATORY_1, "full_data")
+    assert rc.check_stamp({**full, "run_index": 1, "preview": EXPLORATORY_1}) == (EXPLORATORY_1, "full_data")
+    stamp, trigger = rc.check_stamp({"run_index": 1})            # a key.json written before the trigger was
+    assert trigger == "demo" and stamp.startswith(fulldata.PREVIEW_STAMP + "\n")
+    assert stamp.splitlines()[1:] == [rc.DEMO_TRIGGER.format(why=rc.NO_TRIGGER), EXPLORATORY_1]
+
+
 def _section(out, item_id):
     """The part of items.md that shows one item."""
     return (out / "items.md").read_text().split(f"## {item_id}\n", 1)[1].split("\n## ", 1)[0]
@@ -778,7 +815,8 @@ def test_a_task_that_differs_on_the_full_data_only_is_corrected_through_its_conf
         assert (copy / MORT.name / "reference.yaml").read_text() == MORT_RUN
         assert corrections["corrected"][0]["hidden_patients_changed"] == []
     assert (corrections["corrected"] + corrections["left"])[0]["decided_by"] == "config item"
-    assert corrections["trigger"] == "full_data" and "preview" not in corrections        # a check on the full data
+    assert corrections["trigger"] == "full_data" and corrections["run_index"] == 0         # plan §13's check:
+    assert "preview" not in corrections                                                  # no stamp
     assert (copy / "corrections.json").read_bytes() == (out / "corrections.json").read_bytes()
 
 
