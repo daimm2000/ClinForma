@@ -99,8 +99,11 @@ expected rows, so those rows stay as they were. ``alternatives/`` and every othe
 recall measures and S2 stay those of the frozen references (§8, S3). Every check runs before the copy is written.
 ``corrections.json`` next to the answers lists the tasks corrected and the tasks left, with the answers per item, and
 the trigger of the check; after a stamped check (on the demo data, or on scores of another build) it starts with the
-same stamp, and so does the terminal output. The copy is then used through ``python -m clinforma.eval.rescore BATCH
---out NEW --task-root NEW_DIR``. For a held-out batch the terminal shows counts only.
+same stamp, and so does the terminal output. A ``key.json`` that records no trigger was written before this script
+could read the full data, so its check picked the tasks on the demo data, and its corrections get the stamp of such a
+check. The same ``corrections.json`` is written into the copy, where ``rescore --task-root NEW_DIR`` and S3 find it.
+The copy is then used through ``python -m clinforma.eval.rescore BATCH --out NEW --task-root NEW_DIR``. For a
+held-out batch the terminal shows counts only.
 """
 
 from __future__ import annotations
@@ -157,9 +160,13 @@ FULL_DATA, DEMO = "full_data", "demo"
 COUNTS = ("only_reference", "only_config", "label_differs")
 """The counts of a config's comparison with its reference in the scores file (``n_<count>``, with ``_s1`` under S1)."""
 DEMO_TRIGGER = ("The tasks were picked by their rows on the demo data and the hidden patients, not by their rows on "
-                "full MIMIC-IV as analysis plan §13 picks them: this folder holds no full-data scores (python -m "
-                "clinforma.eval.fullscore apply writes a folder that holds them).")
-"""The line after the preview stamp when the folder holds no full-data scores."""
+                "full MIMIC-IV as analysis plan §13 picks them: {why}.")
+"""The line after the preview stamp of a check that picked its tasks on the demo data, with ``why`` filled in."""
+NO_FULL_SCORES = ("this folder holds no full-data scores (python -m clinforma.eval.fullscore apply writes a folder that "
+                  "holds them)")
+"""Why a check picks its tasks on the demo data: the batch folder holds no full-data scores."""
+NO_TRIGGER = "key.json records no trigger, so the check was made before this script could read the full data"
+"""Why the check of a ``key.json`` that records no trigger picked its tasks on the demo data (``--apply``)."""
 
 
 class CheckError(Exception):
@@ -965,6 +972,17 @@ def _inside(path: Path, folder: Path) -> bool:
     return path == folder or folder in path.parents
 
 
+def check_stamp(key: dict) -> tuple[str | None, str | None]:
+    """The stamp that the corrections of a check carry, and the check's trigger: ``key.json``'s own. A ``key.json``
+    that records no trigger was written before this script could read the full data, so its check picked the tasks
+    on the demo data: it gets the preview stamp and the line of such a check."""
+    stamp, trigger = key.get(PREVIEW_KEY), key.get("trigger")
+    if trigger is None:
+        trigger = DEMO
+        stamp = f"{stamp or fulldata.PREVIEW_STAMP}\n{DEMO_TRIGGER.format(why=NO_TRIGGER)}"
+    return stamp, trigger
+
+
 def apply(answers_path: Path, copy_to: Path) -> int:
     key_path = answers_path.parent / "key.json"
     if not key_path.is_file():
@@ -1003,15 +1021,17 @@ def apply(answers_path: Path, copy_to: Path) -> int:
     def decided_by(t: str) -> str:
         return deciding_items(key["tasks"][t], items)[1]
 
-    stamp = key.get(PREVIEW_KEY)               # a check on the demo data: its corrections are a preview too
+    stamp, trigger = check_stamp(key)          # a check on the demo data: its corrections are a preview too
     record = {
-        "copy": str(target), "task_set": str(source), "trigger": key.get("trigger"),
+        "copy": str(target), "task_set": str(source), "trigger": trigger,
         "corrected": [{"task_id": t, "config_label": key["tasks"][t]["config_label"],
                        "hidden_patients_changed": rewritten[t][1], "decided_by": decided_by(t),
                        "answers": answers_of(t)} for t in corrected],
         "left": [{"task_id": t, "decided_by": decided_by(t), "answers": answers_of(t)} for t in left],
     }
-    (answers_path.parent / "corrections.json").write_text(json.dumps(stamped_json(record, stamp), indent=1) + "\n")
+    corrections = json.dumps(stamped_json(record, stamp), indent=1) + "\n"
+    for folder in (answers_path.parent, copy_to):          # in the copy, rescore --task-root and S3 find it
+        (folder / "corrections.json").write_text(corrections)
     n_sys = sum(1 for i, a in answers.items() if a == _other(items[i]["reference"]))
     n_ref = sum(1 for i, a in answers.items() if a == items[i]["reference"])
     lines = [f"tasks corrected: {len(corrected)} of {len(key['tasks'])} looked at; items: {len(items)} (the systems' "
@@ -1022,7 +1042,8 @@ def apply(answers_path: Path, copy_to: Path) -> int:
                          f"changed: {', '.join(map(str, rewritten[t][1])) or 'none'})")
         for t in left:
             lines.append(f"- left: {t}")
-    lines.append(f"wrote the task set to {copy_to}, and {answers_path.parent / 'corrections.json'}")
+    lines.append(f"wrote the task set to {copy_to} (with corrections.json in it), and "
+                 f"{answers_path.parent / 'corrections.json'}")
     print(stamped("\n".join(lines), stamp))
     return 0
 
@@ -1083,7 +1104,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.scores:
         ap.error(f"--scores is for a folder that fullscore apply wrote, and {batch} holds no {fulldata.PROVENANCE}")
     else:
-        stamp = f"{stamp}\n{DEMO_TRIGGER}"
+        stamp = f"{stamp}\n{DEMO_TRIGGER.format(why=NO_FULL_SCORES)}"
     seed = args.seed if args.seed is not None else fresh_seed()
     meta = {"batch": str(batch), "run_index": args.runs, "seed": seed, "trigger": FULL_DATA if full else DEMO,
             "scores": {"file": str(full.file), "sha256": full.sha256, "variant": full.variant} if full else None,

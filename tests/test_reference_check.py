@@ -673,6 +673,13 @@ def _files(folder):
     return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
+def _task_files(copy):
+    """The files of a corrected copy apart from the corrections.json that --apply writes into it."""
+    files = _files(copy)
+    assert Path("corrections.json") in files
+    return {p: b for p, b in files.items() if p != Path("corrections.json")}
+
+
 def test_patient_items_decide_a_task_and_its_config_item_only_when_it_has_none():
     # plan §13: a task is corrected only when the systems' labelling is picked on every patient shown for it; its
     # config item counts only for a task with no patient item (its configs differ on the full data only)
@@ -725,7 +732,7 @@ def test_apply_corrects_a_task_only_when_every_patient_item_of_it_picked_the_sys
     printed = capsys.readouterr().out
     assert "tasks corrected: 1 of 2" in printed
     # the whole task set is copied; only hf's reference.yaml and timelines.yaml change
-    before, after = _files(tasks), _files(copy)
+    before, after = _files(tasks), _task_files(copy)
     assert set(after) == set(before)
     changed = {p for p in after if after[p] != before[p]}
     assert changed == {Path(HF.name) / "reference.yaml", Path(HF.name) / "timelines.yaml"}
@@ -761,7 +768,7 @@ def test_a_task_that_differs_on_the_full_data_only_is_corrected_through_its_conf
     _answer(out, key, {MORT.name: pick if pick != "unsure" else {key["items"][0]["id"]: "unsure"}})
     copy = tmp_path / "corrected"
     assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
-    before, after = _files(tasks), _files(copy)
+    before, after = _files(tasks), _task_files(copy)
     assert set(after) == set(before)
     assert {p for p in after if after[p] != before[p]} == ({Path(MORT.name) / "reference.yaml"}
                                                            if pick == "systems" else set())
@@ -771,6 +778,8 @@ def test_a_task_that_differs_on_the_full_data_only_is_corrected_through_its_conf
         assert (copy / MORT.name / "reference.yaml").read_text() == MORT_RUN
         assert corrections["corrected"][0]["hidden_patients_changed"] == []
     assert (corrections["corrected"] + corrections["left"])[0]["decided_by"] == "config item"
+    assert corrections["trigger"] == "full_data" and "preview" not in corrections        # a check on the full data
+    assert (copy / "corrections.json").read_bytes() == (out / "corrections.json").read_bytes()
 
 
 @pytest.mark.demo_data
@@ -788,12 +797,35 @@ def test_a_correction_that_changes_no_hidden_patient_keeps_timelines_yaml_as_it_
 @pytest.mark.demo_data
 def test_apply_carries_the_preview_stamp_of_a_check_on_the_demo(judged, tmp_path, capsys):
     tasks, out, key = judged                    # a development batch without full-data scores
-    assert key["preview"].startswith(fulldata.PREVIEW_STAMP)
+    assert key["preview"].startswith(fulldata.PREVIEW_STAMP) and key["trigger"] == "demo"
     _answer(out, key, {HF.name: "systems"})
     capsys.readouterr()
-    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")]) == 0
+    copy = tmp_path / "corrected"
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
     assert capsys.readouterr().out.startswith(key["preview"])
-    assert json.loads((out / "corrections.json").read_text())["preview"] == key["preview"]
+    corrections = json.loads((out / "corrections.json").read_text())
+    assert corrections["preview"] == key["preview"] and corrections["trigger"] == "demo"
+    # the copy holds the same file, where rescore --task-root and S3 find it
+    assert (copy / "corrections.json").read_bytes() == (out / "corrections.json").read_bytes()
+
+
+@pytest.mark.demo_data
+def test_apply_stamps_a_check_whose_key_json_records_no_trigger_as_a_check_on_the_demo(judged, tmp_path, capsys):
+    # key.json records no trigger when it was written before the check read the full data: such a check picked
+    # its tasks on the demo data
+    tasks, out, key = judged
+    (out / "key.json").write_text(json.dumps({k: v for k, v in key.items() if k not in ("trigger", "preview")}))
+    _answer(out, key, {HF.name: "systems"})
+    capsys.readouterr()
+    copy = tmp_path / "corrected"
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
+    printed = capsys.readouterr().out
+    corrections = json.loads((out / "corrections.json").read_text())
+    stamp = corrections["preview"]
+    assert list(corrections)[0] == "preview" and corrections["trigger"] == "demo"
+    assert stamp.startswith(fulldata.PREVIEW_STAMP + "\n") and "not by their rows on full MIMIC-IV" in stamp
+    assert "records no trigger" in stamp and printed.startswith(stamp)
+    assert (copy / "corrections.json").read_bytes() == (out / "corrections.json").read_bytes()
 
 
 @pytest.mark.demo_data
@@ -803,7 +835,7 @@ def test_the_reference_s_letter_or_no_answer_leaves_the_task(judged, tmp_path, c
     _answer(out, key, {HF.name: "reference", PLAIN.name: plain})
     copy = tmp_path / "corrected"
     assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(copy)]) == 0
-    assert _files(copy) == _files(tasks)
+    assert _task_files(copy) == _files(tasks)
     corrections = json.loads((out / "corrections.json").read_text())
     assert corrections["corrected"] == [] and len(corrections["left"]) == 2
     assert "tasks corrected: 0 of 2" in capsys.readouterr().out
