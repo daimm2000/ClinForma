@@ -78,3 +78,76 @@ key counts as positive if any of its rows is.
 - Checked on Dec 3 on the public MIMIC-IV demo with a dev task: all four steps ran end to end (labels in
   2 s; MEDS-Tab in 46 s for five definitions with 2 trials each). With only 10 held-out patients, the demo's
   AUCs mean nothing.
+
+# Full-data scoring
+
+Decided Dec 4: the reported result comes from full MIMIC-IV; the demo stays a development preview. A run is
+correct when its final config gives the same rows as the task's `reference.yaml` on full MIMIC-IV and the
+expected rows on every hidden patient. `python -m clinforma.eval.fullscore` does it in four steps: two on the
+development Mac without data, two on C2B2 through `guard.py` (`src/clinforma/eval/fullscore.py` documents every
+field). On the cluster no LLM is involved, and Howie submits the jobs.
+
+## Steps
+
+```bash
+# 1. Mac. The rows must record the hidden patients' result apart from the demo's (Score fields hidden_runs,
+#    hidden_pass, pre_audit_hidden_runs, pre_audit_hidden_pass, added Dec 4): rescore a batch scored before that.
+python -m clinforma.eval.rescore results/eval/<batch> --out results/eval/<batch>-r
+#    Export every distinct config of the batch once (final and first audited configs, and each task's reference),
+#    with a manifest. A held-out batch prints counts only.
+python -m clinforma.eval.fullscore export results/eval/<batch>-r --out results/fullscore/<batch>-r
+#    Commit results/fullscore/<batch>-r/ (configs and manifest only) and copy the code to the cluster.
+bash scripts/downstream/c2b2/sync_code.sh
+
+# 2. C2B2: the rows of every config on every shard, one slice of the configs per array task (8 by default).
+#    Resumable: submit the same command again after a failure; shards already written are skipped.
+sbatch --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
+    $C/code/current/scripts/downstream/c2b2/jobs/fullscore_labels.sbatch
+
+# 3. C2B2, when every array task's status file says "ok": true (or with --dependency=afterok:<array job id>).
+sbatch --export=ALL,NAME=<batch>-r,EXPORT_DIR=$C/code/current/results/fullscore/<batch>-r,MEDS_ROOT=$C/data/mimiciv_full \
+    $C/code/current/scripts/downstream/c2b2/jobs/fullscore_compare.sbatch
+#    Copy the scores file (aggregates only) to the Mac.
+scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
+
+# 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual.
+python -m clinforma.eval.fullscore apply results/eval/<batch>-r \
+    --scores results/fullscore/<batch>-r/full_scores.json --out results/eval/<batch>-full
+python -m clinforma.eval.confirm results/eval/<batch>-full
+```
+
+- **S1** (same-minute spans left out): the scores file holds both variants. Rescore the batch with
+  `--same-minute-free` and apply the same scores file to it with `--s1`.
+- **S3** (corrected references): rescore with `--task-root`, export that batch, and run steps 2 and 3 again.
+  Only the corrected references are new: the work folder keeps every config's rows by sha, so the other configs
+  are not run again.
+- To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
+  (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
+- `apply` refuses rows that lack the hidden-patient fields, configs that changed since the export, a config
+  without a score, and a reference that did not run on the full data. `fullscore.json` in the new batch
+  records the scores file's metadata and, per system, the demo-based status against the full-data status.
+
+## What leaves the cluster
+
+| Path (on C2B2) | Contents | Leaves the cluster? |
+|---|---|---|
+| `$WORK/fullscore-<dataset>/rows/<sha>/<split>/<shard>.parquet` | each config's rows (subject, prediction time, label) | never |
+| `$WORK/fullscore-<dataset>/errors.json`, `errors/`, `dataset.json` | per config that failed, the exception's class only; the dataset's path | never |
+| `$WORK/fullscore-<dataset>/.salt` | the digest key (owner-only); written nowhere else | never |
+| `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
+| `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
+| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9"; no subject id, no timestamp of the data | yes |
+
+`full_scores.json` holds, per task and config: whether it ran on every shard (else the exception's class),
+rows, subjects, positives, a salted digest of its rows, whether its rows equal the reference's, the rows only
+the reference has, only the config has and the label changes, Jaccard indices and label agreement, each again
+under S1; and the dataset's name and version fields, shard and subject counts, the export's batch, commit and
+manifest.
+
+## Time (checked Dec 4 on the public demo)
+
+- The dev batch `dev-m8f` (24 runs, 22 distinct configs, 3 shards): labels 1.9 s wall with 2 workers, compare
+  0.6 s. One config on the 80-subject train shard (0.9 M events) takes 0.04 s (median) in a warm process.
+- A full shard of MIMIC_IV_MEDS holds 1,000 subjects, so expect a few hundred shards and roughly 10 to 20 times
+  the demo shard's time per config and shard. With 8 array tasks of 8 workers, step 2 should take well under the
+  4-hour limit; start with the demo to check the memory per worker.

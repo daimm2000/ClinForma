@@ -574,6 +574,9 @@ def salt_key(work: str | Path) -> bytes:
             os.link(tmp, path)                  # atomic and exclusive: two jobs starting at once share one salt
         except FileExistsError:
             pass
+        except OSError:                         # a file system without hard links
+            if not path.exists():
+                os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
     text = path.read_text().strip()
@@ -938,7 +941,9 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     by: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by[cell(r)[0]].append(r)
-    for label, rs in by.items():
+    order = label_order(_batch_config(Path(out))) or []
+    for label in sorted(by, key=lambda lab: (order.index(lab) if lab in order else len(order), lab)):
+        rs = by[label]
         full = Counter(r["status"] for r in rs)
         demo = Counter(r.get("demo_status") for r in rs)
         print(f"{label}: {_n(len(rs), 'run')}; full data: " + ", ".join(f"{full[s]} {s}" for s in STATUSES)
