@@ -21,7 +21,9 @@ Classes
                     again.
 - ``crash_system``  no score; the process died on an exception that is not an infrastructure error. That holds
                     whatever the message names: an error that system code raised stays the system's when it quotes
-                    429, 503 or a limit ("index 503 is out of bounds", "step limit reached").
+                    429, 503 or a limit ("index 503 is out of bounds", "step limit reached"). Also an
+                    infrastructure failure without a score row that came back the same at the same place on a
+                    rerun although the provider was working (``repeated_system_failure``).
 - ``infra_missing`` no score; no usable run folder (the process died before or without a checkpoint, or was
                     killed), or the run died on an OS, connection or memory error.
 - ``unscored``      no score; the run itself ended (normally, at the cap or on a validation failure) and the
@@ -386,18 +388,29 @@ def _cell(rec: Mapping) -> tuple:
     return (rec.get("label"), rec.get("task_id"), rec.get("run_index", 0))
 
 
+def _left_saved_state(rec: Mapping) -> bool:
+    """True when an attempt's run saved how it ended (``stopped``), whether or not it was scored. A killed run, or
+    one that never started, saved nothing to compare; nor does a run stopped by the keyboard or by the spend cap say
+    anything about its own request."""
+    return rec.get("stopped") not in (None, "spend_cap") and not rec.get("interrupted")
+
+
 def same_failure(previous: Mapping | None, current: Mapping) -> bool:
-    """True when two attempt records show one failure twice: both scored, both ``infra``, ended at the same role
-    with the same message, and neither the message nor the replies say that the provider was unavailable.
+    """True when two attempt records show one failure twice: both infrastructure failures (``RERUN``) that left a
+    saved state, scored or not, ended at the same role with the same message, and neither the message nor the
+    replies say that the provider was unavailable.
+
+    A crash never has a score row (the orchestrator saves the state, then raises again), so a saved state is what
+    is asked for (analysis plan §9: infrastructure failures that left a saved state).
 
     The last condition matters. While a usage limit or an outage lasts, every rerun fails at the same call with
     the same words; that says nothing about the system and must stay a rerun, not become a failure. A limit
     message that came back as a reply leaves a validation error whose words do not mention a limit, so the
     record's ``limit_replies`` is looked at too.
     """
-    if not previous or previous.get("class") != "infra" or current.get("class") != "infra":
+    if not previous or previous.get("class") not in RERUN or current.get("class") not in RERUN:
         return False
-    if not (previous.get("scored") and current.get("scored")):
+    if not (_left_saved_state(previous) and _left_saved_state(current)):
         return False
     if previous.get("limit_replies") or current.get("limit_replies"):
         return False
@@ -430,8 +443,9 @@ def provider_answered_since(attempts: Iterable[Mapping], moment: datetime, cell:
 
 def repeated_system_failure(attempts: Iterable[Mapping], current: Mapping) -> bool:
     """True when ``current`` repeats the failure of the same cell's previous attempt and the provider is known to
-    have worked in between. Such an attempt is a ``system_error``: the error belongs to this cell's request (for
-    example a prompt the provider rejects every time), and it is not rerun again.
+    have worked in between. Such an attempt is a failure of the system: the error belongs to this cell's request
+    (for example a prompt the provider rejects every time), and it is not rerun again. With a score row it is a
+    ``system_error``; without one (a crash) it is ``crash_system``.
 
     ``attempts`` are the batch's earlier attempt records in file order. Without another cell's fresh reply after
     the previous attempt ended, nothing separates a failure of the system from an outage that is still on, and

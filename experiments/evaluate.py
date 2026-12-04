@@ -19,7 +19,9 @@ What an attempt was is decided by code from its run folder and its log (``clinfo
   record) and at most six attempts in all; an attempt that the keyboard interrupted is not held against it.
   When the provider's limit message came back as if it were the model's reply, llm.py has cached it; the runner
   renames those entries of the response cache to ``<key>.json.limit-reply``, so that the rerun asks again.
-- crash_system: the run died on an error of the system. No score row and no rerun: an incorrect run.
+- crash_system: the run died on an error of the system, or the same infrastructure failure without a score row
+  (a crash that left its saved state) came back at the same place while the provider was working. No score row
+  and no rerun: an incorrect run.
 - unscored: the run ended but its process died before the score was written. No rerun: ``--score-unscored
   <folder>`` scores the saved state of each such run (analysis plan §9) and appends the row the run would have
   written, with the attempt's number and return code and with ``scored_later``. It starts no system and no
@@ -626,9 +628,9 @@ class Runner:
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls in failures.RERUN and end is not None and end.limit_reply_keys:
                 rec["cache_entries_set_aside"] = set_aside_limit_replies(paths.cache_dir(), end.limit_reply_keys)
-            if cls == "infra" and row is not None and failures.repeated_system_failure(self.attempts, rec):
+            if cls in failures.RERUN and failures.repeated_system_failure(self.attempts, rec):
                 rec["repeat_of"] = [a for a in self.attempts if cell_of(a) == cell_of(rec)][-1].get("attempt")
-                rec["class"] = cls = "system_error"
+                rec["class"] = cls = "system_error" if row is not None else "crash_system"
             if cls in failures.KEPT:                # the row first: a row without a record is still a settled cell
                 row.update(label=job.entry.label, task_set=self.cfg["task_set"], returncode=rc,
                            attempt=job.attempt, failure_class=cls)

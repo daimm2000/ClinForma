@@ -584,24 +584,41 @@ def test_endings_written_by_the_real_orchestrator(tmp_path, monkeypatch):
 def _attempt(cell=("fixed", "t1", 0), attempt=1, cls="infra", started="2026-12-06T10:00:00", seconds=60.0, **kw):
     label, task, run_index = cell
     rec = {"label": label, "task_id": task, "run_index": run_index, "attempt": attempt, "class": cls, "scored": True,
-           "started": started, "seconds": seconds, "error": "LLMError: claude CLI error (success): Prompt is too long",
-           "end_role": "planner", "calls": 3, "calls_cached": 0}
+           "started": started, "seconds": seconds, "stopped": "error",
+           "error": "LLMError: claude CLI error (success): Prompt is too long", "end_role": "planner", "calls": 3,
+           "calls_cached": 0}
     rec.update(kw)
     return rec
 
 
-def test_same_failure_needs_the_same_role_and_message_on_two_scored_infra_attempts():
+def test_same_failure_needs_the_same_role_and_message_on_two_infrastructure_failures_that_left_a_saved_state():
     first, second = _attempt(), _attempt(attempt=2, started="2026-12-06T12:00:00")
     assert failures.same_failure(first, second)
     assert not failures.same_failure(first, _attempt(attempt=2, end_role="implementer"))
     assert not failures.same_failure(first, _attempt(attempt=2, error="LLMError: claude CLI error (success): Execution error"))
-    assert not failures.same_failure(_attempt(scored=False), second)
-    assert not failures.same_failure(_attempt(cls="infra_missing"), second)
     assert not failures.same_failure(None, second)
     assert not failures.same_failure(_attempt(error=None), _attempt(attempt=2, error=None))
     # ids and times inside the message do not make two failures different
     assert failures.same_failure(_attempt(error="LLMError: x request_id req_011CSHoEeqs5C35K2UUqR7Fy"),
                                  _attempt(attempt=2, error="LLMError: x request_id req_022ZZtopq5C35K2UUqR7Fy"))
+    # a score row is not needed: a crash leaves none, but its saved state tells where and how it ended (plan §9)
+    assert failures.same_failure(_attempt(scored=False), second) and failures.same_failure(first, _attempt(scored=False))
+    assert failures.same_failure(_attempt(cls="infra_missing"), _attempt(attempt=2, cls="infra_missing"))
+    # no saved state (killed, or never started), the spend cap, the keyboard, or a class that is no rerun
+    for other in (_attempt(stopped=None), _attempt(stopped="spend_cap"), _attempt(interrupted=True),
+                  _attempt(cls="crash_system"), _attempt(cls="complete"), _attempt(cls="system_error")):
+        assert not failures.same_failure(other, second) and not failures.same_failure(first, {**other, "attempt": 2}), other
+
+
+def test_a_crash_without_a_score_row_can_be_the_same_failure_twice():
+    # the same crash inside the model call, or the same memory error, at the same place (review finding 1/4)
+    for crash in (dict(cls="infra", stopped="crash", error="RuntimeError: the reply stream ended early"),
+                  dict(cls="infra_missing", stopped="crash", error="MemoryError", end_role="implementer")):
+        first = _attempt(scored=False, calls=4, **crash)
+        second = _attempt(attempt=2, started="2026-12-06T12:00:00", scored=False, calls=4, **crash)
+        between = _attempt(("single", "t2", 0), cls="complete", started="2026-12-06T10:05:00", calls=9)
+        assert failures.same_failure(first, second) and failures.repeated_system_failure([first, between], second)
+        assert not failures.repeated_system_failure([first], second)        # nothing shows the provider was up
 
 
 def test_rejected_limit_messages_are_never_the_same_failure():

@@ -526,6 +526,25 @@ def test_the_same_error_at_the_same_place_twice_is_a_system_error(lab):
     assert "0 runs to do" in lab.run()[1] and len(lab.started()) == 5
 
 
+def test_the_same_crash_at_the_same_place_twice_is_a_system_crash(lab):
+    # a crash leaves no score row but a saved state: repeated while the provider worked, it is the system's own
+    # failure, and as it has no row it is crash_system (review finding 1/4)
+    lab.plan({"single/t1/r0": [{"end": "crash", "error": "RuntimeError: the reply stream ended early",
+                                "in_model_call": True}],
+              "fixed/t2/r0": [{"end": "crash", "error": "MemoryError"}]})
+    code, out = lab.run()               # the other cells get fresh replies in between
+    assert code == 1 and [a["class"] for a in lab.of("single", "t1")] == ["infra"]
+    assert [a["class"] for a in lab.of("fixed", "t2")] == ["infra_missing"]
+    code, out = lab.run()
+    assert code == 0 and "crash_system 2" in out
+    for label, task in (("single", "t1"), ("fixed", "t2")):
+        last = lab.of(label, task)[-1]
+        assert (last["class"], last["repeat_of"], last["attempt"], last["scored"]) == ("crash_system", 1, 2, False)
+    assert len(lab.rows()) == 2 and {cell(r) for r in lab.rows()} == {("fixed", "t1", 0), ("single", "t2", 0)}
+    code, out = lab.run()
+    assert code == 0 and "0 runs to do" in out and len(lab.started()) == 6
+
+
 def test_proof_that_the_provider_worked_can_come_from_the_same_session(lab):
     lab.plan({"single/t2/r0": ["reject"]})
     lab.run("--only-tasks", "t2", "--only-systems", "single")       # the failing cell alone
