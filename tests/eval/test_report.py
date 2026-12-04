@@ -63,12 +63,36 @@ def test_write_report_files(tmp_path):
         assert (tmp_path / f).stat().st_size > 10_000
 
 
+NO_RESULTS = Path(__file__) / "a-test-writes-no-real-results"      # below a file: nothing can be created there
+
+
+def no_real_run(*args, **kwargs):
+    raise AssertionError("a test must not start a real run (python -m clinforma.run)")
+
+
 def load_evaluate():
+    """The runner as a module that can start no real run and write nothing into the repository's results folder,
+    whatever a test or a bug in the runner does (the guard of tests/test_evaluate.py): ``command`` raises and
+    ``RESULTS`` lies below a file. The function that builds a run's command line, which these tests check, is kept
+    as ``build_command``; it only returns a list and starts nothing."""
     spec = importlib.util.spec_from_file_location("evaluate", REPO_ROOT / "experiments" / "evaluate.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["evaluate"] = mod          # dataclasses resolve annotations through sys.modules
     spec.loader.exec_module(mod)
+    mod.build_command = mod.command
+    mod.command, mod.RESULTS = no_real_run, NO_RESULTS
     return mod
+
+
+def test_the_runner_as_these_tests_load_it_can_start_no_real_run_and_write_no_real_results():
+    ev = load_evaluate()
+    job = ev.Job(ev.parse_systems(["single"])[0], Path("t1"), "t1", 0)
+    with pytest.raises(AssertionError, match="real run"):
+        ev.command(job, {}, Path("s.json"))
+    assert ev.RESULTS.parent.is_file()
+    with pytest.raises(OSError):                # nothing can be created below a file
+        ev.RESULTS.mkdir(parents=True)
+    assert ev.build_command(job, {}, Path("s.json"))[1:3] == ["-m", "clinforma.run"]
 
 
 def test_evaluate_builds_one_command_per_run_with_shared_caps():
@@ -78,7 +102,7 @@ def test_evaluate_builds_one_command_per_run_with_shared_caps():
     cfg = {"llm": {"provider": "claude_code", "effort": "low"}, "caps": {"token_cap": 600000, "max_questions": 4},
            "tools": "mcp"}
     task = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
-    cmds = [ev.command(ev.Job(e, task, task.name, 0), cfg, Path("/tmp/s.json")) for e in entries]
+    cmds = [ev.build_command(ev.Job(e, task, task.name, 0), cfg, Path("/tmp/s.json")) for e in entries]
     assert all(c[c.index("--token-cap") + 1] == "600000" for c in cmds)
     assert cmds[0][cmds[0].index("--max-questions") + 1] == "4"
     assert cmds[1][cmds[1].index("--max-questions") + 1] == "0" and cmds[1][cmds[1].index("--system") + 1] == "adaptive"
@@ -92,7 +116,8 @@ def test_evaluate_passes_the_user_mode_only_when_set():
     ev = load_evaluate()
     entries = ev.parse_systems(["adaptive", {"label": "adaptive-no-answers", "system": "adaptive", "user": "no-answers"}])
     task = REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
-    cmds = [ev.command(ev.Job(e, task, task.name, 0), {"caps": {"max_questions": 4}}, Path("/tmp/s.json")) for e in entries]
+    cmds = [ev.build_command(ev.Job(e, task, task.name, 0), {"caps": {"max_questions": 4}}, Path("/tmp/s.json"))
+            for e in entries]
     assert "--user" not in cmds[0]
     assert cmds[1][cmds[1].index("--user") + 1] == "no-answers"
     assert cmds[0][cmds[0].index("--max-questions") + 1] == cmds[1][cmds[1].index("--max-questions") + 1] == "4"
