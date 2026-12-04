@@ -824,6 +824,11 @@ def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, m
 
 @pytest.mark.demo_data
 def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
+    # the gate's checked runs come from the saved states, as in the m8f fixture
+    if not runs_dir().is_dir():
+        pytest.skip("no saved runs (results/runs)")
+    if any(not (runs_dir() / r["run_id"] / "state.json").is_file() for r in read_rows(M8F)):
+        pytest.skip("saved runs of dev-m8f are missing")
     batch = tmp_path / "dev-m8f-old"
     batch.mkdir()
     for name in ("scores.jsonl", "config.resolved.yaml"):
