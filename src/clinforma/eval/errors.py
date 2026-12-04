@@ -34,7 +34,7 @@ log. (Batches analysed before these two outputs were renamed still hold an older
 old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``). Each final config is
 evaluated against the task folder as it is now; when that gives a run another status than its score row holds, a
 note says how many such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored
-batch is analysed the way it was scored: with the task folders and the demo subjects its ``rescore.json`` names.
+batch is analysed the way it was scored: with the task folders and the demo spans its ``rescore.json`` names.
 
 The analysis needs the saved state of every wrong run (``results/runs/<run_id>/state.json``). When one is missing
 it stops and writes nothing. ``--allow-missing`` goes on instead: the wrong runs that have a state are analysed,
@@ -57,7 +57,7 @@ from pathlib import Path
 
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows, rescore_info
-from clinforma.eval.scorer import evaluate_config, prepare, question_credit
+from clinforma.eval.scorer import Span, evaluate_config, prepare, question_credit, same_minute_spans
 from clinforma.paths import REPO_ROOT, runs_dir
 
 NO_STATE = "no_saved_state"
@@ -133,13 +133,13 @@ def run_category(runs: bool, causes: dict[str, str], hidden_equal: bool | None, 
 
 
 def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
-                exclude_demo_subjects: Iterable[int] | None = None) -> dict:
+                exclude_demo_spans: Iterable[Span] | None = None) -> dict:
     """One wrong run: its category, and the cause of each decision point its failing patients probe.
 
-    ``exclude_demo_subjects`` evaluates the config under that variant of the metric (``scorer.prepare``); the
+    ``exclude_demo_spans`` evaluates the config under that variant of the metric (``scorer.prepare``); the
     default is the strict metric.
     """
-    ev = evaluate_config(prepare(task, exclude_demo_subjects), final_config)
+    ev = evaluate_config(prepare(task, exclude_demo_spans), final_config)
     probes = {p.subject_id: set(p.probes) for p in task.timelines.patients}
     failing, shared = implicated_keys([int(sid) for sid in ev.hidden_diffs], probes) if ev.runs else (set(), set())
     matched = row.get("asked_matched") or {}
@@ -185,22 +185,31 @@ def _state_file(row: dict) -> Path:
     return runs_dir() / str(row.get("run_id")) / "state.json"
 
 
-def scored_against(batch_dir: str | Path) -> tuple[Path | None, list[int]]:
+def scored_against(batch_dir: str | Path) -> tuple[Path | None, list[Span]]:
     """How the rows of a batch were scored, from the ``rescore.json`` of a rescored batch: the folder that held
-    the task folders (None: the folder each row's task set names) and the demo subjects left out of the demo
-    comparison (none: the strict metric). A batch that was not rescored gives ``(None, [])``."""
+    the task folders (None: the folder each row's task set names) and the spans whose demo rows the demo
+    comparison left out (none: the strict metric). A batch that was not rescored gives ``(None, [])``.
+
+    A batch rescored before S1 left out spans recorded whole subjects (``excluded_demo_subjects``); it is analysed
+    with the spans of those subjects, and its rows then disagree with the analysis (``stale_note``) until it is
+    rescored again."""
     info = rescore_info(batch_dir) or {}
     root = Path(info["task_root"]) if info.get("task_root") else None
     if root is not None and not root.is_absolute():
         root = REPO_ROOT / root
-    return root, [int(s) for s in (info.get("variant") or {}).get("excluded_demo_subjects") or []]
+    variant = info.get("variant") or {}
+    spans = [Span.from_json(d) for d in variant.get("excluded_demo_spans") or []]
+    subjects = {int(s) for s in variant.get("excluded_demo_subjects") or []}
+    if subjects and not spans:
+        spans = [sp for sp in same_minute_spans() if sp.subject_id in subjects]
+    return root, spans
 
 
 def analyse_rows(rows: list[dict], task_root: Path | None = None,
-                 exclude_demo_subjects: Iterable[int] | None = None, allow_missing: bool = False) -> list[dict]:
+                 exclude_demo_spans: Iterable[Span] | None = None, allow_missing: bool = False) -> list[dict]:
     """One record per wrong run among the rows, in their order.
 
-    ``task_root`` and ``exclude_demo_subjects`` say how the rows were scored when that differs from the default
+    ``task_root`` and ``exclude_demo_spans`` say how the rows were scored when that differs from the default
     (see ``scored_against``): task folders taken from ``task_root/<task_id>``, and a variant of the metric.
 
     Raises AnalysisError when the saved state of a wrong run is gone: its final config is what gets analysed, and
@@ -223,7 +232,7 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
         if folder not in tasks:
             tasks[folder] = load_task(folder)
         state = json.loads(_state_file(r).read_text())
-        out.append(analyse_run(r, tasks[folder], state.get("final_config"), exclude_demo_subjects or None))
+        out.append(analyse_run(r, tasks[folder], state.get("final_config"), exclude_demo_spans or None))
     return out
 
 

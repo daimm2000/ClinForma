@@ -20,9 +20,10 @@ A score row also records what is needed to check the claims made about a batch f
   ``tokens_replayed_within_run``, ``tokens_spent``): a prompt repeated inside a run is answered from the cache
   and metered again, although nothing was spent on it.
 
-``exclude_demo_subjects`` gives a sensitivity variant of the metric: the named demo subjects are left out of
-both the reference's and the config's demo rows before they are compared (``same_minute_subjects`` names the
-subjects of one known artifact). The default leaves nobody out; that strict metric is the primary one.
+``exclude_demo_spans`` gives a sensitivity variant of the metric (S1, plan §8): the demo rows of a subject whose
+prediction time lies in one of the given spans are left out of both the reference's and the config's demo rows
+before they are compared (``same_minute_spans`` gives the spans of one known artifact). The subject's other rows
+stay. The default leaves no row out; that strict metric is the primary one.
 
 ``Score.details`` holds per-patient diffs on the hidden patients. Batch runs on held-out tasks
 must print only aggregate numbers (CLAUDE.md hard rule 2).
@@ -36,6 +37,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -60,7 +62,30 @@ Status = Literal["correct", "runs_but_wrong", "failed"]
 SPECIALIST_ROLE = "specialist:"
 
 # The end of a stay and the start of a stay of the same kind: the event pairs of finding CV1.
-SAME_MINUTE_PAIRS = (("HOSPITAL_DISCHARGE//", "HOSPITAL_ADMISSION//"), ("ICU_DISCHARGE//", "ICU_ADMISSION//"))
+SAME_MINUTE_PAIRS = (("hospital", "HOSPITAL_DISCHARGE//", "HOSPITAL_ADMISSION//"),
+                     ("icu", "ICU_DISCHARGE//", "ICU_ADMISSION//"))
+
+
+@dataclass(frozen=True, order=True)
+class Span:
+    """The demo rows of one subject whose prediction time lies from ``start`` to ``end``, both included."""
+
+    subject_id: int
+    start: datetime
+    end: datetime
+    kind: str = "hospital"                   # the kind of the two stays: hospital or icu
+
+    def holds(self, subject_id: int, time: datetime) -> bool:
+        return subject_id == self.subject_id and self.start <= time <= self.end
+
+    def to_json(self) -> dict:
+        return {"subject_id": self.subject_id, "start": self.start.isoformat(sep=" "),
+                "end": self.end.isoformat(sep=" "), "kind": self.kind}
+
+    @classmethod
+    def from_json(cls, d: dict) -> "Span":
+        return cls(int(d["subject_id"]), datetime.fromisoformat(str(d["start"])),
+                   datetime.fromisoformat(str(d["end"])), str(d.get("kind") or "hospital"))
 
 
 @dataclass
@@ -69,64 +94,82 @@ class TaskEval:
     ref_demo: Counter
     hidden_path: str
     expected: Counter
-    excluded: frozenset[int] = frozenset()   # demo subjects left out of the reference's and of every config's demo rows
+    excluded: frozenset[Span] = frozenset()  # spans whose rows the reference's and every config's demo rows lose
+    ref_rows_excluded: int = 0               # reference demo rows those spans removed
     _cache: dict = field(default_factory=dict)
 
 
 _PREPARED: dict[str, TaskEval] = {}
 
 
-def _subjects(ids: Iterable[int] | None) -> frozenset[int]:
-    return frozenset(int(i) for i in ids or ())
+def _spans(spans: Iterable[Span] | None) -> frozenset[Span]:
+    return frozenset(spans or ())
 
 
-def without_subjects(rows: Counter, excluded: frozenset[int]) -> Counter:
-    """``rows`` without the rows of the given subjects."""
-    if not excluded:
+def without_spans(rows: Counter, spans: Iterable[Span]) -> Counter:
+    """``rows`` without the rows whose subject and prediction time lie in one of the spans."""
+    spans = tuple(spans)
+    if not spans:
         return rows
-    return Counter({k: n for k, n in rows.items() if k[0] not in excluded})
+    return Counter({k: n for k, n in rows.items() if not any(sp.holds(k[0], k[1]) for sp in spans)})
+
+
+def same_minute_spans(data_path: str | Path | None = None) -> list[Span]:
+    """The spans of S1 (plan §8): for every subject with a hospital discharge and a hospital admission at the same
+    minute, or an ICU discharge and an ICU admission at the same minute, the time from the admission of the stay
+    that ends at that minute to the discharge of the stay that starts at it (default: the demo data, where public
+    subject 10002930 has one such minute, 2197-04-08 19:37, between two hospital stays).
+
+    ACES merges events that share a timestamp. For such a transfer an admission-triggered config and a
+    discharge-triggered config of the same task then emit different rows for the two stays, so a correct run can
+    be scored wrong only because its structure differs from the reference's (finding CV1). The sensitivity
+    variant leaves the rows whose prediction time lies in a span out of both row sets (``exclude_demo_spans``).
+
+    Times are compared after truncation to the minute, which is the pre-registered wording. The stay that ends at
+    the minute began at the subject's last admission of that kind before the minute, and the stay that starts at
+    it ends at the first discharge of that kind after the minute; without one, the span stops at the minute
+    itself. Spans come sorted by subject and time.
+    """
+    events = pl.read_parquet(Path(data_path) if data_path else demo_data_path(), columns=["subject_id", "time", "code"])
+    events = events.filter(pl.col("time").is_not_null()).with_columns(pl.col("time").dt.truncate("1m").alias("minute"))
+    out: set[Span] = set()
+    for kind, leave, enter in SAME_MINUTE_PAIRS:
+        ends = events.filter(pl.col("code").str.starts_with(leave)).select("subject_id", "time", "minute")
+        starts = events.filter(pl.col("code").str.starts_with(enter)).select("subject_id", "time", "minute")
+        shared = ends.select("subject_id", "minute").unique().join(
+            starts.select("subject_id", "minute").unique(), on=["subject_id", "minute"])
+        for sid, minute in shared.iter_rows():
+            before = starts.filter((pl.col("subject_id") == sid) & (pl.col("minute") < minute))["time"]
+            after = ends.filter((pl.col("subject_id") == sid) & (pl.col("minute") > minute))["time"]
+            start = before.max() if len(before) else minute
+            end = after.min() if len(after) else minute + timedelta(minutes=1) - timedelta(microseconds=1)
+            out.add(Span(int(sid), start, end, kind))
+    return sorted(out)
 
 
 def same_minute_subjects(data_path: str | Path | None = None) -> set[int]:
-    """Subjects with a hospital discharge and a hospital admission at the same minute, or an ICU discharge and an
-    ICU admission at the same minute (default: the demo data, where public subject 10002930 is the only one).
-
-    ACES merges events that share a timestamp. For such a transfer an admission-triggered config and a
-    discharge-triggered config of the same task then emit different rows, so a correct run can be scored wrong
-    only because its structure differs from the reference's (finding CV1). The artifact tests no decision point,
-    so the sensitivity variant leaves these subjects out of both row sets (``exclude_demo_subjects``).
-
-    Times are compared after truncation to the minute, which is the pre-registered wording. ACES itself merges
-    only identical timestamps; on the demo data both readings give the same subject.
-    """
-    events = pl.read_parquet(Path(data_path) if data_path else demo_data_path(), columns=["subject_id", "time", "code"])
-    events = events.filter(pl.col("time").is_not_null()).with_columns(pl.col("time").dt.truncate("1m"))
-
-    def minutes(prefix: str) -> pl.DataFrame:
-        return events.filter(pl.col("code").str.starts_with(prefix)).select("subject_id", "time").unique()
-
-    out: set[int] = set()
-    for leave, enter in SAME_MINUTE_PAIRS:
-        out |= set(minutes(leave).join(minutes(enter), on=["subject_id", "time"])["subject_id"].to_list())
-    return out
+    """The subjects that have a span of ``same_minute_spans``."""
+    return {sp.subject_id for sp in same_minute_spans(data_path)}
 
 
-def prepare(task: TaskFolder, exclude_demo_subjects: Iterable[int] | None = None) -> TaskEval:
+def prepare(task: TaskFolder, exclude_demo_spans: Iterable[Span] | None = None) -> TaskEval:
     """Reference rows on the demo data and the hidden patients' parquet file (cached per process).
 
-    ``exclude_demo_subjects`` prepares a sensitivity variant: those subjects' rows are left out of the
-    reference's demo rows, and ``evaluate_config`` leaves them out of every config's demo rows too. Each set of
-    subjects is cached apart, so the strict metric and a variant can be scored in one process.
+    ``exclude_demo_spans`` prepares a sensitivity variant: the reference's demo rows lose the rows in those spans,
+    and ``evaluate_config`` removes them from every config's demo rows too. Each set of spans is cached apart, so
+    the strict metric and a variant can be scored in one process.
     """
-    excluded = _subjects(exclude_demo_subjects)
+    excluded = _spans(exclude_demo_spans)
     key = f"{task.path.resolve()}::{hash(task.reference_yaml)}"
     if excluded:
-        key += "::without " + ",".join(str(s) for s in sorted(excluded))
+        key += "::without " + ";".join(json.dumps(sp.to_json(), sort_keys=True) for sp in sorted(excluded))
     if key in _PREPARED:
         return _PREPARED[key]
     if excluded:  # the strict entry already holds the reference's rows and the hidden patients' file
         strict = prepare(task)
-        te = TaskEval(task, without_subjects(strict.ref_demo, excluded), strict.hidden_path, strict.expected, excluded)
+        ref = without_spans(strict.ref_demo, excluded)
+        te = TaskEval(task, ref, strict.hidden_path, strict.expected, excluded,
+                      sum(strict.ref_demo.values()) - sum(ref.values()))
     else:
         ref = row_counter(run_aces_df(task.reference_yaml, demo_data_path()))
         out = str(Path(tempfile.mkdtemp(prefix="clinforma_hidden_")) / "hidden.parquet")
@@ -148,6 +191,7 @@ class ConfigEval(BaseModel):
     demo_rows: int | None = None
     demo_positive: int | None = None
     hidden_failed: int | None = None
+    demo_rows_excluded: int | None = None   # the config's demo rows that the excluded spans removed
     hidden_diffs: dict[int, str] = Field(default_factory=dict)
 
     @property
@@ -160,19 +204,20 @@ class ConfigEval(BaseModel):
 
 
 def evaluate_config(te: TaskEval, config_yaml: str | None,
-                    exclude_demo_subjects: Iterable[int] | None = None) -> ConfigEval:
+                    exclude_demo_spans: Iterable[Span] | None = None) -> ConfigEval:
     """Run a config on the demo data and on the hidden patients; compare its rows with the reference's and the
     expected ones.
 
-    The demo comparison leaves out the subjects ``te`` was prepared without. Passing ``exclude_demo_subjects``
-    scores under that set instead, whatever ``te`` was prepared with (an empty set is the strict metric): the
-    reference rows then come from ``prepare`` with the same set, so both row sets always lose the same subjects.
+    The demo comparison leaves out the rows in the spans ``te`` was prepared without. Passing
+    ``exclude_demo_spans`` scores under that set instead, whatever ``te`` was prepared with (an empty set is the
+    strict metric): the reference rows then come from ``prepare`` with the same set, so both row sets always lose
+    the rows in the same spans.
     """
-    if exclude_demo_subjects is not None and _subjects(exclude_demo_subjects) != te.excluded:
-        te = prepare(te.task, exclude_demo_subjects)
+    if exclude_demo_spans is not None and _spans(exclude_demo_spans) != te.excluded:
+        te = prepare(te.task, exclude_demo_spans)
     if not config_yaml or not config_yaml.strip():
         return ConfigEval(runs=False, error="no config")
-    ck = hash(config_yaml)  # one TaskEval holds one set of excluded subjects, so its cache is that variant's alone
+    ck = hash(config_yaml)  # one TaskEval holds one set of excluded spans, so its cache is that variant's alone
     if ck in te._cache:
         return te._cache[ck]
     try:
@@ -183,7 +228,8 @@ def evaluate_config(te: TaskEval, config_yaml: str | None,
     except Exception as e:  # anything else is also a failed config
         out = ConfigEval(runs=False, error=f"{type(e).__name__}: {e}"[:500])
     else:
-        dc = without_subjects(row_counter(demo), te.excluded)
+        all_demo = row_counter(demo)
+        dc = without_spans(all_demo, te.excluded)
         diffs = per_patient_diffs(hidden, te.task.timelines)
         stray = {k: n for k, n in row_counter(hidden).items()
                  if k[0] not in {p.subject_id for p in te.task.timelines.patients}}
@@ -195,6 +241,7 @@ def evaluate_config(te: TaskEval, config_yaml: str | None,
             demo_rows=sum(dc.values()),
             demo_positive=sum(n for (_, _, lab), n in dc.items() if lab),
             hidden_failed=len(diffs),
+            demo_rows_excluded=sum(all_demo.values()) - sum(dc.values()),
             hidden_diffs={sid: d.summary() for sid, d in diffs.items()},
         )
     te._cache[ck] = out
@@ -222,7 +269,9 @@ class Score(BaseModel):
     hidden_failed: int | None = None
     error: str | None = None                # why the final config failed, else why the run stopped
     run_error: str | None = None            # why the run itself stopped (the state's error), whatever the config did
-    demo_subjects_excluded: int = 0         # demo subjects left out of both row sets (0: the strict metric)
+    demo_spans_excluded: int = 0            # S1 spans whose demo rows both row sets lost (0: the strict metric)
+    ref_rows_excluded: int = 0              # ... the reference's demo rows they removed (``ref_rows`` is after it)
+    demo_rows_excluded: int | None = None   # ... the final config's demo rows they removed (None: it did not run)
     # clarification
     must_ask: list[str] = Field(default_factory=list)
     asked: list[str] = Field(default_factory=list)
@@ -456,12 +505,12 @@ def _cache_fields(cache: CacheUse | None, tokens: int) -> dict:
     }
 
 
-def score_run(task: TaskFolder, state: RunState, exclude_demo_subjects: Iterable[int] | None = None) -> Score:
+def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Span] | None = None) -> Score:
     """Score one finished run against its task folder.
 
-    ``exclude_demo_subjects`` scores the sensitivity variant of ``prepare``; the default is the strict metric.
+    ``exclude_demo_spans`` scores the sensitivity variant of ``prepare``; the default is the strict metric.
     """
-    te = prepare(task, exclude_demo_subjects)
+    te = prepare(task, exclude_demo_spans)
     fin = evaluate_config(te, state.final_config)
     asked = [q.draft.key for q in state.questions]
     answers = [q.answer for q in state.questions]
@@ -494,7 +543,8 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_subjects: Iterable
         jaccard=fin.jaccard, demo_rows=fin.demo_rows, demo_positive=fin.demo_positive,
         ref_rows=sum(te.ref_demo.values()), ref_positive=sum(n for (_, _, lab), n in te.ref_demo.items() if lab),
         hidden_failed=fin.hidden_failed, error=fin.error or state.error, run_error=state.error,
-        demo_subjects_excluded=len(te.excluded),
+        demo_spans_excluded=len(te.excluded), ref_rows_excluded=te.ref_rows_excluded,
+        demo_rows_excluded=fin.demo_rows_excluded,
         must_ask=[m.key for m in task.must_ask], asked=asked, asked_matched=matched,
         n_questions=len(asked), n_rejected=len(state.rejected_questions), recall=recall, precision=precision,
         **question_credit(task, asked, matched, answers),

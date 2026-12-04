@@ -15,10 +15,11 @@ It never writes into the batch it reads. ``--out`` must be a new or empty folder
   is not a Score field). A row whose run folder is gone cannot be rescored and is copied as it was;
 - ``config.resolved.yaml``: a copy of the batch's (with ``--only-labels``, its ``systems`` list keeps only those
   labels, so the runs the new batch plans are the runs it holds);
-- ``rescore.json``: where the rows came from, how they were scored (the task root and the variant), how many
-  were rescored or copied, for every Score field the source rows already had, in how many rows its value
-  changed, and how many runs the batch runner attempted that have no score row (``runs_without_row``). The
-  error analysis reads it to analyse the new batch the way it was scored;
+- ``rescore.json``: where the rows came from, how they were scored (the task root and the variant, with the
+  spans it left out), how many were rescored or copied, for every Score field the source rows already had, in
+  how many rows its value changed, the rows whose status changed (``verdict_changes``: label, task, run index,
+  old and new status), and how many runs the batch runner attempted that have no score row
+  (``runs_without_row``). The error analysis reads it to analyse the new batch the way it was scored;
 - ``attempts.jsonl`` and ``errors.jsonl``: the batch runner's own lines about its attempts and its crashed runs,
   when the batch has them (with ``--only-labels``, the lines of those labels). A run that crashed has no score
   row, so without them the new folder could not tell that the run was ever tried;
@@ -28,9 +29,13 @@ Options:
 
 - ``--task-root DIR`` takes every task folder from ``DIR/<task_id>``, instead of the folder each row's ``task_set``
   names (the rule of ``eval/errors.py``). Use it to score against a corrected copy of the tasks.
-- ``--same-minute-free`` leaves the demo subjects with a discharge and an admission in the same minute out of the
-  demo comparison (``scorer.same_minute_subjects``). On such a subject two faithful configs for one task give
-  different rows only because they are built differently, so this variant shows how many verdicts rest on that.
+- ``--same-minute-free`` is S1 (plan §8): for every demo subject with a discharge and an admission of the same
+  kind in the same minute, the rows whose prediction time lies from the admission of the stay that ends at that
+  minute to the discharge of the stay that starts at it are left out of the reference's and the config's demo rows
+  (``scorer.same_minute_spans``); the subject's other rows stay. On such stays two faithful configs for one task
+  give different rows only because they are built differently, so this variant shows how many verdicts rest on
+  that. Each rescored row records how many reference and config rows were left out (``ref_rows_excluded``,
+  ``demo_rows_excluded``).
 - ``--only-labels`` keeps and rescores the rows of these system labels only. The other rows are left out of the
   new batch, so every row in it is scored by the same code against the same task folders.
 
@@ -55,13 +60,18 @@ from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.errors import task_folder
 from clinforma.eval.report import write_report
 from clinforma.eval.rows import RESCORE_INFO, Cell, cell, is_heldout, library_messages_silenced, read_rows
-from clinforma.eval.scorer import Score, same_minute_subjects, score_run
+from clinforma.eval.scorer import Score, Span, same_minute_spans, score_run
 from clinforma.orchestrator import git_commit
 from clinforma.paths import REPO_ROOT, runs_dir
 from clinforma.state import RunState
 
 SCORE_FIELDS = tuple(f for f in Score.model_fields if f != "details")
 """What a score row holds of a Score: every field but the per-patient details, which stay in the run folder."""
+
+
+RETIRED_FIELDS = ("demo_subjects_excluded",)
+"""Score fields that no longer exist: a source row that has one does not carry it into the rescored row, where it
+would describe a metric the row was not scored with (S1 left out whole subjects before it left out spans)."""
 
 
 RUNNER_LOGS = ("attempts.jsonl", "errors.jsonl")
@@ -100,6 +110,11 @@ class Rescored:
         """Per field, the number of rows whose value changed (fields in Score order; unchanged fields left out)."""
         return _by_field(self.changes)
 
+    def verdict_changes(self) -> list[dict]:
+        """The rows whose status changed, in source order: label, task, run index, old and new status."""
+        return [{"label": c.cell[0], "task_id": c.cell[1], "run_index": c.cell[2], "old": c.old, "new": c.new}
+                for c in self.changes if c.field == "status"]
+
     def changed_by_label(self) -> dict[str, dict[str, int]]:
         """The same counts for each system label that has a changed row."""
         labels = sorted({c.cell[0] for c in self.changes})
@@ -137,16 +152,16 @@ def changed_fields(old: dict, new: dict) -> list[str]:
 
 
 def rescore_row(row: dict, task: TaskFolder, state: RunState,
-                exclude_demo_subjects: Iterable[int] | None = None) -> dict:
+                exclude_demo_spans: Iterable[Span] | None = None) -> dict:
     """A row scored again from the run's saved state; what the batch runner added to the old row is kept."""
-    score = score_run(task, state, exclude_demo_subjects=exclude_demo_subjects)
+    score = score_run(task, state, exclude_demo_spans=exclude_demo_spans)
     new = json.loads(score.model_dump_json(exclude={"details"}))
-    new.update((k, v) for k, v in row.items() if k not in Score.model_fields)
+    new.update((k, v) for k, v in row.items() if k not in Score.model_fields and k not in RETIRED_FIELDS)
     return new
 
 
 def rescore_rows(rows: list[dict], *, task_root: str | Path | None = None,
-                 exclude_demo_subjects: Iterable[int] | None = None) -> Rescored:
+                 exclude_demo_spans: Iterable[Span] | None = None) -> Rescored:
     """Score every row again, in order. A row without a saved run is copied as it is and counted."""
     tasks: dict[Path, TaskFolder] = {}
     out = Rescored()
@@ -159,7 +174,7 @@ def rescore_rows(rows: list[dict], *, task_root: str | Path | None = None,
         folder = task_dir(row, task_root)
         if folder not in tasks:
             tasks[folder] = load_task(folder)
-        new = rescore_row(row, tasks[folder], RunState.load(state_file), exclude_demo_subjects)
+        new = rescore_row(row, tasks[folder], RunState.load(state_file), exclude_demo_spans)
         out.changes += [Change(cell(row), f, row[f], new.get(f)) for f in changed_fields(row, new)]
         out.rows.append(new)
         out.rescored += 1
@@ -347,7 +362,7 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     if missing:
         where = "; say where the tasks are with --task-root" if heldout else ": " + ", ".join(map(str, missing))
         raise RescoreError(f"{_n(len(missing), 'task folder')} not found{where}")
-    excluded = sorted(same_minute_subjects()) if same_minute_free else []
+    spans = same_minute_spans() if same_minute_free else []
     info = {
         "source": _shown(source),
         "rescored_at": datetime.now().isoformat(timespec="seconds"),
@@ -355,7 +370,7 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
         "heldout": heldout,
         "task_root": _shown(root) if root is not None else None,
         "only_labels": list(only_labels) if only_labels is not None else None,
-        "variant": {"same_minute_free": same_minute_free, "excluded_demo_subjects": excluded},
+        "variant": {"same_minute_free": same_minute_free, "excluded_demo_spans": [sp.to_json() for sp in spans]},
         "source_rows": len(rows),
         "left_out": len(rows) - len(kept),
         "duplicate_rows": len(kept) - len({cell(r) for r in kept}),
@@ -363,10 +378,11 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     created = _first_missing(out)
     try:
         with library_messages_silenced(heldout):
-            res = rescore_rows(kept, task_root=root, exclude_demo_subjects=excluded if same_minute_free else None)
+            res = rescore_rows(kept, task_root=root, exclude_demo_spans=spans if same_minute_free else None)
             logs = {name: runner_records(source, name, only_labels) for name in RUNNER_LOGS}
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
                         changed=res.changed(), changed_by_label=res.changed_by_label(),
+                        verdict_changes=res.verdict_changes(),
                         runs_without_row=without_row([r for recs in logs.values() for r in recs], res.rows))
             try:
                 _write(source, out, res, info, figures, logs)
@@ -390,8 +406,10 @@ def _print_result(info: dict, res: Rescored, out: Path) -> None:
     if info["left_out"]:
         print(f"{_n(info['left_out'], 'row')} of other labels left out (--only-labels)")
     if info["variant"]["same_minute_free"]:
-        n = len(info["variant"]["excluded_demo_subjects"])
-        print(f"same-minute-free: {_n(n, 'demo subject')} left out of the demo comparison")
+        spans = info["variant"]["excluded_demo_spans"]
+        subjects = len({sp["subject_id"] for sp in spans})
+        print(f"same-minute-free: the rows in {_n(len(spans), 'span')} of {_n(subjects, 'demo subject')} left out of "
+              f"the demo comparison; {_n(len(info['verdict_changes']), 'row')} changed status")
     if info["runs_without_row"]:
         print(f"{_n(info['runs_without_row'], 'run')} that the batch runner attempted left no score row (crashed, or "
               "never scored): not in the rows or the table; the runner's own lines about them are copied")
@@ -420,7 +438,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task-root", metavar="DIR",
                     help="take every task folder from DIR/<task_id> instead of the rows' task set")
     ap.add_argument("--same-minute-free", action="store_true",
-                    help="leave demo subjects with a same-minute discharge and admission out of the demo comparison")
+                    help="S1: leave the demo rows of the stays that meet at a same-minute discharge and admission "
+                         "out of the demo comparison")
     ap.add_argument("--only-labels", nargs="+", metavar="LABEL",
                     help="keep and rescore only the rows of these system labels")
     args = ap.parse_args(argv)

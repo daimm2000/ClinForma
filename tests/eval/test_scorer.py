@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import shutil
+from datetime import datetime
 
 import polars as pl
 import pytest
@@ -25,10 +26,12 @@ from clinforma.eval.scorer import (
     question_credit,
     received_in_answers,
     role_tokens,
+    Span,
+    same_minute_spans,
     same_minute_subjects,
     score_run,
     trace_file,
-    without_subjects,
+    without_spans,
 )
 from clinforma.llm import FakeBackend, LLMClient, LLMConfig, TransientLLMError
 from clinforma.paths import REPO_ROOT
@@ -370,11 +373,11 @@ def test_rows_scored_before_the_new_fields_still_validate():
     assert s.status == old["status"] and s.tokens == old["tokens"]
     assert (s.run_error, s.audited, s.pre_audit_status, s.asked_received, s.n_unmatched, s.recall_one_key,
             s.n_carrier_credits, s.tokens_by_role, s.n_specialists, s.calls_cached, s.tokens_spent) == (None,) * 11
-    assert s.demo_subjects_excluded == 0
+    assert (s.demo_spans_excluded, s.ref_rows_excluded, s.demo_rows_excluded) == (0, 0, None)
 
 
 # ---------------------------------------------------------------------------
-# Leaving demo subjects out of both row sets (finding CV1)
+# S1: leaving the rows of the same-minute spans out of both row sets (finding CV1, plan §8)
 # ---------------------------------------------------------------------------
 
 # One task, two structures: every admission, predicted at its discharge, positive on a readmission within 30 days.
@@ -402,32 +405,66 @@ windows:
 """
 ADMISSION_TRIGGERED = EVERY_ADMISSION.format(trigger="admission", start="trigger", end="start -> discharge")
 DISCHARGE_TRIGGERED = EVERY_ADMISSION.format(trigger="discharge", start="end <- admission", end="trigger")
+DEMO_SPAN = Span(SAME_MINUTE, datetime(2197, 4, 7, 6, 56), datetime(2197, 4, 15, 12, 1), "hospital")
 
 
-def test_without_subjects():
-    rows = {(1, "t1", True): 2, (2, "t1", False): 1, (3, "t2", True): 1}
+def test_span_holds_its_subject_s_rows_from_start_to_end_inclusive():
+    sp = Span(1, datetime(2170, 1, 1, 8), datetime(2170, 1, 9, 12))
+    assert sp.holds(1, datetime(2170, 1, 1, 8)) and sp.holds(1, datetime(2170, 1, 9, 12))
+    assert not sp.holds(1, datetime(2170, 1, 9, 12, 1)) and not sp.holds(2, datetime(2170, 1, 5))
+    assert Span.from_json(sp.to_json()) == sp and sp.to_json()["start"] == "2170-01-01 08:00:00"
+    assert Span.from_json(json.loads(json.dumps(DEMO_SPAN.to_json()))) == DEMO_SPAN
+
+
+def test_without_spans_removes_only_the_rows_in_a_span():
     from collections import Counter
-    assert without_subjects(Counter(rows), frozenset({2, 9})) == Counter({(1, "t1", True): 2, (3, "t2", True): 1})
-    assert without_subjects(Counter(rows), frozenset()) == Counter(rows)
+    sp = Span(1, datetime(2170, 1, 1, 8), datetime(2170, 1, 9, 12))
+    rows = Counter({(1, datetime(2170, 1, 1, 8), True): 2, (1, datetime(2170, 1, 9, 12), False): 1,
+                    (1, datetime(2170, 2, 1), True): 1, (2, datetime(2170, 1, 5), True): 1})
+    assert without_spans(rows, [sp]) == Counter({(1, datetime(2170, 2, 1), True): 1, (2, datetime(2170, 1, 5), True): 1})
+    assert without_spans(rows, []) == rows
 
 
-def test_same_minute_subjects_reads_minutes_and_stays_of_one_kind(tmp_path):
+def test_same_minute_spans_run_from_the_admission_before_to_the_discharge_after(tmp_path):
     from datetime import datetime as dt
+    H_IN, H_OUT = "HOSPITAL_ADMISSION//EW EMER.//X", "HOSPITAL_DISCHARGE//HOME"
     events = [
-        (1, dt(2170, 1, 5, 10, 0), "HOSPITAL_DISCHARGE//HOME"), (1, dt(2170, 1, 5, 10, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
+        # 1: an earlier stay, the two stays that meet at 01-05 10:00, a later stay
+        (1, dt(2169, 6, 1, 9), H_IN), (1, dt(2169, 6, 3, 9), H_OUT),
+        (1, dt(2170, 1, 1, 8), H_IN), (1, dt(2170, 1, 5, 10), H_OUT), (1, dt(2170, 1, 5, 10), H_IN),
+        (1, dt(2170, 1, 9, 12), H_OUT), (1, dt(2170, 3, 1), H_IN), (1, dt(2170, 3, 2), H_OUT),
+        # 2: ICU stays that meet within one minute (seconds apart), inside one hospital stay
+        (2, dt(2170, 1, 2, 7), H_IN), (2, dt(2170, 1, 3, 7), "ICU_ADMISSION//MICU"),
         (2, dt(2170, 1, 5, 10, 0, 5), "ICU_DISCHARGE//MICU"), (2, dt(2170, 1, 5, 10, 0, 40), "ICU_ADMISSION//SICU"),
-        (3, dt(2170, 1, 5, 10, 0), "HOSPITAL_DISCHARGE//HOME"), (3, dt(2170, 1, 5, 11, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
-        (4, dt(2170, 1, 5, 10, 0), "ICU_DISCHARGE//MICU"), (4, dt(2170, 1, 5, 10, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
-        (5, None, "GENDER//F"), (5, dt(2170, 1, 5, 10, 0), "HOSPITAL_ADMISSION//EW EMER.//X"),
+        (2, dt(2170, 1, 6, 9), "ICU_DISCHARGE//SICU"), (2, dt(2170, 1, 8, 9), H_OUT),
+        # 3: a discharge and an admission an hour apart; 4: stays of two kinds at one minute
+        (3, dt(2170, 1, 5, 10), H_OUT), (3, dt(2170, 1, 5, 11), H_IN),
+        (4, dt(2170, 1, 5, 10), "ICU_DISCHARGE//MICU"), (4, dt(2170, 1, 5, 10), H_IN),
+        (5, None, "GENDER//F"), (5, dt(2170, 1, 5, 10), H_IN),
     ]
     data = tmp_path / "meds.parquet"
     pl.DataFrame({"subject_id": [e[0] for e in events], "time": [e[1] for e in events],
                   "code": [e[2] for e in events]}).write_parquet(data)
+    assert same_minute_spans(data) == [Span(1, dt(2170, 1, 1, 8), dt(2170, 1, 9, 12), "hospital"),
+                                       Span(2, dt(2170, 1, 3, 7), dt(2170, 1, 6, 9), "icu")]
     assert same_minute_subjects(data) == {1, 2}
 
 
+def test_a_span_without_a_stay_on_one_side_stops_at_the_minute(tmp_path):
+    from datetime import datetime as dt
+    events = [(1, dt(2170, 1, 5, 10), "HOSPITAL_DISCHARGE//HOME"), (1, dt(2170, 1, 5, 10), "HOSPITAL_ADMISSION//X")]
+    data = tmp_path / "meds.parquet"
+    pl.DataFrame({"subject_id": [e[0] for e in events], "time": [e[1] for e in events],
+                  "code": [e[2] for e in events]}).write_parquet(data)
+    [sp] = same_minute_spans(data)
+    assert (sp.start, sp.end) == (dt(2170, 1, 5, 10), dt(2170, 1, 5, 10, 0, 59, 999999))
+
+
 @pytest.mark.demo_data
-def test_same_minute_subjects_on_the_demo():
+def test_same_minute_spans_on_the_demo():
+    """One subject, one minute (2197-04-08 19:37): the hospital stays that meet there run from 04-07 06:56 to
+    04-15 12:01."""
+    assert same_minute_spans() == [DEMO_SPAN]
     assert same_minute_subjects() == {SAME_MINUTE}
 
 
@@ -438,21 +475,28 @@ def every_admission_task():
 
 
 @pytest.mark.demo_data
-def test_leaving_out_the_same_minute_subject_removes_the_structure_artifact(every_admission_task):
+def test_leaving_out_the_span_removes_the_structure_artifact_and_keeps_the_subject_s_other_rows(every_admission_task):
     task = every_admission_task
+    spans = {DEMO_SPAN}
     strict = evaluate_config(prepare(task), DISCHARGE_TRIGGERED)
     assert strict.runs and strict.demo_equal is False and strict.jaccard < 1.0       # finding CV1
-    free = evaluate_config(prepare(task, {SAME_MINUTE}), DISCHARGE_TRIGGERED)
+    assert strict.demo_rows_excluded == 0
+    free = evaluate_config(prepare(task, spans), DISCHARGE_TRIGGERED)
     assert free.demo_equal is True and free.jaccard == 1.0 and free.demo_rows < strict.demo_rows
+    assert free.demo_rows_excluded == strict.demo_rows - free.demo_rows > 0
     assert free.hidden_equal == strict.hidden_equal and free.hidden_failed == strict.hidden_failed
-    # the reference loses the subject's rows too, and nothing else
-    ref, ref_free = prepare(task).ref_demo, prepare(task, {SAME_MINUTE}).ref_demo
-    assert ref_free == without_subjects(ref, frozenset({SAME_MINUTE})) != ref
+    # the reference loses the rows in the span too, and nothing else: the subject's other stays keep their rows
+    ref, ref_free = prepare(task).ref_demo, prepare(task, spans).ref_demo
+    assert ref_free == without_spans(ref, spans) != ref
+    assert prepare(task, spans).ref_rows_excluded == sum(ref.values()) - sum(ref_free.values()) > 0
+    kept = [t for (sid, t, _) in ref_free if sid == SAME_MINUTE]
+    assert kept and all(not DEMO_SPAN.holds(SAME_MINUTE, t) for t in kept)
+    assert {sid for (sid, _, _) in ref} - {sid for (sid, _, _) in ref_free} == set()
     # the caches tell the variants apart, in either order, and a set given to evaluate_config decides
     assert evaluate_config(prepare(task), DISCHARGE_TRIGGERED).demo_equal is False
-    assert evaluate_config(prepare(task), DISCHARGE_TRIGGERED, exclude_demo_subjects={SAME_MINUTE}).demo_equal is True
-    assert evaluate_config(prepare(task, {SAME_MINUTE}), DISCHARGE_TRIGGERED, exclude_demo_subjects=()).demo_equal is False
-    assert prepare(task, {SAME_MINUTE}) is prepare(task, [SAME_MINUTE]) is not prepare(task)
+    assert evaluate_config(prepare(task), DISCHARGE_TRIGGERED, exclude_demo_spans=spans).demo_equal is True
+    assert evaluate_config(prepare(task, spans), DISCHARGE_TRIGGERED, exclude_demo_spans=()).demo_equal is False
+    assert prepare(task, spans) is prepare(task, [DEMO_SPAN]) is not prepare(task)
     assert prepare(task) is prepare(task, set()) is prepare(task, None)
 
 
@@ -460,11 +504,15 @@ def test_leaving_out_the_same_minute_subject_removes_the_structure_artifact(ever
 def test_score_run_under_the_same_minute_free_variant(every_admission_task):
     task = every_admission_task
     strict = score_run(task, state(task, DISCHARGE_TRIGGERED))
-    assert strict.demo_equal is False and strict.demo_subjects_excluded == 0
-    free = score_run(task, state(task, DISCHARGE_TRIGGERED), exclude_demo_subjects={SAME_MINUTE})
-    assert free.demo_equal is True and free.jaccard == 1.0 and free.demo_subjects_excluded == 1
+    assert strict.demo_equal is False and (strict.demo_spans_excluded, strict.ref_rows_excluded) == (0, 0)
+    free = score_run(task, state(task, DISCHARGE_TRIGGERED), exclude_demo_spans=[DEMO_SPAN])
+    assert free.demo_equal is True and free.jaccard == 1.0 and free.demo_spans_excluded == 1
     assert free.ref_rows == free.demo_rows < strict.ref_rows and free.ref_positive == free.demo_positive
+    assert free.ref_rows_excluded == strict.ref_rows - free.ref_rows > 0
+    assert free.demo_rows_excluded == strict.demo_rows - free.demo_rows > 0
     assert (free.hidden_equal, free.hidden_failed) == (strict.hidden_equal, strict.hidden_failed)
     # the reference scored against itself is right under both
     assert score_run(task, state(task, ADMISSION_TRIGGERED)).demo_equal is True
-    assert score_run(task, state(task, ADMISSION_TRIGGERED), exclude_demo_subjects={SAME_MINUTE}).demo_equal is True
+    assert score_run(task, state(task, ADMISSION_TRIGGERED), exclude_demo_spans=[DEMO_SPAN]).demo_equal is True
+    # a config that does not run has no rows to remove
+    assert score_run(task, state(task, None), exclude_demo_spans=[DEMO_SPAN]).demo_rows_excluded is None
