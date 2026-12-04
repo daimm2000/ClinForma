@@ -896,6 +896,17 @@ def test_a_snapshot_can_be_rebuilt_with_table(lab):
     assert json.loads((snap / "summary.json").read_text())["labels"] == ["single", "fixed"]
 
 
+def test_table_on_a_snapshot_keeps_the_batch_name_as_the_heading(lab):
+    lab.run()
+    lab.run("--runs", "2")
+    snap = lab.out / "snapshots" / "runs1"
+    before = (snap / "table.md").read_bytes()
+    assert before.startswith(b"## b\n")
+    assert lab.ev.main(["--table", str(snap)]) == 0
+    assert (snap / "table.md").read_bytes() == before           # not "## runs1": the folder's name is not the batch's
+    assert lab.capsys.readouterr().out.startswith("## b\n")
+
+
 def test_table_keeps_the_configured_system_order(make_lab):
     lab = make_lab(tasks=("t1",), systems=("single", "fixed", "adaptive"))      # alphabetical would be adaptive first
     lab.run()

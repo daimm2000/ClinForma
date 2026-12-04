@@ -655,16 +655,18 @@ def refuse(title: str, reasons: Iterable[str] = ()) -> int:
 def rebuild_table(d: Path, per_task: bool) -> int:
     """``--table``: write summary.json, table.md and the figures of a results folder again, and run nothing.
 
-    The system order comes from the folder's config.resolved.yaml. The batch is held-out when its resolved
-    ``task_set``, or the ``task_set`` of a row, names held-out tasks; then the per-task matrix is left out.
+    The system order and the heading (the batch's name, which for a snapshot is not the folder's) come from the
+    folder's config.resolved.yaml. The batch is held-out when its resolved ``task_set``, or the ``task_set`` of
+    a row, names held-out tasks; then the per-task matrix is left out.
     """
     if not d.is_dir():
         return refuse(f"no results folder {show(d)}")
     rows, resolved = load_rows(d), read_resolved(d)
     order = [it if isinstance(it, str) else it.get("label") or it.get("system") for it in resolved.get("systems") or []]
     heldout = heldout_task_set(resolved.get("task_set")) or any(heldout_task_set(r.get("task_set")) for r in rows)
-    summary = write_report(d, order=order or None, per_task=per_task or not heldout)
-    print(markdown(summary, d.name))
+    title = str(resolved.get("name") or d.name)
+    summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title)
+    print(markdown(summary, title))
     return EXIT_OK
 
 
