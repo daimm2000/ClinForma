@@ -90,7 +90,9 @@ iterations) need room. No section exceeds 35% of the body.
 | Fig. 1 | Architecture: agents dark, code grey, the three repair routes | `docs/figures/architecture.png` (`scripts/make_architecture_figure.py`) | full width |
 | Fig. 2 | Two patients, two reasonable answers (day-30 readmission; death at home on day 10) | `docs/figures/day30_patients.png` | one column |
 | Fig. 3 | Whole-task correctness per system with Wilson 95% intervals | `results/eval/heldout*/fig_correctness.*` | one column |
-| Fig. 4 | Clarification recall and median tokens (IQR) per system | `results/eval/heldout*/fig_questions_cost.*` | one column |
+| Fig. 4 | Clarification recall, clarification precision and median tokens (IQR) per system | `results/eval/heldout*/fig_questions_cost.*` | one column |
+
+Figures 3 and 4 enter the report when their PDFs are copied to `docs/figures/` (`\resultfig` in `main.tex` checks `docs/figures/` and `docs/report/figures/`; until then a violet placeholder box prints).
 | Table 1 | The three systems: who proposes, who asks, how the config is tested, what happens after a failed audit, stop rules | `docs/architecture.md` | one column |
 | Table 2 | Main results: correct (95% CI), runs but wrong, failed, recall, precision, questions, repaired, regressed, tokens, $ | `results/eval/heldout*/table.md` | full width |
 | Table 3 | Downstream: rows, positives, prevalence, overlap with the reference, tuning and test AUC per definition | `results/downstream/<id>/downstream.md` | one column |

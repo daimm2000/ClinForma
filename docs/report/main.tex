@@ -1,8 +1,10 @@
 % ClinForma final report (COMS E6998-007, Fall 2026). Build: `tectonic main.tex` in docs/report/.
 % Plan, word budgets and the evidence for every claim: outline.md. Placeholders use \ph{...}; before
 % submitting, `grep -n '\\ph{' main.tex sections/*.tex` must print nothing.
-% balance=false: acmart's column balancing drops floats placed after the references (the appendix tables).
-\documentclass[sigconf,nonacm,balance=false]{acmart}
+% Template defaults only: no balance, font-size or margin options. acmart balances the last page's columns
+% (balance=true, via balance.sty); keep floats after the references full-width (table*): single-column floats
+% there come out as blank pages. balance.sty may log a ~2pt "Overfull \vbox" on the last page; it is harmless.
+\documentclass[sigconf,nonacm]{acmart}
 
 \usepackage{booktabs}
 \usepackage{xcolor}
@@ -13,6 +15,11 @@
 % Lets TeX stretch a line a little more before it overflows into the margin.
 \setlength{\emergencystretch}{1.5em}
 
+% A figure made by the evaluation code: included if its PDF has been copied to docs/figures/ (or figures/),
+% otherwise a placeholder box. \IfFileExists ignores \graphicspath, so both folders are tested here.
+\newcommand{\resultfig}[2]{\IfFileExists{../figures/#1.pdf}{\includegraphics[width=\columnwidth]{#1}}{%
+\IfFileExists{figures/#1.pdf}{\includegraphics[width=\columnwidth]{#1}}{%
+\fbox{\parbox[c][3.5cm][c]{0.9\columnwidth}{\centering\ph{#2}}}}}}
 % A value that does not exist yet (filled from the source named in outline.md, section 6).
 \newcommand{\ph}[1]{\textcolor{violet}{[#1]}}
 % Code identifiers and decision-point keys.

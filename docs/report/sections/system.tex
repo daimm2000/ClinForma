@@ -3,6 +3,12 @@
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{architecture}
+\Description{Flow diagram. The request goes to triage, which calls the planner and the chosen specialists;
+they propose fields of the task spec, which code owns. Questions with a patient go through ask\_user to the
+user. The implementer turns the spec into an ACES configuration, the auditor writes boundary patients with
+expected labels, and the audit run compares rows. A failure review routes each failure to the implementer
+(configuration bug), the field's owner (spec ambiguity) or the auditor (expectation error). The three MCP
+tools serve the agents.}
 \caption{The adaptive system. LLM agents (blue) propose; deterministic code (grey) owns the task specification,
 the question desk and the audit run. Red arrows are the repair routes that code picks from the failure review.
 The tools are served over MCP.}
@@ -87,9 +93,7 @@ configuration, every specialist reviews it, and the implementer revises again if
 \caption{The three systems. All use the same model, tools, token cap (600k), question cap (4) and repair cap
 (3).}
 \label{tab:systems}
-\small
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}L{0.16\linewidth}L{0.24\linewidth}L{0.26\linewidth}L{0.26\linewidth}@{}}
+\begin{tabular}{@{}L{0.15\linewidth}L{0.22\linewidth}L{0.24\linewidth}L{0.24\linewidth}@{}}
 \toprule
 & Single & Fixed & Adaptive \\
 \midrule

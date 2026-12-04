@@ -9,7 +9,6 @@ interval; \ph{per-task means with a bootstrap interval over tasks}. Repaired: wr
 after, out of runs wrong before the audit. Regressed: right before and wrong after, out of runs right before.
 Tokens: median per run with the interquartile range. Dollars: list-price equivalent per run.}
 \label{tab:results}
-\small
 \begin{tabular}{@{}lccccccccc@{}}
 \toprule
 System & Correct (95\% CI) & Runs but wrong & Failed & Recall & Precision & Repaired & Regressed & Tokens &
@@ -33,10 +32,9 @@ reported as a tie if it is one.}
 
 \begin{figure}[t]
 \centering
-\IfFileExists{figures/fig_correctness.pdf}{%
-\includegraphics[width=\columnwidth]{fig_correctness}}{%
-\fbox{\parbox[c][3.5cm][c]{0.9\columnwidth}{\centering\ph{Figure: correctness per system with Wilson 95\%
-intervals}}}}
+\resultfig{fig_correctness}{Figure: correctness per system with Wilson 95\% intervals}
+\Description{One row per system: the share of whole-task correct runs as a dot, its Wilson 95\% interval as a
+horizontal line, and the count of correct runs beside it.}
 \caption{Whole-task correctness on the held-out tasks, with Wilson 95\% intervals.}
 \label{fig:correctness}
 \end{figure}
@@ -57,11 +55,11 @@ billed per call.}
 
 \begin{figure}[t]
 \centering
-\IfFileExists{figures/fig_questions_cost.pdf}{%
-\includegraphics[width=\columnwidth]{fig_questions_cost}}{%
-\fbox{\parbox[c][3.5cm][c]{0.9\columnwidth}{\centering\ph{Figure: clarification recall and median tokens with
-IQR}}}}
-\caption{Clarification recall and tokens per run (median and interquartile range) on the held-out tasks.}
+\resultfig{fig_questions_cost}{Figure: clarification recall, precision and median tokens with IQR}
+\Description{One row per system in each panel: clarification recall, clarification precision, and tokens per
+run as the median with the interquartile range.}
+\caption{Clarification recall, clarification precision and tokens per run (median and interquartile range) on
+the held-out tasks.}
 \label{fig:cost}
 \end{figure}
 

@@ -55,6 +55,10 @@ Throughout, we keep measured results apart from features that we built but did n
 \begin{figure*}[t]
 \centering
 \includegraphics[width=0.86\textwidth]{day30_patients}
+\Description{Two timelines from discharge (day 0) to day 30, with the 30-day outcome window shaded. Patient A is
+readmitted exactly on day 30: positive if day 30 counts, negative if only readmissions before day 30 count.
+Patient B dies at home on day 10 without a readmission: negative if kept, left out if such samples are
+excluded.}
 \caption{Two patients under the heart-failure readmission request. Patient A is readmitted exactly 30 days
 after discharge; patient B dies at home on day 10 without a readmission. Each gets a different outcome under
 two reasonable definitions, and the request does not choose between them.}
