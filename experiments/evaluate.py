@@ -23,7 +23,9 @@ What an attempt was is decided by code from its run folder and its log (``clinfo
 - unscored: the run ended but its process died before the score was written. No rerun: ``--score-unscored
   <folder>`` scores the saved state of each such run (analysis plan §9) and appends the row the run would have
   written, with the attempt's number and return code and with ``scored_later``. It starts no system and no
-  attempt; a held-out batch must pass the checks of a session first.
+  attempt; a held-out batch must pass the checks of a session first. It builds no report: its last line says how a
+  development batch rebuilds its report (``--table``), and for a held-out batch that holds run index 1 or 2 that
+  the lock comes next (``after_scoring``).
 
 Two infrastructure endings in a row (in completion order) stop the batch: no new run starts and the running ones
 finish. Before the same command resumes it, ``python scripts/preflight.py`` must get a live reply. An attempt
@@ -77,8 +79,9 @@ Exit codes
      from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
      another runner at work on the batch folder, a batch folder with ``lock.json`` (also with ``--dry-run`` and
      ``--score-unscored``), ``--table`` on a held-out folder that is not scored on the full data (without
-     ``--demo-preview``), ``--table`` on a held-out folder that holds run index 1 or 2 and has no ``lock.json``,
-     ``--table`` while a runner is at work on the folder, a bad config or command line
+     ``--demo-preview``), ``--table`` on a held-out folder that holds run index 1 or 2 and has no ``lock.json``
+     that gives R, ``--table`` on a locked folder that holds cells at run index R or above, ``--table`` while a
+     runner is at work on the folder, a bad config or command line
 ``--score-unscored`` exits with 0 when no unscored cell is left, 1 when one is, 3 when it was refused.
 
 Held-out batches (task folders under a folder named ``heldout``): before the first job the task folder must
@@ -92,7 +95,9 @@ so the session ends with the commands that score the batch on the full data (``f
 ``fullscore`` export, labels, compare and apply); the report is built from the folder that ``fullscore apply``
 writes (``--table <name>-full``). From the first session that names more ``runs`` than the first session had (for
 example ``--runs 3`` after run index 0), the analysis plan (§2) also keeps the later run indices unseen until the
-confirmatory data are locked (``python -m clinforma.eval.lock``).
+confirmatory data are locked (``python -m clinforma.eval.lock``): their score rows are not read before it, so the
+commands the session ends with take run index 0 alone to the full data (``rescore --runs 1``, ``fullscore export
+--runs 1``), and no preview on the demo data is offered (``heldout_no_report``).
 
 ``--table <folder>`` (``fulldata.check``): a folder that ``fullscore apply`` wrote gets its report as it is. Any
 other folder holds demo-based correctness: a held-out one is refused unless ``--demo-preview`` is given, and for
@@ -100,8 +105,12 @@ any such folder the report is stamped as above (a held-out preview gets no figur
 A held-out folder that holds run index 1 or 2 (a score row or an attempt) gets its table only once the confirmatory
 data are locked, that is with ``lock.json`` in it (``lock.needs_lock``; analysis plan §2: before the lock no table
 or figure that includes run index 1 or 2 is built). The command is typed out of habit, and it would build the
-table of all runs. ``--after-lock`` is still accepted, and needs ``lock.json`` all the same. ``--table`` waits for
-no runner: it is refused while a runner is at work on the folder, whose rows and attempts are then still changing.
+table of all runs. ``--after-lock`` is still accepted, and needs ``lock.json`` all the same. A ``lock.json`` that
+cannot be read or gives no R counts as no lock here (``lock.lock_r``). Once the lock gives R, cells with a run index
+of R or more are not used (§2); the report counts every row and attempt of the folder, so ``--table`` refuses a
+locked folder that holds such cells and names the copy without them (``rescore --runs R``, ``lock.beyond_lock``),
+and a table of a folder locked with R below 3 ends with a note that says R. ``--table`` waits for no runner: it is
+refused while a runner is at work on the folder, whose rows and attempts are then still changing.
 
 The lock (``python -m clinforma.eval.lock <folder>``, analysis plan §2): once ``lock.json`` is in a batch folder,
 nothing is run, rerun or scored in it any more. A run, a ``--dry-run`` and ``--score-unscored`` are refused.
@@ -136,9 +145,12 @@ sys.path.insert(0, str(ROOT / "src"))
 from clinforma import paths  # noqa: E402
 from clinforma.eval import failures, fulldata, provenance  # noqa: E402
 from clinforma.eval.lock import (  # noqa: E402
+    MAX_RUNS,
     RUNNER_LOCK,
     TASK_SETS,  # noqa: F401  (the task sets by name; tests and older notes read them here)
     BatchLock,
+    beyond_lock,
+    later_runs,
     lock_first,
     needs_lock,
     read_lock,
@@ -908,8 +920,10 @@ def rebuild_table(d: Path, per_task: bool, after_lock: bool = False, demo_previe
     figure (a figure cannot carry the stamp). A held-out folder that holds run index 1 or 2 gets its table only
     once the confirmatory data are locked, with ``lock.json`` in it (``lock.needs_lock``): until the lock no table
     may include those run indices (analysis plan §2), and this command is typed out of habit. ``after_lock`` (the
-    option ``--after-lock``) is still accepted and changes nothing: the lock is what ``lock.json`` records. While
-    a runner is at work on the folder its rows and attempts are still changing, so the table waits (refused).
+    option ``--after-lock``) is still accepted and changes nothing: the lock is what ``lock.json`` records. Once it
+    gives R, a folder that holds cells at run index R or above is refused (``beyond_r``: they are not used, and the
+    report would count them). While a runner is at work on the folder its rows and attempts are still changing, so
+    the table waits (refused).
     """
     if not d.is_dir():
         return refuse(f"no results folder {show(d)}")
@@ -931,6 +945,9 @@ def _rebuild_table(d: Path, per_task: bool, demo_preview: bool) -> int:
         return refuse(f"refused: {e}")
     if needs_lock(d, heldout, rows):
         return refuse(f"refused: {lock_first(d)}")
+    r, beyond = beyond_lock(d, rows)
+    if beyond:                          # the report counts every row and attempt of the folder
+        return refuse(beyond_r(d, r, beyond))
     title = str(resolved.get("name") or d.name)
     summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title,
                            figures=not (heldout and stamp))
@@ -938,7 +955,20 @@ def _rebuild_table(d: Path, per_task: bool, demo_preview: bool) -> int:
     print(stamped(markdown(summary, title), stamp))
     for note in write_cells(d, resolved_grid(resolved), resolved.get("after")):
         print(note, flush=True)
+    if r is not None and r < MAX_RUNS:
+        print(f"Note: R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2).", flush=True)
     return EXIT_OK
+
+
+def beyond_r(d: Path, r: int, n: int) -> str:
+    """The refusal of ``--table`` on a locked folder that holds cells at run index R or above (``lock.beyond_lock``):
+    those cells are not used (analysis plan §2), and the report would count them. ``rescore --runs R`` writes the
+    copy without them. Counts and folders only, so it is shown for any batch."""
+    b = show(d)
+    return (f"refused: {b}/lock.json gives R = {r}: cells with a run index of {r} or more are not used (analysis plan "
+            f"§2), and this folder holds {n} score row(s) or attempt(s) at those run indices, which its table would "
+            f"count. A copy with the run indices below {r} alone: python -m clinforma.eval.rescore {b} --out {b}-r "
+            f"--runs {r}; the full-data scoring and --table start from that folder.")
 
 
 BUSY = ("another runner is working on {out}, or a run that it started is still going: wait until it has ended, "
@@ -947,16 +977,24 @@ BUSY = ("another runner is working on {out}, or a run that it started is still g
 
 def heldout_no_report(out: Path, resolved: Mapping, beyond: bool) -> str:
     """Why a session of a held-out batch builds and prints no report, and what turns its rows into one: the rows hold
-    correctness on the demo data, and held-out results are reported on full MIMIC-IV (analysis plan §3); beyond the
-    runs of its first session the later run indices also stay unseen until the confirmatory data are locked (§2)."""
-    text = "No report is built or printed for a held-out batch. " + fulldata.refusal(show(out))
-    if beyond:
-        text += (f" This batch also goes beyond the {first_runs(resolved)} run(s) of its first session: the later runs "
-                 "stay unseen until the confirmatory data are locked (analysis plan §2), and the tables over them are "
-                 f"built once, after the lock: python -m clinforma.eval.lock {show(out)} --reference-check <folder of "
-                 "scripts/reference_check.py> writes lock.json once every cell is settled and the check is closed "
-                 "(on Dec 12, 23:59 at the latest).")
-    return text
+    correctness on the demo data, and held-out results are reported on full MIMIC-IV (analysis plan §3). Beyond the
+    runs of its first session the later run indices also stay unseen until the confirmatory data are locked (§2):
+    their score rows are not read before it, so until then the commands score run index 0 alone (``--runs 1``),
+    and no preview on the demo data is offered (it would be refused). A session never runs in a locked folder."""
+    b = show(out)
+    if not beyond:
+        return "No report is built or printed for a held-out batch. " + fulldata.refusal(b)
+    return ("No report is built or printed for a held-out batch. "
+            f"{b} holds correctness on the demo data only, and held-out results are reported on full MIMIC-IV "
+            f"(analysis plan §3). This batch also goes beyond the {first_runs(resolved)} run(s) of its first session: "
+            "the later runs stay unseen until the confirmatory data are locked (analysis plan §2), and their score "
+            "rows are not read before it. Until the lock, take run index 0 alone to the full data: python -m "
+            f"clinforma.eval.rescore {b} --out {b}-r0 --runs 1; python -m clinforma.eval.fullscore export {b}-r0 "
+            f"--runs 1 --out results/fullscore/{out.name}-r0; labels and compare on the cluster "
+            "(scripts/downstream/README.md, \"Full-data scoring\"); then python -m clinforma.eval.fullscore apply "
+            f"{b}-r0 --scores <scores file> --out {b}-r0-full. The tables over the later runs are built once, after "
+            f"the lock: python -m clinforma.eval.lock {b} --reference-check <folder of scripts/reference_check.py> "
+            "writes lock.json once every cell is settled and the check is closed (on Dec 12, 23:59 at the latest).")
 
 
 LOCKED = ("{out} is locked ({lock}, {at}): the confirmatory data are fixed, and nothing is run, rerun or scored after "
@@ -1217,8 +1255,8 @@ def score_unscored(d: Path) -> int:
     scoring raised). The analysis plan (§9) scores such a run from its saved state and never runs it again. No
     attempt is made, so attempts.jsonl stays as it is; config.resolved.yaml gets one ``scored_later`` entry per
     call that scored a cell (time, git commit, and for a held-out batch the checks). A held-out batch must pass
-    the checks of a session first, and only counts are printed for it. The report is left to the batch's own
-    command, which knows whether one may be built.
+    the checks of a session first, and only counts are printed for it. No report is built here; the last line says
+    what comes next (``after_scoring``).
     """
     with ExitStack() as cleanup:        # releases the batch folder's lock however the command ends
         return _score_unscored(d, cleanup)
@@ -1269,8 +1307,24 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
            f"{show(d / 'logs')}/*.score.log)") if left else ""
     print(f"unscored cells: {len(todo)}; scored from the saved state: {scored}; left: {left}{why}", flush=True)
     if scored:
-        print("The report is not rebuilt here: the batch's own command does that when it is run again.", flush=True)
+        print(after_scoring(d, heldout), flush=True)
     return EXIT_INCOMPLETE if left else EXIT_OK
+
+
+def after_scoring(d: Path, heldout: bool) -> str:
+    """What follows a ``--score-unscored`` that scored a cell. A development batch rebuilds its report with
+    ``--table`` (the batch's own command does too, until the folder is locked). A held-out batch builds no report on
+    the demo data (analysis plan §3); one that holds run index 1 or 2 is locked next (§2), and the lock waits for
+    this scoring once Dec 12, 23:59 has passed."""
+    b = show(d)
+    if not heldout:
+        return (f"The report is not rebuilt here: python experiments/evaluate.py --table {b} rebuilds it, and so does "
+                "the batch's own command when it is run again.")
+    text = "No report is built here: held-out results are reported on full MIMIC-IV (analysis plan §3)."
+    if later_runs(d):
+        text += (" The confirmatory data are locked once every cell is settled (analysis plan §2): python -m "
+                 f"clinforma.eval.lock {b} --reference-check <folder of scripts/reference_check.py>.")
+    return text
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1255,6 +1255,10 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert "[8/8] settled 7, not settled 1" in out and "attempts this session: settled 7, not settled 1" in out
     assert "cells: settled 11, not settled 1" in out and "No report is built" in out and "goes beyond" in out
     assert f"python -m clinforma.eval.lock {lab.ev.show(lab.out)}" in out and not (lab.out / "snapshots").exists()
+    shown = lab.ev.show(lab.out)                                # until the lock only run index 0 is scored (§2)
+    assert f"python -m clinforma.eval.rescore {shown} --out {shown}-r0 --runs 1" in out
+    assert f"python -m clinforma.eval.fullscore export {shown}-r0 --runs 1" in out
+    assert fulldata.PREVIEW_OPTION not in out and f"rescore {shown} --out {shown}-r;" not in out
 
     code, out = lab.run("--runs", "3")                          # the rerun settles the last cell
     assert code == 0 and "cells: settled 12, not settled 0" in out
@@ -1278,7 +1282,10 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert code == 0 and "R = 3" in out and (lab.out / "lock.json").exists()
     assert lab.ev.main(["--table", str(lab.out), "--after-lock"]) == 3       # demo-based: refused all the same
     assert "fullscore export" in lab.capsys.readouterr().out
+    asked, forced = [], lab.ev.write_report                    # the figures the table asks for (none: a preview)
+    lab.monkeypatch.setattr(lab.ev, "write_report", lambda *a, **k: asked.append(k.get("figures")) or forced(*a, **k))
     assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 0     # a preview, after the lock
+    assert asked == [False]
     assert json.loads((lab.out / "summary.json").read_text())["systems"]["fixed"]["n_runs"] == 6
     shown = lab.capsys.readouterr().out
     assert shown.startswith(fulldata.PREVIEW_STAMP) and "| System |" in shown
@@ -1287,6 +1294,34 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     rows, attempts = lab.rows(), lab.attempts()
     code, out = lab.run("--runs", "3")                          # nothing is run or rerun after the lock
     assert code == 3 and "is locked" in out and lab.rows() == rows and lab.attempts() == attempts
+
+
+def test_after_a_lock_with_r_below_3_no_table_counts_a_later_run_index(lab):
+    """Cells with a run index of R or more are not used (analysis plan §2). The report is built from the folder's
+    files, so --table refuses a locked folder that holds such cells and names the copy that leaves them out."""
+    lab.plan({"single/t1/r1": ["unscored"]})
+    assert lab.run("--runs", "3")[0] == 1                      # one cell of run index 1 ended unscored
+    table = (lab.out / "table.md").read_text()
+    lab.ran_on_dec_6()
+    code, out = lab.lock("--now", "2026-12-13T00:00")
+    assert code == 1 and "--leave-unscored" in out             # at the deadline the lock waits for the scoring
+    code, out = lab.lock("--now", "2026-12-13T00:00", "--leave-unscored")
+    assert code == 0 and "R = 1" in out
+    assert lab.ev.main(["--table", str(lab.out)]) == 3
+    refusal, shown = lab.capsys.readouterr().out, lab.ev.show(lab.out)
+    assert "R = 1" in refusal and "analysis plan §2" in refusal and "| System |" not in refusal
+    assert f"python -m clinforma.eval.rescore {shown} --out {shown}-r --runs 1" in refusal
+    assert (lab.out / "table.md").read_text() == table
+
+
+def test_a_table_after_a_lock_with_r_below_3_says_which_run_indices_it_holds(lab):
+    lab.plan({"single/t1/r0": ["limit"]})
+    assert lab.run()[0] == 1                                    # one rerun is due; runs 1 and 2 never ran
+    lab.ran_on_dec_6()
+    assert lab.lock("--now", "2026-12-13T00:00")[0] == 0
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    out = lab.capsys.readouterr().out
+    assert "| System |" in out and "R = 1 (lock.json): run indices 1 and above are not used (analysis plan §2)" in out
 
 
 def test_the_table_of_a_development_batch_needs_no_lock(lab):
@@ -1383,6 +1418,7 @@ def test_score_unscored_scores_the_saved_state_and_adds_the_row(lab):
 
     code, out = lab.score()
     assert code == 0 and "unscored cells: 3; scored from the saved state: 3; left: 0" in out
+    assert f"python experiments/evaluate.py --table {lab.ev.show(lab.out)}" in out
     assert "single t1 r0 (attempt 1): complete" in out and "fixed t2 r0 (attempt 2): system_error" in out
     rows = {cell(r): r for r in lab.rows()}
     assert len(lab.rows()) == len(rows) == 4
@@ -1477,6 +1513,7 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     code, out = lab.score()
     assert code == 0 and "unscored cells: 1; scored from the saved state: 1; left: 0\n" in out
     assert not [word for word in HIDDEN + ("complete", "correct") if word in out]       # counts, and nothing else
+    assert "No report is built here" in out and "own command" not in out and "--table" not in out
     assert len(lab.rows()) == 4 and lab.rows()[-1]["failure_class"] == "complete"
     [entry] = lab.resolved()["scored_later"]
     assert entry["manifest_sha256"] == lab.resolved()["sessions"][0]["manifest_sha256"]
