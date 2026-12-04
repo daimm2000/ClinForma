@@ -74,8 +74,13 @@ fields:
   Questions about keys that are not in `hidden_spec.yaml` get "No preference; use the usual definition."
 - `aliases`: only on parametric keys. List other names a system might use for the same concept
   (`hf`, `chf`): synonyms, abbreviations, another word order, the negated wording. Give every parametric
-  key four to eight, each specific enough that it cannot match another key of the same task. An alias is
-  the `<name>` part only, never a full key, and a question only matches keys of its own family. A family
+  key four to eight, each specific enough that it cannot match another key of the same task. A question
+  reaches a key of its family when its name equals the key's name or an alias, when one of the two
+  contains the other (three or more characters), or when at least half of the words in the two names are
+  shared. Names for one concept differ mostly in word choice and word order (`prior_dialysis`,
+  `dialysis_history`, `on_dialysis`), so also list the concept's core word on its own (`dialysis`), unless
+  another key of the task could be meant by it. An alias is the `<name>` part only, never a full key, and
+  a question only matches keys of its own family. A family
   is one row of the parametric table in §3 (`cohort.inclusion`, `cohort.exclusion`, `codes.<concept>`,
   `codes.<concept>.threshold`), so `codes.sodium` and `codes.sodium.threshold` each need their own aliases.
   `check_task` rejects an alias that is also the name of another key of its family, and an alias listed
