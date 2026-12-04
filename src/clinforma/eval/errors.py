@@ -35,10 +35,10 @@ Which correctness a row holds (plan §3). A row of a folder that ``fullscore app
 status is the full data's, and so is its "runs" (a config that runs on the demo and not on the full data failed).
 On such a row a run that runs and passes every hidden patient is wrong only on the full data: ``full_data_only``;
 ``demo_only`` is for folders scored on the demo data. The record of a full-data row also carries ``full_variant``
-and the banded counts of its rows on the full data under that variant (``full_n_only_reference``,
-``full_n_only_config``, ``full_n_label_differs``; a count from 1 to 9 is the string "1-9"), and ``demo_status``,
-the status the demo data gave: the status this analysis finds again is the demo's, so the stale-row check compares
-it with that one.
+and the counts of its rows on the full data under that variant (``full_n_only_reference``, ``full_n_only_config``,
+``full_n_label_differs``; null where the scores file withholds them, which ``full_comparison_withheld`` says, and
+under S1; "1-9" from an older scores file), and ``demo_status``, the status the demo data gave: the status this
+analysis finds again is the demo's, so the stale-row check compares it with that one.
 
     python -m clinforma.eval.errors results/eval/<name> [--per-run] [--allow-missing] [--demo-preview]
 
@@ -135,8 +135,9 @@ HELDOUT_LINE = ("For Howie's eyes: every wrong run of a held-out batch, with its
                 "written only into the batch folder's logs/, which git ignores; error_counts.json and error_analysis.md "
                 "in the batch folder give the counts.")
 FULL_COUNTS = ("full_n_only_reference", "full_n_only_config", "full_n_label_differs")
-"""The banded counts of a full-data row that its record carries: rows only the reference has, rows only the config
-has, and shared keys with another label (``fullscore`` compare)."""
+"""The counts of a full-data row that its record carries: rows only the reference has, rows only the config has,
+and shared keys with another label (``fullscore`` compare; withheld when one of the comparison's counts is from 1 to
+9, ``full_comparison_withheld``)."""
 SMALL = "1-9"
 SYSTEM_ERROR = "system_error"
 
@@ -226,6 +227,7 @@ def full_fields(row: dict) -> dict:
         return {}
     sfx = "_s1" if row.get("full_variant") == "s1" else ""
     return {"full_variant": row.get("full_variant"), "demo_status": row.get("demo_status"),
+            "full_comparison_withheld": None if sfx else row.get("full_comparison_withheld"),
             **{k: band(row.get(k + sfx)) for k in FULL_COUNTS}}
 
 
@@ -408,7 +410,10 @@ def counts_record(records: list[dict], batch: str, heldout: bool, stamp: str | N
 
 
 def _counts_cell(rec: dict) -> str:
-    """The banded counts of a full-data record: only the reference / only the config / another label."""
+    """The counts of a full-data record: only the reference / only the config / another label; "withheld" where
+    the scores file withholds them."""
+    if rec.get("full_comparison_withheld"):
+        return "withheld"
     return " / ".join("–" if rec.get(k) is None else str(rec[k]) for k in FULL_COUNTS)
 
 

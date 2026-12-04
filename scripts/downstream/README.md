@@ -139,8 +139,10 @@ python -m clinforma.eval.coverage results/eval/<batch>-full
 python -m clinforma.eval.confirm results/eval/<batch>-full
 ```
 
-- **S1** (same-minute spans left out): the scores file holds both variants. Rescore the batch with
-  `--same-minute-free` and apply the same scores file to it with `--s1`.
+- **S1** (same-minute spans left out): under S1 the scores file writes only whether each config's rows equal the
+  reference's (`equal_s1`) and which alternatives' rows it gives (`equal_alternatives_s1`): no count and no index
+  (below). Rescore the batch with `--same-minute-free` and apply the same scores file to it with `--s1`: its
+  verdicts come from `equal_s1`, and its overlap on the full data (plan §11) is not recorded.
 - **S2a** reads, per row, `full_equal_alternatives` (and `_s1`): the keys of the task's alternatives whose rows
   equal the final config's rows on the full data.
 - **S3** (corrected references): rescore with `--task-root`, export that batch, and run steps 2 and 3 again.
@@ -234,10 +236,10 @@ python -m clinforma.eval.fullscore refs --scores $OUTSIDE/heldout-refs/full_scor
 
 `refs` reads the scores file only. It writes `references.json` and `references.md`, whose first line says who may
 read them: for a held-out root, Howie only (ROADMAP W5: no model session reads them before run 0 is scored).
-Per task: the reference's rows, subjects and positives (also in the train split), its share of positives, the rows
-S1 leaves out, and whether it gives one label only; whether `reference_g.yaml` exists, runs and gives the
-reference's rows (if not, the rows only one side has and the label changes, banded); and per alternative whether
-it runs and whether it gives the reference's rows (then its other answer changes no row on the full data). For a
+Per task: the reference's rows, subjects and positives (also in the train split), its share of positives, and
+whether it gives one label only; whether `reference_g.yaml` exists, runs and gives the reference's rows (if not,
+the rows only one side has and the label changes, unless they are withheld: below); and per alternative whether it
+runs and whether it gives the reference's rows (then its other answer changes no row on the full data). For a
 held-out root the terminal shows counts only: references that ran and did not, with no rows, with one label only;
 second references that differ; alternatives that did not run or give the reference's rows. For development tasks
 (`--tasks eval/tasks/dev`, whose export may stay in the repository) it shows the tables too.
@@ -253,33 +255,45 @@ second references that differ; alternatives that did not run or give the referen
 | `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
 | `$STATUS/fullscore-*.error.txt` | why `labels` or `compare` refused (exit code 2) or asks for the repeat (3): counts, folders and config shas; written for no other error | yes |
-| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9", and the numbers that would give one back or narrow it withheld (below); no subject id, no timestamp of the data | yes |
+| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task: the reference's sizes, and per config whether its rows equal the reference's and how they differ, withheld where a count is from 1 to 9 (below); no subject id, no timestamp of the data | yes |
 | `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat (attempt 1 only): the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
 | `$C/results/fullscore/<NAME>/full_scores.before-<time>.json`, `full_scores.repeat.before-<time>.sh` | an older scores file, moved aside when compare starts; a repeat file, moved aside once compare has written scores | as the file it was |
 
 `full_scores.json` holds the attempt of compare and, per task and config: whether it ran on every shard (else the
-kind of its error, `JobStoppedTwice` for a config that stopped twice), rows, subjects and positives (overall and
-per split), whether its rows have one label only, a salted digest of its rows, whether its rows equal the
-reference's, the rows only the reference has, only the config has and the label changes, Jaccard indices and label
-agreement (rounded down to three decimals), and the keys of the task's alternatives whose rows it gives, each
-again under S1 (some of them withheld, below); per task its alternatives and, for a references-only export, its
-second reference; and the dataset's name and version fields, shard and subject counts, the export's batch, commit
-and manifest.
+kind of its error, `JobStoppedTwice` for a config that stopped twice); for the task's reference, its rows, subjects
+and positives (overall and per split) and whether its rows have one label only; for every config, a salted digest
+of its rows keyed with the task (equal digests mean equal rows within one task and tell nothing across tasks),
+whether its rows equal the reference's, the rows only the reference has, only the config has and the label
+changes, Jaccard indices and label agreement (rounded down to three decimals), and the keys of the task's
+alternatives whose rows it gives; under S1 only whether its rows equal the reference's and the alternatives'
+(`equal_s1`, `equal_alternatives_s1`) and the number of same-minute spans. Per task it holds its alternatives
+(whether each ran and gives the reference's rows) and, for a references-only export, its second reference; and the
+dataset's name and version fields, shard and subject counts, the export's batch, commit and manifest.
 
-Small counts (analysis plan §3: every count from 1 to 9 leaves the cluster as "1-9"). A config that is not its
-task's reference (a system's config, an alternative, a second reference) and whose strict or S1 comparison has a
-count of rows only one side has, or of label changes, from 1 to 9 writes none of that comparison's overlap
-indices: next to one exact count, the floor of an index would narrow the small one. When either comparison has
-one, none of its sizes is written either (rows, subjects, positives, per split too, the rows S1 leaves out, one
-label only): its rows minus the reference's equal the rows only it has minus those only the reference has. The
-per-split counts add up to the totals, so one banded cell next to exact ones would be their difference. When a
-config has a per-split count from 1 to 9, its tuning and held_out counts are written null (train stays: plan §13
-reads it), and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is written as
-the range of its values (`"2001-2009"`); when a kind of S1 span has 1 to 9 spans, neither kind is written. The
-scores file states these rules under `withheld`. Open, because plan §11 reports the references' sizes and the
-digests stay: a reference's rows (and the rows S1 leaves out of it) still narrow a config's count from 1 to 9 when
-the config keeps fewer than 9 of the reference's rows unchanged (in all, or at the S1 spans' keys), and an equal
-digest ties a config to another entry that writes its sizes (`tests/eval/test_fullscore_withheld.py` pins both).
+Small counts (analysis plan §3: no count from 1 to 9 leaves the cluster, nor anything that gives one back or
+narrows it; review G1, finding 0). Only a task's reference writes its sizes (plan §11), a size from 1 to 9 as
+"1-9". Any other config (a system's config, an alternative, a second reference) writes none: next to its
+comparison with the reference, its rows minus the reference's equal the rows only it has minus those only the
+reference has, so a size from 1 to 9 came back, and with the S1 counts so did the rows S1 leaves out of it. Its
+comparison is written unless a count of it is from 1 to 9 (the rows both have with the same label, with another
+label, or only one has; the keys the same way), or one of the config's own counts (rows, subjects, positives,
+negatives, in all or in a split), which the comparison and the reference's sizes give back or narrow: then every
+count and index of the comparison is null and `comparison_withheld` is true. A comparison is withheld with every
+comparison linked to it, the same config in another task or the same rows within one task, because the rows that
+one gives narrow the counts of the other; a config whose rows equal the reference's writes its comparison all the
+same (0, 0, 0 and 1.0), which tells nothing its equal flag does not. Under S1 nothing is counted for any entry: no
+rows S1 leaves out, no count, no index, no digest; of the spans their number, and the hospital and ICU kinds only
+when neither has 1 to 9. A reference's per-split counts add up to its totals: when one is from 1 to 9, its tuning
+and held_out counts are null (train stays: plan §13 reads it), and a total whose train count is 10 or more and
+whose part outside train is from 1 to 9 is written as the range of its values (`"2001-2009"`). The scores file
+states these rules under `withheld`. `tests/eval/test_fullscore_withheld.py` solves every identity between the
+written counts as an attacker who knows the rules, over a grid of comparisons and on real compare runs, and finds
+no count from 1 to 9 given back or narrowed beyond what the references' sizes and the equal flags tell. Open: what
+a reference's written sizes tell by themselves (plan §11 reports them), such as its negatives (rows minus
+positives) or its rows beyond one per subject (rows minus subjects), in all or in a split, which can be from 1 to
+9; whether two configs of one task give the same rows (the equal flags and the digests); that a comparison was
+withheld, which says that a count of it or of a linked one is from 1 to 9 but not which; and what inequalities
+between a reference's sizes tell in contrived cases.
 
 ## Time (checked Dec 4 on the public demo)
 

@@ -772,7 +772,7 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
     raw = fs.score_configs(meds, export, work)
     assert raw["dataset"]["n_shards"] == 4 and raw["dataset"]["n_subjects"] == 6
     assert raw["dataset"]["dataset_name"] == "SYNTHETIC" and "created_at" not in raw["dataset"]
-    assert raw["s1"] == {"n_spans": 1, "n_spans_hospital": 1, "n_spans_icu": 0, "n_subjects_with_span": 1}
+    assert raw["s1"] == {"n_spans": 1, "n_spans_hospital": 1, "n_spans_icu": 0}
     task = raw["tasks"]["t1"]
     assert task["reference"] == sha("reference") and task["reference_runs"] is True
     c = task["configs"]
@@ -780,7 +780,7 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
 
     ref = c[sha("reference")]
     assert ref["reference"] is True and ref["runs"] is True and ref["equal"] is True and ref["equal_s1"] is True
-    assert (ref["n_rows"], ref["n_subjects"], ref["n_positive"], ref["n_rows_removed_s1"]) == (7, 6, 3, 1)
+    assert (ref["n_rows"], ref["n_subjects"], ref["n_positive"]) == (7, 6, 3) and "n_rows_removed_s1" not in ref
     assert (ref["jaccard_rows"], ref["jaccard_keys"], ref["label_agreement"]) == (1.0, 1.0, 1.0)
 
     same = c[sha("same_rows")]                                      # another text, the same rows
@@ -792,6 +792,8 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
     assert (miss["n_only_reference"], miss["n_only_config"], miss["n_label_differs"]) == (1, 0, 0)
     assert miss["jaccard_keys"] == 0.857 and miss["label_agreement"] == 1.0          # 6/7, rounded down
     assert miss["jaccard_rows"] == 0.857
+    assert miss["cells"] == {"common": 6, "only_reference": 1, "only_config": 0, "label_differs": 0, "keys_agree": 6,
+                             "keys_disagree": 0, "keys_only_reference": 1, "keys_only_config": 0}
 
     flip = c[sha("label_flip")]
     assert flip["equal"] is False and (flip["n_only_reference"], flip["n_only_config"], flip["n_label_differs"]) == (
@@ -805,9 +807,9 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
 
     span = c[sha("span_only")]                                      # S1 leaves the difference out of both sides
     assert span["equal"] is False and (span["n_only_reference"], span["n_only_config"]) == (1, 1)
-    assert span["equal_s1"] is True and span["digest_s1"] == ref["digest_s1"] != ref["digest"]
+    assert span["equal_s1"] is True and "digest_s1" not in span                # raw: S1's digest is kept apart
     assert (span["n_only_reference_s1"], span["n_only_config_s1"], span["n_label_differs_s1"]) == (0, 0, 0)
-    assert span["n_rows_removed_s1"] == 1 and span["jaccard_keys_s1"] == 1.0
+    assert span["jaccard_keys_s1"] == 1.0                                     # raw only: never written
 
     broken = c[sha("broken")]
     assert broken == {"reference": False, "runs": False, "error_type": "ValueError"}
@@ -834,23 +836,26 @@ def test_compare_writes_aggregates_only_with_small_counts_as_a_range(synthetic, 
     assert again["tasks"] == doc["tasks"] and (work / ".salt").read_text().strip() == salt
 
 
-def test_compare_withholds_the_indices_and_sizes_of_a_config_with_a_count_from_1_to_9(synthetic, tmp_path):
+def test_compare_withholds_the_comparison_of_a_config_with_a_count_from_1_to_9(synthetic, tmp_path):
+    """Review G1, finding 0: a config that is not the reference writes no size, and its comparison only when no
+    count of it is from 1 to 9 (here every config has at most 8 rows, so every one that differs is withheld); a
+    config with the reference's rows writes 0, 0, 0 and 1.0; the reference keeps its sizes; nothing under S1 but the
+    equal flags."""
     meds, export, work = synthetic
     fs.make_rows(meds, export, work, run=fake_run, log=quiet)
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
     c = doc["tasks"]["t1"]["configs"]
     ref, same, miss, span = (c[sha(n)] for n in ("reference", "same_rows", "missing_row", "span_only"))
-    assert (ref["n_rows"], ref["n_rows_removed_s1"], ref["jaccard_rows"]) == ("1-9", "1-9", 1.0)   # sizes kept
-    assert (same["n_rows"], same["jaccard_rows"], same["jaccard_keys_s1"]) == ("1-9", 1.0, 1.0)    # nothing small
-    assert (miss["n_only_reference"], span["n_only_reference"], span["n_only_reference_s1"]) == ("1-9", "1-9", 0)
-    for f in fs.INDICES:
-        assert miss[f] is None and miss[f + "_s1"] is None and span[f] is None, f
-        assert span[f + "_s1"] == 1.0, f                              # equal under S1: its S1 indices stay
+    assert (ref["n_rows"], ref["jaccard_rows"], ref["comparison_withheld"]) == ("1-9", 1.0, False)   # sizes kept
+    assert (same["n_only_reference"], same["jaccard_rows"], same["comparison_withheld"]) == (0, 1.0, False)
     for e in (miss, span):
-        assert all(e[f] is None for f in fs.ENTRY_SIZES)
-        assert all(v is None for counts in e["splits"].values() for v in counts.values())
-        assert e["digest"] and e["equal"] is False                     # what stays
-    assert doc["withheld"] == fs.WITHHELD and "jaccard_rows" in doc["withheld"]
+        assert e["comparison_withheld"] is True and e["equal"] is False and e["digest"], e     # what stays
+        assert all(e[f] is None for f in fs.COMPARED if f != "equal"), e
+    assert span["equal_s1"] is True                                   # equal under S1: the flag stays
+    for e in (same, miss, span):
+        assert not {*fs.SIZES, "splits", "one_label", "n_rows_removed_s1", "digest_s1"} & set(e), e
+        assert not {k for k in e if k.endswith("_s1")} - {"equal_s1", "equal_alternatives_s1"}, e
+    assert doc["withheld"] == fs.WITHHELD and "comparison_withheld" in doc["withheld"]
 
 
 def test_a_digest_tells_equality_only(synthetic, tmp_path):
@@ -862,6 +867,12 @@ def test_a_digest_tells_equality_only(synthetic, tmp_path):
     b = fs.score_configs(meds, export, other)["tasks"]["t1"]["configs"]
     assert a[sha("reference")]["digest"] != b[sha("reference")]["digest"]        # another salt
     assert {k: v["equal"] for k, v in a.items() if v["runs"]} == {k: v["equal"] for k, v in b.items() if v["runs"]}
+    # the same rows in another task: another digest (keyed with the task, review G1 finding 0)
+    two = write_export(tmp_path / "two", {"single": "label_flip"}, task="t2")
+    fs.make_rows(meds, two, work, run=fake_run, log=quiet)
+    t2 = fs.score_configs(meds, two, work)["tasks"]["t2"]["configs"]
+    assert t2[sha("reference")]["digest"] != a[sha("reference")]["digest"]
+    assert t2[sha("reference")]["equal"] is True and t2[sha("label_flip")]["equal"] is False
 
 
 def test_compare_refuses_labels_that_are_not_complete(synthetic):
@@ -901,7 +912,7 @@ def test_compare_counts_rows_subjects_and_positives_per_split(synthetic, tmp_pat
     ref = doc["tasks"]["t1"]["configs"][sha("reference")]
     assert ref["splits"]["train"] == {"n_rows": "1-9", "n_subjects": "1-9", "n_positive": "1-9"}
     assert ref["splits"]["held_out"] == {"n_rows": None, "n_subjects": None, "n_positive": None}   # withheld
-    assert ref["n_rows_removed_s1"] == "1-9"
+    assert "splits" not in doc["tasks"]["t1"]["configs"][sha("duplicate")]           # not the reference: no size
     assert_no_small_counts(doc)
 
 
@@ -931,8 +942,7 @@ def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
     alts = task["alternatives"]
     assert list(alts) == sorted(ALTERNATIVES)
     assert alts["cohort.sampling"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
-    assert alts["codes.x"] == {"sha": sha("ref_again"), "runs": True, "n_rows": 7, "n_subjects": 6, "n_positive": 3,
-                               "equal": True, "equal_s1": True}
+    assert alts["codes.x"] == {"sha": sha("ref_again"), "runs": True, "equal": True, "equal_s1": True}   # no size
     assert (alts["outcome.boundary"]["equal"], alts["outcome.boundary"]["equal_s1"]) == (False, False)
     assert (alts["timing.s1"]["equal"], alts["timing.s1"]["equal_s1"]) == (False, True)
     c = task["configs"]
@@ -948,7 +958,8 @@ def test_compare_says_which_alternatives_give_a_config_s_rows(tmp_path):
         assert (c[sha(name)]["equal_alternatives"], c[sha(name)]["equal_alternatives_s1"]) == ([], [])
     assert c[sha("broken")] == {"reference": False, "runs": False, "error_type": "ValueError"}   # no rows to compare
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
-    assert doc["tasks"]["t1"]["alternatives"]["codes.x"]["n_rows"] == "1-9"
+    assert doc["tasks"]["t1"]["alternatives"]["codes.x"] == alts["codes.x"]
+    assert doc["tasks"]["t1"]["configs"][sha("flip_again")]["equal_alternatives"] == ["outcome.boundary"]
     assert_no_small_counts(doc)
     # an export made before alternatives were exported: nothing about them in the scores
     task = fs.score_configs(meds, write_export(tmp_path / "old", ALL), work)["tasks"]["t1"]
@@ -1397,23 +1408,22 @@ def test_refs_gives_each_reference_its_size_and_checks_its_second_reference_and_
     r1 = t["t1"]["reference"]
     assert (r1["runs"], r1["n_rows"], r1["n_subjects"], r1["n_positive"], r1["n_positive_train"]) == (
         True, "1-9", "1-9", "1-9", "1-9")
-    assert (r1["share_positive"], r1["n_rows_removed_s1"], r1["one_label"], r1["no_rows"]) == (None, "1-9", False, False)
+    assert (r1["share_positive"], r1["one_label"], r1["no_rows"]) == (None, False, False)
+    assert "n_rows_removed_s1" not in r1                                   # not written for any entry
     assert r1["splits"]["held_out"] == {"n_rows": None, "n_subjects": None, "n_positive": None}    # withheld
     assert t["t2"]["reference"]["one_label"] is True and t["t4"]["reference"]["no_rows"] is True
     assert t["t3"]["reference"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
     assert t["t1"]["second_reference"] == {
         "exists": True, "sha": sha("same_rows"), "runs": True, "equal": True, "equal_s1": True,
-        "n_only_reference": 0, "n_only_second": 0, "n_label_differs": 0,
-        "n_only_reference_s1": 0, "n_only_second_s1": 0, "n_label_differs_s1": 0}
-    t5 = t["t5"]["second_reference"]
-    assert (t5["equal"], t5["equal_s1"], t5["n_only_reference"], t5["n_only_second"], t5["n_label_differs"]) == (
-        False, True, "1-9", "1-9", 0)
+        "comparison_withheld": False, "n_only_reference": 0, "n_only_second": 0, "n_label_differs": 0}
+    t5 = t["t5"]["second_reference"]                     # 1 row only on each side: withheld
+    assert (t5["equal"], t5["equal_s1"], t5["comparison_withheld"]) == (False, True, True)
+    assert (t5["n_only_reference"], t5["n_only_second"], t5["n_label_differs"]) == (None, None, None)
     assert t["t3"]["second_reference"] == {"exists": False}
     alts = t["t1"]["alternatives"]
-    assert alts["a.equal"] == {"sha": sha("ref_again"), "runs": True, "n_rows": "1-9", "n_positive": "1-9",
-                               "equal": True, "equal_s1": True, "changes_no_row": True}
+    assert alts["a.equal"] == {"sha": sha("ref_again"), "runs": True, "equal": True, "equal_s1": True,
+                               "changes_no_row": True}                         # no size: not the reference
     assert (alts["a.differs"]["equal"], alts["a.differs"]["changes_no_row"]) == (False, False)
-    assert (alts["a.differs"]["n_rows"], alts["a.differs"]["n_positive"]) == (None, None)   # 1 label change: withheld
     assert report["scores"]["withheld"] == fs.WITHHELD
     assert alts["a.broken"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError",
                                 "changes_no_row": None}
@@ -1431,10 +1441,12 @@ def test_refs_for_development_tasks_prints_the_tables(tmp_path, ref_scores, caps
     assert "t1" in shown and "a.equal" in shown and "| Task |" in shown
     md = (tmp_path / "dev-refs" / "references.md").read_text()
     assert md.splitlines()[0].startswith("Development tasks") and "changes no row on the full data" in md
-    for text in (md, shown):         # an alternative's sizes withheld: it differs from the reference by 1 label
-        assert "| t1 | a.differs | yes | withheld | withheld | no |" in text
-        assert "| t1 | a.equal | yes | 1-9 | 1-9 | yes |" in text
-    assert "An alternative's rows and positives are withheld when it differs" in md
+    for text in (md, shown):         # no alternative's size; the second reference's counts withheld (1 row a side)
+        assert "| t1 | a.differs | yes | no |  |" in text
+        assert "| t1 | a.equal | yes | yes | its other answer changes no row on the full data |" in text
+        assert "| t5 | yes | yes | no | withheld | withheld | withheld | yes |" in text
+        assert "Rows S1 leaves out" not in text and "| One label only |" in text
+    assert "Only the references' sizes are written." in md
 
 
 def test_refs_for_heldout_tasks_prints_counts_only_and_marks_its_files_for_howie(tmp_path, ref_scores, capsys):
@@ -1505,7 +1517,7 @@ def assert_no_split_given_back(doc: dict) -> None:
     """In every config entry that ran, the per-split counts are all exact (0, or 10 and more), or the tuning and
     held_out counts are withheld: never a banded cell next to exact ones that sum to a total (analysis plan §3)."""
     for task in doc["tasks"].values():
-        for e in (e for e in task["configs"].values() if e["runs"]):
+        for e in (e for e in task["configs"].values() if e["runs"] and "splits" in e):
             if not all(isinstance(v, int) for c in e["splits"].values() for v in c.values()):
                 assert all(v is None for sp, c in e["splits"].items() if sp != "train" for v in c.values()), e
 
@@ -1538,7 +1550,7 @@ def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = 
             "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "etl_name": "MEDS_transforms",
                         "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 366, "n_subjects": 364627},
             "export": {"batch": manifest["batch"], "git_commit": manifest["git_commit"]},
-            "s1": {"n_spans": 1000, "n_spans_hospital": 900, "n_spans_icu": 100, "n_subjects_with_span": 900},
+            "s1": {"n_spans": 1000, "n_spans_hospital": 900, "n_spans_icu": 100},
             "tasks": {PLAIN.name: {"reference": manifest["tasks"][PLAIN.name]["reference"],
                                    "reference_runs": reference_runs, "configs": entries}},
             "manifest": manifest}
@@ -1546,21 +1558,27 @@ def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = 
 
 def entry(equal: bool | None, equal_s1: bool | None = None, runs: bool = True, reference: bool = False, **kw) -> dict:
     """A config entry as compare writes it: ``kw`` sets raw values (exact counts) before the rule and the band
-    (``fs.withhold_comparison``, ``fs.publish``). Not equal: 12 rows only the reference has and 3 label changes, so
-    the strict indices and the config's sizes are withheld; under S1, 12 rows only the reference has."""
+    (``fs.comparison_small``, ``fs.written_entry``, ``fs.publish``). Not equal: 12 rows only the reference has and 3
+    label changes, so the comparison is withheld; with ``n_label_differs=0`` it is written. The S1 counts are raw
+    only: the scores file writes equal_s1 alone."""
     if not runs:
         return {"reference": reference, "runs": False, "error_type": kw.get("error_type", "AcesError(MemoryError)")}
     equal_s1 = equal if equal_s1 is None else equal_s1
     out = {"reference": reference, "runs": True, "n_rows": 5000, "n_subjects": 4000, "n_positive": 700,
-           "digest": "x", "equal": equal, "n_only_reference": 0 if equal else 12, "n_only_config": 0,
-           "n_label_differs": 0 if equal else 3, "jaccard_rows": 1.0 if equal else 0.99,
+           "one_label": False, "digest": "x", "equal": equal, "n_only_reference": 0 if equal else 12,
+           "n_only_config": 0, "n_label_differs": 0 if equal else 3, "jaccard_rows": 1.0 if equal else 0.99,
            "jaccard_keys": 1.0 if equal else 0.995, "label_agreement": 1.0 if equal else 0.998,
-           "n_rows_removed_s1": 20, "digest_s1": "y", "equal_s1": equal_s1,
-           "n_only_reference_s1": 0 if equal_s1 else 12, "n_only_config_s1": 0,
+           "equal_s1": equal_s1, "n_only_reference_s1": 0 if equal_s1 else 12, "n_only_config_s1": 0,
            "n_label_differs_s1": 0, "jaccard_rows_s1": 1.0 if equal_s1 else 0.99,
            "jaccard_keys_s1": 1.0 if equal_s1 else 0.995, "label_agreement_s1": 1.0}
     out.update(kw)
-    return fs.publish(fs.withhold_comparison(out))
+    if equal is not None:
+        common = out["n_rows"] - out["n_only_config"] - out["n_label_differs"]
+        out["cells"] = {"common": common, "only_reference": out["n_only_reference"],
+                        "only_config": out["n_only_config"], "label_differs": out["n_label_differs"],
+                        "keys_agree": common, "keys_disagree": out["n_label_differs"],
+                        "keys_only_reference": out["n_only_reference"], "keys_only_config": out["n_only_config"]}
+    return fs.publish(fs.written_entry(out, fs.comparison_small(out) and out["equal"] is False))
 
 
 @pytest.fixture
@@ -1592,10 +1610,11 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     fixed = by[("fixed", 0)]                         # right on the demo, wrong on the full data
     assert (fixed["demo_status"], fixed["demo_correct"], fixed["status"], fixed["correct"]) == (
         "correct", True, "runs_but_wrong", False)
-    assert (fixed["full_equal"], fixed["full_equal_s1"], fixed["full_n_only_reference"]) == (False, True, 12)
-    assert fixed["full_n_label_differs"] == "1-9" and fixed["jaccard"] is None and fixed["demo_jaccard"] == 1.0
-    assert (fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (None, None)     # withheld: 1 to 9 changes
-    assert (fixed["full_jaccard_keys_s1"], fixed["full_label_agreement_s1"]) == (1.0, 1.0)   # none under S1
+    assert (fixed["full_equal"], fixed["full_equal_s1"], fixed["full_comparison_withheld"]) == (False, True, True)
+    assert fixed["full_n_label_differs"] is None and fixed["jaccard"] is None and fixed["demo_jaccard"] == 1.0
+    assert (fixed["full_n_only_reference"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (
+        None, None, None)                                                   # withheld: 3 label changes
+    assert (fixed["full_jaccard_keys_s1"], fixed["full_label_agreement_s1"]) == (None, None)   # never written
     assert (fixed["pre_audit_status"], fixed["pre_audit_correct"], fixed["full_pre_audit_equal"]) == (
         "runs_but_wrong", False, False)
     assert (fixed["repaired"], fixed["regressed"], fixed["demo_repaired"]) == (False, False, True)
@@ -1637,30 +1656,33 @@ def test_apply_under_s1_compares_without_the_same_minute_spans(tmp_path, scored)
     info, rows = fs.apply_scores(batch, scores, tmp_path / "s1", s1=True, figures=False)
     fixed = next(r for r in rows if (r["label"], r["run_index"]) == ("fixed", 0))
     assert (fixed["status"], fixed["full_equal"], fixed["full_equal_s1"], fixed["jaccard"]) == (
-        "correct", False, True, 1.0)
+        "correct", False, True, None)                    # no overlap is written under S1
     assert fixed["full_variant"] == info["variant"] == "s1"
 
 
-def test_apply_writes_null_where_the_scores_file_withholds_an_index(tmp_path, batch):
-    """A config whose comparison has a count from 1 to 9 has no index in the scores file (fs.withhold_comparison):
-    its rows' jaccard, full_jaccard_keys and full_label_agreement are null, per variant; a config without such a
-    count keeps them."""
+def test_apply_writes_null_where_the_scores_file_withholds_a_comparison(tmp_path, batch):
+    """A config whose comparison has a count from 1 to 9 has no count and no index in the scores file
+    (fs.linked_withheld): its rows' jaccard, full_n_*, full_jaccard_keys and full_label_agreement are null and
+    full_comparison_withheld is true; a config without such a count keeps them. Under S1 nothing is written."""
     m = fs.export(batch, tmp_path / "export")
     doc = scores_for(m, {fs.config_sha(REF): entry(True, reference=True),
                          fs.config_sha(OTHER): entry(False, n_label_differs=0),      # 12 rows only the reference has
                          fs.config_sha(WRONG): entry(False),                         # and 3 label changes
                          fs.config_sha(BIG): entry(None, runs=False)})
-    assert doc["tasks"][PLAIN.name]["configs"][fs.config_sha(WRONG)]["n_rows"] is None     # its sizes too
+    wrong_entry = doc["tasks"][PLAIN.name]["configs"][fs.config_sha(WRONG)]
+    assert "n_rows" not in wrong_entry and wrong_entry["comparison_withheld"] is True
     (tmp_path / "s.json").write_text(json.dumps(doc))
     for s1 in (False, True):
         _, rows = fs.apply_scores(batch, tmp_path / "s.json", tmp_path / f"out-{s1}", s1=s1, figures=False)
         by = {(r["label"], r["run_index"]): r for r in rows}
         fixed, wrong = by[("fixed", 0)], by[("single", 1)]                           # OTHER, WRONG
-        assert (fixed["jaccard"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (0.99, 0.995, 0.998)
-        assert (wrong["jaccard"], wrong["full_jaccard_keys"], wrong["full_label_agreement"]) == (
-            (0.99, None, None) if s1 else (None, None, None))
-        assert (wrong["full_jaccard_keys_s1"], wrong["full_label_agreement_s1"], wrong["full_n_label_differs"]) == (
-            0.995, 1.0, "1-9")
+        assert (fixed["full_comparison_withheld"], wrong["full_comparison_withheld"]) == (False, True)
+        assert (fixed["jaccard"], fixed["full_jaccard_keys"], fixed["full_label_agreement"]) == (
+            (None, 0.995, 0.998) if s1 else (0.99, 0.995, 0.998))
+        assert (fixed["full_n_only_reference"], fixed["full_n_label_differs"]) == (12, 0)
+        assert (wrong["jaccard"], wrong["full_jaccard_keys"], wrong["full_label_agreement"]) == (None, None, None)
+        assert (wrong["full_n_only_reference"], wrong["full_n_label_differs"]) == (None, None)
+        assert (wrong["full_jaccard_keys_s1"], wrong["full_n_label_differs_s1"]) == (None, None)
 
 
 def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, scored):
@@ -2105,9 +2127,12 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
         x = "_s1" if r["full_variant"] == "s1" else ""
         if r["demo_jaccard"] is None:
             assert r["jaccard"] is None
-        elif r["jaccard"] is None:  # withheld: the comparison has a count from 1 to 9 (fs.withhold_comparison)
-            assert "1-9" in [r[f"full_{c}{x}"] for c in fs.DIFF_COUNTS], r["label"]
-            assert r[f"full_jaccard_keys{x}"] is None and r[f"full_label_agreement{x}"] is None
+        elif x:                     # S1: the scores file writes no index and no count
+            assert r["jaccard"] is None and r["full_jaccard_keys_s1"] is None and r["full_n_only_config_s1"] is None
+        elif r["jaccard"] is None:  # withheld: a count of the comparison or of the config is from 1 to 9
+            assert r["full_comparison_withheld"] is True, r["label"]
+            assert all(r[f"full_{c}"] is None for c in fs.DIFF_COUNTS), r["label"]
+            assert r["full_jaccard_keys"] is None and r["full_label_agreement"] is None
         else:                       # the full data's index is rounded down to 3 decimals, the demo's to nearest at 4
             assert -0.00005 <= r["demo_jaccard"] - r["jaccard"] < 0.00105, (r["jaccard"], r["demo_jaccard"])
             assert (r["jaccard"] == 1.0) == (r["demo_jaccard"] == 1.0)

@@ -41,8 +41,9 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
   ``full_overlap_table``, for the runs that run but are wrong on the full data, per system the median Jaccard index
   of the rows and of the keys and the median share of shared keys with the same label, the runs at 0.99 or above,
   and the runs per band of the numbers of rows only the reference or only the config has (plan §11). The scores
-  file writes no index for a comparison with a count from 1 to 9 (``fullscore.withhold_comparison``): the medians
-  and the runs at 0.99 or above are over the other runs, and the table says how many had their indices withheld.
+  file writes no count and no index for a comparison with a count from 1 to 9, or linked to one
+  (``fullscore.linked_withheld``): such a run is counted as withheld, the medians and the runs at 0.99 or above are
+  over the other runs, and the table says how many were withheld. Under S1 the scores file writes no overlap.
 
 Everything is read from the score rows, except what the rows cannot hold: what the last check of a run said, which
 config it tested last, and what triage selected come from the run's saved state (``results/runs/<run_id>``); group
@@ -784,36 +785,45 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
 # The full data (only in a folder that fullscore apply wrote)
 # ---------------------------------------------------------------------------
 
-BANDS = ("0", "1-9", "10-99", "100-999", "1000 or more")
-"""The bands of a number of rows that only one side has (plan §11). Every count from 1 to 9 leaves the cluster as
-the string "1-9" (plan §3), so the band of a count is all the data say about it."""
+WITHHELD = "withheld"
+BANDS = ("0", "10-99", "100-999", "1000 or more", WITHHELD)
+"""The bands of a number of rows that only one side has (plan §11). The scores file writes no count from 1 to 9 of
+a comparison, nor any other count of it (plan §3; ``fullscore.linked_withheld``): such a run is in the band
+withheld, as is a count an older scores file wrote as "1-9"."""
 NEAR = 0.99                         # plan §11: the runs at 0.99 or above
 NOT_RECORDED = "not recorded"
 
 
 def band(value: object) -> str:
-    """The band of a number of rows as the scores file gives it: an exact count, or "1-9"."""
+    """The band of a number of rows as the scores file gives it: an exact count (0, or 10 and more), or "1-9" in
+    an older scores file, which is withheld now."""
     if value == "1-9":
-        return "1-9"
+        return WITHHELD
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return NOT_RECORDED
-    for low, name in ((1000, "1000 or more"), (100, "100-999"), (10, "10-99"), (1, "1-9")):
+    for low, name in ((1000, "1000 or more"), (100, "100-999"), (10, "10-99"), (1, WITHHELD)):
         if value >= low:
             return name
     return "0"
 
 
 def overlap_withheld(row: dict) -> bool:
-    """Whether the full-data scores withheld the run's overlap indices: a count of its comparison (the folder's
-    variant) is "1-9" and its indices are null (``fullscore.withhold_comparison``, analysis plan §3). An older
-    scores file wrote them anyway; they are then read."""
+    """Whether the full-data scores withheld the run's comparison: a count of it, or of a comparison linked to it,
+    is from 1 to 9 (``full_comparison_withheld``; ``fullscore.linked_withheld``, analysis plan §3). A row from an
+    older scores file has no such field: then a count of its comparison (the folder's variant) is "1-9" and its
+    indices are null; one that wrote both is read."""
     x = "_s1" if row.get("full_variant") == "s1" else ""
+    if not x and row.get("full_comparison_withheld") is not None:
+        return bool(row["full_comparison_withheld"])
     return (any(row.get(f + x) == "1-9" for f in FULL_COUNTS) and row.get("jaccard") is None
             and row.get(f"full_jaccard_keys{x}") is None and row.get(f"full_label_agreement{x}") is None)
 
 
-WITHHELD_WHY = ("a count of rows that only one side has, or of label changes, is from 1 to 9, and the scores file "
-                "then gives no index (analysis plan §3)")
+WITHHELD_WHY = ("a count of its comparison with the reference (rows or keys both have, only one has, or with "
+                "another label) or of its config (rows, subjects, positives, negatives, in all or in a split) is "
+                "from 1 to 9, or of a comparison linked to it (the same config in another task, or the same rows), "
+                "and the scores file then gives none of its counts and indices (analysis plan §3)")
+S1_NOT_WRITTEN = "Under S1 the scores file writes no count and no index (analysis plan §3)."
 
 
 def demo_preview_table(runs: list[Run], labels: list[str]) -> dict:
@@ -852,19 +862,22 @@ def full_overlap_table(runs: list[Run], labels: list[str]) -> dict:
     (``full_jaccard_keys``), the median share of shared keys with the same label (``full_label_agreement``), each
     with the number of runs at 0.99 or above; and the runs per band of the numbers of rows that only the reference
     (``full_n_only_reference``) or only the config (``full_n_only_config``) has (plan §11). A row of the S1 variant
-    (``full_variant`` "s1") is read from its ``_s1`` fields. The indices are over the runs whose indices the scores
-    file gives; ``withheld`` counts the others (``overlap_withheld``)."""
+    (``full_variant`` "s1") is read from its ``_s1`` fields, which the scores file no longer writes (``s1`` counts
+    such runs). The indices are over the runs whose indices the scores file gives; ``withheld`` counts the others
+    (``overlap_withheld``), which are in the band withheld."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         wrong = [r for r in rs if r.status == "runs_but_wrong"]
         sfx = ["_s1" if r.row.get("full_variant") == "s1" else "" for r in wrong]
-        shown = [(r, x) for r, x in zip(wrong, sfx) if not overlap_withheld(r.row)]
-        entry = {"runs": len(wrong), "withheld": len(wrong) - len(shown),
+        hidden = [overlap_withheld(r.row) for r in wrong]
+        shown = [(r, x) for r, x, h in zip(wrong, sfx, hidden) if not h]
+        entry = {"runs": len(wrong), "withheld": sum(hidden), "s1": sum(map(bool, sfx)),
                  "jaccard_rows": _median_near([r.row.get("jaccard") for r, _ in shown]),
                  "jaccard_keys": _median_near([r.row.get(f"full_jaccard_keys{x}") for r, x in shown]),
                  "label_agreement": _median_near([r.row.get(f"full_label_agreement{x}") for r, x in shown])}
         for side in ("reference", "config"):
-            count = Counter(band(r.row.get(f"full_n_only_{side}{x}")) for r, x in zip(wrong, sfx))
+            count = Counter(WITHHELD if h else band(r.row.get(f"full_n_only_{side}{x}"))
+                            for r, x, h in zip(wrong, sfx, hidden))
             entry[f"only_{side}"] = {b: count.get(b, 0) for b in (*BANDS, NOT_RECORDED)
                                      if b != NOT_RECORDED or count.get(b)}
         out[lab] = entry
@@ -1417,11 +1430,12 @@ def _full_data_markdown(desc: dict, labels: list[str]) -> list[str]:
                if desc["full_overlap"][lab][side].get(NOT_RECORDED)]
     withheld = ", ".join(f"{lab} {desc['full_overlap'][lab].get('withheld', 0)} of {desc['full_overlap'][lab]['runs']}"
                          for lab in labels)
-    out += ["For the runs that run but are wrong on the full data. Keys are patient and prediction time; a count "
-            "from 1 to 9 leaves the cluster as \"1-9\" (analysis plan §3)."
-            + (f" Not recorded: {'; '.join(missing)}." if missing else ""),
-            f"Indices withheld: {withheld} runs, because {WITHHELD_WHY}. The medians and the runs at 0.99 or above "
-            "are over the other runs.", ""]
+    s1 = any(desc["full_overlap"][lab].get("s1") for lab in labels)
+    out += ["For the runs that run but are wrong on the full data. Keys are patient and prediction time; no count "
+            "from 1 to 9 leaves the cluster, nor what would narrow it (analysis plan §3)."
+            + (f" Not recorded: {'; '.join(missing)}." if missing else "") + (f" {S1_NOT_WRITTEN}" if s1 else ""),
+            f"Withheld: {withheld} runs, because {WITHHELD_WHY}. The medians and the runs at 0.99 or above are over "
+            "the other runs.", ""]
     return out
 
 

@@ -59,14 +59,21 @@ def batch_row(batch: str | Path, run_id: str) -> dict | None:
 
 
 def _band(n):
-    """A count of rows on the full data as the scores give it: from 1 to 9 as "1-9"."""
+    """A count of rows on the full data as the scores give it: from 1 to 9 as "1-9" (an older scores file); not
+    written (None) where the scores file withholds it, and under S1."""
+    if n is None:
+        return "not written"
     return "1-9" if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 9 else n
 
 
 def _full_line(row: dict) -> str:
-    """The config's rows on the full data, as the row gives them under its variant (strict, or s1)."""
+    """The config's rows on the full data, as the row gives them under its variant (strict, or s1); "withheld" where
+    the scores file withholds the comparison (a count of it from 1 to 9, ``full_comparison_withheld``)."""
     sfx = "_s1" if row.get("full_variant") == "s1" else ""
-    only_ref, only_cfg, other = (_band(row.get(k + sfx)) for k in FULL_COUNTS)
+    if not sfx and row.get("full_comparison_withheld"):
+        only_ref = only_cfg = other = "withheld"
+    else:
+        only_ref, only_cfg, other = (_band(row.get(k + sfx)) for k in FULL_COUNTS)
     return (f"- Full MIMIC-IV ({row.get('full_variant')}): the final config runs: {row.get('full_runs')}; rows equal "
             f"to the reference's: {row.get(FULL_FIELD + sfx)}; rows only the reference has: {only_ref}, only the "
             f"config: {only_cfg}, same key with another label: {other}.")

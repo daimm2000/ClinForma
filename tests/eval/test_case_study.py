@@ -96,6 +96,21 @@ def test_the_full_data_line_bands_small_counts_and_gives_the_counts_of_the_row_s
             "reference has: 0, only the config: 1-9, same key with another label: 40.") in capsys.readouterr().out
 
 
+def test_the_full_data_line_says_withheld_where_the_scores_file_withholds_the_comparison(tmp_path, capsys):
+    """The scores file writes no count of a comparison with a count from 1 to 9 (fullscore.linked_withheld), and
+    none under S1: the line says withheld, or not written."""
+    hidden = dict(ROW, **dict(FULL, full_n_only_reference=None, full_n_only_config=None, full_n_label_differs=None,
+                              full_comparison_withheld=True))
+    main([str(REPLAY), "--batch", str(batch(tmp_path / "dev-hidden", [hidden], full=True))])
+    assert ("rows only the reference has: withheld, only the config: withheld, same key with another label: "
+            "withheld.") in capsys.readouterr().out
+    s1 = dict(ROW, **dict(FULL, full_variant="s1", full_equal_s1=False, full_comparison_withheld=False))
+    main([str(REPLAY), "--batch", str(batch(tmp_path / "dev-s1-new", [s1], full=True))])
+    assert ("- Full MIMIC-IV (s1): the final config runs: True; rows equal to the reference's: False; rows only the "
+            "reference has: not written, only the config: not written, same key with another label: not "
+            "written.") in capsys.readouterr().out
+
+
 AUDITED = {"audited": True, "pre_audit_status": "runs_but_wrong", "pre_audit_correct": False, "repaired": True,
            "regressed": False, "repair_rounds": 1}
 

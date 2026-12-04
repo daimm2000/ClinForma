@@ -570,6 +570,24 @@ def test_main_on_a_full_data_folder_gives_the_banded_counts_per_run_and_counts_o
 ANALYSIS_MD = errors.ANALYSIS_MD
 
 
+def test_a_full_data_record_says_where_the_scores_file_withholds_the_comparison():
+    """The scores file writes no count of a comparison with a count from 1 to 9 (fullscore.linked_withheld): the
+    record carries full_comparison_withheld and null counts, and the table says withheld; under S1 nothing is
+    written, and the strict flag says nothing about it."""
+    hidden = dict(FULL, full_n_only_reference=None, full_n_only_config=None, full_n_label_differs=None,
+                  full_comparison_withheld=True)
+    rec = errors.full_fields(hidden)
+    assert rec["full_comparison_withheld"] is True
+    assert (rec["full_n_only_reference"], rec["full_n_only_config"], rec["full_n_label_differs"]) == (None, None, None)
+    assert errors._counts_cell(rec) == "withheld"
+    shown = errors.full_fields(dict(FULL, full_n_only_reference=40, full_comparison_withheld=False))
+    assert shown["full_comparison_withheld"] is False and errors._counts_cell(shown) == "40 / 0 / 12"
+    s1 = errors.full_fields(dict(hidden, full_variant="s1", full_n_only_reference_s1=None, full_n_only_config_s1=None,
+                                 full_n_label_differs_s1=None))
+    assert s1["full_comparison_withheld"] is None and errors._counts_cell(s1) == "– / – / –"
+    assert errors.full_fields({"status": "correct"}) == {}                    # a row scored on the demo data
+
+
 def test_a_preview_is_stamped_at_the_top_of_what_it_writes_and_prints(tmp_path, runs, capsys):
     batch = _write_batch(tmp_path / "dev-x", [_row(run_id="gone")])
     assert errors.main([str(batch), "--allow-missing"]) == 0

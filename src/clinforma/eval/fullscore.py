@@ -63,43 +63,47 @@ refused) is recorded, the highest one, for every config the call labels, in ``at
 
 **compare** writes the scores file: aggregates only, nothing that identifies a patient. It reads the rows of the
 current label version only, and records it (``labels``: the version, and the packages and Python of its
-fingerprint; apply copies it into ``fullscore.json``). Per task, for every config
-of the task (the reference included): whether it ran on every shard (else the kind of its error); its rows, subjects
-and positives, overall and per split (``splits``: train, tuning and held_out, the split folder of the shard);
-whether its rows have one label only (``one_label``: rows, and no positive or no negative among them); a digest of
-its rows; whether its rows equal the reference's (``equal``, from the digests); the rows
-only the reference has, only the config has, and the label changes between them; the Jaccard index of the two row
-multisets (``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys
-(``jaccard_keys``); and the share of shared keys with the same label (``label_agreement``, a key positive when any of
-its rows is). The same again under S1, with ``_s1`` appended: the rows whose prediction time lies in a same-minute
-span of their subject (``scorer.same_minute_spans``, computed per shard) are left out of both sides. The task's
-alternatives are configs of the task like the others. Per task ``alternatives`` gives one entry per key (its sha;
-whether it ran, else its error kind; rows, subjects, positives; whether its rows equal the reference's, also under
-S1), and every config that ran gets ``equal_alternatives`` and ``equal_alternatives_s1``: the sorted keys of the
-alternatives that ran and whose rows equal the config's (by digest). S2a reads them on the full data (plan §8).
+fingerprint; apply copies it into ``fullscore.json``). Per task, for every config of the task (the reference
+included): whether it ran on every shard (else the kind of its error); a digest of its rows; whether its rows equal
+the reference's (``equal``, from the digests), and under S1 (``equal_s1``: the rows whose prediction time lies in a
+same-minute span of their subject, ``scorer.same_minute_spans``, computed per shard, left out of both sides). The
+reference gives its rows, subjects and positives, overall and per split (``splits``: train, tuning and held_out, the
+split folder of the shard), and whether its rows have one label only (``one_label``: rows, and no positive or no
+negative among them). Every other config gives its comparison with the reference: the rows only the reference has,
+only the config has, and the label changes between them; the Jaccard index of the two row multisets
+(``jaccard_rows``, the scorer's ``jaccard``) and of their unique (subject, prediction time) keys (``jaccard_keys``);
+and the share of shared keys with the same label (``label_agreement``, a key positive when any of its rows is). The
+task's alternatives are configs of the task like the others. Per task ``alternatives`` gives one entry per key (its
+sha; whether it ran, else its error kind; whether its rows equal the reference's, also under S1), and every config
+that ran gets ``equal_alternatives`` and ``equal_alternatives_s1``: the sorted keys of the alternatives that ran and
+whose rows equal the config's (by digest). S2a reads them on the full data (plan §8).
 
 - Rows are multisets of (subject, prediction time, label). At one (subject, prediction time) equal rows cancel; what
   is left on the two sides is paired one to one, each pair a label change, and a row without a partner is a row
   only its side has (the convention of ``scripts/reference_check.py``).
 - The digest is an HMAC-SHA256 of the rows sorted canonically, shard by shard in sorted shard order, keyed with a
-  secret salt made once at ``WORK/.salt`` (owner-only) and written nowhere else: a digest shows equality and nothing
-  else.
+  secret salt made once at ``WORK/.salt`` (owner-only) and written nowhere else, and keyed again with the task
+  (``task_digest``): a digest shows equality within its task and nothing else.
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
-- What would give a count from 1 to 9 back, or narrow it, is withheld (``withhold``, plan §3; the scores file says
-  so under ``withheld``). A config that is not its task's reference (a system's config, an alternative, a second
-  reference) and whose strict or S1 comparison has a count of rows only one side has, or of label changes, from 1
-  to 9 writes none of that comparison's overlap indices, and none of its sizes (rows, subjects, positives, per
-  split too, the rows S1 leaves out, one label only) when either comparison has one (``withhold_comparison``).
-  Otherwise, when a config has a per-split count from 1 to 9, its tuning and held_out counts are null (train
-  stays), and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is the range of
-  its values ("2001-2009"); when a kind of S1 span has 1 to 9 spans, neither kind is written. Not closed, because
-  plan §11 reports the references' sizes and the digests stay: a reference's rows are the rows a config keeps
-  unchanged plus those only the reference has plus the label changes, and the rows S1 leaves out of it are the same
-  at the spans' keys, so they narrow a config's count from 1 to 9 when the config keeps fewer than 9 of the
-  reference's rows unchanged (in all, or at the spans' keys: a config that drops or relabels the reference's rows
-  at the spans); and an equal digest ties a config to another entry that writes its sizes (another task's
-  reference, say). tests/eval/test_fullscore_withheld.py pins both.
+- Nothing that would give a count from 1 to 9 back, or narrow it, is written (``withhold``; plan §3; review G1,
+  finding 0; the scores file says so under ``withheld``). A config that is not its task's reference (a system's
+  config, an alternative, a second reference) writes no size: the reference's rows minus the rows only it has and
+  the label changes are the rows both have, and these plus the rows only the config has and the label changes are
+  the config's rows. Its comparison is written only when no cell of it (``CELLS``: rows and keys) and none of the
+  config's own counts (rows, subjects, positives, negatives, in all and per split) is from 1 to 9, nor those of an
+  entry linked to it: the same config in another task, or a config with the same rows in the task
+  (``comparison_small``, ``linked_withheld``); else it is null, with ``comparison_withheld`` true. A config whose
+  rows equal the reference's writes its comparison (0, 0, 0 and 1.0) whatever its counts. Nothing under S1 is
+  counted for any entry (no rows S1 leaves out, no count, no index, no digest: their identities with the strict
+  counts gave a count back), only ``equal_s1`` and ``equal_alternatives_s1``; of the spans, their number and kinds
+  (``withhold_span_kinds``). A reference's per-split counts follow ``withhold_splits``. What stays open: the
+  references' own sizes, which plan §11 reports, and what they tell together (their negatives, rows minus
+  subjects, per split); the equal flags and the digests, which tell which entries have the same rows (an entry
+  equal to its reference has the reference's sizes); that a comparison is withheld, which says that one of its
+  counts, or of a linked entry's, is from 1 to 9; and counts finer than the cells, which no file reports and the
+  reference's published sizes bound once a comparison is written (the positives among the rows only the reference
+  has, say). tests/eval/test_fullscore_withheld.py checks the rule as an attacker who knows it.
 
 Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
 does not run (``error_type``: that kind). A config whose labels stopped for memory, time or the file system only, or
@@ -153,12 +157,13 @@ index; for a held-out batch an empty list, so that the file names no task) and t
 
 **refs** (development Mac) reads a scores file only and writes ``references.json`` and ``references.md``, whose first
 lines say who may read them (a held-out set's per-task values are for Howie): per task the reference's size (rows,
-subjects, positives, positives in the train split, share positive from the published counts, rows S1 leaves out,
-one label only); whether ``reference_g.yaml`` exists, runs and gives the reference's rows, and if not the banded rows
-only one side has and the label changes (also under S1); per alternative whether it runs and gives the reference's
-rows. Such an alternative is flagged: its other answer changes no row on the full data. The terminal shows totals
-only for a held-out set (references that ran and did not, with no rows, with one label only; second references that
-differ; alternatives that do not run or give the reference's rows), and the tables too for development tasks.
+subjects, positives, positives in the train split, share positive from the published counts, one label only);
+whether ``reference_g.yaml`` exists, runs and gives the reference's rows, and if not the rows only one side has and
+the label changes (where the scores file writes them), and whether it gives them under S1; per alternative whether
+it runs and gives the reference's rows. Such an alternative is flagged: its other answer changes no row on the full
+data. The terminal shows totals only for a held-out set (references that ran and did not, with no rows, with one
+label only; second references that differ; alternatives that do not run or give the reference's rows), and the
+tables too for development tasks.
 
 apply refuses rows that do not record the hidden patients' result apart from the demo's (rescore the batch first),
 configs, references or alternatives that changed since the export, a config without a score, and a reference that
@@ -258,25 +263,16 @@ KEPT_SPLIT = "train"
 """The split whose counts stay when ``withhold_splits`` withholds the others: plan §13 picks the downstream task by
 its reference's positive labels in the train split."""
 SPAN_KINDS = ("n_spans_hospital", "n_spans_icu")
-COMPARISONS = ("", "_s1")
-"""The suffixes of a config's two comparisons with its reference: strict, and under S1."""
 DIFF_COUNTS = ("n_only_reference", "n_only_config", "n_label_differs")
 """The counts of a comparison: the rows only the reference has, only the config has, and the label changes."""
 INDICES = ("jaccard_rows", "jaccard_keys", "label_agreement")
 """The overlap indices of a comparison (``floor3``)."""
-ENTRY_SIZES = (*SIZES, "n_rows_removed_s1", "one_label")
-"""A config's sizes besides its per-split counts: ``withhold_comparison`` withholds them all together."""
-WITHHELD = ("A count from 1 to 9 that other numbers would give back or narrow is not written. For a config that is "
-            "not its task's reference (a system's config, an alternative, a second reference): when its strict or "
-            "its S1 comparison with the reference has a count of rows only one side has, or of label changes, from 1 "
-            "to 9, that comparison's overlap indices (jaccard_rows, jaccard_keys, label_agreement; with _s1 under "
-            "S1) are null; and when either comparison has one, all of the config's sizes are null too (n_rows, "
-            "n_subjects, n_positive, every per-split count, n_rows_removed_s1 and one_label), also where the task's "
-            "alternatives repeat them. References keep their sizes. Otherwise, when a config has a per-split count "
-            "from 1 to 9, its tuning and held_out counts are null, and a total whose train count is 10 or more and "
-            "whose part outside train is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); when a kind "
-            "of S1 span has 1 to 9 spans, neither kind is written (null).")
-"""What the scores file says, under ``withheld``, about the numbers it withholds (``withhold``)."""
+CELLS = ("common", "only_reference", "only_config", "label_differs", "keys_agree", "keys_disagree",
+         "keys_only_reference", "keys_only_config")
+"""The cells of a config's comparison with its reference (``comparison_cells``; raw, never written): the rows both
+have with the same label, the rows only the reference has, only the config has, and the label changes; the (subject,
+prediction time) keys both have with the same label and with another label, and the keys only one side has. Every
+count of the comparison is a cell or a sum of cells, and every index a ratio of such sums."""
 
 INFRASTRUCTURE = (MemoryError, OSError)
 """Errors of the scoring job, not of the config (plan §9, "Scoring on the full data"): memory, and the operating and
@@ -308,6 +304,33 @@ DEMO_FIELDS = ("correct", "status", "runs", "jaccard", "pre_audit_status", "pre_
 COMPARED = ("equal", "n_only_reference", "n_only_config", "n_label_differs", "jaccard_rows", "jaccard_keys",
             "label_agreement")
 STATUSES = ("correct", "runs_but_wrong", "failed")
+REFERENCE_FIELDS = ("reference", "runs", *SIZES, "splits", "one_label", "digest", *COMPARED, "equal_s1",
+                    "comparison_withheld", "equal_alternatives", "equal_alternatives_s1")
+CONFIG_FIELDS = ("reference", "runs", "digest", *COMPARED, "equal_s1", "comparison_withheld", "equal_alternatives",
+                 "equal_alternatives_s1")
+"""What the scores file writes of an entry that ran (``written_entry``): a task's reference its sizes and its
+comparison with itself; any other config no size, and its comparison unless it is withheld. Neither writes a count,
+an index or a digest under S1: equal_s1 and equal_alternatives_s1 only."""
+NOT_RUN_FIELDS = ("reference", "runs", "error_type")
+ALTERNATIVE_FIELDS = ("sha", "runs", "error_type", "equal", "equal_s1")
+"""What the scores file writes of a task's alternative (``withhold``): no size, as for any config that is not the
+task's reference."""
+WITHHELD = ("A count from 1 to 9 is written as \"1-9\", and nothing that would give one back or narrow it is written. "
+            "A config that is not its task's reference (a system's config, an alternative, a second reference) "
+            "writes no size: whether it ran, a digest of its rows keyed with the task, whether its rows equal the "
+            "reference's (equal, equal_s1) and the alternatives' (equal_alternatives, equal_alternatives_s1), and its "
+            "comparison with the reference (n_only_reference, n_only_config, n_label_differs, jaccard_rows, "
+            "jaccard_keys, label_agreement). The comparison is null, with comparison_withheld true, when a cell of it "
+            "(the rows both have with the same label, with another label, or only one has; the keys the same way) or "
+            "a count of the config (rows, subjects, positives, negatives, in all or in a split) is from 1 to 9, and "
+            "then also wherever the same config, or in the same task a config with the same rows, is not the "
+            "reference; a config whose rows equal the reference's writes its comparison (0, 0, 0 and 1.0). "
+            "References write their sizes: when a per-split count is from 1 to 9, the tuning and held_out counts are "
+            "null, and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is the "
+            "range of its values (e.g. \"2001-2009\"). Under S1 nothing is counted for any entry: no rows S1 leaves "
+            "out, no count, no index; of the spans, their number, with the hospital and ICU kinds null when one has "
+            "1 to 9.")
+"""What the scores file says, under ``withheld``, about the numbers it withholds (``withhold``)."""
 
 
 class FullScoreError(Exception):
@@ -376,8 +399,8 @@ def withhold_splits(entry: dict) -> dict:
     An exact total minus an exact train count is then 0 or at least 10, and every split pair that sums to it is
     possible, so neither the small cell nor any sum of cells can be told (tests/eval/test_fullscore_withheld.py
     checks every case of up to 45 rows, as an attacker who knows this rule). Inequalities between sizes (positives
-    and subjects never exceed rows) can still narrow a band in contrived cases. The identities between a config's
-    sizes and its comparison counts are closed by ``withhold_comparison``, which ``withhold`` applies first."""
+    and subjects never exceed rows) can still narrow a band in contrived cases. Only a task's reference writes its
+    sizes (``written_entry``)."""
     splits = entry.get("splits")
     if not splits or not any(_is_small(v) for counts in splits.values() for v in counts.values()):
         return entry
@@ -398,55 +421,102 @@ def withhold_span_kinds(s1: dict) -> dict:
     return {**s1, **{k: None for k in SPAN_KINDS}}
 
 
-def small_comparison(entry: dict, suffix: str = "") -> bool:
-    """Whether a config's comparison with its reference (strict, or S1 with ``suffix`` "_s1") has a count of rows
-    only one side has, or of label changes, from 1 to 9: exact in a raw entry, "1-9" in a written one."""
-    return any(_is_small(entry.get(c + suffix)) or entry.get(c + suffix) == SMALL for c in DIFF_COUNTS)
+def comparison_cells(c) -> dict[str, int]:
+    """The cells of a comparison (``CELLS``) from ``row_diff``'s counts. Raw: the scores file never writes them."""
+    return {"common": c["common"], "only_reference": c["only_reference"], "only_config": c["only_config"],
+            "label_differs": c["label_differs"], "keys_agree": c["keys_agree"],
+            "keys_disagree": c["keys_shared"] - c["keys_agree"],
+            "keys_only_reference": c["keys_reference"] - c["keys_shared"],
+            "keys_only_config": c["keys_config"] - c["keys_shared"]}
 
 
-def withhold_comparison(entry: dict) -> dict:
-    """A config entry (exact counts) whose other numbers tell nothing more about a comparison count from 1 to 9
-    than the reference's sizes do (plan §3; the residual channels of finding A-1). A copy: the raw entry is not
-    changed. Only an entry that is not its task's reference and that ran: a system's config, an alternative, a
-    second reference.
+def config_counts(entry: dict) -> list[int]:
+    """A config's own counts in a raw entry: its rows, subjects, positives and negatives, in all and in each split.
+    The scores file writes none of them for a config that is not its task's reference; ``comparison_small`` reads
+    them."""
+    parts = [entry, *(entry.get("splits") or {}).values()]
+    return [n for p in parts for n in (p["n_rows"], p["n_subjects"], p["n_positive"], p["n_rows"] - p["n_positive"])]
 
-    - A comparison (strict, or S1) with a count from 1 to 9 among the rows only the reference has, only the config
-      has, and the label changes writes none of its overlap indices (null). With one exact count beside the small
-      one, a floor3 index places their sum in a window of union/1000 rows, and the window's edge can fall inside
-      the band, whatever the union; the label agreement does the same with the label changes.
-    - When either comparison has one, none of the entry's sizes is written either (``ENTRY_SIZES`` and every
-      per-split count): its rows minus the reference's equal the rows only it has minus those only the reference
-      has (also under S1, with the rows S1 leaves out), and one label only bounds the counts by the reference's
-      positives (a config whose rows are all negative changes the label of every positive of the reference that
-      it keeps).
-    - Everything else stays: equal and equal_s1, the digests, equal_alternatives, and the counts themselves.
 
-    tests/eval/test_fullscore_withheld.py checks this as an attacker who knows the rule: for one exact count beside
-    one from 1 to 9 at every union of up to 3,000 rows, and with sizes, splits and S1 spans. What stays open is
-    told there and in the module docstring: the reference's sizes, which plan §11 reports, still bound such a count
-    when the config keeps fewer than 9 of the reference's rows unchanged, in all or at the S1 spans' keys; and an
-    equal digest ties an entry to another that writes its sizes."""
-    if entry.get("reference") or not entry.get("runs"):
-        return entry
-    small = [x for x in COMPARISONS if small_comparison(entry, x)]
-    if not small:
-        return entry
-    out = {**entry, **{f + x: None for x in small for f in INDICES}, **{f: None for f in ENTRY_SIZES if f in entry}}
-    if "splits" in entry:
-        out["splits"] = {sp: {f: None for f in c} for sp, c in entry["splits"].items()}
-    return out
+def comparison_small(entry: dict) -> bool:
+    """Whether the raw entry of a config that is not its task's reference has a count from 1 to 9 that its written
+    comparison would give back or narrow (review G1, finding 0): a cell of its comparison with the reference
+    (``CELLS``), or one of its own counts (``config_counts``). False for a reference, a config that did not run, and
+    one with no comparison (its reference did not run).
+
+    Why each. The reference's rows (written) are the rows both have plus those only the reference has plus the label
+    changes, and the config's rows are the rows both have plus those only it has plus the label changes; so with the
+    comparison's counts written, the reference's rows give the rows both have and the config's rows exactly, and a
+    floor3 index beside them narrows any cell of its ratio, the keys included. Once those are 0 or at least 10, the
+    config's rows are known exactly, so its positives would tell its negatives, and the reference's positives minus
+    the rows only it has and the label changes are positives the config keeps: its own counts are cells of the rule
+    too. With every cell and every such count 0 or at least 10, each sum of them is, and nothing written is from 1
+    to 9; when one is from 1 to 9, the comparison is withheld whole, so the only thing written is that one is."""
+    if entry.get("reference") or not entry.get("runs") or not entry.get("cells"):
+        return False
+    return any(_is_small(n) for n in (*(entry["cells"][c] for c in CELLS), *config_counts(entry)))
+
+
+def _links(task: str, sha: str, entry: dict) -> list[tuple]:
+    """What ties the entry of a config that is not its task's reference to others: its text (a config gives the
+    same rows in every task) and, within its task, its rows (equal digests; ``equal_alternatives`` says the same)."""
+    return [("config", sha), ("rows", task, entry.get("digest"))]
+
+
+def linked_withheld(tasks: dict) -> set[tuple[str, str]]:
+    """The (task, sha) of every entry whose comparison the scores file withholds (review G1, finding 0).
+
+    The entries of configs that are not their task's reference are linked when they hold the same config, or the
+    same rows in one task (``_links``), and so on. A written comparison gives the config's rows (the reference's rows
+    minus those only it has plus those only the config has), and these narrow the counts of every linked entry: in
+    another task, the rows only the config has minus those only that reference has are then known. So every entry
+    linked to one with a count from 1 to 9 (``comparison_small``) is withheld, unless its rows equal its
+    reference's: then its comparison (0, 0, 0 and 1.0) tells nothing that its equal flag does not."""
+    parent: dict = {}
+
+    def root(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    entries = {(t, s): e for t, task in tasks.items() for s, e in task["configs"].items()
+               if not e.get("reference") and e.get("runs")}
+    for (t, s), e in entries.items():
+        for link in _links(t, s, e):
+            parent[root(("entry", t, s))] = root(link)
+    small = {root(("entry", *n)) for n, e in entries.items() if comparison_small(e)}
+    return {n for n, e in entries.items() if root(("entry", *n)) in small and e.get("equal") is False}
+
+
+def written_entry(entry: dict, withheld: bool = False) -> dict:
+    """One raw entry as the scores file writes it, before ``publish``. A config that did not run: its error kind. A
+    task's reference: its sizes (``withhold_splits``) and its comparison with itself. Any other config: no size, and
+    its comparison, null when ``withheld`` (``linked_withheld``). ``comparison_withheld`` says which; it is None
+    when there is no comparison (the reference did not run). Under S1, equal_s1 and equal_alternatives_s1 only. A
+    copy: the raw entry is not changed."""
+    if not entry.get("runs"):
+        return {f: entry[f] for f in NOT_RUN_FIELDS if f in entry}
+    reference = bool(entry.get("reference"))
+    flag = None if entry.get("equal") is None else withheld
+    out = {f: flag if f == "comparison_withheld" else entry[f]
+           for f in (REFERENCE_FIELDS if reference else CONFIG_FIELDS) if f in entry or f == "comparison_withheld"}
+    if withheld:
+        out.update({f: None for f in COMPARED if f != "equal"})
+    return withhold_splits(out) if reference else out
 
 
 def withhold(tasks: dict) -> dict:
-    """The raw tasks with ``withhold_comparison`` and then ``withhold_splits`` applied to every config; an
-    alternative's entry repeats its config's sizes as they are written, never the exact ones. A copy: the raw
-    result keeps its exact counts."""
+    """The raw tasks as the scores file writes them, before ``publish``: every entry by ``written_entry``, with the
+    comparisons that ``linked_withheld`` names withheld, and each alternative by ``ALTERNATIVE_FIELDS``. A copy: the
+    raw result keeps its exact counts."""
+    hidden = linked_withheld(tasks)
     out = {}
     for t, task in tasks.items():
-        configs = {s: withhold_splits(withhold_comparison(e)) for s, e in task["configs"].items()}
-        out[t] = {**task, "configs": configs}
+        out[t] = {**task, "configs": {s: written_entry(e, (t, s) in hidden) for s, e in task["configs"].items()}}
         if "alternatives" in task:
-            out[t]["alternatives"] = {k: {**a, **{f: configs[a["sha"]][f] for f in SIZES}} if a.get("runs") else dict(a)
+            out[t]["alternatives"] = {k: {f: a[f] for f in ALTERNATIVE_FIELDS if f in a}
                                       for k, a in task["alternatives"].items()}
     return out
 
@@ -463,7 +533,7 @@ def floor3(num: int, den: int) -> float:
     about 20,000 rows the index, with the two exact row counts, narrows a small count and below about 2,000 rows can
     give it exactly; on larger sets a step that ends inside the band still tells on which side the count lies (the
     same holds with one exact count beside the small one, finding A-1). So a comparison with a count from 1 to 9
-    writes no index at all (``withhold_comparison``)."""
+    writes no index at all (``comparison_small``)."""
     return (num * 1000 // den) / 1000
 
 
@@ -1433,26 +1503,31 @@ def _comparison(c: Counter | None, digest: str, ref_digest: str | None, suffix: 
     return {k + suffix: v for k, v in out.items()}
 
 
-def _alternatives(alts: dict[str, str], entries: dict[str, dict], digest: dict[str, tuple[str, str]]) -> dict:
+def task_digest(salt: bytes, task: str, digest: str) -> str:
+    """A config's digest as the entries of one task write it: the digest of its rows keyed with the task too, so
+    that equal rows give equal digests within a task only. Across tasks an equal digest would tie an entry to
+    another task's, whose written counts narrow its own (review G1, finding 0); the same config in two tasks is
+    tied by its sha, which the manifest names (``linked_withheld``)."""
+    return hmac.new(salt, f"{task}\n{digest}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _alternatives(alts: dict[str, str], entries: dict[str, dict], digests: dict[str, tuple[str, str]]) -> dict:
     """A task's alternatives as the scores file gives them (plan §8, S2a on the full data), one entry per key K: its
-    sha; whether it ran (else its error kind); its rows, subjects and positives; whether its rows equal the
-    reference's, also under S1. Every config of the task that ran gets ``equal_alternatives`` (and
-    ``equal_alternatives_s1``): the sorted keys of the alternatives that ran and whose rows equal the config's rows,
-    by digest. A config whose text is an alternative's gives that alternative's rows, so it lists its own key."""
+    sha; whether it ran (else its error kind); whether its rows equal the reference's, also under S1. No size: an
+    alternative is a config that is not the task's reference (``written_entry``). Every config of the task that ran
+    gets ``equal_alternatives`` (and ``equal_alternatives_s1``): the sorted keys of the alternatives that ran and
+    whose rows equal the config's rows, by the task's digests (``digests``: sha -> its strict and its S1 digest). A
+    config whose text is an alternative's gives that alternative's rows, so it lists its own key."""
     ran = {k: s for k, s in alts.items() if entries[s]["runs"]}
-    for e in entries.values():
+    for s, e in entries.items():
         if e["runs"]:
-            e["equal_alternatives"] = sorted(k for k, s in ran.items()
-                                             if hmac.compare_digest(e["digest"], digest[s][0]))
-            e["equal_alternatives_s1"] = sorted(k for k, s in ran.items()
-                                                if hmac.compare_digest(e["digest_s1"], digest[s][1]))
-    out = {}
-    for k, s in sorted(alts.items()):
-        e = entries[s]
-        out[k] = ({"sha": s, "runs": True, "n_rows": e["n_rows"], "n_subjects": e["n_subjects"],
-                   "n_positive": e["n_positive"], "equal": e["equal"], "equal_s1": e["equal_s1"]}
-                  if e["runs"] else {"sha": s, "runs": False, "error_type": e["error_type"]})
-    return out
+            e["equal_alternatives"] = sorted(k for k, a in ran.items()
+                                             if hmac.compare_digest(digests[s][0], digests[a][0]))
+            e["equal_alternatives_s1"] = sorted(k for k, a in ran.items()
+                                                if hmac.compare_digest(digests[s][1], digests[a][1]))
+    return {k: ({"sha": s, "runs": True, "equal": entries[s]["equal"], "equal_s1": entries[s]["equal_s1"]}
+                if entries[s]["runs"] else {"sha": s, "runs": False, "error_type": entries[s]["error_type"]})
+            for k, s in sorted(alts.items())}
 
 
 def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Path, log=lambda *_: None, *,
@@ -1517,7 +1592,6 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
                       "n_positive": int(df["boolean_value"].sum() or 0)}
             stats[s].update(counts)                 # a subject's rows all lie in one shard: subjects add up
             by_split[s][split].update(counts)
-            stats[s]["n_rows_removed_s1"] += df.height - rows_s1[s].height
             macs[s][0].update(_canonical(df))
             macs[s][1].update(_canonical(rows_s1[s]))
         for (t, s), (strict, s1) in pairs.items():
@@ -1525,10 +1599,13 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             s1.update(row_diff(rows_s1[refs[t]], rows_s1[s]))
         if i % 25 == 0 or i == len(shards):
             log(f"compared {i}/{len(shards)} shards")
-    digest = {s: (m.hexdigest(), m1.hexdigest()) for s, (m, m1) in macs.items()}
+    digest = {s: (m.hexdigest(), m1.hexdigest()) for s, (m, m1) in macs.items()}     # keyed per task below
     tasks = {}
     for t, shas in per_task.items():
         ref, entries = refs[t], {}
+        digests = {s: (task_digest(salt, t, digest[s][0]), task_digest(salt, t, digest[s][1]))
+                   for s in shas if s in complete}
+        ref_digests = digests.get(ref, (None, None))
         for s in shas:
             entry = {"reference": s == ref, "runs": s in complete}
             if s not in complete:
@@ -1539,23 +1616,22 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
                          splits={sp: {f: c[f] for f in ("n_rows", "n_subjects", "n_positive")}
                                  for sp, c in by_split[s].items()},
                          one_label=st["n_rows"] > 0 and st["n_positive"] in (0, st["n_rows"]),
-                         digest=digest[s][0])
-            entry.update(_comparison(strict, digest[s][0], digest.get(ref, (None, None))[0]))
-            entry.update(n_rows_removed_s1=st["n_rows_removed_s1"], digest_s1=digest[s][1])
-            entry.update(_comparison(s1, digest[s][1], digest.get(ref, (None, None))[1], "_s1"))
+                         digest=digests[s][0])
+            entry.update(_comparison(strict, digests[s][0], ref_digests[0]))
+            entry["cells"] = comparison_cells(strict) if strict is not None else None
+            entry.update(_comparison(s1, digests[s][1], ref_digests[1], "_s1"))     # equal_s1 alone is written
             entries[s] = entry
         tasks[t] = {"reference": ref, "reference_runs": ref in complete, "configs": entries}
         task = manifest["tasks"].get(t, {})
         if "second_reference" in task:               # references-only exports: the sha, or None when there is none
             tasks[t]["second_reference"] = task["second_reference"]
         if "alternatives" in task:                   # an export made before alternatives were exported has none
-            tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
+            tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digests)
     kinds = Counter(sp.kind for sp in spans_all)
     return {
         "labels": label_stamp(store),
         "dataset": {**_dataset_meta(meds_root), "n_shards": len(shards), "n_subjects": n_subjects},
-        "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"],
-               "n_subjects_with_span": len({sp.subject_id for sp in spans_all})},
+        "s1": {"n_spans": len(spans_all), "n_spans_hospital": kinds["hospital"], "n_spans_icu": kinds["icu"]},
         "tasks": tasks,
         "manifest": manifest,
     }
@@ -1663,9 +1739,11 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
     not run there, or the scores file has no alternatives for the task (an older export). Coverage reads them for
     the full-data condition of S2a (plan §8).
 
-    The overlap indices (``jaccard``, from the variant's ``jaccard_rows``; ``full_jaccard_keys``,
-    ``full_label_agreement`` and their ``_s1`` forms) are null where the scores file withholds them: a comparison
-    with a count from 1 to 9 (``withhold_comparison``); the banded counts beside them say so."""
+    The comparison's counts and indices (``jaccard``, from the variant's ``jaccard_rows``; ``full_n_only_*``,
+    ``full_n_label_differs``, ``full_jaccard_keys``, ``full_label_agreement``) are null where the scores file
+    withholds them, and ``full_comparison_withheld`` says so (``linked_withheld``; None with no comparison, or from a
+    scores file older than it). A scores file writes none of them under S1 (their ``_s1`` forms and, with ``s1``,
+    ``jaccard`` are null), except an older one."""
     sfx = "_s1" if s1 else ""
     fe = scores[run["final"]] if run["final"] else None
     fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1)
@@ -1685,8 +1763,9 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
         "full_error_type": fe.get("error_type") if fe and not ran else None,
         "full_equal": fe.get("equal") if ran else None,
         "full_equal_s1": fe.get("equal_s1") if ran else None,
+        "full_comparison_withheld": fe.get("comparison_withheld") if ran else None,
     })
-    for f in ("n_only_reference", "n_only_config", "n_label_differs", "jaccard_keys", "label_agreement"):
+    for f in (*DIFF_COUNTS, "jaccard_keys", "label_agreement"):
         for x in ("", "_s1"):
             new[f"full_{f}{x}"] = fe.get(f + x) if ran else None
     for x in ("", "_s1"):
@@ -1988,13 +2067,14 @@ def _reference_size(sha: str, e: dict) -> dict:
     splits = e.get("splits") or {}
     return {"sha": sha, "runs": True, "n_rows": e.get("n_rows"), "n_subjects": e.get("n_subjects"),
             "n_positive": e.get("n_positive"), "n_positive_train": (splits.get("train") or {}).get("n_positive"),
-            "share_positive": share_positive(e.get("n_positive"), e.get("n_rows")),
-            "n_rows_removed_s1": e.get("n_rows_removed_s1"), "one_label": _one_label(e),
+            "share_positive": share_positive(e.get("n_positive"), e.get("n_rows")), "one_label": _one_label(e),
             "no_rows": e.get("n_rows") == 0, "splits": splits}
 
 
 def _second_reference(mt: dict, configs: dict[str, dict]) -> dict | None:
-    """The second reference against the reference; None when the export did not take second references (a batch's)."""
+    """The second reference against the reference; None when the export did not take second references (a batch's).
+    Its counts are None where the scores file withholds them (``comparison_withheld``); under S1 only whether it gives
+    the reference's rows."""
     if "second_reference" not in mt:
         return None
     sha = mt["second_reference"]
@@ -2003,28 +2083,25 @@ def _second_reference(mt: dict, configs: dict[str, dict]) -> dict | None:
     e = configs.get(sha) or {}
     if not e.get("runs"):
         return {"exists": True, "sha": sha, "runs": False, "error_type": e.get("error_type")}
-    out = {"exists": True, "sha": sha, "runs": True, "equal": e.get("equal"), "equal_s1": e.get("equal_s1")}
-    for x in ("", "_s1"):
-        out.update({f"n_only_reference{x}": e.get(f"n_only_reference{x}"),
-                    f"n_only_second{x}": e.get(f"n_only_config{x}"),
-                    f"n_label_differs{x}": e.get(f"n_label_differs{x}")})
-    return out
+    return {"exists": True, "sha": sha, "runs": True, "equal": e.get("equal"), "equal_s1": e.get("equal_s1"),
+            "comparison_withheld": e.get("comparison_withheld"), "n_only_reference": e.get("n_only_reference"),
+            "n_only_second": e.get("n_only_config"), "n_label_differs": e.get("n_label_differs")}
 
 
 def _alternative_check(a: dict) -> dict:
-    """An alternative as refs reports it. Its rows and positives are None where the scores file withholds them: it
-    differs from the reference by 1 to 9 rows of one side or label changes (``withhold_comparison``)."""
+    """An alternative as refs reports it: whether it runs and gives the reference's rows (no size: the scores file
+    writes none for a config that is not the task's reference)."""
     if not a.get("runs"):
         return {"sha": a.get("sha"), "runs": False, "error_type": a.get("error_type"), "changes_no_row": None}
-    return {"sha": a.get("sha"), "runs": True, "n_rows": a.get("n_rows"), "n_positive": a.get("n_positive"),
-            "equal": a.get("equal"), "equal_s1": a.get("equal_s1"), "changes_no_row": a.get("equal")}
+    return {"sha": a.get("sha"), "runs": True, "equal": a.get("equal"), "equal_s1": a.get("equal_s1"),
+            "changes_no_row": a.get("equal")}
 
 
 def references_report(doc: dict, scores: Path | None = None, out: Path | None = None) -> dict:
     """The task checks of plan §11 from a scores file alone: per task the reference's size on the full data (rows,
-    subjects, positives, positives in the train split, share positive, rows S1 leaves out, one label only), whether
-    the second reference exists, runs and gives the reference's rows (else the banded rows only one side has and
-    the label changes), and per alternative whether it runs and whether it gives the reference's rows. An
+    subjects, positives, positives in the train split, share positive, one label only), whether the second reference
+    exists, runs and gives the reference's rows (else the rows only one side has and the label changes, where the
+    scores file writes them), and per alternative whether it runs and whether it gives the reference's rows. An
     alternative that does is flagged (``changes_no_row``): its other answer changes no row on the full data, so no
     question about it can matter there. ``counts`` holds the totals a held-out set may show."""
     manifest = doc.get("manifest") or {}
@@ -2108,9 +2185,9 @@ def references_markdown(report: dict) -> str:
            f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
            f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose train count is 10 or "
            "more and whose part outside train is from 1 to 9 is the range of its values (\"2001-2009\"); share "
-           "positive comes from the counts. An alternative's rows and positives are withheld when it differs from "
-           "the reference by 1 to 9 rows that only one side has, or label changes (strictly or under S1); the "
-           "references keep theirs.",
+           "positive comes from the counts. Only the references' sizes are written. A second reference's counts are "
+           "withheld when a count of it or of its comparison with the reference is from 1 to 9 (the scores file "
+           "says why under withheld); under S1 only whether it gives the reference's rows.",
            "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
     return "\n".join(out) + "\n"
 
@@ -2118,16 +2195,16 @@ def references_markdown(report: dict) -> str:
 def references_tables(report: dict) -> list[str]:
     """Per task: the reference's size, the second reference against it, and each alternative."""
     out = ["## References", "",
-           "| Task | Runs | Rows | Subjects | Positives | Positives in train | Share positive | Rows S1 leaves out | "
-           "One label only |", "|---|---|---|---|---|---|---|---|---|"]
+           "| Task | Runs | Rows | Subjects | Positives | Positives in train | Share positive | One label only |",
+           "|---|---|---|---|---|---|---|---|"]
     for t, v in report["tasks"].items():
         r = v["reference"]
         if not r["runs"]:
-            out.append(f"| {t} | no ({r.get('error_type')}) | - | - | - | - | - | - | - |")
+            out.append(f"| {t} | no ({r.get('error_type')}) | - | - | - | - | - | - |")
             continue
         out.append(f"| {t} | yes | {_v(r['n_rows'])} | {_v(r['n_subjects'])} | {_v(r['n_positive'])} | "
                    f"{_v(r['n_positive_train'])} | {share_text(r['n_positive'], r['n_rows'])} | "
-                   f"{_v(r['n_rows_removed_s1'])} | {_yes(r['one_label'])} |")
+                   f"{_yes(r['one_label'])} |")
     out += ["", "## Second references (reference_g.yaml)", "",
             "| Task | Present | Runs | Gives the reference's rows | Rows only the reference has | Rows only the second "
             "has | Label changes | Gives them under S1 (spans left out) |", "|---|---|---|---|---|---|---|---|"]
@@ -2138,24 +2215,18 @@ def references_tables(report: dict) -> list[str]:
         elif not g["runs"]:
             out.append(f"| {t} | yes | no ({g.get('error_type')}) | - | - | - | - | - |")
         else:
-            out.append(f"| {t} | yes | yes | {_yes(g['equal'])} | {_v(g['n_only_reference'])} | "
-                       f"{_v(g['n_only_second'])} | {_v(g['n_label_differs'])} | {_yes(g['equal_s1'])} |")
-    out += ["", "## Alternatives", "", "| Task | Key | Runs | Rows | Positives | Gives the reference's rows | Flag |",
-            "|---|---|---|---|---|---|---|"]
+            counts = (g["n_only_reference"], g["n_only_second"], g["n_label_differs"])
+            cells = " | ".join("withheld" if g.get("comparison_withheld") else _v(x) for x in counts)
+            out.append(f"| {t} | yes | yes | {_yes(g['equal'])} | {cells} | {_yes(g['equal_s1'])} |")
+    out += ["", "## Alternatives", "", "| Task | Key | Runs | Gives the reference's rows | Flag |", "|---|---|---|---|---|"]
     for t, v in report["tasks"].items():
         for k, a in (v["alternatives"] or {}).items():
             if not a["runs"]:
-                out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | - | - | does not run on the full data |")
+                out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | does not run on the full data |")
                 continue
             flag = "its other answer changes no row on the full data" if a["changes_no_row"] else ""
-            out.append(f"| {t} | {k} | yes | {_withheld(a['n_rows'])} | {_withheld(a['n_positive'])} | "
-                       f"{_yes(a['equal'])} | {flag} |")
+            out.append(f"| {t} | {k} | yes | {_yes(a['equal'])} | {flag} |")
     return out
-
-
-def _withheld(x) -> str:
-    """A size of an entry that ran: None only where the scores file withholds it."""
-    return "withheld" if x is None else str(x)
 
 
 def _json_with_note(obj: dict) -> str:
