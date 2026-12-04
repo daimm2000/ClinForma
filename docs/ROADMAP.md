@@ -42,13 +42,13 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 06:40 | Where |
+| Thing | State on Dec 4, 08:30 | Where |
 |---|---|---|
 | Systems | frozen | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
 | Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session waits for Howie to paste the message. The freeze message is ready and rehearsed (W4) | `$OUT/heldout_message_2026-12-04_full_data.md`, then `$OUT/heldout_freeze_message.md` |
 | Analysis plan | amended on Dec 4 for full-data scoring and two clarifications of §9; commit `b2cb361`, sha256 `a19595ca76e8bbd3a31591908ecc45e81c635e2bc508cd49469f8d17c90d2ff2`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
-| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1). W2c ran as one workflow (Dec 4, 02:45 to 06:10: packages A, B, C each implemented, reviewed and fixed) and is merged into `eval-int` (`6fbac73`, pushed, 958 tests pass); the packages' cross-package follow-ups run in `$WT/w2c-int` (branch `w2c-int`), then merge. W3 passed on `1d48512` (Dec 4, 05:35) and is repeated after the merge | `$WT/int`, `$WT/w2c-*` |
+| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1). W2c ran as one workflow (Dec 4, 02:45 to 06:10: packages A, B, C each implemented, reviewed and fixed) and is merged into `eval-int` with its 13 cross-package follow-ups: **`0981408`**, pushed, 997 tests pass. W2 done. W3 passed on it (Dec 4, 08:10). W6's merges tried on a copy of main: no conflict | `$WT/int`, `$WT/w2c-*` |
 | Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload was deleted after W3 (Dec 4, 05:38; the source is on T7) | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json` |
 | Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
 
@@ -62,7 +62,7 @@ W1 to W3 must be finished before the held-out freeze arrives, so that `eval-free
 |---|---|---|
 | done Dec 4, 02:11 | W1: full build accepted | session |
 | Fri Dec 4 | the held-out message is pasted into the authoring session | Howie |
-| Fri Dec 4, night | W2: integration branch green. W3: rehearsal on a dev batch passed (done 05:35 on the code before W2c; repeated after the merge) | session |
+| Fri Dec 4, night | W2: integration branch green. W3: rehearsal on a dev batch passed (done: W2 at 08:00, `eval-int` `0981408`; W3 at 05:35 and again at 08:10 on that code) | session |
 | Sat Dec 5, 12:00 | review of the held-out set done; `heldout-freeze` | Howie, authoring session |
 | Sat Dec 5, 16:00 | G1 passed; `eval-freeze`; W5: reference sizes on the full data sent to Howie | session |
 | Sat Dec 5, evening (latest Sun Dec 6, 10:00) | W7: run 0 started | session |
@@ -145,17 +145,16 @@ c. What the plan needs and the code does not have yet. All of it lands before `e
    from `eval-int`: (A) `fullscore.py` and the job scripts: items 2, 3, 7; (B) `confirm.py`,
    `coverage.py`, `describe.py`: items 1, 4, 6, 8; (C) `errors.py`, `slides.py`, `report.py`, deck and
    report text: items 5, 9. Read each diff before merging it.
-   Done Dec 4, 06:20: merged into `eval-int` `6fbac73` (PROGRESS, Decisions). The cross-package items the
-   packages' reviews left (12) are one Opus agent's job in `$WT/w2c-int`; two items wait for Howie: the
-   leftover small-count channels of the scores (needs a plan §16 entry) and a deny rule for
-   `results/eval/heldout-refs/`. Item 10 (`CLAUDE.md`) after that merge.
+   Done Dec 4, 08:00: merged into `eval-int` `0981408` with the 13 cross-package items the packages' reviews
+   left, and item 10 (PROGRESS, Decisions). Two items wait for Howie: the leftover small-count channels of the
+   scores (needs a plan §16 entry) and a deny rule for `results/eval/heldout-refs/`.
 d. After `eval-freeze`, needed by Dec 8: the reference check on the full data (plan §13 and §16): the
    trigger from the digests in `fullscore.json`, the item that shows two configs side by side, and S3
    scoring by digest.
 - **Done when** the suite is green on `eval-int`, the saved development rows are reproduced by
   `rescore` apart from new fields, and W3 has passed on this branch.
 
-### W3. Rehearsal on the cluster with a development batch (passed Dec 4, 05:35)
+### W3. Rehearsal on the cluster with a development batch (passed Dec 4, 05:35; again on `0981408`, 08:10)
 
 Purpose: prove the whole scoring path before any held-out run, time it, and see how a demo-based status
 relates to the full-data status. Needs W1 and W2b (not W2c).
@@ -183,6 +182,8 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
   about a minute, each local step seconds; the stop rule was not met (PROGRESS, Decisions). After the W2c
   merge, repeat steps 1 to 4 on `eval-int` (G1 asks for W3 on the code that is frozen), and submit
   `compare` with `--kill-on-invalid-dep=yes`: under `afterok` a failed array leaves it pending for ever.
+- Dec 4, 08:10: passed again on `eval-int` `0981408`, with W5's references-only mode on the dev tasks; about
+  3.5 minutes on the cluster from submission to both scores files.
 
 ### W4. Held-out round and freeze (Howie and the authoring session; this session prepares)
 
@@ -228,6 +229,8 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
    live development batch end to end.
 3. Gate G1 (§5).
 4. `git tag eval-freeze && git push origin main eval-freeze`. Record the commit in PROGRESS.
+- Tried Dec 4, 08:15 on a throwaway copy of main (`cba9bb7`): both merges without conflict, the plan's hash as
+  recorded, 997 passed, system and kit paths unchanged.
 - From here the evaluation code changes only through plan §13 ("Defects in the evaluation code") and an
   entry in §16.
 
