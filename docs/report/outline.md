@@ -22,7 +22,7 @@ answer are at the end.
 | Audience | the course staff (instructor and TA), who grade methodology, depth, results, structure and writing (brief §3) | |
 | Tone | brief §11: plain, short sentences; define MEDS, ACES, cohort and prediction time at first use; no hype words; no repeated summaries; measured results kept apart from features built but not evaluated; n and confidence intervals with every rate | |
 | Required pieces | AI-use statement; the test-set separation note as a deviation from the proposal's second-teammate check; citations for ACES, MEDS, MEDS-Tab, the MIMIC-IV demo and full data, and MCP; the proposal's 10 references | brief §11 |
-| Back matter | AI use; data, code and ethics; author contributions; acknowledgments (course staff, TA feedback) | course rules and the skill's required statements, cut to what a course report needs |
+| Back matter | AI use; data, code and ethics; author contributions; acknowledgments (course staff) | course rules and the skill's required statements, cut to what a course report needs |
 
 ## 2. Sources
 
@@ -418,7 +418,7 @@ more tasks and a second model).
   access, on one machine, by a person, with no language model involved, and only aggregate numbers are
   reported. Code, configs, prompts, task folders and aggregate results: the GitHub repository.
 - **Author contributions.** [Howie decides the author line and this statement; see the questions below.]
-- **Acknowledgments.** Course staff; the TA's October feedback and how it was addressed (`docs/ta_feedback.md`).
+- **Acknowledgments.** Course staff. No TA feedback on the proposal was received (`docs/ta_feedback.md`).
 
 ### Appendix (at most 2 pages)
 
@@ -503,6 +503,5 @@ measured (M), built but not evaluated (B), or cited (C).
    say? The draft uses the proposal's line until he decides.
 2. **Page limit.** The course text we have names only the template. If the deliverables document gives a page
    limit, the 8-page plan changes to fit it.
-3. Still open from Dec 3: the full MIMIC-IV build and its version (question 3; needed for §5.8, §6.6 and the
-   dataset citation) and the October TA feedback (question 4; needed for the acknowledgments and
-   `docs/ta_feedback.md`).
+3. Answered Dec 4: the full build is MIMIC-IV 3.1 on C2B2 (PROGRESS, W3), and no TA feedback was received
+   (`docs/ta_feedback.md`).
