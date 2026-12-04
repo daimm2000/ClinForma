@@ -649,11 +649,14 @@ def test_per_task_on_a_development_batch_writes_nothing_more(tmp_path, monkeypat
 
 def test_a_heldout_batch_before_its_lock_is_described_with_a_warning_and_a_stamp(tmp_path, monkeypatch, capsys):
     batch = write_batch(tmp_path, monkeypatch, "heldout-y-full", batch_runs(0) + batch_runs(1), full=True)
+    _, stamps = spy_figure(monkeypatch)
     assert ad.main([str(batch)]) == 0
     err = capsys.readouterr().err
     md, js = (batch / ad.ADAPTIVITY_MD).read_text(), json.loads((batch / ad.ADAPTIVITY_JSON).read_text())
     assert "warning:" in err and "lock.json" in err
     assert md.startswith(ad.PROCESS_STAMP) and js["process_warnings"] and js["n_rows"] == 10
+    (stamp,) = stamps                                        # the figure is stamped too
+    assert stamp is not None and ad.PROCESS_STAMP in stamp and (batch / ad.FIGURE).is_file()
 
 
 def test_runs_keeps_the_run_indices_below_n(tmp_path, monkeypatch, capsys):
