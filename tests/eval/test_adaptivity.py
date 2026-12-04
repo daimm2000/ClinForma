@@ -247,3 +247,160 @@ def test_without_a_trace_the_reviews_of_a_repaired_run_are_not_recorded():
     b = ad.audit_facts(clean, None, [])                     # nothing to review: no trace needed
     assert b["recorded"] is True and b["verdicts"] == [] and b["consultations"] == []
     assert ad.audit_facts(None, None, None) is None
+
+
+# ---------------------------------------------------------------------------
+# The tables of a batch (sections a to e), on synthetic runs
+# ---------------------------------------------------------------------------
+
+from clinforma.eval import describe as ds  # noqa: E402
+
+PLAIN = load_task(DEV / "readmission_30d_plain")
+TASKS = {"hf_readmission_30d": HF, "readmission_30d_plain": PLAIN}
+ROLES = {"triage": 10, "planner": 50, "implementer": 40, "auditor": 20}
+
+
+def mk_run(system, task_id, idx, *, status="correct", pre="correct", called=None, fields=(), questions=(),
+           by_role=None, reports=(AuditReport(ok=True, n_patients=4, n_passed=4),), repair_rounds=0,
+           failure_class=None, calls=6, received=None, label=None):
+    label = label or system
+    by_role = dict(ROLES if by_role is None else by_role)
+    row = {"system": system, "label": label, "task_id": task_id, "run_index": idx, "run_id": f"{label}-{task_id}-{idx}",
+           "status": status, "pre_audit_status": pre, "audited": bool(reports), "failure_class": failure_class,
+           "calls": calls, "tokens": sum(by_role.values()), "tokens_by_role": by_role,
+           "tokens_spent": sum(by_role.values()), "tokens_spent_by_role": by_role}
+    if received is not None:
+        row["asked_received"] = received
+    st = mk_state(system, fields=fields, questions=questions, called=called, reports=reports,
+                  repair_rounds=repair_rounds, run_id=row["run_id"])
+    return ds.Run(row, st)
+
+
+def facts(*runs, traces=None, coverage=None):
+    traces = traces or {}
+    return [ad.run_facts(r, TASKS.get(r.task_id), traces.get(r.row["run_id"]), "spent", coverage) for r in runs]
+
+
+def relevance():
+    return {t: ad.task_relevance(task) for t, task in TASKS.items()}
+
+
+def test_selection_counts_the_relevant_specialists_each_adaptive_run_called():
+    fs = facts(mk_run("adaptive", "hf_readmission_30d", 0, called=["cardiology"]),
+               mk_run("adaptive", "hf_readmission_30d", 1, called=["cardiology", "lab"]),
+               mk_run("adaptive", "hf_readmission_30d", 2, called=[]),
+               mk_run("adaptive", "readmission_30d_plain", 0, called=["critical_care"]),
+               mk_run("fixed", "hf_readmission_30d", 0, called=["cardiology", "critical_care", "lab", "nephrology",
+                                                                  "pharmacy"]))
+    sel = ad.selection_table(fs, ["adaptive", "fixed"], relevance())
+    hf, plain = sel["tasks"]
+    assert (hf["task_id"], hf["relevant"], hf["relevant_called"], hf["missed"], hf["not_relevant"]) == (
+        "hf_readmission_30d", ["cardiology"], 2, 1, 1)
+    assert hf["n_called"] == {"0": 1, "1": 1, "2 or more": 1}
+    assert [r["called"] for r in hf["runs"]] == [["cardiology"], ["cardiology", "lab"], []]
+    assert (plain["relevant"], plain["relevant_called"], plain["missed"], plain["not_relevant"]) == ([], 0, 0, 1)
+    t = sel["totals"]["adaptive"]
+    assert (t["runs"], t["runs_recorded"], t["relevant"], t["relevant_called"], t["missed"], t["not_relevant"]) == (
+        4, 4, 3, 2, 1, 2)
+    assert t["n_called"] == {"0": 1, "1": 2, "2 or more": 1} and t["runs_all_relevant_called"] == 3
+    assert list(sel["totals"]) == ["adaptive"]                                     # the fixed workflow calls all
+
+
+def test_exchange_gives_per_role_fields_questions_must_ask_answers_and_tokens():
+    a = mk_run("adaptive", "hf_readmission_30d", 0, called=["cardiology"],
+               fields=[("cohort.trigger", "planner"), ("timing.gap", "planner"), ("codes.heart_failure", "cardiology"),
+                       ("outcome.boundary", "user")],
+               questions=[asked("outcome.boundary", "planner"),
+                          asked("codes.hf", "cardiology", NOTES["codes.heart_failure"]),
+                          asked("cohort.exclusion.pregnancy", "planner", NO_PREFERENCE)],
+               by_role={**ROLES, "specialist:cardiology": 30})
+    failed = mk_run("adaptive", "hf_readmission_30d", 1, called=["cardiology"], status="failed",
+                    failure_class="system_error", fields=[("cohort.trigger", "planner")],
+                    by_role={**ROLES, "specialist:cardiology": 1000})
+    ex = ad.exchange_table(facts(a, failed), ["adaptive"])["adaptive"]
+    assert (ex["runs"], ex["runs_with_state"], ex["token_runs"]) == (2, 2, 1)
+    assert ex["left_out_of_tokens"] == {"system_failure": 1, "no_reply": 0, "not_recorded": 0}
+    assert list(ex["roles"]) == ["triage", "planner", "specialist:cardiology", "implementer", "auditor", "user"]
+    p, c, u = ex["roles"]["planner"], ex["roles"]["specialist:cardiology"], ex["roles"]["user"]
+    assert (p["fields"], p["questions"], p["received"], p["unmatched"], p["tokens"]) == (3, 2, 1, 1, 50)
+    assert (c["fields"], c["questions"], c["received"], c["unmatched"], c["tokens"], c["runs_with_calls"]) == (
+        1, 1, 1, 0, 30, 1)
+    assert c["tokens_per_run"] == 30.0 and u["fields"] == 1 and u["questions"] == 0
+
+
+def test_audit_counts_verdicts_routes_consultations_and_the_gate():
+    qs = [asked("outcome.boundary", "planner"), asked("codes.heart_failure", "cardiology")]
+    trace = [answer("planner", "outcome.boundary"), audit(1),
+             {"kind": "review", "by": "auditor", "round": 1, "verdicts": [
+                 {"patient": 0, "category": "config_bug", "key": "outcome.window", "sent_to": "implementer"},
+                 {"patient": 2, "category": "spec_ambiguity", "key": "codes.heart_failure",
+                  "sent_to": "cardiology (owner of the field)"},
+                 {"patient": 3, "category": "spec_ambiguity", "key": "codes.heart_failure",
+                  "sent_to": "cardiology (owner of the field)"}]},
+             answer("cardiology", "codes.heart_failure"), audit(2)]
+    reports = (AuditReport(ok=True, n_patients=6, n_passed=3), AuditReport(ok=True, n_patients=6, n_passed=6))
+    repaired = mk_run("adaptive", "hf_readmission_30d", 0, pre="runs_but_wrong", questions=qs, reports=reports,
+                      repair_rounds=1, called=["cardiology"])
+    old = mk_run("adaptive", "hf_readmission_30d", 1, status="runs_but_wrong", reports=reports, repair_rounds=1,
+                 called=["cardiology"])
+    clean = mk_run("adaptive", "readmission_30d_plain", 0, status="failed", pre="failed", called=[])
+    fs = facts(repaired, old, clean, traces={repaired.row["run_id"]: trace, old.row["run_id"]: [audit(1), audit(2)]})
+    au = ad.audit_table(fs, ["adaptive"])
+    t = au["totals"]["adaptive"]
+    assert (t["runs"], t["audited"], t["rounds"], t["failing"], t["reviews_not_recorded"]) == (3, 3, 5, 6, 1)
+    assert t["verdicts"] == {"config_bug": 1, "spec_ambiguity": 2, "expectation_error": 0, "other": 0}
+    assert t["routes"] == {"implementer": 1, "auditor": 0, "planner": 0, "specialist": 2, "not recorded": 0}
+    assert (t["consultations"], t["consultations_specialist"], t["consultations_asked"]) == (1, 1, 1)
+    assert (t["verdicts_led_to_question"], t["repair_questions"], t["repair_received"]) == (2, 1, 1)
+    assert (t["repaired"], t["regressed"]) == (1, 1)
+    gate = ds.gate_table([f.run for f in fs], ["adaptive"])["adaptive"]
+    assert (gate["repaired"], gate["regressed"]) == (t["repaired"], t["regressed"])
+    assert [(e["task_id"], e["runs"], e["repaired"]) for e in au["tasks"]] == [
+        ("hf_readmission_30d", 2, 1), ("readmission_30d_plain", 1, 0)]
+
+
+def test_the_cost_of_skipping_is_what_the_paired_fixed_run_got_from_the_skipped_specialists():
+    everyone = ["cardiology", "critical_care", "lab", "nephrology", "pharmacy"]
+    fixed = mk_run("fixed", "hf_readmission_30d", 0, called=everyone,
+                   fields=[("codes.heart_failure", "cardiology"), ("codes.loop_diuretic", "pharmacy"),
+                           ("cohort.trigger", "planner")],
+                   questions=[asked("outcome.censoring", "lab"), asked("outcome.boundary", "planner")],
+                   by_role={**ROLES, "specialist:cardiology": 30, "specialist:lab": 40, "specialist:pharmacy": 25,
+                            "specialist:critical_care": 0})
+    adaptive = mk_run("adaptive", "hf_readmission_30d", 0, called=["cardiology"],
+                      fields=[("codes.heart_failure", "cardiology"), ("cohort.trigger", "planner")],
+                      questions=[asked("outcome.boundary", "planner")], by_role={**ROLES, "specialist:cardiology": 30})
+    alone = mk_run("adaptive", "hf_readmission_30d", 1, called=["cardiology"])           # no fixed run 1
+    sk = ad.skip_table(facts(fixed, adaptive, alone), ["fixed", "adaptive"])
+    (task,) = sk["tasks"]
+    (pair,) = task["pairs"]
+    assert pair["skipped"] == ["critical_care", "lab", "nephrology", "pharmacy"]
+    assert pair["fixed_tokens_on_skipped"] == 65
+    assert pair["fields_lacking"] == ["codes.loop_diuretic"] and pair["questions_lacking"] == ["outcome.censoring"]
+    assert pair["decisions_lacking"] == ["outcome.censoring"]
+    t = sk["totals"]["adaptive"]
+    assert (t["pairs"], t["unpaired"], t["fixed_tokens_on_skipped"], t["pairs_field_lacking"],
+            t["pairs_question_lacking"], t["pairs_decision_lacking"]) == (1, 1, 65, 1, 1, 1)
+
+
+def test_the_paired_table_lists_the_tasks_where_adaptive_and_fixed_differ():
+    hf = "hf_readmission_30d"
+    a0 = mk_run("adaptive", hf, 0, called=["cardiology"], received=["outcome.boundary"])
+    f0 = mk_run("fixed", hf, 0, status="runs_but_wrong", received=["outcome.boundary"])
+    a1 = mk_run("adaptive", hf, 1, called=["cardiology"], received=["outcome.boundary"])
+    f1 = mk_run("fixed", hf, 1, received=["outcome.boundary", "outcome.censoring"])
+    p0 = mk_run("adaptive", "readmission_30d_plain", 0, called=[], received=[])
+    q0 = mk_run("fixed", "readmission_30d_plain", 0, received=[])
+    cov = {("adaptive", hf, 0): {"run_id": a0.row["run_id"], "covered": ["outcome.boundary"]},
+           ("fixed", hf, 0): {"run_id": "another run", "covered": []}}
+    pt = ad.paired_table(facts(a0, f0, a1, f1, p0, q0, coverage=cov), ["fixed", "adaptive"])
+    assert [(p["task_id"], p["run_index"], p["differs"]) for p in pt["pairs"]] == [
+        (hf, 0, ["correctness"]), (hf, 1, ["received"]), ("readmission_30d_plain", 0, [])]
+    first = pt["pairs"][0]
+    assert (first["adaptive"]["correct"], first["fixed"]["correct"], first["adaptive"]["n_called"]) == (True, False, 1)
+    assert first["adaptive"]["covered"] == ["outcome.boundary"] and first["fixed"]["covered"] is None  # stale record
+    (cand,) = pt["candidates"]
+    assert (cand["task_id"], cand["adaptive_only_correct"], cand["fixed_only_correct"]) == (hf, 1, 0)
+    assert cand["received_only_fixed"] == ["outcome.censoring"] and cand["received_only_adaptive"] == []
+    assert pt["totals"]["adaptive"] == {"pairs": 3, "unpaired": 0, "adaptive_only_correct": 1, "fixed_only_correct": 0,
+                                        "differ_in_received": 1, "differ_in_covered": 0, "candidate_tasks": 1}

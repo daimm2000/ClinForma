@@ -11,6 +11,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 import yaml
 
@@ -205,16 +206,22 @@ def read_trace(state: RunState | None) -> list[dict] | None:
     return out
 
 
-def final_fields(state: RunState | None) -> dict[str, int] | None:
-    """Per role: the fields of the final spec whose value it set (``decided_by``; ``user`` for an answer,
-    ``triage`` for what the request stated). A field that holds no value is not counted; None without a state."""
+def final_field_keys(state: RunState | None) -> dict[str, list[str]] | None:
+    """Per role: the keys of the final spec whose value it set (``decided_by``; ``user`` for an answer, ``triage``
+    for what the request stated). A field that holds no value is left out; None without a state."""
     if state is None:
         return None
-    out: Counter = Counter()
-    for f in state.spec.fields.values():
+    out: dict[str, list[str]] = {}
+    for key, f in state.spec.fields.items():
         if f.value is not None:
-            out[role_of(f.decided_by) or NOT_RECORDED] += 1
-    return dict(out)
+            out.setdefault(role_of(f.decided_by) or NOT_RECORDED, []).append(key)
+    return out
+
+
+def final_fields(state: RunState | None) -> dict[str, int] | None:
+    """Per role: how many fields of the final spec it set (``final_field_keys``); None without a state."""
+    keys = final_field_keys(state)
+    return None if keys is None else {role: len(v) for role, v in keys.items()}
 
 
 def called_specialists(state: RunState | None) -> list[str] | None:
@@ -362,3 +369,368 @@ def audit_facts(state: RunState | None, trace: list[dict] | None, questions: lis
         "verdicts": verdicts, "consultations": consultations, "issues": issues,
         "repair_questions": [q for q in questions if q["round"] >= 1] if rounds_known else None,
     }
+
+
+# ---------------------------------------------------------------------------
+# The batch: one record per run, then the tables (sections a to e)
+# ---------------------------------------------------------------------------
+
+VERDICT_CLASSES = ("config_bug", "spec_ambiguity", "expectation_error")
+ROUTES = ("implementer", "auditor", "planner", "specialist", NOT_RECORDED)
+N_CALLED = ("0", "1", "2 or more")
+
+
+@dataclass
+class RunFacts:
+    """What the tables read of one run: its score row and saved state (``run``), and what was taken from them."""
+
+    run: ds.Run
+    called: list[str] | None                    # called_specialists
+    fields: dict[str, list[str]] | None         # final_field_keys
+    questions: list[dict] | None                # run_questions
+    tokens: int | None                          # run_tokens, under the label's measure
+    by_role: dict[str, int] | None
+    counted: bool                               # in the token sums (plan §3)
+    left_out: str | None                        # why not: system_failure, no_reply or not_recorded
+    audit: dict | None                          # audit_facts
+    received: list[str] | None                  # must-ask decisions received (key-matched)
+    covered: list[str] | None                   # decisions asked about (by example patient), coverage.jsonl
+
+    @property
+    def label(self) -> str:
+        return self.run.label
+
+    @property
+    def system(self) -> str:
+        return self.run.system
+
+    @property
+    def task_id(self) -> str:
+        return self.run.task_id
+
+    @property
+    def run_index(self) -> int:
+        return self.run.run_index
+
+
+def run_facts(run: ds.Run, task: TaskFolder | None, trace: list[dict] | None, measure: str,
+              coverage: dict | None = None) -> RunFacts:
+    """The record of one run. Tokens count unless the run ended in a system failure or got no reply (plan §3: such
+    runs are left out of the token means). ``received`` is the row's ``asked_received`` (the scorer's), else the
+    decisions the run's answers carry; ``covered`` comes from the batch's ``coverage.jsonl`` when its record is of
+    this run (the same ``run_id``)."""
+    st = run.state
+    questions = run_questions(st, task, trace)
+    tokens, by_role = run_tokens(run.row, st, measure)
+    left_out = ("system_failure" if run.system_failure else "no_reply" if not run.row.get("calls")
+                else "not_recorded" if tokens is None else None)
+    received = run.row.get("asked_received")
+    if received is None and questions is not None and task is not None:
+        got = {k for q in questions for k in q["received"]}
+        received = [m.key for m in task.must_ask if m.key in got]
+    rec = (coverage or {}).get(run.cell)
+    covered = rec.get("covered") if rec is not None and rec.get("run_id") == run.row.get("run_id") else None
+    return RunFacts(run, called_specialists(st), final_field_keys(st), questions, tokens, by_role, left_out is None,
+                    left_out, audit_facts(st, trace, questions), received, covered)
+
+
+def _labels_of(facts: list[RunFacts], labels: list[str], system: str) -> list[str]:
+    systems = {f.label: f.system for f in facts}
+    return [lab for lab in labels if systems.get(lab) == system]
+
+
+def _of(facts: list[RunFacts], label: str, task_id: str | None = None) -> list[RunFacts]:
+    return sorted((f for f in facts if f.label == label and (task_id is None or f.task_id == task_id)),
+                  key=lambda f: (f.task_id, f.run_index))
+
+
+def _bucket(n: int) -> str:
+    return N_CALLED[min(n, 2)]
+
+
+def selection_table(facts: list[RunFacts], labels: list[str], relevance: dict[str, dict]) -> dict:
+    """Section a. For each adaptive label and task: the specialists the task needs (``relevance``) against those
+    each run called; per task and per label the relevant specialists called, those not called (``missed``), those
+    called but not relevant, and how many runs called 0, 1, or 2 or more. A run without a saved state is counted
+    apart (``runs_recorded``); a task whose relevant set is unknown gives only the numbers called."""
+    entries, totals = [], {}
+    for lab in _labels_of(facts, labels, "adaptive"):
+        tot: Counter = Counter()
+        dist: Counter = Counter()
+        tasks = sorted({f.task_id for f in _of(facts, lab)})
+        for task_id in tasks:
+            rel = relevance.get(task_id) or {"relevant": None, "because": {}, "unmapped": []}
+            relevant = rel.get("relevant")
+            runs, tdist, tsum = [], Counter(), Counter()
+            for f in _of(facts, lab, task_id):
+                entry = {"run_index": f.run_index, "called": f.called}
+                if f.called is not None:
+                    tdist[_bucket(len(f.called))] += 1
+                    if relevant is not None:
+                        entry.update(relevant_called=sorted(set(f.called) & set(relevant)),
+                                     missed=sorted(set(relevant) - set(f.called)),
+                                     not_relevant=sorted(set(f.called) - set(relevant)))
+                        for k in ("relevant_called", "missed", "not_relevant"):
+                            tsum[k] += len(entry[k])
+                        tsum["relevant"] += len(relevant)
+                        tsum["scored"] += 1
+                        tsum["all_relevant"] += not entry["missed"]
+                else:
+                    tsum["without_state"] += 1
+                runs.append(entry)
+            entries.append({"label": lab, "task_id": task_id, "relevant": relevant, "because": rel.get("because"),
+                            "unmapped": rel.get("unmapped") or [], "error": rel.get("error"), "runs": runs,
+                            "relevant_called": tsum["relevant_called"], "missed": tsum["missed"],
+                            "not_relevant": tsum["not_relevant"], "n_called": {b: tdist[b] for b in N_CALLED},
+                            "runs_without_state": tsum["without_state"]})
+            tot.update(tsum)
+            dist.update(tdist)
+            tot["tasks_without_relevance"] += relevant is None
+        rs = _of(facts, lab)
+        totals[lab] = {"runs": len(rs), "runs_recorded": sum(f.called is not None for f in rs),
+                       "runs_scored": tot["scored"], "tasks": len(tasks),
+                       "tasks_without_relevance": tot["tasks_without_relevance"], "relevant": tot["relevant"],
+                       "relevant_called": tot["relevant_called"], "missed": tot["missed"],
+                       "not_relevant": tot["not_relevant"], "runs_all_relevant_called": tot["all_relevant"],
+                       "n_called": {b: dist[b] for b in N_CALLED},
+                       "n_unmapped_codes": len({c for e in entries if e["label"] == lab for c in e["unmapped"]})}
+    return {"tasks": entries, "totals": totals}
+
+
+def role_order(roles: Iterable[str]) -> list[str]:
+    """Triage, planner, the specialists in profile order, implementer, auditor, single, user; any other after."""
+    order = ["triage", PLANNER, *(SPECIALIST_ROLE + p for p in load_profiles()), "implementer", "auditor", "single",
+             "user"]
+    roles = set(roles)
+    return [r for r in order if r in roles] + sorted(roles - set(order))
+
+
+def exchange_table(facts: list[RunFacts], labels: list[str]) -> dict:
+    """Section b. Per label and role: the fields of the final spec it set, the questions it asked, how many of
+    those received a must-ask answer (key-matched, as the scorer reads received: the answer carries the decision's
+    sentence) and how many were filed under a key that matched no hidden-spec key, and its tokens (sum and mean per
+    run over the runs whose tokens count, with the runs left out and why)."""
+    out = {}
+    for lab in labels:
+        rs = _of(facts, lab)
+        with_state = [f for f in rs if f.fields is not None]
+        token_runs = [f for f in rs if f.counted and f.by_role is not None]
+        counted = {id(f) for f in token_runs}
+        left = Counter(f.left_out or "not_recorded" for f in rs if id(f) not in counted)
+        roles = {r for f in with_state for r in f.fields} | {q["role"] for f in with_state for q in f.questions or []}
+        roles |= {r for f in token_runs for r, n in f.by_role.items() if n}
+        table = {}
+        for role in role_order(roles):
+            qs = [q for f in with_state for q in f.questions or [] if q["role"] == role]
+            tokens = sum(f.by_role.get(role, 0) for f in token_runs)
+            table[role] = {
+                "fields": sum(len(f.fields.get(role, [])) for f in with_state),
+                "questions": len(qs),
+                "received": sum(bool(q["received"]) for q in qs if q["received"] is not None),
+                "unmatched": sum(q["matched"] is None for q in qs if q["received"] is not None),
+                "unscored": sum(q["received"] is None for q in qs),
+                "tokens": tokens,
+                "tokens_per_run": tokens / len(token_runs) if token_runs else None,
+                "runs_with_calls": sum(f.by_role.get(role, 0) > 0 for f in token_runs),
+            }
+        out[lab] = {"system": rs[0].system if rs else None, "runs": len(rs), "runs_with_state": len(with_state),
+                    "token_runs": len(token_runs),
+                    "left_out_of_tokens": {k: left.get(k, 0) for k in ("system_failure", "no_reply", "not_recorded")},
+                    "roles": table}
+    return out
+
+
+def repair_change(run: ds.Run) -> str | None:
+    """``repaired`` (failed or wrong before the audit, correct after), ``regressed`` (correct before, not after) or
+    ``same``, as describe's gate table counts them (``describe.gate_table``: the row's ``pre_audit_status``, None
+    counting as failed, against the status every table counts); a run that was never audited is the same before
+    and after (plan §3). None when the row and the state do not say."""
+    checked = ds.is_checked(run)
+    if checked is None:
+        return None
+    if not checked:
+        return "same"
+    if "pre_audit_status" not in run.row:
+        return None
+    before = run.row["pre_audit_status"] or "failed"
+    if before != "correct" and run.status == "correct":
+        return "repaired"
+    if before == "correct" and run.status != "correct":
+        return "regressed"
+    return "same"
+
+
+def _audit_counts(rs: list[RunFacts]) -> dict:
+    with_audit = [f for f in rs if f.audit is not None]
+    rec = [f for f in with_audit if f.audit["recorded"]]
+    verdicts = [v for f in rec for v in f.audit["verdicts"]]
+    cons = [c for f in rec for c in f.audit["consultations"]]
+    known = [f for f in with_audit if f.audit["repair_questions"] is not None]
+    rq = [q for f in known for q in f.audit["repair_questions"]]
+    issues = [i for f in rec for i in f.audit["issues"]]
+    change = Counter(repair_change(f.run) for f in rs)
+    return {
+        "runs": len(rs), "runs_with_state": len(with_audit),
+        "audited": sum(f.audit["rounds"] > 0 for f in with_audit),
+        "rounds": sum(f.audit["rounds"] for f in with_audit),
+        "rounds_not_run": sum(f.audit["rounds_not_run"] for f in with_audit),
+        "failing": sum(f.audit["failing"] for f in with_audit),
+        "runs_with_repair": sum(f.run.state.repair_rounds > 0 for f in with_audit),
+        "reviews_not_recorded": len(with_audit) - len(rec),
+        "verdicts": {**{c: sum(v["category"] == c for v in verdicts) for c in VERDICT_CLASSES},
+                     "other": sum(v["category"] not in VERDICT_CLASSES for v in verdicts)},
+        "routes": {r: sum(v["route"] == r for v in verdicts) for r in ROUTES},
+        "consultations": len(cons),
+        "consultations_planner": sum(c["owner"] == PLANNER for c in cons),
+        "consultations_specialist": sum(c["owner"] != PLANNER for c in cons),
+        "consultations_asked": sum(c["asked"] is True for c in cons),
+        "consultations_asked_unknown": sum(c["asked"] is None for c in cons),
+        "verdicts_led_to_question": sum(v["asked"] is True for v in verdicts),
+        "repair_questions": len(rq),
+        "repair_received": sum(bool(q["received"]) for q in rq),
+        "runs_repair_questions_unknown": len(with_audit) - len(known),
+        "review_issues": len(issues),
+        "review_issues_by_role": dict(Counter(i["role"] for i in issues)),
+        "repaired": change["repaired"], "regressed": change["regressed"],
+        "change_not_recorded": change[None],
+    }
+
+
+def audit_table(facts: list[RunFacts], labels: list[str]) -> dict:
+    """Section c. Per label of the fixed workflow and the adaptive graph, and per task: audit rounds, the rounds
+    whose config failed on the patients, failing patient results, the auditor's verdicts by class and where they
+    were sent, the consultations of field owners (planner or specialist) and how many asked the user, the questions
+    of the repair rounds and their must-ask answers, the fixed workflow's review issues, and repaired and regressed
+    runs (``repair_change``). Runs whose reviews the trace does not hold are counted (``reviews_not_recorded``) and
+    left out of the verdict and consultation counts."""
+    labs = [lab for lab in labels if lab in set(_labels_of(facts, labels, "adaptive") + _labels_of(facts, labels,
+                                                                                                      "fixed"))]
+    tasks = [{"label": lab, "task_id": t, **_audit_counts(_of(facts, lab, t))}
+             for lab in labs for t in sorted({f.task_id for f in _of(facts, lab)})]
+    return {"tasks": tasks, "totals": {lab: _audit_counts(_of(facts, lab)) for lab in labs}}
+
+
+def _has(key: str, keys: list[str]) -> bool:
+    """Whether ``keys`` hold ``key`` or a key that ``spec.match_key`` matches to it."""
+    return key in keys or match_key(key, keys) is not None
+
+
+def _pairs(facts: list[RunFacts], fixed: str, label: str) -> tuple[list[tuple[RunFacts, RunFacts]], int]:
+    """(adaptive, fixed) runs of the same task and run index, in task and run order; and how many runs of the two
+    labels have no partner."""
+    fx = {(f.task_id, f.run_index): f for f in _of(facts, fixed)}
+    ad_ = {(f.task_id, f.run_index): f for f in _of(facts, label)}
+    both = sorted(set(fx) & set(ad_))
+    return [(ad_[k], fx[k]) for k in both], len(set(fx) ^ set(ad_))
+
+
+def skipped_pair(a: RunFacts, f: RunFacts) -> dict:
+    """One adaptive run against the fixed run of the same task and run index: the specialists it skipped (every
+    profile it did not call), the tokens the fixed run spent on them, and what the fixed run got from them that
+    the adaptive run lacks: fields of the final spec (no field under a matching key), questions (no question under
+    a matching key) and must-ask answers (decisions the adaptive run did not receive)."""
+    out = {"task_id": a.task_id, "run_index": a.run_index, "recorded": a.called is not None and f.fields is not None
+           and a.fields is not None}
+    if not out["recorded"]:
+        return out
+    skipped = [p for p in load_profiles() if p not in a.called]
+    roles = {SPECIALIST_ROLE + p for p in skipped}
+    a_keys = [k for keys in a.fields.values() for k in keys]
+    a_questions = [q["key"] for q in a.questions or []]
+    theirs = [q for q in f.questions or [] if q["role"] in roles]
+    decisions = None
+    if a.received is not None and all(q["received"] is not None for q in theirs):
+        got = {k for q in theirs for k in q["received"]}
+        decisions = sorted(got - set(a.received))
+    out.update(skipped=skipped,
+               fixed_tokens_on_skipped=(sum(f.by_role.get(r, 0) for r in roles)
+                                        if f.counted and f.by_role is not None else None),
+               fields_lacking=sorted(k for r in roles for k in f.fields.get(r, []) if not _has(k, a_keys)),
+               questions_lacking=[q["key"] for q in theirs if not _has(q["key"], a_questions)],
+               decisions_lacking=decisions)
+    return out
+
+
+def _skip_counts(pairs: list[dict], unpaired: int) -> dict:
+    rec = [p for p in pairs if p["recorded"]]
+    tokens = [p["fixed_tokens_on_skipped"] for p in rec if p["fixed_tokens_on_skipped"] is not None]
+    return {"pairs": len(pairs), "unpaired": unpaired, "pairs_not_recorded": len(pairs) - len(rec),
+            "fixed_tokens_on_skipped": sum(tokens), "token_pairs": len(tokens),
+            "fixed_tokens_on_skipped_per_pair": sum(tokens) / len(tokens) if tokens else None,
+            "pairs_field_lacking": sum(bool(p["fields_lacking"]) for p in rec),
+            "pairs_question_lacking": sum(bool(p["questions_lacking"]) for p in rec),
+            "pairs_decision_lacking": sum(bool(p["decisions_lacking"]) for p in rec),
+            "pairs_decision_unknown": sum(p["decisions_lacking"] is None for p in rec)}
+
+
+def skip_table(facts: list[RunFacts], labels: list[str]) -> dict:
+    """Section d. For each adaptive label, per task over its pairs with the fixed workflow (``skipped_pair``), and
+    in total: the fixed workflow's tokens on the specialists the adaptive graph skipped, and the pairs in which the
+    fixed run got a field, a question or a must-ask answer from them that the adaptive run lacks."""
+    fixed = next(iter(_labels_of(facts, labels, "fixed")), None)
+    entries, totals = [], {}
+    for lab in _labels_of(facts, labels, "adaptive") if fixed else []:
+        pairs, unpaired = _pairs(facts, fixed, lab)
+        rows = [skipped_pair(a, f) for a, f in pairs]
+        for task_id in sorted({p["task_id"] for p in rows}):
+            mine = [p for p in rows if p["task_id"] == task_id]
+            entries.append({"label": lab, "task_id": task_id, "pairs": mine, **{
+                k: v for k, v in _skip_counts(mine, 0).items() if k not in ("pairs", "unpaired")},
+                "n_pairs": len(mine), "skipped": sorted({s for p in mine for s in p.get("skipped") or []}),
+                "decisions_lacking": sorted({d for p in mine for d in p.get("decisions_lacking") or []})})
+        totals[lab] = _skip_counts(rows, unpaired)
+    return {"fixed_label": fixed, "tasks": entries, "totals": totals}
+
+
+def _side(f: RunFacts) -> dict:
+    return {"status": f.run.status, "correct": f.run.status == "correct", "called": f.called,
+            "n_called": len(f.called) if f.called is not None else None,
+            "questions": len(f.questions) if f.questions is not None else f.run.row.get("n_questions"),
+            "received": f.received, "covered": f.covered, "tokens": f.tokens if f.counted else None}
+
+
+def paired_table(facts: list[RunFacts], labels: list[str]) -> dict:
+    """Section e. Each adaptive run beside the fixed run of the same task and run index: correct on the scoring
+    data, specialists called, questions, must-ask answers received (key-matched), decisions asked about (by example
+    patient, when ``coverage.jsonl`` holds the run) and tokens; ``differs`` names what differs (correctness,
+    received, covered). ``candidates``: the tasks with a pair that differs in correctness or in the decisions asked
+    about, the candidates for when the adaptive graph helps (or hurts)."""
+    fixed = next(iter(_labels_of(facts, labels, "fixed")), None)
+    pairs_out, candidates, totals = [], [], {}
+    for lab in _labels_of(facts, labels, "adaptive") if fixed else []:
+        pairs, unpaired = _pairs(facts, fixed, lab)
+        mine = []
+        for a, f in pairs:
+            sa, sf = _side(a), _side(f)
+            differs = (["correctness"] if sa["correct"] != sf["correct"] else []) + [
+                k for k in ("received", "covered") if sa[k] is not None and sf[k] is not None
+                and set(sa[k]) != set(sf[k])]
+            mine.append({"label": lab, "task_id": a.task_id, "run_index": a.run_index, "adaptive": sa, "fixed": sf,
+                         "differs": differs})
+        pairs_out += mine
+        for task_id in sorted({p["task_id"] for p in mine}):
+            tp = [p for p in mine if p["task_id"] == task_id and p["differs"]]
+            if not tp:
+                continue
+
+            def only(side: str, other: str, k: str) -> list[str]:
+                return sorted({d for p in tp if p[side][k] is not None and p[other][k] is not None
+                               for d in set(p[side][k]) - set(p[other][k])})
+
+            candidates.append({"label": lab, "task_id": task_id, "pairs": sum(p["task_id"] == task_id for p in mine),
+                               "adaptive_only_correct": sum(p["adaptive"]["correct"] and not p["fixed"]["correct"]
+                                                            for p in tp),
+                               "fixed_only_correct": sum(p["fixed"]["correct"] and not p["adaptive"]["correct"]
+                                                         for p in tp),
+                               "received_only_adaptive": only("adaptive", "fixed", "received"),
+                               "received_only_fixed": only("fixed", "adaptive", "received"),
+                               "covered_only_adaptive": only("adaptive", "fixed", "covered"),
+                               "covered_only_fixed": only("fixed", "adaptive", "covered")})
+        totals[lab] = {"pairs": len(mine), "unpaired": unpaired,
+                       "adaptive_only_correct": sum(p["adaptive"]["correct"] and not p["fixed"]["correct"]
+                                                    for p in mine),
+                       "fixed_only_correct": sum(p["fixed"]["correct"] and not p["adaptive"]["correct"] for p in mine),
+                       "differ_in_received": sum("received" in p["differs"] for p in mine),
+                       "differ_in_covered": sum("covered" in p["differs"] for p in mine),
+                       "candidate_tasks": sum(c["label"] == lab for c in candidates)}
+    return {"fixed_label": fixed, "pairs": pairs_out, "candidates": candidates, "totals": totals}
