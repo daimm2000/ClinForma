@@ -267,6 +267,13 @@ def test_tokens_per_role_take_the_plan_s_measure_when_every_row_holds_it():
     st = mk_state("fixed", usage={"total": {"tokens": 9}, "by_role": {"planner": {"tokens": 9, "calls": 1}}})
     assert ad.run_tokens({"tokens": 9}, st, "metered") == (9, {"planner": 9})      # a row without the split
     assert ad.run_tokens({"tokens": 9}, None, "metered") == (9, None)
+    # the rows that choose it are those of the labels compared: every adaptive label and the fixed label sections
+    # d and e pair them with (the first); every label when the batch pairs none
+    systems = {"single": "single", "fixed": "fixed", "adaptive": "adaptive", "fixed-b": "fixed",
+               "adaptive-b": "adaptive"}
+    assert ad.measure_labels(list(systems), systems) == ["fixed", "adaptive", "adaptive-b"]
+    assert ad.measure_labels(["single", "adaptive", "adaptive-b"], systems) == ["single", "adaptive", "adaptive-b"]
+    assert ad.measure_labels(["single", "fixed"], systems) == ["single", "fixed"]
 
 
 def test_the_audit_record_of_an_adaptive_run():
@@ -569,27 +576,55 @@ def test_one_token_measure_serves_every_system_and_is_stated_in_the_tables_and_o
     for r in runs:                                   # the meter counts the replays within a run as well
         r.row["tokens"] *= 2
         r.row["tokens_by_role"] = {k: 2 * v for k, v in r.row["tokens_by_role"].items()}
+
+    def scored(name):                                # the same runs, saved once: only the score rows differ
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "scores.jsonl").write_text("".join(json.dumps({**r.row, "task_set": "dev"}) + "\n" for r in runs))
+        return folder
+
     batch = write_batch(tmp_path, monkeypatch, "dev-t", runs)
     desc = ad.adaptivity_batch(batch)
     pair = desc["paired"]["pairs"][0]
-    assert desc["token_measure"] == "spent" and desc["rows_without_spent"] == 0
+    assert (desc["token_measure"], desc["token_measure_labels"], desc["token_measure_rows"],
+            desc["rows_without_spent"], desc["other_rows_without_spent"]) == ("spent", ["adaptive", "fixed"], 8, 0, 0)
     assert (pair["task_id"], pair["run_index"], pair["adaptive"]["tokens"], pair["fixed"]["tokens"]) == (
         "hf_readmission_30d", 0, 150, 190)
-    # the fixed run of hf r1 lacks the spent measure (its trace was missing at scoring): metered for every system,
-    # so a pair never sets one measure against the other
+    # a single-agent run lacks the spent measure: the measure is chosen on the labels compared, whose rows all hold
+    # it, so the pairs stay on spent, as describe's cost table and confirm give the two; that run is left out of
+    # the single agent's tokens
+    del runs[2].row["tokens_spent"], runs[2].row["tokens_spent_by_role"]
+    desc = ad.adaptivity_batch(scored("dev-s"))
+    pair, totals = desc["paired"]["pairs"][0], desc["paired"]["totals"]["adaptive"]
+    assert (desc["token_measure"], desc["rows_without_spent"], desc["other_rows_without_spent"]) == ("spent", 0, 1)
+    assert (pair["adaptive"]["tokens"], pair["fixed"]["tokens"]) == (150, 190)
+    assert (totals["adaptive_tokens_per_run"], totals["fixed_tokens_per_run"]) == (135, 155)
+    cost = ds.cost_table([ds.Run(r.row) for r in runs], desc["labels"])
+    assert (cost["adaptive"]["measure"], cost["fixed"]["measure"]) == ("spent", "spent")
+    single = desc["exchange"]["single"]
+    assert (single["token_runs"], single["left_out_of_tokens"]["not_recorded"]) == (1, 1)
+    assert single["roles"]["single"]["tokens_per_run"] == 90
+    md = ad.markdown(desc)
+    assert "Tokens: spent for every system" in md
+    assert "every score row of the labels compared (adaptive, fixed) holds it" in md
+    assert "1 score row of the other labels lacks it and is left out of the tokens (section b: not recorded)" in md
+    assert ("**single**: 2 runs, 2 with a saved state; tokens (spent) over 1 runs; left out of the tokens: not "
+            "recorded 1.") in md
+    # the fixed run of hf r1 lacks the spent measure too (its trace was missing at scoring): metered for every
+    # system, so a pair never sets one measure against the other
     del runs[6].row["tokens_spent"], runs[6].row["tokens_spent_by_role"]
-    batch = tmp_path / "dev-u"                       # the same runs, saved above: only the score rows differ
-    batch.mkdir()
-    (batch / "scores.jsonl").write_text("".join(json.dumps({**r.row, "task_set": "dev"}) + "\n" for r in runs))
+    batch = scored("dev-u")
     desc = ad.adaptivity_batch(batch)
     pair = desc["paired"]["pairs"][0]
-    assert desc["token_measure"] == "metered" and desc["rows_without_spent"] == 1
+    assert (desc["token_measure"], desc["rows_without_spent"], desc["other_rows_without_spent"]) == ("metered", 1, 1)
     assert (pair["adaptive"]["tokens"], pair["fixed"]["tokens"]) == (300, 380)
     assert desc["exchange"]["adaptive"]["roles"]["planner"]["tokens_per_run"] == 100        # metered, as fixed's
+    assert desc["exchange"]["single"]["token_runs"] == 2                                   # the meter has both
     texts, _ = spy_figure(monkeypatch)
     assert ad.main([str(batch)]) == 0
     md = (batch / ad.ADAPTIVITY_MD).read_text()
-    assert "Tokens: metered for every system" in md and "1 of 10 score rows lack the spent measure" in md
+    assert "Tokens: metered for every system" in md
+    assert "1 of 8 score rows of the labels compared (adaptive, fixed) lack the spent measure" in md
     assert "Tokens per run (mean, metered)" in md                                          # section b
     assert "Fixed tokens on the skipped specialists (metered)" in md                       # section d
     assert "| Tokens (metered) | Fixed |" in md                                            # section e

@@ -26,8 +26,9 @@ for further consultation. One table each, then two that set the adaptive graph b
 
 Descriptive only: counts and no test (analysis plan §11). Everything comes from the score rows, the runs' saved
 states and traces (``results/runs/<run_id>``), the task folders, and ``coverage.jsonl`` when the folder has it.
-Tokens are on one measure for every system (``token_measure``): spent (plan §3) when every score row holds it, else
-metered; the tables and the figure name it.
+Tokens are on one measure for every system (``token_measure``): spent (plan §3) when every score row of the labels
+compared (``measure_labels``: the adaptive labels and the fixed one) holds it, else metered; the tables and the
+figure name it, and a run of another label whose row lacks it is left out of the tokens.
 
 Correctness is the one every other table uses (``fulldata.check``, plan §3): in a folder that ``fullscore apply``
 wrote, every status is the full data's and nothing is stamped. Any other folder holds correctness on the demo data
@@ -374,9 +375,21 @@ def run_questions(state: RunState | None, task: TaskFolder | None, trace: list[d
 
 def token_measure(rows: list[dict]) -> str:
     """The token measure of a set of rows, as describe's cost table takes it: ``spent`` (plan §3) when every row
-    holds it per role, else ``metered``. ``adaptivity_batch`` takes one for all the rows of the batch, so that every
-    table, pair and figure compares the systems on the same measure."""
+    holds it per role, else ``metered``. ``adaptivity_batch`` takes it on the rows of the labels compared
+    (``measure_labels``) and uses it for every label, so that every table, pair and figure compares the systems on
+    the same measure; a run of another label whose row lacks it is left out of the tokens."""
     return ds._token_measure([ds.Run(r) for r in rows])
+
+
+def measure_labels(labels: list[str], systems: dict[str, str]) -> list[str]:
+    """The labels whose rows choose the token measure: those that sections d and e and the figure set side by side,
+    every adaptive label and the fixed label they are paired with (the first, as ``skip_table`` and
+    ``paired_table`` take it), so that a row of another label (the single agent's) cannot move the comparison off
+    the measure that describe and confirm give the two; every label when the batch pairs none."""
+    fixed = next((lab for lab in labels if systems.get(lab) == "fixed"), None)
+    if fixed is None or not any(systems.get(lab) == "adaptive" for lab in labels):
+        return list(labels)
+    return [lab for lab in labels if lab == fixed or systems.get(lab) == "adaptive"]
 
 
 def lacks_spent(row: dict) -> bool:
@@ -929,12 +942,15 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
         raise ValueError(f"no rows left in {batch / 'scores.jsonl'} (lock R = {lock_r}, --runs {runs})")
     labels = ds.label_order(batch, rows)
     runs_ = [ds.Run(r, ds.load_state(r.get("run_id"))) for r in rows]
+    systems = {lab: next(r.system for r in runs_ if r.label == lab) for lab in labels}
     root, _ = scored_against(batch)
     folders = ds.task_folders(rows, root)
     loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
     relevance = {t: task_relevance(task) for t, task in sorted(loaded.items())}
     cov = ds.read_coverage(batch / ds.COVERAGE)
-    measure = token_measure(rows)                     # one for every label: the pairs compare like with like
+    on = measure_labels(labels, systems)
+    chosen = [r.row for r in runs_ if r.label in on]
+    measure = token_measure(chosen)                   # one for every label: the pairs compare like with like
     traces = [read_trace(r.state) for r in runs_]
     facts = [run_facts(r, loaded.get(r.task_id), t, measure, cov) for r, t in zip(runs_, traces)]
     return {
@@ -943,7 +959,7 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
         "heldout": _heldout(batch, rows),
         "full_data": fulldata.scored_on_full_data(batch, rows),
         "labels": labels,
-        "systems": {lab: next(r.system for r in runs_ if r.label == lab) for lab in labels},
+        "systems": systems,
         "n_rows": len(rows),
         "lock_r": lock_r,
         "rows_beyond_lock": beyond_lock,
@@ -956,7 +972,10 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
         "tasks_not_found": sorted(set(folders) - set(loaded)),
         "coverage": ds.COVERAGE if cov is not None else None,
         "token_measure": measure,
-        "rows_without_spent": sum(lacks_spent(r) for r in rows),
+        "token_measure_labels": on,
+        "token_measure_rows": len(chosen),
+        "rows_without_spent": sum(lacks_spent(r) for r in chosen),
+        "other_rows_without_spent": sum(lacks_spent(r.row) for r in runs_ if r.label not in on),
         "relevance": relevance,
         "selection": selection_table(facts, labels, relevance),
         "exchange": exchange_table(facts, labels),
@@ -1090,13 +1109,20 @@ def _intro(desc: dict) -> list[str]:
     if desc.get("coverage") is None:
         notes.append(f"No {ds.COVERAGE} in the folder: decisions asked about (by example patient) are not given "
                      "(python -m clinforma.eval.coverage writes it).")
+    on = desc["token_measure_labels"]
+    whose = "" if on == labels else f" of the labels compared ({', '.join(on)})"
     if desc["token_measure"] == "spent":
-        notes.append("Tokens: spent for every system (analysis plan §3: without the replays within a run).")
+        other = desc["other_rows_without_spent"]
+        notes.append(f"Tokens: spent for every system (analysis plan §3: without the replays within a run): every "
+                     f"score row{whose} holds it." + (
+                         f" {_plural(other, 'score row')} of the other labels {'lacks' if other == 1 else 'lack'} it "
+                         f"and {'is' if other == 1 else 'are'} left out of the tokens (section b: not recorded)."
+                         if other else ""))
     else:
         notes.append(f"Tokens: metered for every system, with the replays within a run: {desc['rows_without_spent']} "
-                     f"of {desc['n_rows']} score rows lack the spent measure of analysis plan §3 (a batch scored "
-                     "before the measure existed gets it by a rescore). One measure serves every system, so that the "
-                     "pairs compare like with like.")
+                     f"of {desc['token_measure_rows']} score rows{whose} lack the spent measure of analysis plan §3 "
+                     "(a batch scored before the measure existed gets it by a rescore). One measure serves every "
+                     "system, so that the pairs compare like with like.")
     return out + [""] + [f"- {n}" for n in notes] + [""]
 
 
