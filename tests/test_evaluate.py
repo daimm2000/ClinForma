@@ -1386,12 +1386,21 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert code == 0 and "analysis plan" in asked and "clinforma.eval.lock" in asked and "(--no-report)" not in asked
     assert not (lab.out / "table.md").exists()
 
-    assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 3     # out of habit, before the lock
-    refusal = lab.capsys.readouterr().out
-    assert "python -m clinforma.eval.lock" in refusal and "lock.json" in refusal and "analysis plan" in refusal
-    assert "| System |" not in refusal and not (lab.out / "table.md").exists()
-    assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 3     # the flag is no lock
-    assert "lock.json" in lab.capsys.readouterr().out and not (lab.out / "table.md").exists()
+    assert lab.ev.main(["--table", str(lab.out)]) == 3           # demo-based: refused, before the lock as after it
+    assert "fullscore export" in lab.capsys.readouterr().out and not (lab.out / "table.md").exists()
+    # Howie, Dec 4: before the lock the table is built all the same, as an exploratory one, and says so (plan §2)
+    assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 0     # out of habit, before the lock
+    shown, table = lab.capsys.readouterr().out, (lab.out / "table.md").read_text()
+    assert "WARNING" in shown and "python -m clinforma.eval.lock" in shown and "lock.json" in shown
+    for text in (shown, table):                                 # in the header, after the preview stamp
+        head, _, body = text.partition("| System |")
+        assert body and text.startswith(fulldata.PREVIEW_STAMP) and lab.ev.BEFORE_LOCK in head
+    summary = json.loads((lab.out / "summary.json").read_text())
+    assert list(summary)[:2] == ["preview", "before_lock"] and summary["before_lock"] == lab.ev.BEFORE_LOCK
+    assert summary["systems"]["fixed"]["n_runs"] == 6           # every run index the folder holds
+    assert not list(lab.out.glob("fig_*")) and not [word for word in HIDDEN if word in shown]
+    assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 0     # the flag is no lock
+    assert lab.ev.BEFORE_LOCK in lab.capsys.readouterr().out
 
     lab.ran_on_dec_6()
     assert lab.lock("--now", "2026-12-08T09:00")[0] == 1                    # the reference check is still open
@@ -1403,15 +1412,30 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     lab.monkeypatch.setattr(lab.ev, "write_report", lambda *a, **k: asked.append(k.get("figures")) or forced(*a, **k))
     assert lab.ev.main(["--table", str(lab.out), "--demo-preview"]) == 0     # a preview, after the lock
     assert asked == [False]
-    assert json.loads((lab.out / "summary.json").read_text())["systems"]["fixed"]["n_runs"] == 6
+    summary = json.loads((lab.out / "summary.json").read_text())
+    assert summary["systems"]["fixed"]["n_runs"] == 6 and "before_lock" not in summary
     shown = lab.capsys.readouterr().out
-    assert shown.startswith(fulldata.PREVIEW_STAMP) and "| System |" in shown
+    assert shown.startswith(fulldata.PREVIEW_STAMP) and "| System |" in shown and lab.ev.BEFORE_LOCK not in shown
+    assert lab.ev.BEFORE_LOCK not in (lab.out / "table.md").read_text()
     assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 0     # still accepted
     lab.capsys.readouterr()
     rows, attempts = lab.rows(), lab.attempts()
     code, out = lab.run("--runs", "3")                          # nothing is left to run: the lock only warns
     assert code == 0 and "WARNING" in out and "is locked" in out and "0 runs to do" in out
     assert lab.rows() == rows and lab.attempts() == attempts
+
+
+def test_a_table_before_the_lock_of_a_folder_scored_on_the_full_data_is_stamped_exploratory(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    assert lab.run()[0] == 0 and lab.run("--runs", "2")[0] == 0         # run indices 0 and 1, no lock
+    lab.monkeypatch.setattr(lab.ev.fulldata, "check", lambda *a, **k: None)     # as if fullscore apply wrote it
+    assert lab.ev.main(["--table", str(lab.out)]) == 0
+    shown, table = lab.capsys.readouterr().out, (lab.out / "table.md").read_text()
+    assert table.startswith(lab.ev.BEFORE_LOCK) and shown.startswith(lab.ev.BEFORE_LOCK) and "WARNING" in shown
+    summary = json.loads((lab.out / "summary.json").read_text())
+    assert list(summary)[:2] == ["preview", "before_lock"] and summary["preview"] is None
+    assert summary["systems"]["fixed"]["n_runs"] == 4 and not list(lab.out.glob("fig_*"))   # no figure: no stamp
 
 
 def test_after_a_lock_with_r_below_3_no_table_counts_a_later_run_index(lab):

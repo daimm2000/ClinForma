@@ -93,8 +93,7 @@ Exit codes
      manifest or whose manifest differs from the batch's first session, a config that differs
      from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
      another runner at work on the batch folder, ``--table`` on a held-out folder that is not scored on the full data (without
-     ``--demo-preview``), ``--table`` on a held-out folder that holds run index 1 or 2 and has no ``lock.json``
-     that gives R, ``--table`` on a locked folder that holds cells at run index R or above, ``--table`` while a
+     ``--demo-preview``), ``--table`` on a locked folder that holds cells at run index R or above, ``--table`` while a
      runner is at work on the folder, a bad config or command line
 ``--score-unscored`` exits with 0 when no unscored cell is left, 1 when one is, 3 when it was refused.
 
@@ -121,11 +120,14 @@ commands the session ends with take run index 0 alone to the full data (``rescor
 ``--table <folder>`` (``fulldata.check``): a folder that ``fullscore apply`` wrote gets its report as it is. Any
 other folder holds demo-based correctness: a held-out one is refused unless ``--demo-preview`` is given, and for
 any such folder the report is stamped as above (a held-out preview gets no figure, which cannot carry the stamp).
-A held-out folder that holds run index 1 or 2 (a score row or an attempt) gets its table only once the confirmatory
-data are locked, that is with ``lock.json`` in it (``lock.needs_lock``; analysis plan §2: before the lock no table
-or figure that includes run index 1 or 2 is built). The command is typed out of habit, and it would build the
-table of all runs. ``--after-lock`` is still accepted, and needs ``lock.json`` all the same. A ``lock.json`` that
-cannot be read or gives no R counts as no lock here (``lock.lock_r``). Once the lock gives R, cells with a run index
+A held-out folder that holds run index 1 or 2 (a score row or an attempt) and is not locked yet, that is without a
+``lock.json`` that gives R (``lock.needs_lock``; a ``lock.json`` that cannot be read or gives no R counts as no
+lock, ``lock.lock_r``), gets an exploratory table (``exploratory_report``). Analysis plan §2 builds no table or
+figure that includes run index 1 or 2 before the lock; Howie decided on Dec 4 that a process rule warns and stamps
+instead of refusing. So the table of all the folder's runs is built all the same: table.md and the printed table
+carry ``BEFORE_LOCK`` ("Before the lock: exploratory. ...") in their header, after the preview stamp, summary.json
+gets ``"before_lock"`` after ``"preview"``, no figure is drawn (a figure cannot carry the stamp), and a WARNING says
+how to lock. ``--after-lock`` is still accepted and changes nothing. Once the lock gives R, cells with a run index
 of R or more are not used (§2); the report counts every row and attempt of the folder, so ``--table`` refuses a
 locked folder that holds such cells and names the copy without them (``rescore --runs R``, ``lock.beyond_lock``),
 and a table of a folder locked with R below 3 ends with a note that says R. ``--table`` waits for no runner: it is
@@ -190,7 +192,14 @@ from clinforma.eval.lock import (  # noqa: E402
     task_dirs,
 )
 from clinforma.eval.lock import append_line as _append  # noqa: E402
-from clinforma.eval.report import load_rows, markdown, write_report  # noqa: E402
+from clinforma.eval.report import (  # noqa: E402
+    crashed_runs,
+    load_rows,
+    markdown,
+    per_task_markdown,
+    summarize,
+    write_report,
+)
 from clinforma.eval.rows import CUT_SUFFIX, set_aside_cut_line, stamp_report, stamped  # noqa: E402
 from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
 from clinforma.llm import LLMConfig, SpendCapReached  # noqa: E402
@@ -1013,13 +1022,14 @@ def rebuild_table(d: Path, per_task: bool, after_lock: bool = False, demo_previe
     Which correctness the folder holds decides the rest (``fulldata.check``, analysis plan §3): a folder that
     ``fullscore apply`` wrote gets its report unstamped; a held-out folder that is not scored on the full data is
     refused unless ``demo_preview``; any other report is stamped as a preview, and a held-out preview gets no
-    figure (a figure cannot carry the stamp). A held-out folder that holds run index 1 or 2 gets its table only
-    once the confirmatory data are locked, with ``lock.json`` in it (``lock.needs_lock``): until the lock no table
-    may include those run indices (analysis plan §2), and this command is typed out of habit. ``after_lock`` (the
-    option ``--after-lock``) is still accepted and changes nothing: the lock is what ``lock.json`` records. Once it
-    gives R, a folder that holds cells at run index R or above is refused (``beyond_r``: they are not used, and the
-    report would count them). While a runner is at work on the folder its rows and attempts are still changing, so
-    the table waits (refused).
+    figure (a figure cannot carry the stamp). A held-out folder that holds run index 1 or 2 and whose confirmatory
+    data are not locked yet, without a ``lock.json`` that gives R (``lock.needs_lock``), gets the exploratory report
+    of ``exploratory_report``, stamped ``BEFORE_LOCK`` and with a WARNING: analysis plan §2 builds no table that
+    includes those run indices before the lock, and a process rule warns and stamps instead of refusing (Howie,
+    Dec 4). ``after_lock`` (the option ``--after-lock``) is still accepted and changes nothing: the lock is what
+    ``lock.json`` records. Once it gives R, a folder that holds cells at run index R or above is refused
+    (``beyond_r``: they are not used, and the report would count them). While a runner is at work on the folder its
+    rows and attempts are still changing, so the table waits (refused).
     """
     if not d.is_dir():
         return refuse(f"no results folder {show(d)}")
@@ -1039,12 +1049,17 @@ def _rebuild_table(d: Path, per_task: bool, demo_preview: bool) -> int:
         stamp = fulldata.check(d, rows, heldout=heldout, demo_preview=demo_preview)
     except fulldata.DemoPreviewRefused as e:
         return refuse(f"refused: {e}")
-    if needs_lock(d, heldout, rows):
-        return refuse(f"refused: {lock_first(d)}")
+    title = str(resolved.get("name") or d.name)
+    if needs_lock(d, heldout, rows):    # before the lock: built all the same, and stamped exploratory
+        summary = exploratory_report(d, rows, order or None, per_task or not heldout, title, stamp)
+        print(before_lock_stamped(markdown(summary, title), stamp))
+        for note in write_cells(d, resolved_grid(resolved), resolved.get("after")):
+            print(note, flush=True)
+        print(BEFORE_LOCK_WARNING.format(why=lock_first(d)), flush=True)
+        return EXIT_OK
     r, beyond = beyond_lock(d, rows)
     if beyond:                          # the report counts every row and attempt of the folder
         return refuse(beyond_r(d, r, beyond))
-    title = str(resolved.get("name") or d.name)
     summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title,
                            figures=not (heldout and stamp))
     stamp_report(d, stamp)
@@ -1054,6 +1069,48 @@ def _rebuild_table(d: Path, per_task: bool, demo_preview: bool) -> int:
     if r is not None and r < MAX_RUNS:
         print(f"Note: R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2).", flush=True)
     return EXIT_OK
+
+
+BEFORE_LOCK = ("Before the lock: exploratory. The confirmatory data of this held-out batch are not locked (no lock.json "
+               "that gives R), and this table includes run index 1 or 2, whose score rows analysis plan §2 reads only "
+               "after the lock. It is no result of the batch: the tables are built once, after the lock.")
+"""The stamp in the header of the table that ``--table`` builds before the lock (``exploratory_report``)."""
+
+BEFORE_LOCK_WARNING = ("WARNING: {why} The table is built all the same (Howie, Dec 4: a process rule warns and stamps "
+                       "instead of refusing), as an exploratory one: table.md, summary.json (\"before_lock\") and the "
+                       "table above carry the stamp \"Before the lock: exploratory.\", and no figure is drawn.")
+
+
+def before_lock_stamped(text: str, stamp: str | None) -> str:
+    """``text``, a table that starts with ``stamp`` when that is not None (``report.markdown``), with ``BEFORE_LOCK``
+    in its header: after the preview stamp, which stays the first line, and before the rest."""
+    if stamp is not None and text.startswith(stamp):
+        rest = text[len(stamp):].lstrip("\n")
+        return f"{stamp}\n\n{BEFORE_LOCK}\n\n{rest}"
+    return f"{BEFORE_LOCK}\n\n{text}"
+
+
+def exploratory_report(d: Path, rows: list[dict], order: list[str] | None, per_task: bool, title: str,
+                       stamp: str | None) -> dict:
+    """The report of a held-out folder that holds run index 1 or 2 before its lock (``lock.needs_lock``), which
+    ``--table`` builds all the same (Howie, Dec 4: a process rule warns and stamps instead of refusing); returns
+    the summary.
+
+    It is what ``report.write_report`` writes for a folder without a lock (every row of the folder and its crashed
+    cells: ``lock.confirmatory_rows`` keeps them all before the lock), with two differences. ``BEFORE_LOCK`` is in
+    the header of table.md (``before_lock_stamped``) and is summary.json's ``before_lock``, after ``preview``
+    (``stamp``: ``fulldata.check``'s answer, already checked by the caller). And no figure is drawn, since a figure
+    cannot carry the stamp. ``write_report`` itself still refuses the folder (``lock.LockRefused``) for its other
+    callers: the batch runner, ``rescore`` and ``fullscore apply``.
+    """
+    crashed = crashed_runs(d, rows)
+    summary = {"preview": stamp, "before_lock": BEFORE_LOCK, **summarize(rows, order, crashed)}
+    (d / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
+    md = markdown(summary, title)
+    if per_task and (rows or crashed):
+        md += "\n### Per task\n\n" + per_task_markdown(rows + crashed, summary["labels"])
+    (d / "table.md").write_text(before_lock_stamped(md, stamp))
+    return summary
 
 
 def beyond_r(d: Path, r: int, n: int) -> str:
@@ -1496,8 +1553,9 @@ def main(argv: list[str] | None = None) -> int:
                          "how many cells are settled once it runs more run indices than in its first session)")
     ap.add_argument("--table", help="rebuild table.md / summary.json for this results folder and exit")
     ap.add_argument("--after-lock", action="store_true",
-                    help="with --table: accepted for older notes and changes nothing. A held-out folder that holds run "
-                         "index 1 or 2 gets its table once lock.json is in it (python -m clinforma.eval.lock)")
+                    help="with --table: accepted for older notes and changes nothing. Until lock.json is in a held-out "
+                         "folder that holds run index 1 or 2 (python -m clinforma.eval.lock), its table is exploratory "
+                         "and stamped so")
     ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
                     help="with --table: build the report of a held-out folder that is not scored on the full data, "
                          "as a preview (stamped, no figures; analysis plan §3)")
