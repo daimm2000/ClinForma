@@ -1,0 +1,410 @@
+"""How one attempt of a batch cell ended, and whether the batch runner may run that cell again.
+
+A cell is one (label, task, run index) of a batch. ``experiments/evaluate.py`` gives a cell up to three attempts.
+Each attempt gets one class, decided by code from the run folder (``results/runs/<run_id>/state.json`` and
+``trace.jsonl``) and the run's log, never from the outcome and never from the score row's ``error`` field: for a
+run that died before any config that field says only "no config" (scorer.py).
+
+Classes
+- ``complete``      scored; the run ended normally (finish, step_cap, audit_pass, repair_cap, no_audit).
+- ``budget``        scored; the run stopped at the token cap.
+- ``system_error``  scored; the run ended on an error the system itself caused: the model's replies failed
+                    validation on every retry (``LLMValidationError``), or the same provider error came back at the
+                    same place on a rerun although the provider was working (``repeated_system_failure``).
+- ``infra``         scored or not; the model provider failed: transient retries exhausted, a usage or rate limit,
+                    the CLI missing or failing, a timeout, the spend cap, an exception raised inside the model call.
+- ``crash_system``  no score; the process died on an exception that is not an infrastructure error.
+- ``infra_missing`` no score; no usable run folder (the process died before or without a checkpoint, or was
+                    killed), or the run died on an OS, connection or memory error.
+- ``unscored``      no score; the run itself ended (normally, at the cap or on a validation failure) and the
+                    process died afterwards, while scoring. The saved state is the run's result.
+
+What the runner does with a class
+- ``KEPT``: the score row is appended to scores.jsonl; the cell is settled. A system error counts as an incorrect
+  run and is never rerun.
+- ``RERUN``: no score row; the cell is queued again with the same run index and the response cache on, so the
+  rerun replays the calls that were answered and continues the same sample. At most ``MAX_ATTEMPTS`` attempts.
+- ``NEVER_RERUN``: no score row and no rerun. A system crash counts as an incorrect run. An unscored run is
+  re-scored from its saved state, because running it again could draw a different sample.
+
+The patterns come from llm.py's own strings (``_LIMIT_WORDS``, the exception names, ``_backend_call``); the tests
+build every fixture by making llm.py raise.
+"""
+
+from __future__ import annotations
+
+import builtins
+import json
+import re
+from collections import defaultdict, deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from clinforma.llm import _LIMIT_WORDS, LLMClient, LLMValidationError, SpendCapReached
+
+CLASSES = ("complete", "budget", "system_error", "infra", "crash_system", "infra_missing", "unscored")
+KEPT = ("complete", "budget", "system_error")
+RERUN = ("infra", "infra_missing")
+NEVER_RERUN = ("crash_system", "unscored")
+MAX_ATTEMPTS = 3            # one first attempt and at most two reruns per cell
+ERROR_CHARS = 500           # how much of a run's error text an attempt record keeps
+_REPLY_CHARS = 400          # a provider's limit message is short; a model's reply about the task is not
+_KEEP_REPLIES = 6           # replies kept per role while reading a trace (validation retries are fewer)
+
+
+# ---------------------------------------------------------------------------
+# Wording
+# ---------------------------------------------------------------------------
+
+def _standalone(codes: Iterable[str]) -> str:
+    """Status codes as whole tokens: not inside an ICD code (``9CM//429``), a count (``15290``) or a quoted key."""
+    return r"(?<![\w./'\"-])(?:" + "|".join(codes) + r")(?![\w/'\"-])"
+
+
+# llm.py's limit words, without "timeout" (unavailable, but not a limit message), plus the phrase the claude CLI
+# really prints at a usage limit, "You've hit your limit", which none of llm.py's words matches.
+_LIMIT_PHRASES = tuple(w for w in _LIMIT_WORDS if not w.isdigit() and w != "timeout") + (
+    "hit your limit", "too many requests")
+_LIMIT_CODES = tuple(w for w in _LIMIT_WORDS if w.isdigit())
+_LIMIT = re.compile("|".join(re.escape(p) for p in _LIMIT_PHRASES) + "|" + _standalone(_LIMIT_CODES), re.I)
+
+# Anything that says the provider, or the way to it, was not available: limits, timeouts, the network, the login,
+# the bill, the CLI itself. Used only to keep a failure in class ``infra`` (see ``same_failure``), so it is broad.
+_UNAVAILABLE = re.compile(
+    _LIMIT.pattern + "|" + "|".join(re.escape(w) for w in _LIMIT_WORDS if not w.isdigit())
+    + r"|timed out|deadline|unavailable|try again|temporar|quota|capacity"
+    + r"|connect|network|socket|\bdns\b|\bssl\b|\btls\b|certificate|proxy|fetch failed"
+    + r"|econnreset|econnrefused|etimedout|enotfound|eai_again|ehostunreach|enetunreach|epipe"
+    + r"|internal server error|bad gateway"
+    + r"|log ?in\b|logged in|api key|credential|authenticat|authori[sz]|\bauth\b|oauth|forbidden|permission"
+    + r"|\baccess\b|account|credit|billing|payment|subscription|expired"
+    + r"|cli not found|claude cli exit"
+    + "|" + _standalone(("401", "403", "408", "500", "502", "503", "504", r"52\d")), re.I)
+
+
+def limit_wording(text: str | None) -> bool:
+    """True when ``text`` reads like a provider limit message: a usage or rate limit, overload, HTTP 429 / 529 / 503."""
+    return bool(text) and _LIMIT.search(text) is not None
+
+
+def unavailable_wording(text: str | None) -> bool:
+    """True when ``text`` says the provider could not be reached or would not serve: a limit, a timeout, the
+    network, the login, the bill, or the CLI itself. A request the provider rejected for its content is not that."""
+    return bool(text) and _UNAVAILABLE.search(text) is not None
+
+
+_VOLATILE = [
+    (re.compile(r"\breq_[a-z0-9]+"), "<id>"),
+    (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"), "<id>"),
+    (re.compile(r"\b[0-9a-f]{16,}\b"), "<id>"),
+    (re.compile(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})?"), "<time>"),
+    (re.compile(r"\s+"), " "),
+]
+
+
+def normalize_error(text: str | None) -> str:
+    """An error text without what differs between two occurrences of one failure: request ids, times, spacing."""
+    out = (text or "").lower()
+    for pattern, repl in _VOLATILE:
+        out = pattern.sub(repl, out)
+    return out.strip()
+
+
+# ---------------------------------------------------------------------------
+# The run folder
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class RunEnd:
+    """How one run ended, read from its folder. Counts are None when the folder has no trace."""
+    status: str | None = None                   # state.status: running | done | failed (None: no readable state)
+    stopped: str | None = None                  # state.stopped: finish, audit_pass, budget, error, crash, spend_cap, ...
+    error: str | None = None                    # state.error
+    role: str | None = None                     # where it ended: the role a validation error names, else the role
+    #                                             of the last model call that returned (a failed call leaves no record)
+    calls: int | None = None                    # model calls that returned a reply
+    calls_cached: int | None = None             # ... served from the response cache
+    calls_cached_cross_run: int | None = None   # ... whose cache entry another, earlier process wrote
+    retries: int | None = None                  # transient provider errors that llm.py retried
+    limit_replies: bool = False                 # the replies that failed validation were provider limit messages
+
+
+_VALIDATION = re.compile(rf"^{LLMValidationError.__name__}: (?P<role>.+?): no valid reply after (?P<n>\d+) attempts",
+                         re.S)
+
+
+def _read_state(run_dir: Path) -> dict | None:
+    try:
+        state = json.loads((run_dir / "state.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def _read_trace(run_dir: Path) -> list[dict] | None:
+    """The trace records; a line cut short by a killed process is skipped."""
+    path = run_dir / "trace.jsonl"
+    if not path.is_file():
+        return None
+    out = []
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
+    return out
+
+
+def read_run_end(run_dir: str | Path | None) -> RunEnd | None:
+    """What state.json and trace.jsonl say about how the run ended; None when there is no such folder.
+
+    A cached call counts as replayed from another process when its cache key appears in this trace for the first
+    time: this process never asked the provider for it. A cached call whose key the trace already holds repeats
+    one of the run's own calls (a within-run replay, part of the systems' behaviour).
+    """
+    if run_dir is None or not Path(run_dir).is_dir():
+        return None
+    run_dir = Path(run_dir)
+    state = _read_state(run_dir) or {}
+    error = state.get("error")
+    trace = _read_trace(run_dir)
+    if trace is None:
+        return RunEnd(status=state.get("status"), stopped=state.get("stopped"), error=error)
+    calls = cached = cross = retries = 0
+    seen: set = set()
+    last_role = None
+    replies: dict[str, deque] = defaultdict(lambda: deque(maxlen=_KEEP_REPLIES))
+    for rec in trace:
+        kind = rec.get("kind")
+        if kind == "llm_retry":
+            retries += 1
+        elif kind == "llm_call":
+            calls += 1
+            key = rec.get("cache_key")
+            if rec.get("cached"):
+                cached += 1
+                cross += key is None or key not in seen
+            seen.add(key)
+            last_role = rec.get("role")
+            replies[last_role].append(rec.get("output"))
+    role, limit_replies = last_role, False
+    m = _VALIDATION.match(error or "")
+    if m:
+        role = m.group("role")
+        final = list(replies.get(role, ()))[-int(m.group("n")):]
+        limit_replies = any(isinstance(r, str) and len(r) <= _REPLY_CHARS and limit_wording(r) for r in final)
+    return RunEnd(status=state.get("status"), stopped=state.get("stopped"), error=error, role=role, calls=calls,
+                  calls_cached=cached, calls_cached_cross_run=cross, retries=retries, limit_replies=limit_replies)
+
+
+def attempt_facts(end: RunEnd | None) -> dict:
+    """The fields of an attempt record that come from the run folder (``attempts.jsonl``)."""
+    end = end or RunEnd()
+    return {"stopped": end.stopped, "error": end.error[:ERROR_CHARS] if end.error else None, "end_role": end.role,
+            "calls": end.calls, "calls_cached": end.calls_cached,
+            "calls_cached_cross_run": end.calls_cached_cross_run, "retries": end.retries}
+
+
+_RUN_STAMP = "%Y%m%d-%H%M%S"
+
+
+def _run_folder_pattern(system: str, task_id: str, run_index: int) -> re.Pattern:
+    """Run folder names of one cell, as ``orchestrator.new_run_id`` builds them."""
+    return re.compile(rf"^(\d{{8}}-\d{{6}})-{re.escape(system)}-{re.escape(task_id)}-r{run_index}-[0-9a-f]{{4}}$")
+
+
+def run_folders(runs: str | Path, system: str, task_id: str, run_index: int) -> set[str]:
+    """Names of the run folders that exist for one system, task and run index."""
+    runs = Path(runs)
+    if not runs.is_dir():
+        return set()
+    pattern = _run_folder_pattern(system, task_id, run_index)
+    return {p.name for p in runs.iterdir() if pattern.match(p.name) and p.is_dir()}
+
+
+def find_run_dir(runs: str | Path, system: str, task_id: str, run_index: int, started: datetime, ended: datetime,
+                 known: Iterable[str] = ()) -> Path | None:
+    """The run folder that a process made for this cell between ``started`` and ``ended``.
+
+    A run that dies before it is scored does not report its run id, so the folder is found by name and time.
+    ``known`` holds the folders that existed before the process started. When two unscored candidates remain
+    (another label of the same system ran the same task at the same time), the answer is None: no guessing.
+    """
+    pattern = _run_folder_pattern(system, task_id, run_index)
+    first, known, found = started.replace(microsecond=0), set(known), []
+    for name in sorted(run_folders(runs, system, task_id, run_index) - known):
+        try:
+            stamp = datetime.strptime(pattern.match(name).group(1), _RUN_STAMP)
+        except ValueError:
+            continue
+        if first <= stamp <= ended:
+            found.append(Path(runs) / name)
+    if len(found) > 1:      # a run that wrote score.json was scored by its own process: it is not the one we look for
+        found = [p for p in found if not (p / "score.json").exists()]
+    return found[0] if len(found) == 1 else None
+
+
+# ---------------------------------------------------------------------------
+# Classes
+# ---------------------------------------------------------------------------
+
+def _family(base: type) -> set[str]:
+    return {name for name, obj in vars(builtins).items() if isinstance(obj, type) and issubclass(obj, base)}
+
+
+# OS, connection and memory errors: the built-in OSError family (which holds the connection, pipe, timeout,
+# file and permission errors), MemoryError, and by name the errors of the transports under a run (ssl, sockets,
+# httpx, anyio streams, the MCP connection).
+_ENV_TYPES = _family(OSError) | {"MemoryError"}
+_ENV_NAME = re.compile(r"Timeout|TimedOut|Connect|Network|Transport|Protocol|Proxy|SSL|Socket|Pipe|ClosedResource"
+                       r"|BrokenResource|BusyResource|EndOfStream|IncompleteRead|ReadError|WriteError|McpError"
+                       r"|Cancelled")
+_ENV_MESSAGE = re.compile(r"can't start new thread|cannot allocate memory|out of memory|too many open files", re.I)
+_ERROR_TYPE = re.compile(r"^\s*(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*(?::|$)")
+_BACKEND_FRAME = re.compile(rf'llm\.py", line \d+, in (?:\w+\.)*{LLMClient._backend_call.__name__}\b')
+_TRACEBACK = "Traceback (most recent call last):"
+
+
+def _environment_error(error: str) -> bool:
+    """True for an OS, connection or memory error, told by the exception's name at the start of ``error``."""
+    m = _ERROR_TYPE.match(error)
+    name = m.group(1) if m else ""
+    return name in _ENV_TYPES or bool(_ENV_NAME.search(name)) or bool(_ENV_MESSAGE.search(error))
+
+
+def _raised_in_model_call(log_text: str) -> bool:
+    """True when the last traceback of the log passes through llm.py's backend call: the provider side raised."""
+    return bool(_BACKEND_FRAME.search(log_text.rsplit(_TRACEBACK, 1)[-1])) if _TRACEBACK in log_text else False
+
+
+def _ending(row: Mapping | None, end: RunEnd | None, log_text: str) -> str:
+    """How the run itself ended, whether or not it was scored afterwards."""
+    known = end is not None and end.status is not None
+    stopped = end.stopped if known else (row or {}).get("stopped")
+    error = (end.error if known else (row or {}).get("run_error")) or ""
+    if stopped == "spend_cap" or SpendCapReached.__name__ in log_text:
+        return "spend_cap"
+    if row is None and (not known or end.status == "running"):
+        return "none"                       # no checkpoint to read, or the process was killed mid-run
+    if stopped == "budget":
+        return "budget"
+    if stopped == "error":                  # an LLMError; only a validation failure is the system's own
+        if error.startswith(LLMValidationError.__name__ + ":") and not (known and end.limit_replies):
+            return "validation"
+        return "provider"
+    if stopped == "crash":
+        if _environment_error(error):
+            return "environment"
+        return "provider" if _raised_in_model_call(log_text) or limit_wording(error) else "crash"
+    return "normal"
+
+
+_SCORED = {"normal": "complete", "budget": "budget", "validation": "system_error", "provider": "infra",
+           "spend_cap": "infra", "environment": "infra", "crash": "system_error"}
+_NOT_SCORED = {"normal": "unscored", "budget": "unscored", "validation": "unscored", "provider": "infra",
+               "spend_cap": "infra", "environment": "infra_missing", "crash": "crash_system",
+               "none": "infra_missing"}
+
+
+def classify(row: Mapping | None, end: RunEnd | None, log_text: str = "") -> str:
+    """``classify_attempt`` for a caller that has already read the run folder."""
+    ending = _ending(row, end, log_text or "")
+    return (_SCORED if row is not None else _NOT_SCORED)[ending]
+
+
+def classify_attempt(row: Mapping | None, run_dir: str | Path | None, log_text: str = "") -> str:
+    """The class of one attempt (see the module docstring).
+
+    ``row`` is the score the run wrote, or None when it wrote none. ``run_dir`` is its run folder, or None when
+    it is unknown. ``log_text`` is what the process printed. A scored run whose folder is gone is classified from
+    the row's ``stopped`` (and ``run_error`` when the row has it); if that cannot tell a validation failure from an
+    outage, the attempt is ``infra`` and the rerun settles it.
+    """
+    return classify(row, read_run_end(run_dir), log_text)
+
+
+# ---------------------------------------------------------------------------
+# Reruns
+# ---------------------------------------------------------------------------
+
+def _cell(rec: Mapping) -> tuple:
+    return (rec.get("label"), rec.get("task_id"), rec.get("run_index", 0))
+
+
+def same_failure(previous: Mapping | None, current: Mapping) -> bool:
+    """True when two attempt records show one failure twice: both scored, both ``infra``, ended at the same role
+    with the same message, and the message does not say that the provider was unavailable.
+
+    The last condition matters. While a usage limit or an outage lasts, every rerun fails at the same call with
+    the same words; that says nothing about the system and must stay a rerun, not become a failure.
+    """
+    if not previous or previous.get("class") != "infra" or current.get("class") != "infra":
+        return False
+    if not (previous.get("scored") and current.get("scored")):
+        return False
+    a, b = normalize_error(previous.get("error")), normalize_error(current.get("error"))
+    if not a or a != b or unavailable_wording(a):
+        return False
+    return previous.get("end_role") == current.get("end_role")
+
+
+def _ended(rec: Mapping) -> datetime | None:
+    try:
+        return datetime.fromisoformat(rec["started"]) + timedelta(seconds=float(rec.get("seconds") or 0.0))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def provider_answered_since(attempts: Iterable[Mapping], moment: datetime, cell: tuple) -> bool:
+    """True when an attempt of another cell that started after ``moment`` got a fresh (uncached) model reply."""
+    for rec in attempts:
+        if _cell(rec) == tuple(cell):
+            continue
+        try:
+            began = datetime.fromisoformat(rec["started"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        calls, cached = rec.get("calls"), rec.get("calls_cached") or 0
+        if began > moment and calls is not None and calls - cached > 0:
+            return True
+    return False
+
+
+def repeated_system_failure(attempts: Iterable[Mapping], current: Mapping) -> bool:
+    """True when ``current`` repeats the failure of the same cell's previous attempt and the provider is known to
+    have worked in between. Such an attempt is a ``system_error``: the error belongs to this cell's request (for
+    example a prompt the provider rejects every time), and it is not rerun again.
+
+    ``attempts`` are the batch's earlier attempt records in file order. Without another cell's fresh reply after
+    the previous attempt ended, nothing separates a failure of the system from an outage that is still on, and
+    the attempt stays ``infra``.
+    """
+    attempts = list(attempts)
+    mine = [r for r in attempts if _cell(r) == _cell(current)]
+    previous = mine[-1] if mine else None
+    if not same_failure(previous, current):
+        return False
+    moment = _ended(previous)
+    return moment is not None and provider_answered_since(attempts, moment, _cell(current))
+
+
+def cell_state(scored: bool, attempts: list[Mapping]) -> str:
+    """Where a cell stands: ``scored``, ``new``, ``rerun``, ``crash_system``, ``unscored`` or ``exhausted``.
+
+    ``scored``: it has a score row. ``new``: never attempted. ``rerun``: its last attempt may be run again.
+    ``crash_system`` / ``unscored``: its last attempt has that class and is never rerun. ``exhausted``: it has had
+    ``MAX_ATTEMPTS`` attempts and none was kept (an unresolved infrastructure failure).
+    """
+    if scored:
+        return "scored"
+    if not attempts:
+        return "new"
+    last = attempts[-1].get("class")
+    if last in NEVER_RERUN:
+        return last
+    return "exhausted" if len(attempts) >= MAX_ATTEMPTS else "rerun"
