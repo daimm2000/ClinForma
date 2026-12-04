@@ -206,20 +206,39 @@ def test_clarification_table():
 
 
 def test_clarification_reads_the_coverage_file(tmp_path):
-    lines = [{"label": "fixed", "task_id": "u", "run_index": 0, "patient_recall": 1.0, "n_questions": 3,
-              "n_unscorable": 1, "n_filed_not_covering": 1, "s2a": False, "s2b": True},
-             {"label": "fixed", "task_id": "u", "run_index": 1, "patient_recall": 0.5, "n_questions": 2,
-              "n_unscorable": 0, "n_filed_not_covering": 0, "s2a": True, "s2b": False}]
+    lines = [{"label": "fixed", "task_id": "u", "run_index": 0, "patient_recall": 1.0, "patient_recall_h2": 1.0,
+              "n_questions": 3, "n_unscorable": 1, "n_filed_not_covering": 1, "received_uncovered": ["k"],
+              "won": ["k"], "s2a": False, "s2b": True},
+             {"label": "fixed", "task_id": "u", "run_index": 1, "patient_recall": 0.5, "patient_recall_h2": 1.0,
+              "n_questions": 2, "n_unscorable": 1, "n_filed_not_covering": 0, "received_uncovered": ["k"],
+              "won": ["k"], "s2a": True, "s2b": False},
+             # a correct run that filed a question that does not cover the decision but received the answer through
+             # another question that does: it is not counted (package 2 counted it from n_filed_not_covering)
+             {"label": "fixed", "task_id": "u", "run_index": 2, "patient_recall": 1.0, "patient_recall_h2": 1.0,
+              "n_questions": 2, "n_unscorable": 0, "n_filed_not_covering": 1, "received_uncovered": [], "won": [],
+              "s2a": False, "s2b": False},
+             # a default answer received only through a question that does not cover it: counted, but not in S2b
+             {"label": "fixed", "task_id": "u", "run_index": 3, "patient_recall": 0.0, "patient_recall_h2": 0.0,
+              "n_questions": 1, "n_unscorable": 0, "n_filed_not_covering": 1, "received_uncovered": ["d"],
+              "won": [], "s2a": False, "s2b": False},
+             # written before received_uncovered existed
+             {"label": "fixed", "task_id": "u", "run_index": 4, "patient_recall": 1.0, "patient_recall_h2": 1.0,
+              "n_questions": 1, "n_unscorable": 0, "n_filed_not_covering": 0, "s2a": False, "s2b": False}]
     path = tmp_path / describe.COVERAGE
     path.write_text("".join(json.dumps(x) + "\n" for x in lines))
     cov = describe.read_coverage(path)
-    assert describe.read_coverage(tmp_path / "none.jsonl") is None and set(cov) == {("fixed", "u", 0), ("fixed", "u", 1)}
+    assert describe.read_coverage(tmp_path / "none.jsonl") is None and set(cov) == {("fixed", "u", i) for i in range(5)}
     runs = [run("fixed", "u", 0, "correct", recall=1.0), run("fixed", "u", 1, "runs_but_wrong", recall=0.5),
-            run("fixed", "u", 2, "correct", recall=1.0)]
+            run("fixed", "u", 2, "correct", recall=1.0), run("fixed", "u", 3, "correct", recall=1.0),
+            run("fixed", "u", 4, "correct", recall=1.0), run("fixed", "u", 5, "correct", recall=1.0)]
     c = describe.clarification_table(runs, ["fixed"], {"u": TaskInfo("u", ["k"])}, cov)["fixed"]["coverage"]
-    assert c["patient_recall"] == {"mean": 0.75, "n": 2, "missing": 1}
-    assert c["unscorable"] == {"sum": 1, "n": 2, "missing": 1} and c["filed_not_covering"]["sum"] == 1
-    assert (c["correct_runs_filed_not_covering"], c["s2a"], c["s2b"], c["missing"]) == (1, 1, 1, 1)
+    assert c["patient_recall"] == {"mean": 0.7, "n": 5, "missing": 1}
+    assert c["patient_recall_h2"] == {"mean": 0.8, "n": 5, "missing": 1}
+    assert c["unscorable"] == {"sum": 2, "n": 5, "missing": 1} and c["filed_not_covering"]["sum"] == 3
+    # correct runs 0, 2, 3, 4 and 5: 0 and 3 received an answer only through questions that did not cover it; 4
+    # predates the field and 5 is not in the file; the wrong run 1 is not counted
+    assert c["correct_runs_received_uncovered"] == {"sum": 2, "n": 3, "missing": 2}
+    assert (c["s2a"], c["s2b"], c["missing"]) == (1, 1, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -512,6 +531,36 @@ def test_describe_cli_on_a_development_batch(m8f, capsys):
         assert heading in md
     assert "`timing.gap`" in md and "not computed (no `coverage.jsonl`" in md
     assert desc["outcome"]["fixed"]["correct"] == 6 and not desc["heldout"]
+
+
+@pytest.mark.demo_data
+def test_describe_reads_the_coverage_records_of_the_batch(m8f, tmp_path, capsys):
+    from clinforma.eval import coverage
+    batch = tmp_path / "dev-m8f"
+    shutil.copytree(m8f, batch)
+    assert coverage.main([str(batch)]) == 0
+    recs = [json.loads(x) for x in (batch / coverage.OUTPUT).read_text().splitlines() if x.strip()]
+    desc = describe.describe_batch(batch, aces=False)
+    assert desc["coverage"] == describe.COVERAGE
+
+    def mean(vals):
+        vals = [v for v in vals if v is not None]
+        return sum(vals) / len(vals)
+
+    for lab in ("single", "fixed", "adaptive"):
+        rs = [r for r in recs if r["label"] == lab]
+        c = desc["clarification"][lab]["coverage"]
+        assert len(rs) == 8 and c["missing"] == 0
+        assert c["patient_recall"]["mean"] == pytest.approx(mean(r["patient_recall"] for r in rs))
+        assert c["patient_recall_h2"]["mean"] == pytest.approx(mean(r["patient_recall_h2"] for r in rs))
+        assert c["unscorable"]["sum"] == sum(r["n_unscorable"] for r in rs)
+        assert c["filed_not_covering"]["sum"] == sum(r["n_filed_not_covering"] for r in rs)
+        assert c["correct_runs_received_uncovered"]["sum"] == sum(1 for r in rs if r["status"] == "correct"
+                                                                  and r["received_uncovered"])
+        assert (c["s2a"], c["s2b"]) == (sum(r["s2a"] for r in rs), sum(r["s2b"] for r in rs))
+        assert c["s2b"] <= c["correct_runs_received_uncovered"]["sum"]
+    md = describe.markdown(desc)
+    assert "Decisions asked about (by example patient)" in md and "not computed (no `coverage.jsonl`" not in md
 
 
 @pytest.mark.demo_data

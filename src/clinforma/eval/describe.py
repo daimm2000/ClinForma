@@ -15,8 +15,10 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
   "self-test". Runs that were never audited or self-tested have their own row, outside the denominators;
 - ``clarification_table``: questions per run on underspecified and on fully specified tasks, must-ask answers
   received (key-matched) under any carrying key and under the must-ask key alone, questions under an unmatched key,
-  answers received only through a carrying key, precision; and the patient-grounded columns of ``coverage.jsonl``
-  when the batch folder has that file;
+  answers received only through a carrying key, precision; and, when the batch folder has ``coverage.jsonl``, the
+  columns read from it: both patient-grounded recalls, unscorable questions, questions filed under a must-ask key
+  whose patient does not cover it, correct runs that received a must-ask answer only through questions that did not
+  cover it, and the S2a and S2b flags;
 - ``cost_table``: tokens per run split into specialist calls and all other calls, specialists called per task,
   model seconds next to wall-clock seconds, calls and list-price dollars;
 - ``routing_table``: for each adaptive run, the specialists triage selected against the profiles that the task's
@@ -66,8 +68,10 @@ from clinforma.state import Caps, RunState
 DESCRIBE_JSON = "describe.json"
 DESCRIBE_MD = "describe.md"
 COVERAGE = "coverage.jsonl"
-"""Package 3's file in the batch folder: one line per scored run with ``label``, ``task_id``, ``run_index``,
-``patient_recall``, ``n_questions``, ``n_unscorable``, ``n_filed_not_covering``, ``s2a`` and ``s2b``."""
+"""Package 3's file in the batch folder (``python -m clinforma.eval.coverage``): one line per scored run. Read here:
+``label``, ``task_id``, ``run_index``, ``patient_recall``, ``patient_recall_h2``, ``n_unscorable``,
+``n_filed_not_covering``, ``received_uncovered``, ``s2a`` and ``s2b``; a field that is None (a run without a saved
+state) is not recorded."""
 
 STATUSES = ("correct", "runs_but_wrong", "failed")
 SPECIALIST = "specialist:"          # the role prefix of a specialist's calls (scorer.SPECIALIST_ROLE)
@@ -380,7 +384,10 @@ def read_coverage(path: str | Path) -> dict[Cell, dict] | None:
 def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, TaskInfo],
                         coverage: dict[Cell, dict] | None = None) -> dict:
     """Per label: questions, the two key-matched recalls, unmatched keys, carrier-only answers, precision; and the
-    patient-grounded columns when ``coverage`` is given (None: "not computed")."""
+    columns read from ``coverage.jsonl`` when ``coverage`` is given (None: "not computed"). Recalls are over the
+    runs on underspecified tasks, counts over all runs. ``correct_runs_received_uncovered`` counts the correct runs
+    that received a must-ask answer only through questions that did not cover the decision (plan §11), whatever
+    the answer; ``s2b`` counts those among them whose decision has a non-default answer (plan §8)."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         under = [r for r in rs if _underspecified(r, tasks)]
@@ -403,12 +410,13 @@ def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, Tas
             cov = [coverage.get(r.cell) for r in rs]
             under_cov = [coverage.get(r.cell) for r in under]
             correct_cov = [coverage.get(r.cell) for r in rs if r.status == "correct"]
+            uncovered = (c.get("received_uncovered") if c else None for c in correct_cov)
             entry["coverage"] = {
                 "patient_recall": _stat(c.get("patient_recall") if c else None for c in under_cov),
+                "patient_recall_h2": _stat(c.get("patient_recall_h2") if c else None for c in under_cov),
                 "unscorable": _total(c.get("n_unscorable") if c else None for c in cov),
                 "filed_not_covering": _total(c.get("n_filed_not_covering") if c else None for c in cov),
-                "correct_runs_filed_not_covering": sum(1 for c in correct_cov if c and (c.get("n_filed_not_covering")
-                                                                                         or 0) > 0),
+                "correct_runs_received_uncovered": _total(None if u is None else int(bool(u)) for u in uncovered),
                 "s2a": sum(1 for c in cov if c and c.get("s2a")),
                 "s2b": sum(1 for c in cov if c and c.get("s2b")),
                 "missing": sum(c is None for c in cov),
@@ -953,13 +961,15 @@ def markdown(desc: dict) -> str:
         rows = []
         for lab in labels:
             cv = desc["clarification"][lab]["coverage"]
-            rows.append([lab, _mean_cell(cv["patient_recall"]), _sum_cell(cv["unscorable"]),
-                         _sum_cell(cv["filed_not_covering"]), cv["correct_runs_filed_not_covering"], cv["s2a"],
-                         cv["s2b"], cv["missing"]])
-        out += _table(["System", "Decisions asked about (by example patient)", "Unscorable questions",
+            rows.append([lab, _mean_cell(cv["patient_recall"]), _mean_cell(cv["patient_recall_h2"]),
+                         _sum_cell(cv["unscorable"]), _sum_cell(cv["filed_not_covering"]),
+                         _sum_cell(cv["correct_runs_received_uncovered"]), cv["s2a"], cv["s2b"], cv["missing"]])
+        out += _table(["System", "Decisions asked about (by example patient)",
+                       "... with unscorable questions counted as for H2 (plan §5)", "Unscorable questions",
                        "Questions under a must-ask key whose patient has a row and does not cover it",
-                       "Correct runs with such a question", "S2a: wrong runs possibly lost",
-                       "S2b: correct runs possibly won", "Runs not in coverage.jsonl"], rows)
+                       "Correct runs that received a must-ask answer only through questions that did not cover it",
+                       "S2a: wrong runs possibly lost", "S2b: correct runs possibly won (non-default answer)",
+                       "Runs not in coverage.jsonl"], rows)
     out += ["Received is read from the logged answers: the answer contains the decision's sentence (plan §3). "
             "Recall columns are means over the runs on underspecified tasks.", ""]
 
