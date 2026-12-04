@@ -343,7 +343,8 @@ def test_export_writes_each_distinct_config_once_with_a_manifest(tmp_path, batch
     assert json.loads((out / "manifest.json").read_text()) == m
     assert m["batch"] == "dev-x" and m["heldout"] is False and m["run_limit"] is None and m["task_root"] is None
     assert m["tasks"] == {PLAIN.name: {"folder": f"eval/tasks/dev/{PLAIN.name}", "reference": fs.config_sha(REF),
-                                       "alternatives": {k: fs.config_sha(v) for k, v in ALTS.items()}}}
+                                       "alternatives": {k: fs.config_sha(v) for k, v in ALTS.items()},
+                                       "alternatives_other": []}}
     by = {(r["label"], r["run_index"]): r for r in m["runs"]}
     assert len(by) == 6 and by[("single", 0)]["run_id"] == "r-single-0"
     assert (by[("single", 0)]["final"], by[("single", 0)]["pre_audit"], by[("single", 0)]["audited"]) == (
@@ -422,7 +423,8 @@ def test_export_of_a_task_root_takes_each_task_s_references_and_alternatives(tmp
     assert m["heldout"] is False and m["task_root"] == str(root.resolve())
     assert m["tasks"][PLAIN.name] == {"folder": str((root / PLAIN.name).resolve()), "reference": fs.config_sha(REF),
                                       "second_reference": fs.config_sha(SECOND_SAME),
-                                      "alternatives": {k: fs.config_sha(v) for k, v in ALTS.items()}}
+                                      "alternatives": {k: fs.config_sha(v) for k, v in ALTS.items()},
+                                      "alternatives_other": []}
     for t in DEV_TASKS:
         assert m["tasks"][t]["reference"] == fs.config_sha((DEV / t / "reference.yaml").read_text())
         assert m["tasks"][t]["alternatives"] == {p.stem: fs.config_sha(p.read_text())
@@ -448,6 +450,61 @@ def test_export_of_a_heldout_task_root_shows_counts_only(tmp_path, capsys):
     for name in [*DEV_TASKS, *ALTS, "drafts", "reference_g"]:
         assert name not in shown, name
     assert json.loads((tmp_path / "export" / "manifest.json").read_text())["heldout"] is True
+
+
+def with_stray_alternatives(folder: Path) -> None:
+    """Files in a task's alternatives/ that are no alternative (review A-8): hidden ones, among them what macOS
+    writes next to a file copied to another file system (not UTF-8), and ones not named <must-ask key>.yaml."""
+    alts = folder / "alternatives"
+    (alts / "._outcome.boundary.yaml").write_bytes(b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \xff")
+    (alts / ".draft.yaml").write_text(REF)
+    (alts / "notes.yaml").write_text(REF + "# a note\n")
+    (alts / "outcome.boundary.yml").write_text(REF)
+
+
+def test_export_takes_as_alternatives_only_the_files_named_for_a_must_ask_key(tmp_path, capsys):
+    root = dev_root(tmp_path, "tasks")
+    with_stray_alternatives(root / PLAIN.name)
+    m = fs.export_references(root, tmp_path / "export")
+    plain = m["tasks"][PLAIN.name]
+    assert plain["alternatives"] == {k: fs.config_sha(v) for k, v in ALTS.items()}
+    assert plain["alternatives_other"] == ["notes.yaml", "outcome.boundary.yml"]       # what check_task warns about
+    assert all(m["tasks"][t]["alternatives_other"] == [] for t in DEV_TASKS if t != PLAIN.name)
+    assert fs.config_sha(REF + "# a note\n") not in fs.read_export(tmp_path / "export")[1]
+    fs.print_export(m, tmp_path / "export")
+    shown = capsys.readouterr().out
+    assert "2 other files in alternatives/ left out" in shown and "notes.yaml, outcome.boundary.yml" in shown
+    held = dev_root(tmp_path, "heldout", "tasks")                     # held-out: their number only
+    with_stray_alternatives(held / PLAIN.name)
+    assert fs.main(["export", "--tasks", str(held), "--out", str(tmp_path / "held")]) == 0
+    shown = capsys.readouterr().out
+    assert "2 other files in alternatives/ left out" in shown and "notes" not in shown and PLAIN.name not in shown
+
+
+def test_a_batch_export_takes_the_same_alternatives_and_apply_finds_them(tmp_path, batch):
+    import shutil
+    root = tmp_path / "tasks"
+    shutil.copytree(PLAIN, root / PLAIN.name)
+    with_stray_alternatives(root / PLAIN.name)
+    (batch / "rescore.json").write_text(json.dumps({"task_root": str(root), "variant": {}}))
+    m = fs.export(batch, tmp_path / "export")
+    assert m["tasks"][PLAIN.name]["alternatives"] == {k: fs.config_sha(v) for k, v in ALTS.items()}
+    assert m["tasks"][PLAIN.name]["alternatives_other"] == ["notes.yaml", "outcome.boundary.yml"]
+    doc = scores_for(m, {fs.config_sha(REF): entry(True, reference=True), fs.config_sha(OTHER): entry(False),
+                         fs.config_sha(WRONG): entry(False), fs.config_sha(BIG): entry(None, runs=False)})
+    (tmp_path / "s.json").write_text(json.dumps(doc))
+    fs.apply_scores(batch, tmp_path / "s.json", tmp_path / "out", figures=False)     # the alternatives match
+
+
+def test_export_refuses_a_task_whose_must_ask_keys_cannot_be_read(tmp_path):
+    root = dev_root(tmp_path, "tasks")
+    (root / PLAIN.name / "must_ask.yaml").write_text("- key: [not, a, key]\n")
+    with pytest.raises(fs.FullScoreError, match="1 task folder whose must_ask.yaml is missing or cannot be read"):
+        fs.export_references(root, tmp_path / "e1")
+    (root / PLAIN.name / "must_ask.yaml").unlink()
+    with pytest.raises(fs.FullScoreError, match="1 task folder whose must_ask.yaml"):
+        fs.export_references(root, tmp_path / "e2")
+    assert not (tmp_path / "e1").exists() and not (tmp_path / "e2").exists()
 
 
 def test_a_task_root_is_heldout_by_a_part_of_its_path_before_or_after_symlinks(tmp_path):

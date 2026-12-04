@@ -20,10 +20,12 @@ stays a development preview).
 (``errors.scored_against``: a rescored batch's ``--task-root``). For every run it takes the final config and the
 first audited config (what the scorer scores for ``pre_audit_status``; none for a run that was never audited, whose
 pre-audit config is its final one, or whose first audited config was not saved), and for every task its
-``reference.yaml`` and every ``alternatives/<K>.yaml`` (K: the file's stem; a task without the folder has none).
-Each distinct text is written once, as ``configs/<sha256 of the text>.yaml``; ``manifest.json`` names the batch, the
-task folders, the code commit, per task the sha of its reference and of each alternative by key, and per run the
-sha of each config (null: none).
+``reference.yaml`` and ``alternatives/<K>.yaml`` for every must-ask key K of its ``must_ask.yaml`` (a task without the
+folder has none). The folder's other files are no alternatives (``check_task`` warns about them and never checks
+them): their names are listed per task as ``alternatives_other``, and hidden files are skipped. A task folder whose
+``must_ask.yaml`` cannot be read is refused. Each distinct text is written once, as ``configs/<sha256 of the
+text>.yaml``; ``manifest.json`` names the batch, the task folders, the code commit, per task the sha of its reference
+and of each alternative by key, and per run the sha of each config (null: none).
 
 **export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
 no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
@@ -152,6 +154,7 @@ from pathlib import Path
 
 import polars as pl
 import yaml
+from pydantic import TypeAdapter
 
 from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
 from clinforma.eval.errors import scored_against
@@ -171,6 +174,7 @@ from clinforma.eval.rescore import (
 from clinforma.eval.rows import RESCORE_INFO, cell, is_heldout, read_rows, load_rows, rescore_info
 from clinforma.eval.scorer import SAME_MINUTE_PAIRS, Span, first_audited_config, same_minute_spans, was_audited
 from clinforma.paths import REPO_ROOT, runs_dir
+from clinforma.spec import MustAskItem
 from clinforma.state import RunState
 from clinforma.tools.aces_runner import AcesError
 
@@ -493,13 +497,57 @@ def rows_file(work: Path, sha: str, split: str, shard: str) -> Path:
 # Export (development Mac, no data)
 # ---------------------------------------------------------------------------
 
-def alternative_texts(folder: Path) -> dict[str, str]:
-    """A task's alternatives: ``alternatives/<K>.yaml`` by its key K (the file's stem), sorted; none without the
-    folder. Each is ``reference.yaml`` with one must-ask decision answered the other way (docs/task_authoring.md)."""
-    alts = Path(folder) / "alternatives"
+def must_ask_keys(folder: Path) -> list[str] | None:
+    """The must-ask keys of a task folder, read from ``must_ask.yaml`` as ``check_task`` reads it; None when the file
+    is missing or cannot be read (``check_task`` names the problem)."""
+    try:
+        text = (Path(folder) / "must_ask.yaml").read_text(encoding="utf-8")
+        items = TypeAdapter(list[MustAskItem]).validate_python(yaml.safe_load(text) or [])
+    except Exception:
+        return None
+    return [m.key for m in items]
+
+
+def alternative_files(folder: Path, keys: Iterable[str]) -> tuple[dict[str, Path], list[str]]:
+    """``alternatives/<K>.yaml`` by K for each must-ask key K in ``keys`` that has one, and the names of the folder's
+    other entries, sorted. A hidden entry is neither (a dotfile, such as the ``._<K>.yaml`` macOS writes next to a
+    file copied to another file system); an entry not named <must-ask key>.yaml is no alternative: ``check_task``
+    warns about it and never checks it (docs/task_authoring.md)."""
+    alts, keys = Path(folder) / "alternatives", set(keys)
     if not alts.is_dir():
-        return {}
-    return {p.stem: p.read_text(encoding="utf-8") for p in sorted(alts.glob("*.yaml")) if p.is_file()}
+        return {}, []
+    taken, other = {}, []
+    for p in sorted(alts.iterdir()):
+        if p.name.startswith("."):
+            continue
+        if p.suffix == ".yaml" and p.stem in keys and p.is_file():
+            taken[p.stem] = p
+        else:
+            other.append(p.name)
+    return taken, other
+
+
+def alternative_texts(folder: Path, keys: Iterable[str] | None = None) -> dict[str, str]:
+    """A task's alternatives: ``alternatives/<K>.yaml`` by its key K, for each must-ask key K (``keys``, else the
+    folder's ``must_ask.yaml``) that has one, sorted; none without the folder. Each is ``reference.yaml`` with one
+    must-ask decision answered the other way (docs/task_authoring.md). Other files are no alternatives
+    (``alternative_files``)."""
+    if keys is None:
+        keys = must_ask_keys(folder)
+        if keys is None:
+            raise FullScoreError("1 task folder whose must_ask.yaml is missing or cannot be read: run python -m "
+                                 "clinforma.eval.check_task on it")
+    return {k: p.read_text(encoding="utf-8") for k, p in alternative_files(folder, keys)[0].items()}
+
+
+def _must_ask(folders: Iterable[Path]) -> dict[Path, list[str]]:
+    """The must-ask keys of every task folder; FullScoreError (a count, no task named) when one cannot be read."""
+    keys = {f: must_ask_keys(f) for f in folders}
+    bad = sum(k is None for k in keys.values())
+    if bad:
+        raise FullScoreError(f"{_n(bad, 'task folder')} whose must_ask.yaml is missing or cannot be read: run "
+                             "python -m clinforma.eval.check_task on it, as on every task folder")
+    return keys
 
 
 def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str, dict], dict[str, str]]:
@@ -516,15 +564,17 @@ def _collect(rows: list[dict], root: Path | None) -> tuple[list[dict], dict[str,
     missing = sum(not (next(iter(f)) / "reference.yaml").is_file() for f in folders.values())
     if missing:
         raise FullScoreError(f"{_n(missing, 'task folder')} without a reference.yaml (or not found)")
+    keys = _must_ask(next(iter(f)) for f in folders.values())
     texts: dict[str, str] = {}
     tasks: dict[str, dict] = {}
     for task_id in sorted(folders):
         folder = next(iter(folders[task_id]))
         ref = (folder / "reference.yaml").read_text(encoding="utf-8")
-        alts = alternative_texts(folder)
+        alts = alternative_texts(folder, keys[folder])
         texts.update({config_sha(t): t for t in (ref, *alts.values())})
         tasks[task_id] = {"folder": _shown(folder), "reference": config_sha(ref),
-                          "alternatives": {k: config_sha(t) for k, t in alts.items()}}
+                          "alternatives": {k: config_sha(t) for k, t in alts.items()},
+                          "alternatives_other": alternative_files(folder, keys[folder])[1]}
     runs = []
     for r in rows:
         state = RunState.load(saved_state(r["run_id"]))
@@ -624,17 +674,19 @@ def export_references(task_root: str | Path, out: str | Path) -> dict:
     missing = sum(not (f / "reference.yaml").is_file() for f in folders)
     if missing:
         raise FullScoreError(f"{_n(missing, 'task folder')} without a reference.yaml")
+    keys = _must_ask(folders)
     texts: dict[str, str] = {}
     tasks: dict[str, dict] = {}
     for folder in folders:
         ref = (folder / "reference.yaml").read_text(encoding="utf-8")
         g = folder / SECOND_REFERENCE
         second = g.read_text(encoding="utf-8") if g.is_file() else None
-        alts = alternative_texts(folder)
+        alts = alternative_texts(folder, keys[folder])
         texts.update({config_sha(t): t for t in (ref, *alts.values(), *([second] if second is not None else []))})
         tasks[folder.name] = {"folder": _shown(folder), "reference": config_sha(ref),
                               "second_reference": config_sha(second) if second is not None else None,
-                              "alternatives": {k: config_sha(t) for k, t in alts.items()}}
+                              "alternatives": {k: config_sha(t) for k, t in alts.items()},
+                              "alternatives_other": alternative_files(folder, keys[folder])[1]}
     manifest = {
         "format": FORMAT,
         "batch": None,
@@ -676,8 +728,16 @@ def print_export(manifest: dict, out: str | Path) -> None:
         parts.append("the runs' configs")
     print(f"exported {_n(len(manifest['tasks']), 'task')}, {_n(len(manifest['runs']), 'run')} and "
           f"{_n(len(shas), 'distinct config')} to {out} ({', '.join(parts[:-1])} and {parts[-1]})")
+    other = {t: v.get("alternatives_other") or [] for t, v in manifest["tasks"].items()}
+    n_other = sum(len(v) for v in other.values())
+    if n_other:
+        print(f"{n_other} other {'file' if n_other == 1 else 'files'} in alternatives/ left out: not named "
+              "<must-ask key>.yaml for a key of the task's must_ask.yaml (check_task warns about them)")
     if manifest["heldout"]:
         return
+    for task_id, names in other.items():
+        if names:
+            print(f"  {task_id}: {', '.join(names)}")
     if manifest.get("references_only"):
         print("\n| Task | Reference | Second reference | Alternatives |\n|---|---|---|---|")
         for task_id, v in manifest["tasks"].items():

@@ -96,7 +96,8 @@ shard.
 #    hidden_pass, pre_audit_hidden_runs, pre_audit_hidden_pass, added Dec 4): rescore a batch scored before that.
 python -m clinforma.eval.rescore results/eval/<batch> --out results/eval/<batch>-r
 #    Export every distinct config of the batch once (final and first audited configs, each task's reference and
-#    its alternatives/<K>.yaml), with a manifest. A held-out batch prints counts only.
+#    its alternatives/<K>.yaml for each must-ask key K; other files there are listed, not taken), with a manifest.
+#    A held-out batch prints counts only.
 python -m clinforma.eval.fullscore export results/eval/<batch>-r --out results/fullscore/<batch>-r
 #    Commit results/fullscore/<batch>-r/ (configs and manifest only) and copy the code to the cluster.
 bash scripts/downstream/c2b2/sync_code.sh
