@@ -113,17 +113,32 @@ STRUCTURAL = ("HOSPITAL_ADMISSION", "HOSPITAL_DISCHARGE", "MEDS_DEATH", "MEDS_BI
 non-clinical criteria), so they make no specialist relevant."""
 
 _ICD_TAG = re.compile(r"(9CM|10CM|10PCS)//")
+_ICD_KIND = re.compile(r"\(?((?:DIAGNOSIS|PROCEDURE)(?:\|(?:DIAGNOSIS|PROCEDURE))*)\)?//$")
 _NOT_LITERAL = re.compile(r"\[[^\]]*\]|\{[^}]*\}|\\.")       # character classes, repetition counts, escapes
 _STEM = re.compile(r"[A-Z0-9]+")
+ICD_KINDS = ("DIAGNOSIS", "PROCEDURE")
+
+
+def _icd_kinds(before: str) -> tuple[str, ...]:
+    """The kinds a version tag of a pattern is of, from ``before``, the pattern up to the tag: the kind named just
+    before the ``ICD//`` that precedes the tag (``DIAGNOSIS//ICD//(9CM//428|10CM//I50)`` gives both tags the
+    diagnosis kind), both kinds when that name is itself an alternation (``(DIAGNOSIS|PROCEDURE)//ICD//``), and
+    both when no kind is named there (``.*//ICD//``), since the pattern then matches codes of either kind."""
+    i = before.rfind("ICD//")
+    m = _ICD_KIND.search(before[:i]) if i >= 0 else None
+    return tuple(k for k in ICD_KINDS if k in m.group(1).split("|")) if m else ICD_KINDS
 
 
 def _icd_profiles(text: str) -> set[str]:
-    """The profiles whose ICD codes one of the pattern's code stems starts like (``ICD_CODES``)."""
-    kinds = [k for k in ("DIAGNOSIS", "PROCEDURE") if k in text] or ["DIAGNOSIS"]
+    """The profiles whose ICD codes one of the pattern's code stems starts like (``ICD_CODES``), each stem read as a
+    code of its version tag (9CM, 10CM, 10PCS) and of the kind that tag is of (``_icd_kinds``): in
+    ``^DIAGNOSIS//ICD//9CM//584|^PROCEDURE//ICD//9CM//3995`` the 3995 is the procedure 39.95 (hemodialysis), not a
+    diagnosis 399.x."""
     clean = _NOT_LITERAL.sub("", text)
     tags = list(_ICD_TAG.finditer(clean))
     out: set[str] = set()
     for i, tag in enumerate(tags):
+        kinds = _icd_kinds(clean[:tag.start()])
         segment = clean[tag.end():tags[i + 1].start() if i + 1 < len(tags) else len(clean)]
         for stem in (s for s in _STEM.findall(segment) if len(s) >= 2):
             for kind in kinds:

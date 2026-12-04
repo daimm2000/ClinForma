@@ -49,6 +49,18 @@ def test_a_diagnosis_maps_by_its_icd_codes_and_both_versions_count():
     assert ad.code_profiles("PROCEDURE//ICD//9CM//3995") == {"nephrology"}          # hemodialysis
     assert ad.code_profiles("^PROCEDURE//ICD//10PCS//5A19.*") == {"critical_care"}  # ventilation
     assert ad.code_profiles("^PROCEDURE//ICD//10PCS//02.*") == {"cardiology"}       # heart and great vessels
+    # each version tag is of the kind named just before it: procedure 39.95 (hemodialysis) beside a diagnosis is
+    # not read as a diagnosis 399.x, which would be a disease of the heart
+    assert ad.code_profiles("^DIAGNOSIS//ICD//9CM//(5845|5849)|^PROCEDURE//ICD//9CM//3995") == {"nephrology"}
+    assert ad.code_profiles("^(DIAGNOSIS//ICD//9CM//584|PROCEDURE//ICD//9CM//3995)") == {"nephrology"}
+    assert ad.code_profiles("^DIAGNOSIS//ICD//9CM//V4511|^PROCEDURE//ICD//9CM//(3995|5498)") == {"nephrology"}
+    assert ad.code_profiles("^PROCEDURE//ICD//9CM//3995|^DIAGNOSIS//ICD//9CM//428") == {"cardiology", "nephrology"}
+    assert ad.code_profiles("^DIAGNOSIS//ICD//10CM//N17|^PROCEDURE//ICD//10PCS//02") == {"cardiology", "nephrology"}
+    # both kinds where the pattern leaves the kind open: an alternation of the two, or no kind at all
+    assert ad.code_profiles("^(DIAGNOSIS|PROCEDURE)//ICD//9CM//3995") == {"cardiology", "nephrology"}
+    assert ad.code_profiles("^(PROCEDURE|DIAGNOSIS)//ICD//(9CM//3995|10PCS//5A19)") == {
+        "cardiology", "critical_care", "nephrology"}
+    assert ad.code_profiles("^.*//ICD//9CM//3995") == {"cardiology", "nephrology"}
 
 
 def test_a_code_no_rule_covers_is_unmapped():
