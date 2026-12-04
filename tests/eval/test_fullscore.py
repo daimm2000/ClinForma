@@ -911,6 +911,73 @@ def test_a_config_is_repeated_once_whatever_is_submitted_again(tmp_path):
     assert set(calls) == {"oom"} and _attempt(work, "oom") == {"attempt": 3}
 
 
+def test_compare_leaves_no_older_scores_file_at_out_and_moves_a_repeat_that_ran_aside(tmp_path):
+    """A file at --out is what the last compare to it wrote, and only a repeat still to run is at <scores>.repeat.sh
+    (review A-4): an older scores file is moved aside when compare starts, so a compare that ends with exit code 3 or
+    a refusal leaves none there; a repeat is moved aside once compare writes the scores it led to."""
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL)
+    work, out = tmp_path / "work", tmp_path / "fullscore" / "x" / "full_scores.json"
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet)
+    first = fs.compare(meds, export, work, out, log=quiet)
+    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()       # an array task killed in a later round
+    with pytest.raises(fs.RepeatNeeded):
+        fs.compare(meds, export, work, out, log=quiet)
+    assert not out.exists() and fs.repeat_path(out).is_file()
+    aside = list(out.parent.glob("full_scores.before-*.json"))
+    assert len(aside) == 1 and json.loads(aside[0].read_text()) == first
+    assert re.fullmatch(r"full_scores\.before-\d{8}T\d{6}\.json", aside[0].name)
+    with pytest.raises(fs.FullScoreError, match="not labelled again"):
+        fs.compare(meds, export, work, out, log=quiet, attempt=2)               # the repeat has not run: refused
+    assert not out.exists() and fs.repeat_path(out).is_file()                   # the repeat still to run stays
+    fs.make_rows(meds, export, work, run=fake_run, log=quiet, only=[sha("missing_row")], attempt=2)
+    doc = fs.compare(meds, export, work, out, log=quiet, attempt=2)
+    assert json.loads(out.read_text()) == doc and not fs.repeat_path(out).exists()
+    assert len(list(out.parent.glob("full_scores.repeat.before-*.sh"))) == 1
+    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 1
+    # moved aside twice in one second: neither file is written over
+    for _ in range(2):
+        fs.compare(meds, export, work, out, log=quiet, attempt=2)
+    assert len(list(out.parent.glob("full_scores.before-*.json"))) == 3
+
+
+def test_a_refusal_or_the_repeat_writes_its_reason_to_the_error_file(tmp_path, monkeypatch, capsys):
+    """guard.py keeps a job's output private, so a refusal (exit code 2) and the repeat (exit code 3) write their
+    message, which names counts, folders and config shas only, to --error-file (review A-5). The file is removed when
+    the call starts; an error that is not a refusal (its message may quote data) writes none."""
+    meds = fake_meds(tmp_path / "meds")
+    export = write_export(tmp_path / "export", ALL)
+    work, out, err = tmp_path / "work", tmp_path / "s" / "full_scores.json", tmp_path / "status" / "job.error.txt"
+    common = ["--meds-root", str(meds), "--export", str(export), "--work", str(work), "--error-file", str(err)]
+    compare = ["compare", *common, "--out", str(out)]
+    assert fs.main(compare) == 2
+    assert err.read_text().startswith("FullScoreError: the labels of 7 of the 7 configs are not complete and no "
+                                      "labels call has started on them")
+    assert fs.main(["labels", *common, "--only", "f" * 64]) == 2 and "names 0 configs" in err.read_text()
+    make_rows = fs.make_rows
+    monkeypatch.setattr(fs, "make_rows", lambda *a, **k: make_rows(*a, **k, run=fake_run, log=quiet))
+    assert fs.main(["labels", *common]) == 0 and not err.exists()
+    assert fs.main(compare) == 0 and not err.exists() and out.is_file()
+    (work / "rows" / sha("missing_row") / "tuning" / "0.parquet").unlink()
+    assert fs.main(compare) == 3
+    text = err.read_text()
+    assert text.startswith("RepeatNeeded: the labels of 1 of the 7 configs stopped for memory, time or the file "
+                           "system") and str(fs.repeat_path(out.resolve())) in text
+    with pytest.raises(SystemExit):
+        fs.main(["labels", "--meds-root", str(meds), "--export", str(export), "--work", str(REPO_ROOT / "x"),
+                 "--error-file", str(err)])
+    assert "outside the repository" in err.read_text()
+    capsys.readouterr()
+
+    def crash(*_, **__):
+        raise ValueError("could not read value 10002930 at 2150-01-02 10:00")
+
+    monkeypatch.setattr(fs, "compare", crash)
+    with pytest.raises(ValueError):
+        fs.main(compare)
+    assert not err.exists()
+
+
 def test_compare_refuses_configs_that_no_labels_call_has_started_on(tmp_path, capsys):
     """A config without rows, without an error mark and without a recorded attempt was never labelled (the labels
     job has not run for it, or still runs): compare refuses, at any --attempt, instead of asking for a repeat that would

@@ -28,7 +28,7 @@ def stubs(tmp_path):
         path.write_text(RECORD.format(d=d) + extra)
         path.chmod(0o755)
     env = tmp_path / "env.sh"
-    env.write_text(f'export C="{c}" CODE="{c}/code/current" VENVS="{c}/venvs" WORK="{c}/work"\n')
+    env.write_text(f'export C="{c}" CODE="{c}/code/current" VENVS="{c}/venvs" WORK="{c}/work" STATUS="{c}/status"\n')
     return tmp_path, calls, env, bin_
 
 
@@ -85,6 +85,8 @@ def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(st
     assert (o["--work"], o["--slice"], o["--attempt"], o["--workers"]) == (
         [f"{tmp}/c/work/fullscore-mimiciv_full"], ["0/1"], ["1"], ["2"])
     assert "--only" not in o and opts(guard)["--name"] == ["fullscore-labels-dev-x-77_0"]
+    error = f"{tmp}/c/status/fullscore-labels-dev-x-77_0.error.txt"          # a refusal's reason, next to the status
+    assert o["--error-file"] == [error] and opts(guard)["--expect"][-1] == error
     guard, cmd = split(job(stubs, "fullscore_labels.sbatch", **BASE, ONLY="aaaaaaaaaaaa:bbbbbbbbbbbbb", ATTEMPT="2",
                            FS_WORK="/w", SLURM_ARRAY_JOB_ID="9", SLURM_ARRAY_TASK_ID="5", SLURM_ARRAY_TASK_MIN="4",
                            SLURM_ARRAY_TASK_COUNT="2"))
@@ -92,6 +94,7 @@ def test_the_labels_job_passes_only_attempt_and_work_folder_when_they_are_set(st
     assert (o["--only"], o["--attempt"], o["--work"], o["--slice"]) == (
         ["aaaaaaaaaaaa", "bbbbbbbbbbbbb"], ["2"], ["/w"], ["1/2"])
     assert opts(guard)["--name"] == ["fullscore-labels-dev-x-9_1"]
+    assert o["--error-file"] == [f"{tmp}/c/status/fullscore-labels-dev-x-9_1.error.txt"]
 
 
 def test_the_compare_job_passes_attempt_and_name_and_expects_the_repeat(stubs):
@@ -102,12 +105,14 @@ def test_the_compare_job_passes_attempt_and_name_and_expects_the_repeat(stubs):
     assert cmd[1:4] == ["-m", "clinforma.eval.fullscore", "compare"]
     assert (o["--out"], o["--attempt"], o["--name"], o["--work"]) == (
         [scores], ["1"], ["dev-x"], [f"{tmp}/c/work/fullscore-mimiciv_full"])
-    assert opts(guard)["--expect"] == [scores, str(fs.repeat_path(scores))]
+    error = f"{tmp}/c/status/fullscore-compare-dev-x-77.error.txt"
+    assert opts(guard)["--expect"] == [scores, str(fs.repeat_path(scores)), error] and o["--error-file"] == [error]
     guard, cmd = split(job(stubs, "fullscore_compare.sbatch", **BASE, SCORES=f"{tmp}/s/x.json", ATTEMPT="2",
                            FS_WORK="/w"))
     o = opts(cmd)
     assert (o["--out"], o["--attempt"], o["--work"]) == ([f"{tmp}/s/x.json"], ["2"], ["/w"])
-    assert opts(guard)["--expect"] == [f"{tmp}/s/x.json", f"{tmp}/s/x.repeat.sh"]
+    assert opts(guard)["--expect"] == [f"{tmp}/s/x.json", f"{tmp}/s/x.repeat.sh",
+                                       f"{tmp}/c/status/fullscore-compare-dev-x-77.error.txt"]
 
 
 def test_the_repeat_labels_each_config_in_its_own_array_task_then_runs_compare_attempt_2(stubs):

@@ -9,10 +9,10 @@ stays a development preview).
     #    (steps 2 and 3 as below; then, on the Mac: python -m clinforma.eval.fullscore refs --scores <FILE> --out <DIR>)
     # 2. cluster: every config on every shard (resumable; one slice of the configs per Slurm array task)
     python -m clinforma.eval.fullscore labels --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
-        [--workers N] [--only SHA ...] [--slice I/N] [--attempt N]
+        [--workers N] [--only SHA ...] [--slice I/N] [--attempt N] [--error-file FILE]
     # 3. cluster: aggregates only (exit code 3: the labels job stopped for some configs; run the repeat it wrote)
     python -m clinforma.eval.fullscore compare --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
-        --out <FILE> [--attempt N] [--name NAME]
+        --out <FILE> [--attempt N] [--name NAME] [--error-file FILE]
     # 4. development Mac: a copy of the batch whose verdicts come from the full data
     python -m clinforma.eval.fullscore apply results/eval/<batch> --scores <FILE> --out results/eval/<batch>-full [--s1]
 
@@ -89,6 +89,11 @@ repeated once whatever is submitted again: once the repeat has started on a conf
 counts it as not running at any ``--attempt``, and labels does not label it again (only a higher ``--attempt`` would:
 a further try, outside the plan). compare refuses, at any ``--attempt``, a config that no labels call has started on
 (no rows, no error mark, no recorded attempt): the labels job has not run for it, or still runs.
+
+A file at compare's ``--out`` is the last compare's: an older one is moved aside when compare starts
+(``<name>.before-<time>.json``), and a repeat file once compare has written scores. ``--error-file FILE`` (labels and
+compare) receives the message of a refusal (exit code 2) or of the repeat (exit code 3), which names counts, folders
+and config shas only: ``guard.py`` keeps the job's output private.
 
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
 config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
@@ -448,6 +453,22 @@ def _write_text(path: Path, text: str) -> None:
 def _write_json(path: Path, obj) -> None:
     """Write JSON atomically (``_write_text``)."""
     _write_text(path, json.dumps(obj, indent=1) + "\n")
+
+
+def move_aside(path: str | Path) -> Path | None:
+    """Rename a file to ``<name>.before-<time><suffix>`` (``-2``, ``-3``, ... when that name is taken), so that a later
+    step never finds it where its own output goes and nothing is written over; None when there is no file."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    stem, suffix = (path.name[:-len(path.suffix)], path.suffix) if path.suffix else (path.name, "")
+    base = f"{stem}.before-{datetime.now().strftime('%Y%m%dT%H%M%S')}"
+    target, n = path.with_name(base + suffix), 1
+    while target.exists():
+        n += 1
+        target = path.with_name(f"{base}-{n}{suffix}")
+    os.rename(path, target)
+    return target
 
 
 def _outside_repository(work: str | Path) -> Path:
@@ -1238,8 +1259,16 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
     """Score every config and write the scores file ``out`` (aggregates only, with ``attempt``); return what was
     written. With attempt 1, when the labels job stopped for some configs (``score_configs``), no scores file is
     written: the repeat's lines go to ``repeat_path(out)`` and RepeatNeeded is raised (exit code 3 on the command
-    line). ``name``: the NAME the jobs were submitted with (default: the folder of ``out``)."""
+    line). ``name``: the NAME the jobs were submitted with (default: the folder of ``out``).
+
+    A file at ``out`` is what the last compare to it wrote: an older scores file is moved aside when compare starts
+    (``move_aside``), so a compare that writes none leaves none there; and once the scores are written, a repeat file
+    at ``repeat_path(out)`` is moved aside too (these scores need no repeat). A refusal leaves a repeat file where it
+    is: it may be the repeat still to run."""
     out = Path(out)
+    moved = move_aside(out)
+    if moved is not None:
+        log(f"an older scores file moved aside to {moved}")
     try:
         raw = score_configs(meds_root, export_dir, work, log=log, attempt=attempt)
     except RepeatNeeded as need:
@@ -1267,6 +1296,9 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
         "manifest": manifest,
     }
     _write_json(Path(out), doc)
+    ran = move_aside(repeat_path(out.resolve()))
+    if ran is not None:
+        log(f"the repeat file moved aside to {ran}: these scores need no repeat")
     log(compare_line(raw))
     return doc
 
@@ -1802,6 +1834,18 @@ def print_references(report: dict, out: str | Path) -> None:
 # Command line
 # ---------------------------------------------------------------------------
 
+def write_error(path: Path | None, err: FullScoreError) -> None:
+    """Write why a labels or compare call refused (or asks for the repeat) to ``path`` (``--error-file``): guard.py
+    keeps the job's output private and records no message, so the reason is read here. A FullScoreError's message
+    names counts, folders and config shas only, never a row of data; no other error is ever written."""
+    if path is None:
+        return
+    text = f"{type(err).__name__}: {err}\n"
+    if isinstance(err, RepeatNeeded) and err.path is not None:
+        text += f"The repeat: {err.path}\n"
+    _write_text(path, text)
+
+
 def _is_heldout_batch(path: str | Path) -> bool:
     try:
         return _batch_heldout(load_rows(path), Path(path))
@@ -1833,6 +1877,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--meds-root", required=True, help="MEDS dataset root (holds data/<split>/*.parquet)")
         p.add_argument("--export", required=True, help="the export folder (configs/ and manifest.json)")
         p.add_argument("--work", required=True, help="a folder outside the repository for the rows; never copied off")
+        p.add_argument("--error-file", metavar="FILE",
+                       help="where a refusal (exit code 2) or the repeat (exit code 3) writes its message: counts, "
+                            "folders and config shas only, since guard.py keeps the job's output private; removed "
+                            "when the call starts, and not written for any other error")
     lab.add_argument("--workers", type=int, default=1, help="config-shard pairs labelled in parallel")
     lab.add_argument("--only", nargs="+", metavar="SHA", help="only the configs whose sha starts with these")
     lab.add_argument("--slice", type=parse_slice, metavar="I/N", help="every N-th config of the sorted shas from the "
@@ -1856,10 +1904,14 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--s1", action="store_true", help="compare without the rows of the same-minute spans (S1)")
     args = ap.parse_args(argv)
 
+    error_file = Path(args.error_file) if getattr(args, "error_file", None) else None
+    if error_file is not None:
+        error_file.unlink(missing_ok=True)
     if args.step in ("labels", "compare"):
         try:
             _outside_repository(args.work)
         except FullScoreError as err:
+            write_error(error_file, err)
             ap.error(str(err))
     if args.step == "export" and (args.batch is None) == (args.tasks is None):
         ap.error("export takes a batch folder or --tasks DIR (references only), and not both")
@@ -1888,9 +1940,11 @@ def main(argv: list[str] | None = None) -> int:
             print_apply(info, rows, args.out)
     except RepeatNeeded as need:
         print(repeat_message(need))
+        write_error(error_file, need)
         return REPEAT_EXIT
     except FullScoreError as err:
         print(f"error: {err}", file=sys.stderr)
+        write_error(error_file, err)
         return 2
     except Exception as err:
         if not heldout:

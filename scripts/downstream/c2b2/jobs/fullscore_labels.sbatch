@@ -18,18 +18,20 @@
 # the repeat of a job that stopped for memory, time or the file system (default 1); FS_WORK=<folder> replaces the work
 # folder. compare --attempt 1 writes the repeat's exact lines (analysis plan §9): do not repeat it by hand.
 # The repeat's --mem and --time are four times the values above, read from this file: change them here only.
+# Exit code 2 (a refusal): the reason is in $STATUS/<status name>.error.txt (counts, folders and config shas only).
 set -euo pipefail
 source /groups/mm6677_gp/hg2817/clinforma/code/current/scripts/downstream/c2b2/env.sh
 : "${NAME:?set NAME}" "${EXPORT_DIR:?set EXPORT_DIR}" "${MEDS_ROOT:?set MEDS_ROOT}"
 OUT="${FS_WORK:-$WORK/fullscore-$(basename "$MEDS_ROOT")}"     # one work folder per dataset: rows are named by config alone
 I=$(( ${SLURM_ARRAY_TASK_ID:-0} - ${SLURM_ARRAY_TASK_MIN:-0} )) N=${SLURM_ARRAY_TASK_COUNT:-1}
+JOB_NAME="fullscore-labels-$NAME-${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}_$I"
 ONLY_ARGS=()
 if [[ -n "${ONLY:-}" ]]; then                     # several prefixes, separated by ":" (sbatch --export splits at ",")
   read -r -a PREFIXES <<< "${ONLY//:/ }"
   ONLY_ARGS=(--only "${PREFIXES[@]}")
 fi
 "$VENVS/cf/bin/python" "$CODE/scripts/downstream/c2b2/guard.py" \
-  --name "fullscore-labels-$NAME-${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}_$I" --expect "$OUT/rows" --expect "$OUT/errors.json" -- \
+  --name "$JOB_NAME" --expect "$OUT/rows" --expect "$OUT/errors.json" --expect "$STATUS/$JOB_NAME.error.txt" -- \
   "$VENVS/cf/bin/python" -m clinforma.eval.fullscore labels --meds-root "$MEDS_ROOT" --export "$EXPORT_DIR" \
   --work "$OUT" --slice "$I/$N" --workers "${WORKERS:-$SLURM_CPUS_PER_TASK}" --attempt "${ATTEMPT:-1}" \
-  ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"}
+  --error-file "$STATUS/$JOB_NAME.error.txt" ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"}

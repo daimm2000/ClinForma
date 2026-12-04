@@ -115,6 +115,8 @@ sbatch --dependency=afterok:${JOB%%;*} \
 #    Exit code 0 (the status file's exit_code): copy the scores file (aggregates only) to the Mac.
 #    Exit code 3: the labels job stopped for some configs; see "When the labels job stops".
 #    Exit code 2: compare refused, e.g. configs that no labels call has started on (step 2 has not run for them).
+#    The reason of exit code 2 or 3 is in $STATUS/<status file name>.error.txt (counts, folders and config shas).
+#    An older scores file is moved aside when compare starts: a file at full_scores.json is the last compare's.
 scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
 
 # 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual.
@@ -215,8 +217,10 @@ second references that differ; alternatives that did not run or give the referen
 | `$WORK/fullscore-<dataset>/.salt` | the digest key (owner-only); written nowhere else | never |
 | `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
+| `$STATUS/fullscore-*.error.txt` | why `labels` or `compare` refused (exit code 2) or asks for the repeat (3): counts, folders and config shas; written for no other error | yes |
 | `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9", and counts that others would give back by addition withheld; no subject id, no timestamp of the data | yes |
 | `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat (attempt 1 only): the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
+| `$C/results/fullscore/<NAME>/full_scores.before-<time>.json`, `full_scores.repeat.before-<time>.sh` | an older scores file, moved aside when compare starts; a repeat file, moved aside once compare has written scores | as the file it was |
 
 `full_scores.json` holds the attempt of compare and, per task and config: whether it ran on every shard (else the
 kind of its error, `JobStoppedTwice` for a config that stopped twice), rows, subjects and positives (overall and
