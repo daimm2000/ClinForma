@@ -264,15 +264,21 @@ def test_main_writes_files_and_hides_heldout_details(tmp_path, runs, capsys):
         printed = capsys.readouterr()
         assert ("readmission_30d_plain" in printed.out) is per_run_shown
         assert "1 duplicate" in printed.err and "readmission_30d_plain" not in printed.err
-        records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
-        assert sorted(r["category"] for r in records) == ["failed", "missed_question"]
+        counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+        assert counts["n_wrong"] == 2 and counts["batch"] == name and counts["heldout"] is not per_run_shown
+        assert counts["counts"] == {"0": {"adaptive": {"missed_question": 1}, "single": {"failed": 1}}}
         md = (batch / "error_analysis.md").read_text()
         assert "| adaptive | 1 |" in md and "| single | 1 |" in md
         assert ("| adaptive | readmission_30d_plain |" in md) is per_run_shown
         # the crash log is left as it was, and no file takes its name or the old report's
         assert (batch / "errors.jsonl").read_text() == crash_log and not (batch / "errors.md").exists()
-        assert sorted(p.name for p in batch.iterdir()) == ["error_analysis.jsonl", "error_analysis.md", "errors.jsonl",
-                                                           "scores.jsonl"]
+        # a held-out batch folder gets counts only (hard rule 2): no file that names its runs, without --per-run
+        per_run_file = ["error_analysis.jsonl"] if per_run_shown else []
+        assert sorted(p.name for p in batch.iterdir()) == per_run_file + ["error_analysis.md", "error_counts.json",
+                                                                          "errors.jsonl", "scores.jsonl"]
+        if per_run_shown:
+            records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
+            assert sorted(r["category"] for r in records) == ["failed", "missed_question"]
 
 
 @pytest.mark.demo_data
@@ -281,8 +287,17 @@ def test_per_run_shows_a_heldout_batch_in_full(tmp_path, runs, capsys):
     _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
     batch = _write_batch(tmp_path / "heldout-x", [_row()])
     assert errors.main(_args(batch, "--per-run")) == 0
-    assert "| adaptive | readmission_30d_plain |" in capsys.readouterr().out
-    assert "| adaptive | readmission_30d_plain |" in (batch / "error_analysis.md").read_text()
+    out = capsys.readouterr().out
+    assert out.startswith(errors.HELDOUT_LINE + "\n\n" + fulldata.PREVIEW_STAMP + "\n")    # as case_study does
+    assert "| adaptive | readmission_30d_plain |" in out
+    # every wrong run, for Howie's eyes, only in logs/ (gitignored); the batch folder keeps the counts
+    logs = batch / errors.LOGS
+    md = (logs / errors.ANALYSIS_MD).read_text()
+    assert md.startswith(errors.HELDOUT_LINE + "\n") and "| adaptive | readmission_30d_plain |" in md
+    [rec] = [json.loads(line) for line in (logs / errors.ANALYSIS_JSONL).read_text().splitlines()]
+    assert (rec["task_id"], rec["category"], rec["preview"]) == (PLAIN.name, "missed_question", fulldata.PREVIEW_STAMP)
+    assert PLAIN.name not in (batch / errors.ANALYSIS_MD).read_text() + (batch / errors.COUNTS_JSON).read_text()
+    assert not (batch / errors.ANALYSIS_JSONL).exists()
 
 
 @pytest.mark.demo_data
@@ -296,11 +311,14 @@ def test_a_row_the_current_scorer_no_longer_calls_wrong_is_flagged_as_stale(tmp_
         assert errors.main(_args(batch)) == 0
         printed = capsys.readouterr()
         assert "1 of the 2 wrong runs" in printed.err and "rescore" in printed.err and PLAIN.name not in printed.err
-        records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
-        assert [(r["status"], r["status_now"]) for r in records] == [("runs_but_wrong", "correct"),
-                                                                    ("runs_but_wrong", "runs_but_wrong")]
+        if shown:
+            records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
+            assert [(r["status"], r["status_now"]) for r in records] == [("runs_but_wrong", "correct"),
+                                                                        ("runs_but_wrong", "runs_but_wrong")]
         md = (batch / "error_analysis.md").read_text()
         assert "1 of the 2 wrong runs" in md and ("1 of the 2 wrong runs" in printed.out) is shown
+        [note] = json.loads((batch / errors.COUNTS_JSON).read_text())["notes"]
+        assert note.startswith("1 of the 2 wrong runs") and PLAIN.name not in note
     fresh = _write_batch(tmp_path / "dev-y", [_row(run_id="r2")])
     assert errors.main([str(fresh)]) == 0
     assert "rescore" not in capsys.readouterr().err and "rescore" not in (fresh / "error_analysis.md").read_text()
@@ -343,6 +361,8 @@ def test_a_batch_without_wrong_runs_gives_an_empty_analysis(tmp_path, runs, caps
     assert errors.main([str(batch)]) == 0
     assert (batch / "error_analysis.jsonl").read_text() == ""
     assert "No wrong run" in (batch / "error_analysis.md").read_text() and "No wrong run" in capsys.readouterr().out
+    counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+    assert (counts["n_wrong"], counts["counts"], counts["decision_points"], counts["notes"]) == (0, {}, [], [])
 
 
 def test_main_stops_when_a_wrong_run_has_no_saved_state_or_the_batch_has_no_scores(tmp_path, runs, capsys):
@@ -407,9 +427,13 @@ def test_allow_missing_analyses_the_runs_that_have_a_state_and_counts_the_others
         capsys.readouterr()
         assert errors.main(_args(batch, "--allow-missing")) == 0
         printed = capsys.readouterr()
-        records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
-        assert [(r["run_id"], r["category"]) for r in records] == [
-            ("r1", "missed_question"), ("gone-1", "no_saved_state"), ("gone-2", "no_saved_state")]
+        if per_run_shown:
+            records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
+            assert [(r["run_id"], r["category"]) for r in records] == [
+                ("r1", "missed_question"), ("gone-1", "no_saved_state"), ("gone-2", "no_saved_state")]
+        assert json.loads((batch / errors.COUNTS_JSON).read_text())["counts"] == {
+            "0": {"adaptive": {"missed_question": 1}, "single": {"no_saved_state": 1}},
+            "1": {"adaptive": {"no_saved_state": 1}}}
         md = (batch / "error_analysis.md").read_text()
         # every wrong run is still counted for its system, and the note says how many were not analysed
         assert "| adaptive | 2 | 1 | 1 |" in md and "| single | 1 | 0 | 1 |" in md
@@ -496,9 +520,13 @@ def test_main_on_a_full_data_folder_gives_the_banded_counts_per_run_and_counts_o
     assert errors.main([str(held)]) == 0                   # scored on the full data: no --demo-preview needed
     printed = capsys.readouterr()
     md = (held / ANALYSIS_MD).read_text()
+    counts = (held / errors.COUNTS_JSON).read_text()
     assert "adaptive {'missed_question': 1, 'full_data_only': 1}" in printed.out
-    for text in (printed.out, md):
+    for text in (printed.out, md, counts):
         assert PLAIN.name not in text and "1-9 / 0 / 12" not in text and "DEMO PREVIEW" not in text
+    assert json.loads(counts)["counts"] == {"0": {"adaptive": {"full_data_only": 1}},
+                                            "1": {"adaptive": {"missed_question": 1}}}
+    assert not (held / errors.ANALYSIS_JSONL).exists()     # the banded counts per run name the run: not here
 
 
 ANALYSIS_MD = errors.ANALYSIS_MD
@@ -514,6 +542,8 @@ def test_a_preview_is_stamped_at_the_top_of_what_it_writes_and_prints(tmp_path, 
     rec = json.loads(line)
     assert list(rec)[0] == "preview" and rec["preview"] == fulldata.PREVIEW_STAMP
     assert rec["category"] == "no_saved_state"
+    counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+    assert list(counts)[0] == "preview" and counts["preview"] == fulldata.PREVIEW_STAMP
     empty = _write_batch(tmp_path / "dev-y", [_row(status="correct")])
     assert errors.main([str(empty)]) == 0
     assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP + "\n")
@@ -549,3 +579,66 @@ def test_analyse_run_calls_a_system_failure_failed():
     rec = errors.analyse_run(_row(status="correct", failure_class="system_error"), task, task.reference_yaml)
     assert rec["category"] == "failed" and rec["causes"] == {} and rec["status_now"] == "correct"
     assert errors.stale_note([rec]) is None                # a system failure is not a stale row
+
+
+# ------------------------------------------------------------------------------------- held-out: counts only
+
+def _texts_outside_logs(batch) -> dict[str, str]:
+    """Every file the analysis may have written into the batch folder, outside ``logs/``; its inputs left out."""
+    return {str(p.relative_to(batch)): p.read_text() for p in sorted(batch.rglob("*"))
+            if p.is_file() and errors.LOGS not in p.relative_to(batch).parts
+            and p.name not in ("scores.jsonl", "rescore.json", "errors.jsonl", fulldata.PROVENANCE)}
+
+
+def test_a_heldout_analysis_writes_no_task_id_outside_the_ignored_logs_folder(tmp_path, runs, capsys):
+    """Hard rule 2: what may be committed from a held-out batch gives counts only. Every wrong run, with its task
+    and its banded full-data counts, goes into ``logs/`` (``results/eval/*/logs/`` is in .gitignore), and only
+    with --per-run."""
+    no_rows = dict.fromkeys(("full_n_only_reference", "full_n_only_config", "full_n_label_differs"))
+    rows = [_row(run_id="run-a1", **FULL), _row(run_id="run-s1", system="single", status="failed",
+                                                  **dict(FULL, runs=False, full_runs=False, full_equal=None, **no_rows)),
+            _row(run_id="run-f1", system="fixed", status="correct", **dict(FULL, full_equal=True))]
+    held = _write_batch(tmp_path / "heldout-full", rows, full=True)
+    secrets = (PLAIN.name, "run-a1", "run-s1")
+    assert errors.main([str(held), "--allow-missing"]) == 0
+    printed = capsys.readouterr()
+    assert sorted(_texts_outside_logs(held)) == [errors.ANALYSIS_MD, errors.COUNTS_JSON]
+    assert not (held / errors.LOGS).exists()                  # nothing per run unless asked for
+    for text in [printed.out, printed.err, *_texts_outside_logs(held).values()]:
+        assert not any(s in text for s in secrets)
+    assert json.loads((held / errors.COUNTS_JSON).read_text())["counts"] == {
+        "0": {"adaptive": {"no_saved_state": 1}, "single": {"no_saved_state": 1}}}
+
+    assert errors.main([str(held), "--allow-missing", "--per-run"]) == 0       # asked for: for Howie's eyes
+    printed = capsys.readouterr()
+    assert printed.out.startswith(errors.HELDOUT_LINE + "\n\n## Errors: heldout-full")
+    assert sorted(_texts_outside_logs(held)) == [errors.ANALYSIS_MD, errors.COUNTS_JSON]
+    for text in _texts_outside_logs(held).values():
+        assert not any(s in text for s in secrets)
+    logs = held / errors.LOGS
+    assert sorted(p.name for p in logs.iterdir()) == [errors.ANALYSIS_JSONL, errors.ANALYSIS_MD]
+    assert (logs / errors.ANALYSIS_MD).read_text().startswith(errors.HELDOUT_LINE + "\n")
+    records = [json.loads(line) for line in (logs / errors.ANALYSIS_JSONL).read_text().splitlines()]
+    assert [(r["run_id"], r["full_n_only_reference"]) for r in records] == [("run-a1", "1-9"), ("run-s1", None)]
+    # logs/ of a batch folder is where git does not look (CLAUDE.md hard rule 6; the batch runner's logs are there)
+    assert "results/eval/*/logs/" in (REPO_ROOT / ".gitignore").read_text().splitlines()
+
+
+def test_the_counts_name_no_run_and_add_up_per_run_index_system_and_category():
+    records = [dict(errors.unanalysed(_row(run_id="g1")), run_index=0),
+               {**errors.unanalysed(_row(run_id="g2", system="single")), "category": "missed_question",
+                "causes": {"outcome.boundary": "missed_question", "cohort.sampling": "settled_wrong"}},
+               {**errors.unanalysed(_row(run_id="g3", run_index=None)), "category": "full_data_only"},
+               {**errors.unanalysed(_row(run_id="g4", run_index=2)), "category": "other",
+                "causes": {"outcome.boundary": "missed_question"}}]
+    counts = errors.counts_record(records, "heldout-full", True, None)
+    assert list(counts)[0] == "preview" and counts["preview"] is None
+    assert (counts["batch"], counts["heldout"], counts["n_wrong"]) == ("heldout-full", True, 4)
+    assert counts["counts"] == {"0": {"adaptive": {"full_data_only": 1, "no_saved_state": 1},
+                                      "single": {"missed_question": 1}},
+                                "2": {"adaptive": {"other": 1}}}            # a row without a run index is run 0
+    assert list(counts["counts"]["0"]["adaptive"]) == ["full_data_only", "no_saved_state"]     # CATEGORIES order
+    assert counts["decision_points"] == [{"key": "outcome.boundary", "cause": "missed_question", "runs": 2},
+                                         {"key": "cohort.sampling", "cause": "settled_wrong", "runs": 1}]
+    assert counts["notes"] == [errors.missing_note(records)]
+    assert not any(x in json.dumps(counts) for x in ("g1", "g2", "g3", "g4", PLAIN.name))

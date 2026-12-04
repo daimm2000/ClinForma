@@ -42,10 +42,13 @@ it with that one.
 
     python -m clinforma.eval.errors results/eval/<name> [--per-run] [--allow-missing] [--demo-preview]
 
-writes ``error_analysis.jsonl`` (one line per wrong run) and ``error_analysis.md`` next to the batch's
-``scores.jsonl``. It never writes ``errors.jsonl`` or ``errors.md``: ``errors.jsonl`` is the batch runner's crash
-log. (Batches analysed before these two outputs were renamed still hold an older copy of this analysis under the
-old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``). Each final config is
+writes ``error_analysis.md`` and ``error_counts.json`` next to the batch's ``scores.jsonl``, and for a development
+batch also ``error_analysis.jsonl`` (one line per wrong run). ``error_counts.json`` is the aggregate: the wrong runs
+per run index, system and category, the failing decision points with their causes, and the notes; it names no task
+and no run, and it is what the slides read (``eval/slides.py``). It never writes ``errors.jsonl`` or ``errors.md``:
+``errors.jsonl`` is the batch runner's crash log. (Batches analysed before these outputs were renamed still hold an
+older copy of this analysis under the old names.) The batch is read one row per run, the last attempt of each
+(``eval/rows.py``). Each final config is
 evaluated against the task folder as it is now; when that gives a run another status than its score row holds, a
 note says how many such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored
 batch is analysed the way it was scored: with the task folders and the demo spans its ``rescore.json`` names.
@@ -55,14 +58,19 @@ it stops and writes nothing. ``--allow-missing`` goes on instead: the wrong runs
 and each of the others is counted under a category of its own, ``no_saved_state``, with a note that says how many
 there are. A system's wrong runs then still add up, and no run is given a cause that was not looked at.
 
-For a held-out batch (and for a batch that was rescored as one) it prints the counts per category only, and
-``error_analysis.md`` leaves out the per-run table, unless ``--per-run`` is given (CLAUDE.md hard rule 2).
-``error_analysis.jsonl`` names every wrong run, as ``scores.jsonl`` does.
+A held-out batch (and a batch that was rescored as one) gives counts only (CLAUDE.md hard rule 2): it prints the
+counts per category, and what it writes into the batch folder, which may be committed, names no task and no run
+(``error_analysis.md`` without the per-run table, and ``error_counts.json``). Every wrong run with its task, and
+for a full-data row its banded counts, is written only with ``--per-run``, which also prints it, and only into the
+batch folder's ``logs/`` (``error_analysis.jsonl`` and ``error_analysis.md`` there), which git ignores
+(``results/eval/*/logs/``); what it prints and that ``.md`` start with ``HELDOUT_LINE``: they are for Howie's
+eyes.
 
 The folder goes through ``fulldata.check`` first. A held-out folder that is not scored on the full data is refused
 (the message names the commands that score it), unless ``--demo-preview`` is given. A preview (that, or a
-development batch on the demo data) starts what it prints and ``error_analysis.md`` with ``fulldata.PREVIEW_STAMP``,
-and every record in ``error_analysis.jsonl`` starts with ``preview``: the stamp, or None on the full data.
+development batch on the demo data) starts what it prints and ``error_analysis.md`` with ``fulldata.PREVIEW_STAMP``
+(after ``HELDOUT_LINE`` where there is one), and ``error_counts.json`` and every record in
+``error_analysis.jsonl`` start with ``preview``: the stamp, or None on the full data.
 """
 
 from __future__ import annotations
@@ -113,6 +121,14 @@ DESCRIPTIONS = {
 
 ANALYSIS_JSONL = "error_analysis.jsonl"
 ANALYSIS_MD = "error_analysis.md"
+COUNTS_JSON = "error_counts.json"
+"""The aggregate of the analysis (``counts_record``); every batch gets it, and the slides read it."""
+LOGS = "logs"
+"""The batch folder's ``logs/``, which git ignores (``results/eval/*/logs/``): the only place where the per-run
+analysis of a held-out batch is written (``--per-run``)."""
+HELDOUT_LINE = ("For Howie's eyes: every wrong run of a held-out batch, with its task (CLAUDE.md hard rule 2). It is "
+                "written only into the batch folder's logs/, which git ignores; error_counts.json and error_analysis.md "
+                "in the batch folder give the counts.")
 FULL_COUNTS = ("full_n_only_reference", "full_n_only_config", "full_n_label_differs")
 """The banded counts of a full-data row that its record carries: rows only the reference has, rows only the config
 has, and shared keys with another label (``fullscore`` compare)."""
@@ -365,6 +381,27 @@ def missing_note(records: list[dict]) -> str | None:
             f"other categories describe the remaining {len(records) - n} only.")
 
 
+def counts_record(records: list[dict], batch: str, heldout: bool, stamp: str | None) -> dict:
+    """``error_counts.json``: the analysis as counts, which name no task and no run, so a held-out batch may
+    commit them (CLAUDE.md hard rule 2). ``preview`` comes first (the stamp, or None on the full data); then the
+    batch's name, whether it is held-out, the number of wrong runs, ``counts[run index][system][category]`` (run
+    indices as strings, a row without one is run 0; categories in the order of ``CATEGORIES``), the failing
+    decision points with their cause and number of runs (most first), and the notes (``stale_note``,
+    ``missing_note``). The slides read it (``eval/slides.py``)."""
+    by: dict[int, dict[str, Counter]] = {}
+    for rec in records:
+        by.setdefault(int(rec.get("run_index") or 0), {}).setdefault(rec["system"], Counter())[rec["category"]] += 1
+    keys = Counter((k, cause) for rec in records for k, cause in rec["causes"].items())
+    return {
+        "preview": stamp, "batch": batch, "heldout": heldout, "n_wrong": len(records),
+        "counts": {str(ri): {s: {c: cnt[c] for c in CATEGORIES if cnt[c]} for s, cnt in sorted(by[ri].items())}
+                   for ri in sorted(by)},
+        "decision_points": [{"key": k, "cause": cause, "runs": n}
+                            for (k, cause), n in sorted(keys.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "notes": [note for note in (stale_note(records), missing_note(records)) if note],
+    }
+
+
 def _counts_cell(rec: dict) -> str:
     """The banded counts of a full-data record: only the reference / only the config / another label."""
     return " / ".join("–" if rec.get(k) is None else str(rec[k]) for k in FULL_COUNTS)
@@ -416,7 +453,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.errors", description=__doc__.split("\n\n")[0])
     ap.add_argument("batch", help="a batch folder, e.g. results/eval/heldout")
     ap.add_argument("--per-run", action="store_true",
-                    help="list every wrong run (default for dev batches; held-out batches give counts only)")
+                    help="list every wrong run (default for dev batches; held-out batches give counts only, and with "
+                         "this option write the list only into the batch folder's logs/, for Howie's eyes)")
     ap.add_argument("--allow-missing", action="store_true",
                     help="analyse the wrong runs that have a saved state and count the others as no_saved_state "
                          "(default: stop when a wrong run has none)")
@@ -448,10 +486,23 @@ def main(argv: list[str] | None = None) -> int:
     for note in (stale_note(records), missing_note(records)):
         if note:
             print("warning: " + note, file=sys.stderr)
-    (batch / ANALYSIS_JSONL).write_text("".join(json.dumps({"preview": stamp, **r}) + "\n" for r in records))
-    md = markdown(records, batch.name, per_run, stamp)
+    per_run_lines = "".join(json.dumps({"preview": stamp, **r}) + "\n" for r in records)
+    md = markdown(records, batch.name, not heldout, stamp)       # the batch folder's: per run for a dev batch only
+    written = [batch / ANALYSIS_MD, batch / COUNTS_JSON]
+    if not heldout:
+        (batch / ANALYSIS_JSONL).write_text(per_run_lines)
+        written.append(batch / ANALYSIS_JSONL)
     (batch / ANALYSIS_MD).write_text(md)
-    if per_run or not records:
+    (batch / COUNTS_JSON).write_text(json.dumps(counts_record(records, batch.name, heldout, stamp), indent=1) + "\n")
+    if heldout and args.per_run:          # asked for: every wrong run, for Howie's eyes, where git does not look
+        shown = f"{HELDOUT_LINE}\n\n" + markdown(records, batch.name, True, stamp)
+        logs = batch / LOGS
+        logs.mkdir(exist_ok=True)
+        (logs / ANALYSIS_JSONL).write_text(per_run_lines)
+        (logs / ANALYSIS_MD).write_text(shown)
+        written += [logs / ANALYSIS_MD, logs / ANALYSIS_JSONL]
+        print(shown, end="")
+    elif not heldout or not records:
         print(md, end="")
     else:
         if stamp:
@@ -460,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
             print(system, {c: cnt[c] for c in CATEGORIES if c in cnt})
         if missing_note(records):
             print(missing_note(records))
-    print(f"wrote {batch / ANALYSIS_MD} and {batch / ANALYSIS_JSONL}")
+    print("wrote " + ", ".join(str(p) for p in written))
     return 0
 
 

@@ -23,7 +23,8 @@ and the hidden patients, plan §3), after ``confirm --interim``, ``describe`` an
   audit), the questions under an unmatched key out of all questions, and the list-price dollars per run.
 - ``summary.json`` (``report.write_report``) only for what those two do not hold: the median time of a run over
   first attempts (``seconds_p50``; the times in ``describe.json`` include rows from reruns).
-- ``error_analysis.jsonl`` (``errors``) for the error categories of the wrong runs, as counts.
+- ``error_counts.json`` (``errors``) for the error categories of the wrong runs: counts per run index, system and
+  category, which name no task and no run (a held-out folder holds no per-run analysis, CLAUDE.md hard rule 2).
 
 Checks before anything is shown. The folder goes through ``fulldata.check``: a held-out folder that is not scored
 on the full data is refused unless ``--demo-preview`` is given, and a preview (that, or a development batch on the
@@ -55,11 +56,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from clinforma.eval.errors import ANALYSIS_JSONL, FULL_ONLY, NO_STATE, system_failure
+from clinforma.eval.errors import COUNTS_JSON, FULL_ONLY, NO_STATE, system_failure
 from clinforma.eval.fulldata import PREVIEW_OPTION, DemoPreviewRefused, check
 from clinforma.eval.rows import is_heldout, load_rows
 
-CONFIRM, DESCRIBE, SUMMARY, ERRORS = "confirm_interim.json", "describe.json", "summary.json", ANALYSIS_JSONL
+CONFIRM, DESCRIBE, SUMMARY, ERRORS = "confirm_interim.json", "describe.json", "summary.json", COUNTS_JSON
 SYSTEMS = ("single", "fixed", "adaptive")
 MEMBERS = ("P", "H1", "H2", "H3")
 NAMES = {"single": "Single agent", "fixed": "Fixed workflow", "adaptive": "Adaptive graph"}
@@ -98,7 +99,7 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "gate.repaired": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, repaired of the runs wrong before"),
     "gate.regressed": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, regressed of the runs correct before"),
     "gate.passed": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, wrong_final_passed of wrong_final"),
-    "errors.line": (("auditor", "cases"), f"{ERRORS}: one category per wrong run of run 0"),
+    "errors.line": (("auditor", "cases"), f"{ERRORS}: the wrong runs of run 0 per category, three systems"),
     "ma.runs": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs"),
     "ma.correct": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, correct"),
     "ma.wrong": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs but wrong and failed"),
@@ -216,7 +217,7 @@ class Inputs:
     conf: dict
     desc: dict
     summary: dict
-    errors: list[dict] | None
+    errors: dict | None              # error_counts.json (errors.counts_record), or None when it is missing
     stamp: str | None = None
     dev: bool = False
     notes: list[str] = field(default_factory=list)
@@ -271,11 +272,13 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
     errors = None
     path = folder / ERRORS
     if path.is_file():
-        errors = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        errors = json.loads(path.read_text())
         wrong = sum(_wrong(r) for r in rows)
-        if len(errors) != wrong or any(e.get("preview") != stamp for e in errors):
-            raise SlidesError(f"{ERRORS} is out of date: it holds {len(errors)} wrong runs, {folder.name} has {wrong} "
-                              f"as it is now scored: run python -m clinforma.eval.errors {folder}")
+        if (errors.get("batch") != folder.name or errors.get("n_wrong") != wrong or "preview" not in errors
+                or errors["preview"] != stamp):
+            raise SlidesError(f"{ERRORS} is out of date: it counts {errors.get('n_wrong')} wrong runs of "
+                              f"{errors.get('batch')}, {folder.name} has {wrong} as it is now scored: run python -m "
+                              f"clinforma.eval.errors {folder}")
     elif need_errors:
         raise SlidesError(f"{folder.name} has no {ERRORS}, whose counts the slides show: run python -m "
                           f"clinforma.eval.errors {folder} first")
@@ -559,12 +562,15 @@ def _pooled_gate(inp: Inputs) -> dict:
     return out
 
 
-def errors_line(records: list[dict] | None, folder: Path, full: bool) -> str:
-    """The error categories of the wrong runs of run 0, all three systems (plan §11: a run without a must-ask answer
-    is counted with the number of those that asked a question under an unmatched key)."""
-    if records is None:
+def errors_line(counted: dict | None, folder: Path, full: bool) -> str:
+    """The error categories of the wrong runs of run 0, all three systems, from ``error_counts.json``
+    (``errors.counts_record``; plan §11: a run without a must-ask answer is counted with the number of those that
+    asked a question under an unmatched key)."""
+    if counted is None:
         return f"n/a (run python -m clinforma.eval.errors {folder})"
-    cats = Counter(r["category"] for r in records if (r.get("run_index") or 0) == 0)
+    cats = Counter()
+    for by_category in (counted.get("counts") or {}).get("0", {}).values():
+        cats.update(by_category)
     total = sum(cats.values())
     beyond = FULL_ONLY if full else "demo_only"     # rows differ only beyond the hidden patients
     parts = [f"{ERROR_WORDS['failed']} {cats['failed']}",

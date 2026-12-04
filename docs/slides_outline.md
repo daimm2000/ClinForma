@@ -13,7 +13,7 @@ the held-out batch scored on full MIMIC-IV, after `fullscore apply` wrote it (ru
 ```
 python -m clinforma.eval.confirm results/eval/heldout-full --interim    # confirm_interim.json: the four claims
 python -m clinforma.eval.describe results/eval/heldout-full             # describe.json: gate, questions, cost
-python -m clinforma.eval.errors results/eval/heldout-full               # error_analysis.jsonl: the categories
+python -m clinforma.eval.errors results/eval/heldout-full               # error_counts.json: the categories
 python -m clinforma.eval.slides results/eval/heldout-full               # the fill sheet
 python -m clinforma.eval.slides results/eval/heldout-full --into docs/slides/project/slides
 ```
@@ -173,7 +173,7 @@ key.
 | `gate.repaired` | auditor | describe.json: gate of fixed and adaptive, repaired of the runs wrong before |
 | `gate.regressed` | auditor | describe.json: gate of fixed and adaptive, regressed of the runs correct before |
 | `gate.passed` | auditor | describe.json: gate of fixed and adaptive, wrong_final_passed of wrong_final |
-| `errors.line` | auditor, cases | error_analysis.jsonl: one category per wrong run of run 0 |
+| `errors.line` | auditor, cases | error_counts.json: the wrong runs of run 0 per category, three systems |
 | `ma.runs` | cases | confirm_interim.json: secondary.accuracy of fixed and adaptive, runs |
 | `ma.correct` | cases | confirm_interim.json: secondary.accuracy of fixed and adaptive, correct |
 | `ma.wrong` | cases | confirm_interim.json: secondary.accuracy of fixed and adaptive, runs but wrong and failed |
@@ -192,8 +192,9 @@ key.
 
 `confirm_interim.json` decides every estimate, interval, split, test and verdict (plan §2); `slides` only words
 and draws them. `describe.json` gives the auditor as a gate, the questions and the dollars. `summary.json` is
-read only for the time of first attempts (the times in `describe.json` include reruns). `error_analysis.jsonl`
-gives the error categories, as counts.
+read only for the time of first attempts (the times in `describe.json` include reruns). `error_counts.json`
+gives the error categories, as counts per system and category that name no task and no run (a held-out folder
+holds no per-run analysis; `errors --per-run` writes that only into the folder's `logs/`, which git ignores).
 
 By hand, from `python -m clinforma.eval.case_study results/runs/<run_id> --batch results/eval/heldout-full`:
 

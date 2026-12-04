@@ -142,16 +142,31 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     assert not re.search(r"\bh0\d\b", md)                                  # held-out: no task id
 
 
+def _record(category, system="adaptive", run_index=0):
+    return {"run_id": f"{system}-{category}-{run_index}", "system": system, "task_id": "h01", "run_index": run_index,
+            "status": "runs_but_wrong", "category": category, "causes": {}, "status_now": None}
+
+
 def test_the_error_line_names_the_categories_with_the_runs_that_asked_under_an_unmatched_key(tmp_path):
-    recs = [{"category": c, "run_index": 0} for c in
-            ("failed", "missed_question", "asked_unmatched", "asked_unmatched", "full_data_only", "settled_wrong")]
-    recs.append({"category": "other", "run_index": 1})                    # not run 0: not in the talk
-    assert errors_line(recs, tmp_path, full=True) == (
+    # from error_counts.json, which names no run and no task (errors.counts_record), summed over the three systems
+    recs = [_record(c, s) for c, s in (("failed", "single"), ("missed_question", "single"), ("asked_unmatched", "fixed"),
+                                       ("asked_unmatched", "adaptive"), ("full_data_only", "adaptive"),
+                                       ("settled_wrong", "fixed"))]
+    recs.append(_record("other", run_index=1))                            # not run 0: not in the talk
+    assert errors_line(errors.counts_record(recs, "heldout-full", True, None), tmp_path, full=True) == (
         "6 wrong runs: run failed 1 · no must-ask answer received (key-matched) 3, 2 of them after a question under an "
         "unmatched key · answer received but not applied 0 · settled decision wrong 1 · wrong only beyond the hidden "
         "patients 1 · other hidden rows differ 0")
-    assert "demo rows only 0" in errors_line([], tmp_path, full=False)
+    none = errors.counts_record([], "heldout-full", True, fulldata.PREVIEW_STAMP)
+    assert errors_line(none, tmp_path, full=False).startswith("0 wrong runs: ") and "demo rows only 0" in errors_line(
+        none, tmp_path, full=False)
     assert errors_line(None, tmp_path, full=True).startswith("n/a (run python -m clinforma.eval.errors")
+
+
+def test_the_slides_read_the_error_counts_and_no_per_run_file_of_a_heldout_folder(full):
+    # hard rule 2: the held-out folder holds counts only; the slides need nothing else
+    assert (full / errors.COUNTS_JSON).is_file() and not (full / errors.ANALYSIS_JSONL).exists()
+    assert not (full / errors.LOGS).exists()
 
 
 # ------------------------------------------------------------------------------------------ the wording, plan §14
@@ -347,15 +362,19 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
     (d / "summary.json").write_text(json.dumps(dict(summary, preview=fulldata.PREVIEW_STAMP)))
     refused("summary.json was not written for heldout-full as it is now scored")
     (d / "summary.json").write_text(json.dumps(summary))
-    lines = (d / "error_analysis.jsonl").read_text().splitlines()
-    (d / "error_analysis.jsonl").write_text("\n".join(lines[1:]) + "\n")
-    refused("error_analysis.jsonl is out of date")
-    (d / "error_analysis.jsonl").unlink()
+    counted = json.loads((d / "error_counts.json").read_text())
+    (d / "error_counts.json").write_text(json.dumps(dict(counted, n_wrong=counted["n_wrong"] - 1)))
+    refused("error_counts.json is out of date")
+    (d / "error_counts.json").write_text(json.dumps(dict(counted, batch="heldout-other")))
+    refused("error_counts.json is out of date")
+    (d / "error_counts.json").write_text(json.dumps(dict(counted, preview=fulldata.PREVIEW_STAMP)))
+    refused("error_counts.json is out of date")
+    (d / "error_counts.json").unlink()
     assert main([str(d)]) == 0                                          # the sheet says what is missing
     assert "n/a (run python -m clinforma.eval.errors" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main([str(d), "--into", str(deck_copy(tmp_path))])
-    assert "has no error_analysis.jsonl" in capsys.readouterr().err
+    assert "has no error_counts.json" in capsys.readouterr().err
 
 
 def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):
@@ -378,7 +397,7 @@ def test_every_data_fill_key_of_the_deck_is_known_and_shown_where_keys_says():
     for key, (slides, source) in KEYS.items():
         assert used[key] == set(slides), key
         assert source.split(":")[0] in ("confirm_interim.json", "describe.json", "summary.json",
-                                        "error_analysis.jsonl"), key
+                                        "error_counts.json"), key
 
 
 def test_the_deck_has_no_banned_word_no_old_name_and_no_development_number():
