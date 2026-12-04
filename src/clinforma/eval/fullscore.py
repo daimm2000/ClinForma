@@ -152,6 +152,17 @@ def small(n: int | None) -> int | str | None:
     return SMALL if 1 <= n <= 9 else n
 
 
+def floor3(num: int, den: int) -> float:
+    """``num / den`` rounded down to three decimals, computed in whole numbers so that no float error moves it.
+
+    The overlap indices (``jaccard_rows``, ``jaccard_keys``, ``label_agreement`` and their ``_s1`` forms) leave the
+    cluster this way. Why: small counts are banded ("1-9"), and an exact index next to an exact row count would give
+    the small count back (with 5,000 rows, 0.9992 says that 4 rows differ). Three decimals hide a band of 1 to 9 rows
+    when the row sets hold 10,000 rows or more; on smaller sets the index can still narrow it. Rounded down, never to
+    nearest, so that an index is 1.0 only when the two sets are equal."""
+    return (num * 1000 // den) / 1000
+
+
 def error_type(e: BaseException) -> str:
     """The kind of a failure, never its message (a message can quote data values): the exception's class, and for
     ACES's own error (``AcesError`` wraps what ACES raised) the wrapped class too, e.g. ``AcesError(KeyError)``."""
@@ -604,9 +615,9 @@ def _comparison(c: Counter | None, digest: str, ref_digest: str | None, suffix: 
         "equal": equal,
         "n_only_reference": c["only_reference"], "n_only_config": c["only_config"],
         "n_label_differs": c["label_differs"],
-        "jaccard_rows": round(c["common"] / union_rows, 4) if union_rows else 1.0,
-        "jaccard_keys": round(c["keys_shared"] / union_keys, 4) if union_keys else 1.0,
-        "label_agreement": round(c["keys_agree"] / c["keys_shared"], 4) if c["keys_shared"] else None,
+        "jaccard_rows": floor3(c["common"], union_rows) if union_rows else 1.0,
+        "jaccard_keys": floor3(c["keys_shared"], union_keys) if union_keys else 1.0,
+        "label_agreement": floor3(c["keys_agree"], c["keys_shared"]) if c["keys_shared"] else None,
     }
     return {k + suffix: v for k, v in out.items()}
 

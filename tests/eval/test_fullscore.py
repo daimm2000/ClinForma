@@ -193,6 +193,26 @@ def test_row_diff_cancels_equal_rows_and_pairs_what_is_left_at_one_prediction_ti
     assert fs.row_diff(empty, empty)["common"] == 0 and fs.row_diff(ref, empty)["only_reference"] == 5
 
 
+def test_overlap_indices_are_floored_to_three_decimals():
+    assert fs.floor3(99999, 100000) == 0.999                    # 0.99999: rounded down, never up to 1.0
+    assert fs.floor3(999, 1000) == 0.999                        # whole numbers: no float error makes it 0.998
+    assert (fs.floor3(6, 7), fs.floor3(1, 3), fs.floor3(2, 3), fs.floor3(3, 4)) == (0.857, 0.333, 0.666, 0.75)
+    assert (fs.floor3(7, 7), fs.floor3(0, 7)) == (1.0, 0.0)
+    assert all(fs.floor3(n - 1, n) < 1.0 for n in (2, 10, 1001, 10**6, 10**9))   # 1.0 only for equal sets
+
+
+def test_the_comparison_writes_floored_indices_and_1_only_for_equal_sets():
+    from collections import Counter
+    c = Counter(n_reference=100000, n_config=99999, common=99999, only_reference=1, only_config=0, label_differs=0,
+                keys_reference=100000, keys_config=99999, keys_shared=99999, keys_agree=99998)
+    out = fs._comparison(c, "a", "b", "_s1")
+    assert (out["jaccard_rows_s1"], out["jaccard_keys_s1"], out["label_agreement_s1"]) == (0.999, 0.999, 0.999)
+    same = Counter(n_reference=12, n_config=12, common=12, keys_reference=12, keys_config=12, keys_shared=12,
+                   keys_agree=12)
+    out = fs._comparison(same, "a", "a")
+    assert (out["equal"], out["jaccard_rows"], out["jaccard_keys"], out["label_agreement"]) == (True, 1.0, 1.0, 1.0)
+
+
 def test_rows_in_a_span_are_left_out_from_its_start_to_its_end():
     from clinforma.eval.scorer import Span
     rows = fs.as_rows(frame([(3, at(8), True), (3, at(15), False), (3, at(15, 0, 1), True), (4, at(10), True)]))
@@ -421,14 +441,14 @@ def test_compare_scores_every_config_of_a_task_against_its_reference(synthetic):
     miss = c[sha("missing_row")]
     assert miss["equal"] is False and miss["digest"] != ref["digest"] and miss["equal_s1"] is False
     assert (miss["n_only_reference"], miss["n_only_config"], miss["n_label_differs"]) == (1, 0, 0)
-    assert miss["jaccard_keys"] == round(6 / 7, 4) and miss["label_agreement"] == 1.0
-    assert miss["jaccard_rows"] == round(6 / 7, 4)
+    assert miss["jaccard_keys"] == 0.857 and miss["label_agreement"] == 1.0          # 6/7, rounded down
+    assert miss["jaccard_rows"] == 0.857
 
     flip = c[sha("label_flip")]
     assert flip["equal"] is False and (flip["n_only_reference"], flip["n_only_config"], flip["n_label_differs"]) == (
         0, 0, 1)
-    assert flip["jaccard_keys"] == 1.0 and flip["label_agreement"] == round(6 / 7, 4)
-    assert flip["jaccard_rows"] == round(6 / 8, 4) and flip["n_positive"] == 4
+    assert flip["jaccard_keys"] == 1.0 and flip["label_agreement"] == 0.857
+    assert flip["jaccard_rows"] == 0.75 and flip["n_positive"] == 4
 
     dup = c[sha("duplicate")]                                       # rows are multisets: one row twice is a difference
     assert dup["equal"] is False and (dup["n_only_reference"], dup["n_only_config"], dup["n_label_differs"]) == (0, 1, 0)
@@ -787,7 +807,11 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
         assert (r["pre_audit_status"], r["pre_audit_correct"]) == (r["demo_pre_audit_status"],
                                                                    r["demo_pre_audit_correct"])
         assert (r["repaired"], r["regressed"]) == (r["demo_repaired"], r["demo_regressed"])
-        assert r["jaccard"] == r["demo_jaccard"]
+        if r["demo_jaccard"] is None:
+            assert r["jaccard"] is None
+        else:                       # the full data's index is rounded down to 3 decimals, the demo's to nearest at 4
+            assert -0.00005 <= r["demo_jaccard"] - r["jaccard"] < 0.00105, (r["jaccard"], r["demo_jaccard"])
+            assert (r["jaccard"] == 1.0) == (r["demo_jaccard"] == 1.0)
     fixed = next(r for r in rows if r["label"] == "fixed")
     fixed_s1 = next(r for r in rows_s1 if r["label"] == "fixed")
     assert (fixed["full_equal"], fixed_s1["full_equal_s1"]) == (False, True)          # finding CV1, both ways
