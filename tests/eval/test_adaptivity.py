@@ -216,7 +216,8 @@ def test_a_run_stopped_inside_its_first_repair_round_keeps_the_round_of_its_ques
                                                                          ["codes.heart_failure"])]
     # without its trace the round of each question is not known, as for a run that finished a repair round
     assert [x["round"] for x in ad.run_questions(st, HF, None)] == [None, None]
-    # a run that began no repair round asked before the audit, with or without a trace that says so
+    # a run that began no repair round asked every question before the audit: its state alone says so, when it has
+    # no trace or a trace whose answers do not match its questions
     for ended in (mk_state("adaptive", questions=STOPPED_QUESTIONS, reports=STOPPED_REPORTS, stopped="repair_cap"),
                   mk_state("adaptive", questions=STOPPED_QUESTIONS,
                            reports=[AuditReport(ok=True, n_patients=6, n_passed=6)], stopped="budget"),

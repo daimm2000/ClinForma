@@ -1393,10 +1393,11 @@ def write_figure(desc: dict, path: Path, stamp: str | None, per_task: bool = Tru
         ax.set_title(name, loc="left", fontsize=10)
         ax.set_ylim(-0.6, n - 0.4)
         figs._clean(ax)
-    def name(r: dict) -> str:
+
+    def row_label(r: dict) -> str:
         return (r["task_id"] if per_task else f"all {r['tasks']} tasks") + f" (n={r['pairs']})"
 
-    axes[0].set_yticks(ys, [name(r) for r in rows])
+    axes[0].set_yticks(ys, [row_label(r) for r in rows])
     handles = [plt.Line2D([], [], linestyle="none", marker=m, markersize=7, markerfacecolor=col[x],
                           markeredgecolor="white", label=figs.pretty(x)) for x, m in ((fixed, "o"), (lab, "D"))]
     fig.legend(handles=handles, loc="outside upper right", ncol=2, frameon=False, fontsize=9)
