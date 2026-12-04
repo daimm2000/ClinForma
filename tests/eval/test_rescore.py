@@ -272,6 +272,7 @@ def test_a_heldout_batch_prints_counts_only(batch, tmp_path, capsys, monkeypatch
     assert "| adaptive |" not in printed.out and not (out / "table.md").exists() and not (out / "summary.json").exists()
     assert printed.out.startswith(fulldata.PREVIEW_STAMP) and "no report" in printed.out
     assert f"fullscore export {out}" in printed.out and f"fullscore apply {out}" in printed.out
+    assert fulldata.HELDOUT_EXPORT in printed.out              # the export is never committed
     new = read_rows(out)
     assert new[0]["must_ask"] == [must[0]["key"]] and new[0]["task_set"] == "heldout"   # the folder under --task-root
     info = json.loads((out / "rescore.json").read_text())

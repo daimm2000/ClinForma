@@ -1272,6 +1272,7 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert f"python -m clinforma.eval.rescore {shown} --out {shown}-r0 --runs 1" in out
     assert f"python -m clinforma.eval.fullscore export {shown}-r0 --runs 1" in out
     assert fulldata.PREVIEW_OPTION not in out and f"rescore {shown} --out {shown}-r;" not in out
+    assert fulldata.HELDOUT_EXPORT in out                      # the export is never committed
 
     code, out = lab.run("--runs", "3")                          # the rerun settles the last cell
     assert code == 0 and "cells: settled 12, not settled 0" in out

@@ -29,7 +29,10 @@ and of each alternative by key, and per run the sha of each config (null: none).
 the lock of the confirmatory data, as ``rescore`` takes them (``export_limit``; plan §2, ROADMAP W9): once the
 batch's ``lock.json`` gives R, the run indices below R (``--runs N`` may ask for fewer, not more); before the lock,
 a held-out batch that holds run index 1 or 2 is refused unless ``--runs 1`` is given, since none of its later runs is
-scored on the full data before the lock.
+scored on the full data before the lock. A run whose attempt ended after the time of the lock is left out
+(``lock.after_lock``). The export of a held-out batch holds the held-out tasks' references and the systems' final
+configs: it is never committed and goes to the cluster with rsync (``fulldata.HELDOUT_EXPORT``, which the export
+prints; ``scripts/downstream/README.md``), while a development batch's export is committed and travels with the code.
 
 **export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
 no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
@@ -169,6 +172,7 @@ import yaml
 from pydantic import TypeAdapter
 
 from clinforma.downstream import SPLITS, _as_labels, _Inline, _run_aces, data_shards
+from clinforma.eval import fulldata
 from clinforma.eval.errors import scored_against
 from clinforma.eval.report import write_report
 from clinforma.eval import lock as data_lock
@@ -773,6 +777,7 @@ def print_export(manifest: dict, out: str | Path) -> None:
         print(f"{n_other} other {'file' if n_other == 1 else 'files'} in alternatives/ left out: not named "
               "<must-ask key>.yaml for a key of the task's must_ask.yaml (check_task warns about them)")
     if manifest["heldout"]:
+        print(f"note: {fulldata.HELDOUT_EXPORT} (scripts/downstream/README.md, \"Full-data scoring\")")
         return
     for task_id, names in other.items():
         if names:

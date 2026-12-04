@@ -99,7 +99,14 @@ python -m clinforma.eval.rescore results/eval/<batch> --out results/eval/<batch>
 #    its alternatives/<K>.yaml for each must-ask key K; other files there are listed, not taken), with a manifest.
 #    A held-out batch prints counts only.
 python -m clinforma.eval.fullscore export results/eval/<batch>-r --out results/fullscore/<batch>-r
-#    Commit results/fullscore/<batch>-r/ (configs and manifest only) and copy the code to the cluster.
+#    A development batch: commit results/fullscore/<batch>-r/ (configs and manifest only); sync_code.sh copies it
+#    to the cluster with the code, and EXPORT_DIR below is $C/code/current/results/fullscore/<batch>-r.
+#    A held-out batch: never commit the export. It holds the held-out tasks' references and the systems' final
+#    configs, so it stays out of git (results/fullscore/heldout*/ is to be gitignored; until then, never `git add`
+#    it, and give it a name that starts with heldout). Copy it to the cluster with rsync, and use
+#    EXPORT_DIR=$C/work/fullscore/<batch>-r in steps 2 and 3 instead:
+#    rsync -a results/fullscore/<batch>-r/ c2b2:/groups/mm6677_gp/hg2817/clinforma/work/fullscore/<batch>-r/
+#    Then copy the code to the cluster.
 bash scripts/downstream/c2b2/sync_code.sh
 
 # 2. C2B2: the rows of every config on every shard, one slice of the configs per array task (8 by default).
@@ -118,6 +125,8 @@ sbatch --dependency=afterok:${JOB%%;*} \
 #    Exit code 2: compare refused, e.g. configs that no labels call has started on (step 2 has not run for them).
 #    The reason of exit code 2 or 3 is in $STATUS/<status file name>.error.txt (counts, folders and config shas).
 #    An older scores file is moved aside when compare starts: a file at full_scores.json is the last compare's.
+#    The scores file of a held-out batch holds the export's manifest, which names the held-out tasks: it stays in
+#    the same folder, out of git, like the export.
 scp c2b2:/groups/mm6677_gp/hg2817/clinforma/results/fullscore/<batch>-r/full_scores.json results/fullscore/<batch>-r/
 
 # 4. Mac: a copy of the batch whose verdicts come from the full data, then the analysis as usual, coverage first

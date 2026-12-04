@@ -37,6 +37,12 @@ PREVIEW_STAMP = ("DEMO PREVIEW, not a result: correctness here is on the 100 dem
 """The line every output of a preview starts with."""
 
 
+HELDOUT_EXPORT = ("the export of a held-out batch holds the held-out tasks' references and the systems' final "
+                  "configs: never commit it; it stays out of git, under results/fullscore/heldout*/, and goes to the "
+                  "cluster with rsync")
+"""What every message that names the export of a held-out batch says about it (``fullscore export``)."""
+
+
 class DemoPreviewRefused(RuntimeError):
     """A held-out batch folder without full-data scores was given to a tool without ``--demo-preview``."""
 
@@ -65,10 +71,11 @@ def refusal(batch: str | Path) -> str:
     b = Path(batch)
     return (f"{b} holds correctness on the demo data only, and held-out results are reported on full MIMIC-IV "
             f"(analysis plan §3). Score it on the full data first: python -m clinforma.eval.rescore {b} --out "
-            f"{b}-r; python -m clinforma.eval.fullscore export {b}-r --out results/fullscore/{b.name}-r; labels and "
-            f"compare on the cluster (scripts/downstream/README.md, \"Full-data scoring\"); then python -m "
-            f"clinforma.eval.fullscore apply {b}-r --scores <scores file> --out {b}-full, and give this command "
-            f"{b}-full. For a preview on the demo data add {PREVIEW_OPTION}: everything written then says so.")
+            f"{b}-r; python -m clinforma.eval.fullscore export {b}-r --out results/fullscore/{b.name}-r "
+            f"({HELDOUT_EXPORT}); labels and compare on the cluster (scripts/downstream/README.md, \"Full-data "
+            f"scoring\"); then python -m clinforma.eval.fullscore apply {b}-r --scores <scores file> --out {b}-full, "
+            f"and give this command {b}-full. For a preview on the demo data add {PREVIEW_OPTION}: everything "
+            "written then says so.")
 
 
 def check(batch: str | Path, rows: Iterable[Mapping] | None = None, *, heldout: bool | None = None,

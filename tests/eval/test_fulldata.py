@@ -40,6 +40,8 @@ def test_a_held_out_folder_without_full_data_scores_is_refused(tmp_path, name, r
         fulldata.check(d)
     msg = str(e.value)
     assert "fullscore apply" in msg and fulldata.PREVIEW_OPTION in msg and "full MIMIC-IV" in msg
+    assert fulldata.HELDOUT_EXPORT in msg                     # its export holds held-out references: never committed
+    assert "never commit it" in fulldata.HELDOUT_EXPORT and "rsync" in fulldata.HELDOUT_EXPORT
     assert fulldata.check(d, demo_preview=True) == fulldata.PREVIEW_STAMP
 
 

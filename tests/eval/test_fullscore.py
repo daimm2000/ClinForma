@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from clinforma.audit import AuditReport
+from clinforma.eval import fulldata
 from clinforma.eval import fullscore as fs
 from clinforma.eval.rows import read_rows
 from clinforma.paths import REPO_ROOT, demo_data_path, meds_dataset_dir, runs_dir
@@ -356,6 +357,7 @@ def test_export_writes_each_distinct_config_once_with_a_manifest(tmp_path, batch
     fs.print_export(m, out)
     shown = capsys.readouterr().out
     assert PLAIN.name in shown and "6 distinct configs" in shown and "2 alternatives" in shown
+    assert fulldata.HELDOUT_EXPORT not in shown               # a development export is committed (the README)
 
 
 def test_export_takes_no_alternative_from_a_task_without_the_folder(tmp_path, batch):
@@ -396,6 +398,7 @@ def test_export_of_a_heldout_batch_prints_counts_only(tmp_path, batch, capsys):
     shown = capsys.readouterr().out
     assert PLAIN.name not in shown and "r-single" not in shown and "outcome.boundary" not in shown
     assert "1 task" in shown and "3 runs" in shown and "6 distinct configs" in shown
+    assert fulldata.HELDOUT_EXPORT in shown                   # held-out references and configs: never committed
 
 
 def three_runs(tmp_path: Path, name: str = "heldout-x") -> Path:

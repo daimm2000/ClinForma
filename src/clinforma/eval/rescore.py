@@ -533,10 +533,10 @@ def next_steps(out: Path) -> str:
     shown = _shown(out)
     return (f"no report is written: held-out results are reported on full MIMIC-IV, not on the demo data (analysis "
             f"plan §3). Score the new folder on the full data: python -m clinforma.eval.fullscore export {shown} --out "
-            f"results/fullscore/{out.name}; labels and compare on the cluster (scripts/downstream/README.md, "
-            f"\"Full-data scoring\"); then python -m clinforma.eval.fullscore apply {shown} --scores <scores file> "
-            f"--out {shown}-full. A preview report on the demo data: python experiments/evaluate.py --table {shown} "
-            f"{fulldata.PREVIEW_OPTION}")
+            f"results/fullscore/{out.name} ({fulldata.HELDOUT_EXPORT}); labels and compare on the cluster "
+            f"(scripts/downstream/README.md, \"Full-data scoring\"); then python -m clinforma.eval.fullscore apply "
+            f"{shown} --scores <scores file> --out {shown}-full. A preview report on the demo data: python "
+            f"experiments/evaluate.py --table {shown} {fulldata.PREVIEW_OPTION}")
 
 
 def _counts(changed: dict[str, int]) -> str:

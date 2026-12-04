@@ -1012,8 +1012,9 @@ def heldout_no_report(out: Path, resolved: Mapping, beyond: bool) -> str:
             "the later runs stay unseen until the confirmatory data are locked (analysis plan §2), and their score "
             "rows are not read before it. Until the lock, take run index 0 alone to the full data: python -m "
             f"clinforma.eval.rescore {b} --out {b}-r0 --runs 1; python -m clinforma.eval.fullscore export {b}-r0 "
-            f"--runs 1 --out results/fullscore/{out.name}-r0; labels and compare on the cluster "
-            "(scripts/downstream/README.md, \"Full-data scoring\"); then python -m clinforma.eval.fullscore apply "
+            f"--runs 1 --out results/fullscore/{out.name}-r0 ({fulldata.HELDOUT_EXPORT}); labels and compare on the "
+            "cluster (scripts/downstream/README.md, \"Full-data scoring\"); then python -m clinforma.eval.fullscore "
+            "apply "
             f"{b}-r0 --scores <scores file> --out {b}-r0-full. The tables over the later runs are built once, after "
             f"the lock: python -m clinforma.eval.lock {b} --reference-check <folder of scripts/reference_check.py> "
             "writes lock.json once every cell is settled and the check is closed (on Dec 12, 23:59 at the latest).")
