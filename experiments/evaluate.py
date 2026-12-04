@@ -38,7 +38,8 @@ the six. A run that reaches MAX_USD stops the batch in the same way.
 
 Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``, and a row
-                          that ``--score-unscored`` added carries ``scored_later`` (the time). A last line that a
+                          that ``--score-unscored`` added carries ``scored_later`` (the time). A row carries the
+                          stamps of its attempt (``forced``: run again by ``--force``). A last line that a
                           stopped runner left unfinished is ignored with a warning (its cell has no row and is run or
                           scored again), and moved to ``scores.jsonl.cut`` before the next row is appended; the
                           session or ``scored_later`` entry records its number (``scores_line_set_aside``)
@@ -87,7 +88,7 @@ Exit codes
 - 1  not finished: cells are left to run or to re-score, or the batch stopped at MAX_USD, on Ctrl-C, or (held-out)
      when Dec 12, 23:59 (New York) passed during the session
 - 2  stopped because the provider looks unavailable; the same command resumes later
-- 3  refused before anything ran: --force on a held-out batch, a held-out task folder that does not match its
+- 3  refused before anything ran: a held-out task folder that does not match its
      manifest or whose manifest differs from the batch's first session, a config that differs
      from the batch's first session (held-out), a held-out batch after Dec 12, 23:59 (New York; also with
      ``--dry-run``), a held-out batch folder with a task set that is not held-out,
@@ -650,8 +651,8 @@ class Runner:
             self.running.pop(pid, None)
             if cls in failures.RERUN and (rc == -signal.SIGINT or pid in self.killed):
                 rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
-            if self.forced:
-                rec["forced"] = True
+            stamps = {"forced": True} if self.forced else {}    # on the attempt record and on its row
+            rec.update(stamps)
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls in failures.RERUN and end is not None and end.limit_reply_keys:
                 rec["cache_entries_set_aside"] = set_aside_limit_replies(paths.cache_dir(), end.limit_reply_keys)
@@ -660,7 +661,7 @@ class Runner:
                 rec["class"] = cls = "system_error" if row is not None else "crash_system"
             if cls in failures.KEPT:                # the row first: a row without a record is still a settled cell
                 row.update(label=job.entry.label, task_set=self.cfg["task_set"], returncode=rc,
-                           attempt=job.attempt, failure_class=cls)
+                           attempt=job.attempt, failure_class=cls, **stamps)
                 if job.entry.user:
                     row["user"] = job.entry.user
                 _append(self.out / "scores.jsonl", row)
@@ -1153,9 +1154,11 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         # with the held-out task names, would be written into table.md
         return refuse(f"{show(out)} holds a held-out batch, but the task set of this command is not held-out: "
                       "add --task-set heldout, or use another --name")
-    if heldout and a.force:
-        return refuse("--force is refused for a held-out batch: a formal run is not redone. Cells that ended on an "
-                      "infrastructure failure are run again by the same command without --force")
+    if heldout and a.force:             # a process rule: it warns and stamps (Howie, Dec 4)
+        print("WARNING: --force on a held-out batch: every cell is run again, the scored ones too, and a cell's latest "
+              "row replaces its earlier one in every table. The attempts and rows of this session are stamped "
+              "forced. Cells that ended on an infrastructure failure are run again by the same command without "
+              "--force.", flush=True)
     begun = runs_before(resolved)
     if begun > runs:        # the batch's run indices: a command that names fewer leaves none of them out
         print(f"note: this batch has run indices 0 to {begun - 1} (runs {begun} in an earlier session), and all of "
@@ -1474,7 +1477,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only-systems", nargs="+", help="run only these system labels")
     ap.add_argument("--only-tasks", nargs="+", help="run only these task ids")
     ap.add_argument("--force", action="store_true",
-                    help="run every cell again, also the scored ones (refused for a held-out batch)")
+                    help="run every cell again, also the scored ones; the attempts and rows are stamped forced "
+                         "(a held-out batch: with a warning)")
     ap.add_argument("--dry-run", action="store_true", help="list the jobs (counts only for held-out tasks)")
     ap.add_argument("--per-task", action="store_true",
                     help="add the task x system matrix to table.md (always on for dev tasks)")

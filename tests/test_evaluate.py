@@ -998,15 +998,22 @@ def test_force_runs_scored_cells_of_a_development_batch_again(lab):
     assert code == 0 and "4 runs to do" in out
     assert sorted(r["attempt"] for r in lab.rows()) == [1, 1, 1, 1, 2, 2, 2, 2]
     assert len(lab.logs()) == 8 and all(a.get("forced") for a in lab.attempts()[4:])
+    assert [r.get("forced") for r in lab.rows()] == [None] * 4 + [True] * 4     # a row carries its attempt's stamp
     assert "0 runs to do" in lab.run()[1]
 
 
-def test_force_is_refused_for_a_heldout_batch(make_lab):
+def test_force_on_a_heldout_batch_warns_and_stamps_what_it_runs(make_lab):
+    # Howie, Dec 4: a process rule warns and stamps instead of refusing; the formal run's rows stay in the file
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
+    assert lab.run()[0] == 0
     code, out = lab.run("--force")
-    assert code == 3 and "--force is refused for a held-out batch" in out
-    assert lab.started() == [] and not lab.out.exists()
+    assert code == 0 and "WARNING: --force on a held-out batch" in out and "2 runs to do: 0 first attempts, 2 reruns" in out
+    assert not [word for word in HIDDEN if word in out]
+    assert [a.get("forced") for a in lab.attempts()] == [None, None, True, True]
+    assert [(r["attempt"], r.get("forced")) for r in lab.rows()] == [(1, None), (1, None), (2, True), (2, True)]
+    assert lab.resolved()["sessions"][-1]["force"] is True and "force" not in lab.resolved()["sessions"][0]
+    assert "0 runs to do" in lab.run()[1]
 
 
 def test_dry_run_lists_the_jobs_of_a_development_batch_and_writes_nothing(lab):
