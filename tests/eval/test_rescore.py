@@ -307,6 +307,60 @@ def test_an_unexpected_failure_on_a_heldout_batch_shows_no_details(tmp_path, run
         rescore.main([str(dev), "--out", str(tmp_path / "dev-z-r1"), "--task-root", str(root)])
 
 
+def test_first_missing_is_the_topmost_folder_that_writing_would_create(tmp_path):
+    assert rescore._first_missing(tmp_path) is None
+    assert rescore._first_missing(tmp_path / "a") == tmp_path / "a"
+    assert rescore._first_missing(tmp_path / "a" / "b" / "c") == tmp_path / "a"
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    assert rescore._first_missing(tmp_path / "a" / "b" / "c") == tmp_path / "a" / "b" / "c"
+
+
+def test_discard_takes_back_what_was_written_and_nothing_else(tmp_path):
+    (tmp_path / "kept.txt").write_text("someone else's")
+    out = tmp_path / "new" / "dev-x-r1"
+    (out / "figures").mkdir(parents=True)
+    (out / "scores.jsonl").write_text("{}")
+    rescore._discard(out, created=tmp_path / "new")               # made by the writing: gone with its parent
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["kept.txt"]
+    (out / "figures").mkdir(parents=True)
+    (out / "scores.jsonl").write_text("{}")
+    rescore._discard(out, created=None)                           # it was there, empty: emptied, and kept
+    assert out.is_dir() and not any(out.iterdir())
+    rescore._discard(tmp_path / "never-made", created=tmp_path / "never-made")   # nothing to take back is fine
+
+
+@pytest.mark.parametrize("name, error, raised", [
+    ("dev-y", RuntimeError("the report failed"), RuntimeError),
+    ("dev-y", KeyboardInterrupt(), KeyboardInterrupt),
+    ("heldout-y", RuntimeError("the report failed on a held-out task"), rescore.Withheld)])
+def test_a_report_that_fails_leaves_no_half_written_folder_and_the_same_command_works_again(
+        tmp_path, runs, monkeypatch, name, error, raised):
+    """The rows are written before the report is built; a failure there must not block the retry."""
+    src = write_batch(tmp_path / name, [old_row("r-gone", "fixed")])         # no saved run: copied, nothing is scored
+    before = snapshot(src)
+    new = tmp_path / "eval" / f"{name}-r1"                                    # neither it nor its parent exists
+    empty = tmp_path / f"{name}-empty"
+    empty.mkdir()
+    real = rescore.write_report
+
+    def fail_after_writing(folder, **kwargs):
+        (Path(folder) / "summary.json").write_text("{}")
+        raise error
+
+    monkeypatch.setattr(rescore, "write_report", fail_after_writing)
+    for out in (new, empty):
+        with pytest.raises(raised):
+            rescore.rescore_batch(src, out, figures=False)
+    assert not new.exists() and not new.parent.exists()           # what the call made is gone
+    assert empty.is_dir() and not any(empty.iterdir())            # a folder that was there is empty again
+    assert snapshot(src) == before
+    monkeypatch.setattr(rescore, "write_report", real)
+    for out in (new, empty):
+        info, _ = rescore.rescore_batch(src, out, figures=False)
+        assert (info["rows"], info["missing_run"]) == (1, 1)
+        assert {"scores.jsonl", "rescore.json", "summary.json", "table.md"} <= {p.name for p in out.iterdir()}
+
+
 # ---------------------------------------------------------------------------
 # The same-minute-free variant (finding CV1)
 # ---------------------------------------------------------------------------

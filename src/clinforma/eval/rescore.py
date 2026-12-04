@@ -252,6 +252,35 @@ def _write(source: Path, out: Path, res: Rescored, info: dict, figures: bool) ->
     write_report(out, order=label_order(config), per_task=not info["heldout"], figures=figures)
 
 
+def _first_missing(folder: Path) -> Path | None:
+    """The topmost folder that does not exist yet on the way to ``folder``, which is what making ``folder`` would
+    create; None when ``folder`` exists."""
+    missing = None
+    for p in (folder, *folder.parents):
+        if p.exists():
+            break
+        missing = p
+    return missing
+
+
+def _discard(out: Path, created: Path | None) -> None:
+    """Take back a batch folder that was only partly written, so that the same command can be given again.
+
+    ``created`` is the topmost folder the writing had to make (``_first_missing``, asked before the writing): it
+    is removed with everything in it. When ``out`` was already there (and empty, or the rescoring would have been
+    refused), it is emptied and kept. A removal that fails is passed over: the failure being reported is the one
+    that stopped the writing.
+    """
+    if created is not None:
+        shutil.rmtree(created, ignore_errors=True)
+        return
+    for p in out.iterdir():
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink(missing_ok=True)
+
+
 def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path | None = None,
                   same_minute_free: bool = False, only_labels: list[str] | None = None,
                   figures: bool = True) -> tuple[dict, Rescored]:
@@ -259,8 +288,10 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
     rescoring itself.
 
     Everything that can be checked is checked before the first row is scored, and nothing is written until every
-    row is scored, so a rescoring that is refused or fails on a row leaves no folder behind. Raises RescoreError
-    when it cannot start, and Withheld when a held-out batch fails on the way.
+    row is scored, so a rescoring that is refused or fails on a row leaves no folder behind. When the writing
+    itself fails (the report is built last), what was written is removed again: ``out`` is never left half
+    built, and the same command can be given again. Raises RescoreError when it cannot start, and Withheld when a
+    held-out batch fails on the way.
     """
     source, out = Path(source), Path(out)
     root = Path(task_root) if task_root is not None else None
@@ -284,12 +315,17 @@ def rescore_batch(source: str | Path, out: str | Path, *, task_root: str | Path 
         "left_out": len(rows) - len(kept),
         "duplicate_rows": len(kept) - len({cell(r) for r in kept}),
     }
+    created = _first_missing(out)
     try:
         with library_messages_silenced(heldout):
             res = rescore_rows(kept, task_root=root, exclude_demo_subjects=excluded if same_minute_free else None)
             info.update(rows=len(res.rows), rescored=res.rescored, missing_run=res.missing_run,
                         changed=res.changed(), changed_by_label=res.changed_by_label())
-            _write(source, out, res, info, figures)
+            try:
+                _write(source, out, res, info, figures)
+            except BaseException:                              # an interrupt too: a half-built folder blocks the retry
+                _discard(out, created)
+                raise
     except Exception as e:
         if not heldout:
             raise
