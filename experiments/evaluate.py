@@ -844,14 +844,17 @@ def verified(checks: Mapping) -> str:
             f"{state(checks['kit_unchanged_since_heldout_freeze'], 'authoring kit', HELDOUT_TAG)}")
 
 
-def warn_provenance(warnings: Iterable[str]) -> None:
-    """Print the warnings of ``heldout_checks`` loudly, before anything runs."""
+def warn_provenance(warnings: Iterable[str], goes_on: str, record: str | None) -> None:
+    """Print the warnings of ``heldout_checks`` loudly, before anything runs or is scored. ``goes_on`` says what the
+    command does all the same ("The batch runs"); ``record`` says which entry of config.resolved.yaml keeps the
+    warnings and the facts, None when the command writes none (a dry run, or nothing to run or score)."""
     warnings = list(warnings)
     for w in warnings:
         print(f"WARNING: held-out batch: {w}", flush=True)
     if warnings:
-        print("The batch runs all the same: the session entry of config.resolved.yaml records it (frozen_paths_changed, "
-              "kit_paths_changed, tags_not_found, provenance_warnings).", flush=True)
+        kept = (f": {record} (frozen_paths_changed, kit_paths_changed, tags_not_found, provenance_warnings)" if record
+                else "; nothing is recorded")
+        print(f"{goes_on} all the same{kept}.", flush=True)
 
 
 TASKS_CHANGED = "the task set changed since the first session of this batch (another MANIFEST.sha256)"
@@ -1193,10 +1196,12 @@ CUTOFF_WARNING = ("WARNING: Dec 12, 23:59 (New York) has passed: the confirmator
                   "confirmatory data (the lock leaves it out with its row).")
 
 
-RETRY_EXHAUSTED_WARNING = (f"WARNING: --retry-exhausted: {{n}}cells that are out of attempts ({failures.MAX_ATTEMPTS} in "
-                           f"which the provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all) are run once more "
-                           "(Howie, Dec 4: a limit on retries warns and stamps). Their attempts and rows are stamped "
+RETRY_EXHAUSTED_WARNING = (f"WARNING: {{flags}}: {{n}}cells that are out of attempts ({failures.MAX_ATTEMPTS} in which "
+                           f"the provider answered, or {failures.MAX_TOTAL_ATTEMPTS} in all) are run once more (Howie, "
+                           "Dec 4: a limit on retries warns and stamps). Their attempts and rows are stamped "
                            "retry_exhausted.")
+"""The warning of a command that runs cells out of attempts again; ``flags``: the options that do it (``--force``,
+``--retry-exhausted``, or both), ``n``: how many, with a space, or "" between the two locks of a held-out batch."""
 
 
 def past_deadline() -> bool:
@@ -1281,12 +1286,15 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             else f"{count['scored']} cells already scored")
     print(f"{len(jobs)} runs to do: {first} first attempts, {len(jobs) - first} reruns ({done}) -> {show(out)}",
           flush=True)
-    if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)) and not blind:
-        print(f"cells without a score that are not run again: {_counts(count, ('crash_system', 'exhausted', 'unscored'))}",
+    queued = {(j.entry.label, j.task_id, j.run_index) for j in jobs}
+    alone = Counter(s for c, s in states.items() if s in failures.NEVER_RERUN + ("exhausted",) and c not in queued)
+    if alone and not blind:             # what --force or --retry-exhausted runs again is not among them
+        print(f"cells without a score that are not run again: {_counts(alone, ('crash_system', 'exhausted', 'unscored'))}",
               flush=True)
     retried = sum(j.retry_exhausted for j in jobs)
     if retried:             # a limit on retries warns and stamps (Howie, Dec 4); between the locks: no count
-        print(RETRY_EXHAUSTED_WARNING.format(n="" if blind else f"{retried} "), flush=True)
+        flags = " and ".join(flag for flag, on in (("--force", a.force), ("--retry-exhausted", a.retry_exhausted)) if on)
+        print(RETRY_EXHAUSTED_WARNING.format(flags=flags, n="" if blind else f"{retried} "), flush=True)
     elif a.retry_exhausted and not blind:
         print("note: --retry-exhausted: no cell is out of attempts", flush=True)
     by_cell = attempts_by_cell(attempts)
@@ -1312,7 +1320,9 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         if problems:
             return refuse("held-out batch refused", problems)
         print(verified(checks), flush=True)
-        warn_provenance(warned)
+        recorded = bool(jobs) and not a.dry_run         # a session entry is written before the first job
+        warn_provenance(warned, "The batch would run" if a.dry_run else "The batch runs" if jobs else "This command goes on",
+                        "the session entry of config.resolved.yaml records it" if recorded else None)
     elif conflicts:
         print(f"note: the config differs from the first session of this batch: {', '.join(conflicts)}", flush=True)
     if a.dry_run:
@@ -1523,9 +1533,11 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
             problems.append(f"{TASKS_CHANGED}; the saved runs must be scored against the tasks they ran on")
         if problems:
             return refuse("held-out batch refused", problems)
-        warn_provenance(warned)
     _, states = plan_jobs(entries, tasks, runs, rows, attempts)
     todo, scored, stateless = unscored_attempts(states, attempts), 0, 0
+    # the scored_later entry is written when a cell is scored (or a cut line set aside), never with nothing to score
+    warn_provenance(warned, "The scoring goes on" if todo else "This command goes on",
+                    "if a cell is scored, the scored_later entry of config.resolved.yaml records it" if todo else None)
     cut = set_aside_cut_row(d) if todo else None
     by_label, by_task = {e.label: e for e in entries}, {t.name: t for t in tasks}
     for rec in todo:

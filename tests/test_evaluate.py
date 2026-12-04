@@ -476,6 +476,25 @@ def test_an_exhausted_cell_runs_again_only_with_retry_exhausted_and_is_stamped(l
     assert code == 0 and "0 runs to do" in out and "no cell is out of attempts" in out
 
 
+def test_the_warning_about_cells_out_of_attempts_names_the_flag_that_runs_them(lab):
+    # --force runs an exhausted cell again as well: the warning names the flag given, and the cells it runs again
+    # are not listed as cells that are not run again (review finding 6)
+    lab.plan({"fixed/t1/r0": ["limit", "limit", "limit", "complete"], "single/t2/r0": ["crash"]})
+    assert [lab.run()[0] for _ in range(3)] == [1, 1, 0]
+    code, out = lab.run("--dry-run")                            # neither flag: listed, and not run again
+    assert "cells without a score that are not run again: crash_system 1, exhausted 1" in out and "WARNING" not in out
+    code, out = lab.run("--dry-run", "--retry-exhausted")
+    assert "WARNING: --retry-exhausted: 1 cells that are out of attempts" in out
+    assert "cells without a score that are not run again: crash_system 1\n" in out
+    code, out = lab.run("--dry-run", "--force", "--retry-exhausted")
+    assert "WARNING: --force and --retry-exhausted: 1 cells that are out of attempts" in out
+    code, out = lab.run("--force")
+    assert code == 0 and "WARNING: --force: 1 cells that are out of attempts" in out
+    assert "--retry-exhausted" not in out.split("WARNING: --force: ")[1].split("\n")[0]
+    assert "not run again" not in out                           # --force runs every cell again
+    assert (lab.of("fixed", "t1")[-1]["retry_exhausted"], lab.of("fixed", "t1")[-1]["forced"]) == (True, True)
+
+
 def test_a_heldout_extension_retries_an_exhausted_cell_without_showing_how_many(make_lab):
     lab = make_lab(kind="heldout", tasks=("aki_stage2",))
     lab.manifest()
@@ -1161,9 +1180,14 @@ def test_a_heldout_batch_whose_code_or_kit_differs_runs_with_a_loud_warning(make
         lab.checks(frozen=True, kit=ValueError("git did not run: FileNotFoundError"))
     code, out = lab.run("--dry-run")
     assert code == 0 and f"WARNING: held-out batch: {words}" in out and not lab.out.exists()
+    assert "The batch would run all the same; nothing is recorded." in out and "records it" not in out
     code, out = lab.run()
-    assert code == 0 and f"WARNING: held-out batch: {words}" in out and "records it" in out
+    assert code == 0 and f"WARNING: held-out batch: {words}" in out
+    assert "The batch runs all the same: the session entry of config.resolved.yaml records it" in out
     assert len(lab.rows()) == 2 and "aki_stage2" not in out
+    code, out = lab.run()                                       # nothing is left to run: no session entry
+    assert code == 0 and "This command goes on all the same; nothing is recorded." in out
+    assert len(lab.resolved()["sessions"]) == 1
     verified = next(line for line in out.splitlines() if line.startswith("held-out batch: task manifest verified"))
     assert ("unchanged since heldout-freeze" in verified) is (breakage == "frozen")
     assert ("unchanged since system-freeze" in verified) is (breakage != "frozen")
@@ -1827,6 +1851,9 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     lab.monkeypatch.setenv("FAKE_SCORE", "fail")
     code, out = lab.score()                                     # why a cell is left: as counts, without its name
     assert code == 1 and "WARNING: held-out batch: the systems' code differs from the system-freeze tag in: " in out
+    # the warning names the record that keeps it: the scored_later entry, not a session entry (review finding 6)
+    assert ("The scoring goes on all the same: if a cell is scored, the scored_later entry of config.resolved.yaml "
+            "records it") in out and "session entry" not in out
     assert "left: 1 (0 without a saved state, 1 whose scoring failed" in out and len(lab.rows()) == 3
     assert not [word for word in HIDDEN if word in out] and "scored_later" not in lab.resolved()
     lab.checks(frozen=True, kit=True)
@@ -1839,6 +1866,10 @@ def test_score_unscored_on_a_heldout_batch_checks_the_task_set_and_prints_counts
     [entry] = lab.resolved()["scored_later"]
     assert entry["manifest_sha256"] == lab.resolved()["sessions"][0]["manifest_sha256"]
     assert entry["frozen_paths_unchanged"] is True and entry["kit_unchanged_since_heldout_freeze"] is True
+    lab.checks(frozen=False, kit=True)
+    code, out = lab.score()                                     # nothing is left to score: nothing is written
+    assert code == 0 and "This command goes on all the same; nothing is recorded." in out
+    assert "records it" not in out and len(lab.resolved()["scored_later"]) == 1
 
 
 def test_score_unscored_is_refused_while_a_runner_holds_the_folder(lab):
