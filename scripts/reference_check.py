@@ -52,14 +52,16 @@ patient's events are shown in full. A demo patient has thousands, so its item sh
 code a predicate of the reference or of the agreeing configs tests, and ``events/<item>.csv`` holds every event.
 
 **The config item.** A difference may show on the full data only (plan §13), so the items of each task end with one
-that shows its two configs side by side as A and B: the reference and the config a correction takes. Both are
-written the same way (``canonical_config``): read as ACES reads them, without comments, ``metadata`` and
-``description``, the keys in one order and every value in one spelling. A row whose two sides differ is marked
-``*``. Above them stand the rows only A gives, the rows only B gives and the label changes between A and B: on the
-full data as the scores file writes them (a count from 1 to 9 as "1-9", one the file withholds as "withheld"), or,
-in the demo fallback, exact counts on the demo data, which are public. These three counts read the same whichever
-side is the reference's. The sizes of the two configs are not shown, because the scores file withholds a system
-config's sizes and never the reference's.
+that shows its two configs side by side as A and B: the reference and the config a correction takes. Both are written
+the same way (``canonical_config``): read as ACES reads them, without comments, ``metadata``, ``description`` and the
+keys that ACES reads the same as their absence (``value_min: null``, ``static: false``, ``has: {}``, ``label: null``,
+...), the keys in one order, every value in one spelling, a value bound as a float with its ``*_inclusive`` written
+out as true or false, and a string that YAML 1.2 would read as another type (a number, say) quoted. A row whose two
+sides differ is marked ``*``. Above them stand the rows only A gives, the rows only B gives and the label changes
+between A and B: on the full data as the scores file writes them (a count from 1 to 9 as "1-9", one the file
+withholds as "withheld"), or, in the demo fallback, exact counts on the demo data, which are public. These three
+counts read the same whichever side is the reference's. The sizes of the two configs are not shown, because the
+scores file withholds a system config's sizes and never the reference's.
 
 **Blinding.** Nothing in an item may tell which letter is the reference's. ``random.Random(seed)`` draws the order of
 each task's patients, so that it follows neither their kinds (whose order is public) nor their source, and then, item
@@ -137,6 +139,8 @@ import ruamel.yaml
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.nodes import ScalarNode
+from ruamel.yaml.resolver import VersionedResolver
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 from ruamel.yaml.util import load_yaml_guess_indent
 
@@ -169,8 +173,8 @@ COUNTS = ("only_reference", "only_config", "label_differs")
 DEMO_TRIGGER = ("The tasks were picked by their rows on the demo data and the hidden patients, not by their rows on "
                 "full MIMIC-IV as analysis plan §13 picks them: {why}.")
 """The line after the preview stamp of a check that picked its tasks on the demo data, with ``why`` filled in."""
-NO_FULL_SCORES = ("this folder holds no full-data scores (python -m clinforma.eval.fullscore apply writes a folder that "
-                  "holds them)")
+NO_FULL_SCORES = ("this folder holds no full-data scores (python -m clinforma.eval.fullscore apply writes a folder "
+                  "that holds them)")
 """Why a check picks its tasks on the demo data: the batch folder holds no full-data scores."""
 NO_TRIGGER = "key.json records no trigger, so the check was made before this script could read the full data"
 """Why the check of a ``key.json`` that records no trigger picked its tasks on the demo data (``--apply``)."""
@@ -474,16 +478,83 @@ def load_full_scores(batch: Path, scores: Path | None = None) -> FullScores:
 LEFT_OUT = ("metadata", "description")
 """Top-level keys of a config that ACES reads for nothing (``TaskExtractorConfig.load`` drops them): the reference's
 ``metadata`` describes it in words and would tell it apart."""
+ACES_DEFAULTS = {
+    "predicate": {"static": (False,), "other_cols": ({},)},
+    "window": {"has": ({},), "label": (None,), "index_timestamp": (None,)},
+    "trigger": {"every": (None,), "until": (None,)},
+}
+"""Keys that ACES reads the same as their absence when they have these values (es-aces 0.8.2, ``aces/config.py``:
+the defaults of ``PlainPredicateConfig``, ``DerivedPredicateConfig``, ``WindowConfig`` and ``EventConfig``). A
+window's ``start`` and ``end`` have no default and stay. The value bounds follow ``BOUNDS``."""
+BOUNDS = ("value_min", "value_max")
+"""A predicate's value bounds (default: none). A bound that is set is written as a float (ACES compares it with a
+float column, so 135 and 135.0 are one bound) with its ``*_inclusive`` as true or false: ACES reads that as a truth
+value, so no value means false, the bound left out of the range, and the item says so, since whether the bound
+itself counts is part of what the judge checks. A bound that is not set is left out with its ``*_inclusive``, which
+ACES then does not read."""
 KEY_ORDER = ("predicates", "patient_demographics", "trigger", "windows",
              "code", "value_min", "value_min_inclusive", "value_max", "value_max_inclusive", "other_cols", "expr",
-             "start", "end", "start_inclusive", "end_inclusive", "has", "label", "index_timestamp")
+             "static", "start", "end", "start_inclusive", "end_inclusive", "has", "label", "index_timestamp",
+             "predicate", "every", "until")
 """The order of ACES's own keys when a config is written out; every other key (a predicate's or a window's name)
 follows them in alphabetical order."""
+_STR = "tag:yaml.org,2002:str"
+_YAML_1_2 = VersionedResolver(version=(1, 2))
 
 
 class _Plain(yaml.SafeDumper):
     def ignore_aliases(self, data) -> bool:          # write a repeated value out, never as an anchor and an alias
         return True
+
+
+def _string(dumper: yaml.SafeDumper, value: str) -> yaml.ScalarNode:
+    """A string, quoted when YAML 1.2 (as ACES reads a config) would read it plain as another type: PyYAML writes
+    YAML 1.1, in which "1e3" and "0o17" are strings and so are written plain, and YAML 1.2 reads them as numbers."""
+    plain = _YAML_1_2.resolve(ScalarNode, value, (True, False))
+    return dumper.represent_scalar(_STR, value, style=None if plain == _STR else "'")
+
+
+_Plain.add_representer(str, _string)
+
+
+def _is_default(value, defaults: tuple) -> bool:
+    return any(value is d if d is None or isinstance(d, bool) else value == d for d in defaults)
+
+
+def _trimmed(entry, kind: str):
+    """A predicate, a window or the trigger without its keys at ACES's defaults (``ACES_DEFAULTS``); a predicate's
+    value bounds as ``BOUNDS`` writes them."""
+    if not isinstance(entry, dict):
+        return entry
+    out = {k: v for k, v in entry.items() if not (k in ACES_DEFAULTS[kind] and _is_default(v, ACES_DEFAULTS[kind][k]))}
+    for bound in BOUNDS if kind == "predicate" else ():
+        flag = f"{bound}_inclusive"
+        if out.get(bound) is None:
+            out.pop(bound, None)
+            out.pop(flag, None)
+            continue
+        if isinstance(out[bound], int) and not isinstance(out[bound], bool):
+            out[bound] = float(out[bound])
+        out[flag] = bool(out.get(flag))
+    return out
+
+
+def aces_form(data):
+    """A config, as read, without what ACES reads for nothing: ``LEFT_OUT``, and the keys at ACES's defaults
+    (``ACES_DEFAULTS``); with value bounds as ``BOUNDS`` writes them, and a trigger that names its predicate only as
+    that name."""
+    if not isinstance(data, dict):
+        return data
+    out = {k: v for k, v in data.items() if k not in LEFT_OUT}
+    for section in ("predicates", "patient_demographics"):
+        if isinstance(out.get(section), dict):
+            out[section] = {name: _trimmed(p, "predicate") for name, p in out[section].items()}
+    if isinstance(out.get("windows"), dict):
+        out["windows"] = {name: _trimmed(w, "window") for name, w in out["windows"].items()}
+    if isinstance(out.get("trigger"), dict):
+        trigger = _trimmed(out["trigger"], "trigger")
+        out["trigger"] = trigger["predicate"] if set(trigger) == {"predicate"} else trigger
+    return out
 
 
 def _ordered(x):
@@ -494,18 +565,19 @@ def _ordered(x):
 
 
 def canonical_config(text: str) -> str:
-    """A config written the way the item shows it: read as ACES reads it (YAML 1.2, ``ruamel.yaml`` safe), without
-    ``LEFT_OUT`` and comments, with the keys in one fixed order (``KEY_ORDER``) and one spelling of every value. Two
-    configs that differ only in how they were written are then the same text, and how one was written does not tell
-    who wrote it (the task's author or a system). A text that does not read as YAML stays as it is."""
+    """A config written the way the item shows it: read as ACES reads it (YAML 1.2, ``ruamel.yaml`` safe), in
+    ``aces_form`` (without comments, ``LEFT_OUT`` and the keys at ACES's defaults, value bounds as floats), with the
+    keys in one fixed order (``KEY_ORDER``), one spelling of every value, and a string that YAML 1.2 would read as
+    another type quoted. Two configs that differ only in these ways are the same text. Other ways of writing that
+    ACES reads the same stay apart (``or(a,b)`` and ``or(a, b)``, ``(None,0)`` and ``(None, 0)``), and so do the
+    names of predicates and windows (the module docstring, Blinding). A text that does not read as YAML stays as it
+    is."""
     try:
         data = ruamel.yaml.YAML(typ="safe", pure=True).load(text)
     except Exception:
         return text
-    if isinstance(data, dict):
-        data = {k: v for k, v in data.items() if k not in LEFT_OUT}
-    return yaml.dump(_ordered(data), Dumper=_Plain, sort_keys=False, default_flow_style=False, allow_unicode=True,
-                     width=4096)
+    return yaml.dump(_ordered(aces_form(data)), Dumper=_Plain, sort_keys=False, default_flow_style=False,
+                     allow_unicode=True, width=4096)
 
 
 def side_by_side(a: str, b: str) -> list[str]:
@@ -791,9 +863,11 @@ def _count(value) -> str:
 
 def config_markdown(item: dict) -> list[str]:
     """The item with a task's two configs side by side, and the counts of rows that only one of them gives."""
-    lines = ["Two configs of the task, A and B, both written the same way here: comments, `metadata` and "
-             "`description` left out, keys always in the same order. Rows marked `*` differ between them. Which "
-             "config follows the definition?", ""]
+    lines = ["Two configs of the task, A and B, both written the same way here: comments, `metadata`, "
+             "`description` and keys that ACES reads the same as their absence (such as `value_min: null` or "
+             "`static: false`) left out, keys always in the same order, a value bound written as a decimal number "
+             "with its `*_inclusive` as true or false (false: the bound itself is outside the range). Rows marked "
+             "`*` differ between them. Which config follows the definition?", ""]
     counts = item["counts"]
     if counts is None:
         lines += ["The rows they give are not known.", ""]

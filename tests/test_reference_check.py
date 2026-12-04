@@ -352,9 +352,59 @@ def _columns(section):
     return out
 
 
+# CENSORING with what ACES reads the same as its absence written out (es-aces 0.8.2, aces/config.py: the defaults of
+# PlainPredicateConfig, WindowConfig and EventConfig; a value bound's *_inclusive is read as a truth value)
+CENSORING_SPELLED = CENSORING.replace(
+    "  death:\n    code: MEDS_DEATH\n",
+    "  death:\n    code: MEDS_DEATH\n    value_min: null\n    value_max: null\n    value_min_inclusive: null\n"
+    "    value_max_inclusive: false\n    static: false\n").replace(
+    "trigger: admission\n", "trigger: {predicate: admission, every: null, until: null}\n").replace(
+    "    label: admission\n", "    label: admission\n    has: {}\n").replace(
+    "  adult:\n    start: end - 6570d\n",
+    "  adult:\n    label: null\n    index_timestamp: null\n    start: end - 6570d\n")
+assert CENSORING_SPELLED.count("null") == CENSORING.count("null") + 7 and "has: {}" in CENSORING_SPELLED
+HYPO_REF = (DEV / "meds_dev_hyponatremia" / "reference.yaml").read_text()
+
+
+def _yaml12(text):
+    """A config as ACES reads it (YAML 1.2)."""
+    from ruamel.yaml import YAML
+
+    return YAML(typ="safe", pure=True).load(text)
+
+
+def test_a_config_is_written_the_same_however_its_author_spelled_what_aces_reads_the_same():
+    # the MEDS-DEV reference writes value_min: null and value_max: 135, where a system may leave value_min out and
+    # write 135.0: a row marked for that would tell which config is the reference
+    text = rc.canonical_config(HYPO_REF)
+    respelled = HYPO_REF.replace("    value_min: null\n", "").replace("value_max: 135\n", "value_max: 135.0\n")
+    assert respelled != HYPO_REF and rc.canonical_config(respelled) == text
+    # a bound's *_inclusive is read as a truth value: no value is false; the item writes it out, since whether the
+    # bound itself counts is part of what the judge checks
+    assert rc.canonical_config(respelled.replace("    value_max_inclusive: False\n", "")) == text
+    assert "value_min" not in text and text.count("value_max: 135.0\n    value_max_inclusive: false\n") == 3
+    assert rc.canonical_config(CENSORING_SPELLED) == rc.canonical_config(CENSORING)
+    # what ACES reads otherwise stays apart
+    assert rc.canonical_config(HYPO_REF.replace("value_max_inclusive: False", "value_max_inclusive: True")) != text
+    assert rc.canonical_config(HYPO_REF.replace("value_max: 135\n", "value_max: 136\n")) != text
+    # the text reads back, as ACES reads it, as the config without what ACES reads for nothing
+    for path in sorted(DEV.glob("*/reference.yaml")) + sorted(DEV.glob("*/alternatives/*.yaml")):
+        assert _yaml12(rc.canonical_config(path.read_text())) == rc.aces_form(_yaml12(path.read_text())), path
+
+
+def test_a_string_that_yaml_1_2_reads_as_another_type_is_quoted():
+    # PyYAML writes YAML 1.1, where 1e3 or 0o17 is a string; ACES reads YAML 1.2, where they are numbers
+    config = ("predicates:\n  p1: {code: '1e3'}\n  '0o17': {code: '+.5'}\n  p3: {code: '1E3', value_min: 1}\n"
+              "  p4: {code: 'yes'}\ntrigger: p1\n")
+    text = rc.canonical_config(config)
+    assert _yaml12(text) == rc.aces_form(_yaml12(config))
+    assert _yaml12(text)["predicates"]["0o17"]["code"] == "+.5"
+
+
 @pytest.mark.demo_data
 def test_each_task_looked_at_ends_with_its_two_configs_side_by_side(tmp_path, runs):
-    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF)
+    # the config a correction takes is the systems' first, CENSORING_SPELLED, the same config as CENSORING
+    batch = _batch(tmp_path, runs, [CENSORING_SPELLED, CENSORING, HF_REF], task=HF)
     _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"}, counts=(12, "1-9", 0))
     out = tmp_path / "check"
     assert rc.main([str(batch), "--out", str(out), "--seed", "3"]) == 0
