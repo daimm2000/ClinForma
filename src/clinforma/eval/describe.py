@@ -390,7 +390,7 @@ def gate_table(runs: list[Run], labels: list[str]) -> dict:
         correct = [r for r in checked if r.status == "correct"]
         out[lab] = {
             "system": system,
-            "kind": "self-test" if system == "single" else "audit",
+            "kind": None if system is None else "self-test" if system == "single" else "audit",    # None: no run
             "runs": len(rs),
             "checked": len(checked),
             "not_checked": sum(is_checked(r) is False for r in rs),
@@ -478,16 +478,18 @@ def clarification_table(runs: list[Run], labels: list[str], tasks: dict[str, Tas
     return out
 
 
-def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, dict] | None) -> dict:
+def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, dict] | None,
+                           runs_below: int | None = None) -> dict:
     """The clarification measures as the confirmatory analysis computes them, on the runs it uses: one definition
     (``confirm.clarification``), so that the two reports give the same numbers (plan §3, §4, §6, §11).
 
-    The runs are those of ``confirm.select``: run indices below R (the R of ``lock.json`` once the batch is locked,
-    else the largest R whose cells are all settled, ``confirm.choose_runs``), and the task and run index pairs that
-    every system has. Only for a batch with one label per system single, fixed and adaptive; for any other batch
-    (an ablation) ``computed`` is False and ``reason`` says why. Means are floats with the exact fraction beside
-    them (``mean_exact``), as in confirm.json. The coverage records are those describe reads: the batch's own
-    ``coverage.jsonl``, which confirm reads, unless ``--coverage`` names another file.
+    The runs are those of ``confirm.select``: run indices below R (``runs_below``, at most the R of ``lock.json``;
+    else the lock's R once the batch is locked; else the largest R whose cells are all settled, ``confirm.choose_runs``;
+    ``confirm.given_runs``), and the task and run index pairs that every system has. Only for a batch with one label
+    per system single, fixed and adaptive; for any other batch (an ablation) ``computed`` is False and ``reason`` says
+    why. Means are floats with the exact fraction beside them (``mean_exact``), as in confirm.json. The coverage
+    records are those describe reads: the batch's own ``coverage.jsonl``, which confirm reads, unless ``--coverage``
+    names another file.
     """
     by_system: dict[str, set[str]] = defaultdict(set)
     for r in rows:
@@ -495,13 +497,12 @@ def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, d
     labels = tuple(next(iter(by_system[s])) for s in cf.SYSTEMS if len(by_system.get(s, ())) == 1)
     if sorted(by_system, key=str) != sorted(cf.SYSTEMS) or len(set(labels)) != len(cf.SYSTEMS):
         return {"computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
-    inputs = cf.read_batch(batch, labels)
-    lock_r = data_lock.lock_r(batch)
-    runs = lock_r or cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved)
+    runs, rule = cf.given_runs(runs_below, data_lock.lock_r(batch))
+    inputs = cf.read_batch(batch, labels, interim=runs_below == 1, runs=runs)
+    if runs is None:
+        runs, rule = inputs.runs, cf.SETTLED_RULE        # confirm.choose_runs, as read_batch chose it
     sel = cf.select(inputs.rows, labels, runs, inputs.crashed, inputs.unresolved)
-    return {"computed": True, "runs": runs,
-            "runs_rule": "R of the lock" if lock_r else "largest R whose cells are all settled",
-            **cf.jsonable(cf.clarification(sel, coverage))}
+    return {"computed": True, "runs": runs, "runs_rule": rule, **cf.jsonable(cf.clarification(sel, coverage))}
 
 
 # ---------------------------------------------------------------------------
@@ -530,9 +531,20 @@ def _n_specialists(row: dict) -> int | None:
     return None if by_role is None else sum(1 for role, n in by_role.items() if role.startswith(SPECIALIST) and n > 0)
 
 
+def _usd_list(rs: list[Run]) -> dict:
+    """The list-price dollars per run and in total, without the replays within a run (``confirm.spent``)."""
+    usd = [cf.spent(r.row, "usd_list") for r in rs]
+    return {**_quantiles(usd), "total": sum(x or 0.0 for x in usd)}
+
+
 def cost_table(runs: list[Run], labels: list[str]) -> dict:
     """Per label: tokens per run and their split into specialist calls and the rest, specialists called per task,
-    model and wall-clock seconds, calls and list-price dollars, as far as the rows hold them."""
+    model and wall-clock seconds, calls and list-price dollars, as far as the rows hold them.
+
+    Calls, model seconds and list-price dollars leave out the replies the run's cache replayed for a request the same
+    run had already made (``calls_spent``, ``llm_seconds_spent``, ``usd_list_spent``, read as confirm reads them,
+    ``confirm.spent``); a row without them (scored before they existed, or its trace unread) gives its metered
+    values, and ``cost_rows_metered`` counts those rows."""
     out = {}
     for lab, rs in _by_label(runs, labels).items():
         measure = _token_measure(rs)
@@ -560,15 +572,23 @@ def cost_table(runs: list[Run], labels: list[str]) -> dict:
                                      "min": min(task_means) if task_means else None,
                                      "max": max(task_means) if task_means else None,
                                      "tasks": len(task_means), "runs_missing": missing_specialists},
-            "llm_seconds": _quantiles(r.row.get("llm_seconds") for r in rs),
+            "llm_seconds": _quantiles(cf.spent(r.row, "llm_seconds") for r in rs),
             "seconds": _quantiles(r.row.get("seconds") for r in rs),
-            "calls": _quantiles(r.row.get("calls") for r in rs),
-            "usd_list": {**_quantiles(r.row.get("usd_list") for r in rs),
-                         "total": sum(r.row.get("usd_list") or 0.0 for r in rs)},
+            "calls": _quantiles(cf.spent(r.row, "calls") for r in rs),
+            "usd_list": _usd_list(rs),
+            "cost_rows_metered": sum(any(r.row.get(f) is None for f in cf.SPENT.values()) for r in rs),
             "runs_at_token_cap": sum(r.row.get("stopped") == "budget" for r in rs),
             "runs_without_a_call": sum(not r.row.get("calls") for r in rs),
         }
     return out
+
+
+def _metered_note(cost: dict, labels: list[str]) -> str:
+    """How many runs give their metered calls, model seconds and dollars (a row scored before the fields without
+    the replays existed); empty when none does."""
+    n = sum(cost[lab].get("cost_rows_metered", 0) for lab in labels)
+    return (f" ({n} run{'s' if n != 1 else ''} scored before that split, or without a readable trace, give "
+            f"{'their' if n != 1 else 'its'} metered values)") if n else ""
 
 
 # ---------------------------------------------------------------------------
@@ -773,8 +793,7 @@ def other_table(runs: list[Run], labels: list[str], gate: dict | None = None) ->
             "jaccard": _stat(r.row.get("jaccard") for r in rs if r.row.get("runs") and not overlap_withheld(r.row)),
             "jaccard_withheld": sum(bool(r.row.get("runs")) and overlap_withheld(r.row) for r in rs),
             "seconds": _quantiles(r.row.get("seconds") for r in rs),
-            "usd_list": {**_quantiles(r.row.get("usd_list") for r in rs),
-                         "total": sum(r.row.get("usd_list") or 0.0 for r in rs)},
+            "usd_list": _usd_list(rs),
             "usd_billed_total": sum(r.row.get("usd_billed") or 0.0 for r in rs),
         }
     return out
@@ -897,13 +916,18 @@ def label_order(batch: Path, rows: list[dict]) -> list[str]:
     return [lab for lab in order if lab in seen] + [lab for lab in seen if lab not in order]
 
 
-def task_folders(rows: list[dict], task_root: Path | None = None) -> dict[str, Path]:
-    """Per task id: its folder, from the rescoring's task root or from the first row's task set."""
-    out: dict[str, Path] = {}
+def task_folders(rows: list[dict], task_root: Path | None = None, heldout: bool = True) -> dict[str, Path]:
+    """Per task id: its folder, from the rescoring's task root or from the task set of the task's first row that
+    names one (a crash placeholder may name none, ``confirm.crash_placeholder``). Only in a held-out batch does a
+    task whose rows name no task set get a folder of the held-out set (``errors.task_folder``); in any other batch
+    it gets none, so that nothing under eval/tasks/heldout is looked at (CLAUDE.md hard rule 2)."""
+    sets: dict[str, str | None] = {}
     for r in rows:
-        if r["task_id"] not in out:
-            out[r["task_id"]] = task_root / r["task_id"] if task_root else task_folder(r.get("task_set"), r["task_id"])
-    return out
+        if sets.get(r["task_id"]) is None:
+            sets[r["task_id"]] = r.get("task_set")
+    if task_root:
+        return {t: task_root / t for t in sets}
+    return {t: task_folder(s, t) for t, s in sets.items() if s is not None or heldout}
 
 
 def read_tasks_yaml(folder: Path) -> dict:
@@ -937,21 +961,39 @@ def failing_patients(task: TaskFolder, final_config: str | None) -> set[int] | N
     return {int(s) for s in ev.hidden_diffs} if ev.runs else None
 
 
-def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: bool = True) -> dict:
-    """Every table of one batch, as plain data (the content of ``describe.json``)."""
+def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: bool = True,
+                   runs_below: int | None = None) -> dict:
+    """Every table of one batch, as plain data (the content of ``describe.json``).
+
+    The tables count the runs that confirm counts (``confirm.counted_rows``, plan §2 and §9): run indices below R,
+    the task and run index pairs that every system has, and a crashed cell as a failed run; ``selection`` says how
+    many were left out. A crashed cell without a saved state (``confirm.crash_placeholder``) counts in the outcome,
+    the gate, the groups and the other metrics, and in none of the tables of what a run did (questions, cost,
+    routing, decisions), whose values it does not have, as ``report.summarize_label`` counts it. When confirm counts
+    no run (no task keeps a run index for all three systems), every table is empty and ``selection`` says why.
+
+    ``runs_below`` gives R (1: run index 0 alone, as the slides read a folder that holds later run indices): only the
+    rows below it are read. By default R is the R of ``lock.json``, else the largest R whose cells are all settled.
+    ``n_rows`` counts the rows of scores.jsonl read (below the lock's R, and below ``runs_below``)."""
     batch = Path(batch)
     rows = load_rows(batch)
     if not rows:
         raise ValueError(f"no rows in {batch / 'scores.jsonl'}")
     every = len(rows)
     rows, lock_r = data_lock.confirmatory_rows(batch, rows)     # plan §2: run indices R and above are not used
+    beyond_lock = every - len(rows)
+    if runs_below is not None:
+        rows = [r for r in rows if cell(r)[2] < runs_below]
     if not rows:
-        raise ValueError(f"no rows below R = {lock_r} of {batch / data_lock.LOCK}")
+        raise ValueError(f"no rows below R = {lock_r} of {batch / data_lock.LOCK}" if lock_r else
+                         f"no rows below run index {runs_below} in {batch / 'scores.jsonl'}")
     heldout = is_heldout(rows, batch) or bool((rescore_info(batch) or {}).get("heldout"))
+    counted = cf.counted_rows(batch, runs=runs_below)          # plan §9: the runs that confirm counts (maybe none)
     labels = label_order(batch, rows)
-    runs = [Run(r, load_state(r.get("run_id"))) for r in rows]
+    runs = [Run(r, load_state(r.get("run_id"))) for r in counted.rows]
+    real = [r for r in runs if not r.row.get("no_row")]        # without crash placeholders: nothing of them is known
     root, _ = scored_against(batch)
-    folders = task_folders(rows, root)
+    folders = task_folders(counted.rows, root, heldout)
     loaded = {t: load_task(f) for t, f in folders.items() if f.is_dir()}
     sets = {f.parent: read_tasks_yaml(f) for f in folders.values()}
     tasks = {t: task_info(task, sets[folders[t].parent].get(t), reference_rows=aces) for t, task in loaded.items()}
@@ -966,19 +1008,21 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         "heldout": heldout,
         "labels": labels,
         "n_rows": len(rows),
+        "n_counted": len(counted.rows),
+        "selection": counted.record(heldout),
         "lock_r": lock_r,
-        "rows_beyond_lock": every - len(rows),
+        "rows_beyond_lock": beyond_lock,
         "n_without_state": sum(r.state is None for r in runs),
-        "tasks_not_found": sorted(set(folders) - set(loaded)),
+        "tasks_not_found": sorted({r["task_id"] for r in counted.rows} - set(loaded)),     # folder missing or unknown
         "tasks_yaml": bool(any(sets.values())),
         "coverage": str(cov_path.name) if cov is not None else None,
-        "rows_missing_fields": _missing_fields(rows),
+        "rows_missing_fields": _missing_fields([r for r in counted.rows if not r.get("no_row")]),
         "outcome": outcome_table(runs, labels),
         "gate": gate,
-        "clarification": clarification_table(runs, labels, tasks, cov, s2_reason),
-        "clarification_per_task": clarification_per_task(batch, rows, cov),
-        "cost": cost_table(runs, labels),
-        "routing": routing_table(runs, tasks),
+        "clarification": clarification_table(real, labels, tasks, cov, s2_reason),
+        "clarification_per_task": clarification_per_task(batch, rows, cov, runs_below),
+        "cost": cost_table(real, labels),
+        "routing": routing_table(real, tasks),
         "groups": groups_table(runs, labels, tasks),
         "decisions": None,
         "other": other_table(runs, labels, gate),
@@ -996,7 +1040,7 @@ def describe_batch(batch: str | Path, coverage: str | Path | None = None, aces: 
         showing = {(t, k): v for t, task in loaded.items() for k, v in showing_patients(task).items()}
         failing = {r.row["run_id"]: failing_patients(loaded[r.task_id], r.state.final_config)
                    for r in runs if r.state is not None and r.task_id in loaded and r.row.get("run_id")}
-        desc["decisions"] = decision_table(runs, labels, tasks, showing, failing, with_keys=not heldout)
+        desc["decisions"] = decision_table(real, labels, tasks, showing, failing, with_keys=not heldout)
     return desc
 
 
@@ -1054,10 +1098,18 @@ def _runs(items: list[list]) -> str:
 
 def markdown(desc: dict) -> str:
     labels = desc["labels"]
+    sel = desc.get("selection")
+    if sel and sel.get("computed"):
+        counted = f"{desc['n_counted']} runs counted, as confirm counts them, from {desc['n_rows']} score rows"
+    else:           # no cell selection (an ablation batch; or a file made before it existed): every row
+        counted = f"{desc['n_rows']} scored runs" + (", every row counted" if sel else "")
     out = [f"# Descriptive tables: {desc['batch']}", "",
-           f"{desc['n_rows']} scored runs, systems: {', '.join(labels)}. Counts only; no test is made here "
-           "(docs/analysis_plan.md §11)." + (HELDOUT_NOTE if desc["heldout"] else ""), ""]
+           f"{counted}; systems: {', '.join(labels)}. Counts only; no test is made here (docs/analysis_plan.md §11)."
+           + (HELDOUT_NOTE if desc["heldout"] else ""), ""]
     notes = []
+    chosen = cf.selection_note(desc.get("selection"))
+    if chosen:
+        notes.append(chosen)
     r, beyond = desc.get("lock_r"), desc.get("rows_beyond_lock") or 0
     if r is not None and (r < data_lock.MAX_RUNS or beyond):
         notes.append(f"R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2); {beyond} score "
@@ -1111,7 +1163,7 @@ def markdown(desc: dict) -> str:
     for lab in labels:
         g = desc["gate"][lab]
         m = g["before_after"]
-        rows.append([lab, g["kind"], g["checked"],
+        rows.append([lab, g["kind"] or "–", g["checked"],
                      *(f"{m[b]['correct']} / {m[b]['runs_but_wrong']} / {m[b]['failed']}" for b in STATUSES),
                      g["repaired"], g["regressed"],
                      _frac(g["wrong_final_passed"], g["wrong_final"]) + (f" ({g['wrong_final_unknown']} unknown)"
@@ -1203,11 +1255,13 @@ def markdown(desc: dict) -> str:
                    "Runs without a call"], rows)
     out += ["Token measure `spent`: the plan's measure (§3), without the replies the run's cache returned for a "
             "request the same run had already made; `metered`: every reply as metered (rows scored before the split "
-            "per role existed). Model seconds add up the model calls, which run in parallel in the adaptive graph's "
-            "proposals and in sequence in the fixed workflow.", ""]
+            "per role existed). Model seconds, calls and dollars leave out the same replays"
+            + _metered_note(desc["cost"], labels)
+            + ". Model seconds add up the model calls, which run in parallel in the adaptive graph's proposals and "
+            "in sequence in the fixed workflow.", ""]
 
     # Routing
-    out += ["## Routing (adaptive runs)", ""] + _routing_markdown(desc["routing"])
+    out += ["## Routing (adaptive runs)", ""] + _routing_markdown(desc["routing"], _no_adaptive_run(desc))
 
     # Groups
     out += ["## Groups", ""]
@@ -1297,19 +1351,26 @@ def _routing_totals(routing: dict) -> list[str]:
             for lab, tot in routing["totals"].items()]
 
 
-def _routing_markdown(routing: dict) -> list[str]:
+def _no_adaptive_run(desc: dict) -> str:
+    """What the routing section says without an adaptive run: with confirm's cell selection, the batch may still
+    hold adaptive runs that it does not count."""
+    counted = (desc.get("selection") or {}).get("computed")
+    return f"No adaptive run {'among the runs confirm counts' if counted else 'in this batch'}."
+
+
+def _routing_markdown(routing: dict, none: str = "No adaptive run in this batch.") -> list[str]:
     """The routing section: per task and run group (plan §11), or, for a held-out description (``_heldout_safe``),
-    the totals and counts alone."""
+    the totals and counts alone; ``none`` without an adaptive run (``_no_adaptive_run``)."""
     if "tasks" not in routing:
         if not routing["n_tasks"]:
-            return ["No adaptive run in this batch.", ""]
+            return [none, ""]
         counts = (f"- {routing['n_tasks']} tasks; tasks whose runs disagree: {routing['tasks_disagreeing']}; tasks "
                   f"without clinical areas in `tasks.yaml`: {routing['tasks_without_areas']}; areas that map to no "
                   f"profile: {routing['n_unmapped_areas']}")
         return (_routing_totals(routing) + [counts, "", f"The routing per task names held-out tasks: `--per-task` "
                                             f"writes it into {TASKS_MD}, for Howie's eyes only. " + ROUTING_RULE, ""])
     if not routing["tasks"]:
-        return ["No adaptive run in this batch.", ""]
+        return [none, ""]
     rows = []
     for e in routing["tasks"]:
         for g in e["groups"]:
@@ -1338,7 +1399,7 @@ def tasks_markdown(desc: dict) -> str:
     Howie's eyes only: ``main`` puts ``rows.FOR_HOWIE`` on its first line, and none of it is printed."""
     out = [f"# Per-task tables: {desc['batch']}", "",
            "The tasks behind the counts of describe.md, and the routing per task (docs/analysis_plan.md §11).", "",
-           "## Routing per task (adaptive runs)", ""] + _routing_markdown(desc["routing"])
+           "## Routing per task (adaptive runs)", ""] + _routing_markdown(desc["routing"], _no_adaptive_run(desc))
     runs = []
     for lab in desc["labels"]:
         o = desc["outcome"][lab]

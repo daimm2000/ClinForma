@@ -17,8 +17,8 @@ A score row also records what is needed to check the claims made about a batch f
   ``n_unmatched``). A must-ask decision counts as received when an answer the run logged contains the decision's
   sentence (plan §3), so a run whose user withheld every answer has recall 0;
 - the tokens per role, and what the run's trace says about the response cache (``calls_cached*``,
-  ``tokens_replayed_within_run``, ``tokens_spent``): a prompt repeated inside a run is answered from the cache
-  and metered again, although nothing was spent on it.
+  ``tokens_replayed_within_run``, ``tokens_spent``, ``calls_spent``, ``usd_list_spent``, ``llm_seconds_spent``):
+  a prompt repeated inside a run is answered from the cache and metered again, although nothing was spent on it.
 
 ``exclude_demo_spans`` gives a sensitivity variant of the metric (S1, plan §8): the demo rows of a subject whose
 prediction time lies in one of the given spans are left out of both the reference's and the config's demo rows
@@ -379,6 +379,9 @@ class Score(BaseModel):
     tokens_replayed_within_run: int | None = None   # tokens the within-run replays added to ``tokens``
     tokens_spent: int | None = None                 # ``tokens`` without them (the token measure of plan §3)
     tokens_spent_by_role: dict[str, int] | None = None   # ``tokens_by_role`` without each role's replays
+    calls_spent: int | None = None                  # ``calls`` without the within-run replays
+    usd_list_spent: float | None = None             # ``usd_list`` without them (the list price H3 reads)
+    llm_seconds_spent: float | None = None          # ``llm_seconds`` without them
     llm_retries: int | None = None                  # transient backend failures the client waited out and retried
     # per-patient diffs on hidden patients: never print these for held-out tasks
     details: dict = Field(default_factory=dict)
@@ -505,6 +508,8 @@ class CacheUse:
     tokens_replayed_within_run: int = 0  # tokens those replays added to the run's totals a second time
     llm_retries: int = 0                 # llm_retry records: transient failures the client waited out
     replayed_by_role: dict = field(default_factory=dict)   # role -> the replayed tokens of its calls
+    usd_replayed_within_run: float = 0.0       # the list price those replays added a second time
+    seconds_replayed_within_run: float = 0.0   # the model seconds those replays added a second time
 
     @property
     def calls_cached_cross_run(self) -> int:
@@ -544,6 +549,7 @@ def cache_use(trace: str | Path | None) -> CacheUse | None:
         return None
     seen: set[str] = set()
     cached = within = replayed = retries = 0
+    usd = seconds = 0.0
     by_role: dict[str, int] = {}
     for line in lines:
         try:
@@ -559,24 +565,34 @@ def cache_use(trace: str | Path | None) -> CacheUse | None:
                 cached += 1
                 if request in seen:
                     within += 1
-                    usage = rec.get("usage")
-                    tokens = usage.get("tokens") if isinstance(usage, dict) else None
-                    tokens = tokens if isinstance(tokens, int) else 0
+                    usage = rec.get("usage") if isinstance(rec.get("usage"), dict) else {}
+                    tokens = usage.get("tokens")
+                    tokens = tokens if isinstance(tokens, int) and not isinstance(tokens, bool) else 0
                     replayed += tokens
+                    usd += _amount(usage.get("usd_list"))
+                    seconds += _amount(usage.get("seconds"))
                     role = str(rec.get("role") or "?")
                     by_role[role] = by_role.get(role, 0) + tokens
             seen.add(request)
-    return CacheUse(cached, within, replayed, retries, by_role)
+    return CacheUse(cached, within, replayed, retries, by_role, usd, seconds)
 
 
-def _cache_fields(cache: CacheUse | None, tokens: int, by_role: dict[str, int] | None = None) -> dict:
+def _amount(value) -> float:
+    """A price or a duration from a trace record; 0 for anything that is not a number."""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def _cache_fields(cache: CacheUse | None, total: dict, by_role: dict[str, int] | None = None) -> dict:
     """The Score fields about the response cache: all None when the run's trace could not be read.
 
-    ``tokens_spent_by_role`` is the meter's tokens per role (``by_role``) without each role's replays within the
-    run; their sum is ``tokens_spent`` when the meter and the trace agree."""
+    ``total`` is the meter's total (``state.usage["total"]``). The ``*_spent`` fields are its tokens, calls, list
+    price and model seconds without the replays within the run, which the meter counts a second time: every replay is
+    one metered call. ``tokens_spent_by_role`` is the meter's tokens per role (``by_role``) without each role's
+    replays; their sum is ``tokens_spent`` when the meter and the trace agree."""
     if cache is None:
         return dict.fromkeys(("calls_cached", "calls_cached_within_run", "calls_cached_cross_run",
-                              "tokens_replayed_within_run", "tokens_spent", "llm_retries", "tokens_spent_by_role"))
+                              "tokens_replayed_within_run", "tokens_spent", "llm_retries", "tokens_spent_by_role",
+                              "calls_spent", "usd_list_spent", "llm_seconds_spent"))
     by_role = by_role or {}
     return {
         "tokens_spent_by_role": {role: n - cache.replayed_by_role.get(role, 0) for role, n in by_role.items()},
@@ -584,18 +600,34 @@ def _cache_fields(cache: CacheUse | None, tokens: int, by_role: dict[str, int] |
         "calls_cached_within_run": cache.calls_cached_within_run,
         "calls_cached_cross_run": cache.calls_cached_cross_run,
         "tokens_replayed_within_run": cache.tokens_replayed_within_run,
-        "tokens_spent": tokens - cache.tokens_replayed_within_run,
+        "tokens_spent": total.get("tokens", 0) - cache.tokens_replayed_within_run,
+        "calls_spent": total.get("calls", 0) - cache.calls_cached_within_run,
+        "usd_list_spent": round(total.get("usd_list", 0.0) - cache.usd_replayed_within_run, 6),
+        "llm_seconds_spent": round(total.get("seconds", 0.0) - cache.seconds_replayed_within_run, 2),
         "llm_retries": cache.llm_retries,
     }
 
 
-def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Span] | None = None) -> Score:
+CRASHED = ("the run crashed in system code before its process wrote a score: failed, whatever its last config "
+           "earned (analysis plan §9)")
+
+
+def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Span] | None = None, *,
+              crashed: bool = False, before_audit: bool = True) -> Score:
     """Score one finished run against its task folder.
 
     ``exclude_demo_spans`` scores the sensitivity variant of ``prepare``; the default is the strict metric.
+
+    ``crashed`` scores the saved state of a run that crashed in system code before its process wrote a score
+    (failure class ``crash_system``, which ``confirm.read_batch`` scores this way). Such a run is failed and not
+    correct whatever its last config earned (plan §9), so its final config is not evaluated; its questions, its cost
+    and its status before the audit are scored as for any run. With ``before_audit`` False that status is not
+    evaluated either, and nothing is evaluated on the demo data: for a folder scored on the full data, whose statuses
+    the demo data must never give. An audited crashed run then has no ``pre_audit_status`` (None), which the analysis
+    counts as failed before the audit; one never audited is failed before and after.
     """
-    te = prepare(task, exclude_demo_spans)
-    fin = evaluate_config(te, state.final_config)
+    te = prepare(task, exclude_demo_spans) if not crashed or before_audit else None
+    fin = ConfigEval(runs=False, error=CRASHED) if crashed else evaluate_config(te, state.final_config)
     asked = [q.draft.key for q in state.questions]
     answers = [q.answer for q in state.questions]
     matched, recall, precision = clarification(task, asked, answers)
@@ -614,33 +646,39 @@ def score_run(task: TaskFolder, state: RunState, exclude_demo_spans: Iterable[Sp
     first = first_audited_config(state)
     if not audited:
         pre = fin
+    elif te is None:
+        pre = None                                  # a crashed run in a folder scored on the full data: unknown
     elif first is not None:
         pre = evaluate_config(te, first)
     else:
         pre = ConfigEval(runs=False, error="the first audited config was not saved")
-    pre_ok = pre.correct
+    pre_ok = None if pre is None else pre.correct
 
     tot = (state.usage or {}).get("total", {})
+    ref = te.ref_demo if te is not None else Counter()
     return Score(
         task_id=task.task_id, system=state.system, run_id=state.run_id, run_index=state.run_index,
         status=fin.status, correct=fin.correct, runs=fin.runs, demo_equal=fin.demo_equal, hidden_equal=fin.hidden_equal,
         jaccard=fin.jaccard, demo_rows=fin.demo_rows, demo_positive=fin.demo_positive,
         hidden_runs=fin.hidden_runs, hidden_pass=fin.hidden_pass,
-        ref_rows=sum(te.ref_demo.values()), ref_positive=sum(n for (_, _, lab), n in te.ref_demo.items() if lab),
-        hidden_failed=fin.hidden_failed, error=fin.error or state.error, run_error=state.error,
-        demo_spans_excluded=len(te.excluded), ref_rows_excluded=te.ref_rows_excluded,
+        ref_rows=sum(ref.values()), ref_positive=sum(n for (_, _, lab), n in ref.items() if lab),
+        hidden_failed=fin.hidden_failed, error=(state.error or fin.error) if crashed else (fin.error or state.error),
+        run_error=state.error,
+        demo_spans_excluded=len(te.excluded) if te is not None else 0,
+        ref_rows_excluded=te.ref_rows_excluded if te is not None else 0,
         demo_rows_excluded=fin.demo_rows_excluded,
         must_ask=[m.key for m in task.must_ask], asked=asked, asked_matched=matched,
         n_questions=len(asked), n_rejected=len(state.rejected_questions), recall=recall, precision=precision,
         **question_credit(task, asked, matched, answers),
         audit_n=audit_n, audit_agree=audit_agree, pre_audit_correct=pre_ok,
         repaired=(not pre_ok) and fin.correct, regressed=pre_ok and not fin.correct,
-        repair_rounds=state.repair_rounds, audited=audited, pre_audit_status=pre.status,
-        pre_audit_hidden_runs=pre.hidden_runs, pre_audit_hidden_pass=pre.hidden_pass,
+        repair_rounds=state.repair_rounds, audited=audited, pre_audit_status=None if pre is None else pre.status,
+        pre_audit_hidden_runs=None if pre is None else pre.hidden_runs,
+        pre_audit_hidden_pass=None if pre is None else pre.hidden_pass,
         tokens_in=tot.get("input_tokens", 0), tokens_out=tot.get("output_tokens", 0), tokens=tot.get("tokens", 0),
         calls=tot.get("calls", 0), usd_list=tot.get("usd_list", 0.0), usd_billed=tot.get("usd_billed", 0.0),
         seconds=round(state.seconds, 2), llm_seconds=round(tot.get("seconds", 0.0), 2), stopped=state.stopped,
         tokens_by_role=role_tokens(state.usage), n_specialists=n_specialists(state.usage),
-        **_cache_fields(cache_use(trace_file(state)), tot.get("tokens", 0), role_tokens(state.usage)),
+        **_cache_fields(cache_use(trace_file(state)), tot, role_tokens(state.usage)),
         details={"hidden_diffs": {str(k): v for k, v in fin.hidden_diffs.items()}},
     )

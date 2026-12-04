@@ -17,6 +17,7 @@ from clinforma.eval.mutation import mutants
 from clinforma.eval.scorer import (
     SPECIALIST_ROLE,
     Score,
+    _cache_fields,
     cache_use,
     clarification,
     evaluate_config,
@@ -152,6 +153,39 @@ def test_a_run_that_was_never_audited_has_its_final_config_as_its_pre_audit_conf
     s = score_run(task, state(task, None, status="failed", stopped="error", error="LLMError: gave up"))
     assert s.audited is False and s.pre_audit_status == "failed"
     assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, False, False)
+
+
+def test_a_crashed_run_is_scored_from_its_saved_state_and_counts_as_failed(task, wrong_config):
+    """A run that crashed in system code before its process wrote a score (crash_system) is scored from its saved
+    state: its questions and its cost as for any run, failed and not correct whatever its last config earned (plan
+    §9). For a folder scored on the full data (``before_audit=False``) nothing is evaluated on the demo data, so an
+    audited crashed run has no status before the audit."""
+    st = state(task, task.reference_yaml, status="failed", stopped="crash", error="KeyError: 'x'",
+               pre_audit_config=wrong_config, usage={"total": {"tokens": 50, "calls": 2}},
+               questions=[answered("outcome.boundary", task.hidden_spec.fields["outcome.boundary"].note)])
+    s = score_run(task, st, crashed=True, before_audit=False)
+    assert (s.status, s.correct, s.runs) == ("failed", False, False)
+    assert s.audited is True and s.pre_audit_status is None and s.pre_audit_correct is None
+    assert s.recall == pytest.approx(1 / 3) and s.asked_received == ["outcome.boundary"]
+    assert s.tokens == 50 and s.calls == 2 and s.run_error == "KeyError: 'x'" and s.error == "KeyError: 'x'"
+    assert s.ref_rows == 0 and s.jaccard is None and s.demo_equal is None          # nothing was evaluated
+    never = score_run(task, state(task, task.reference_yaml, status="failed", stopped="crash"), crashed=True,
+                      before_audit=False)
+    assert never.audited is False and never.pre_audit_status == "failed"          # failed before and after
+
+
+@pytest.mark.demo_data
+def test_a_crashed_run_keeps_the_status_of_its_first_audited_config(task, wrong_config):
+    st = state(task, task.reference_yaml, status="failed", stopped="crash", pre_audit_config=wrong_config)
+    s = score_run(task, st, crashed=True)
+    assert (s.status, s.correct) == ("failed", False)            # its final config would be correct: not evaluated
+    assert s.pre_audit_status == "runs_but_wrong" and s.pre_audit_correct is False
+    assert (s.repaired, s.regressed) == (False, False)
+    s = score_run(task, state(task, wrong_config, status="failed", stopped="crash",
+                              pre_audit_config=task.reference_yaml), crashed=True)
+    assert s.pre_audit_status == "correct" and (s.repaired, s.regressed) == (False, True)
+    never = score_run(task, state(task, task.reference_yaml, status="failed", stopped="crash"), crashed=True)
+    assert never.audited is False and never.pre_audit_status == "failed"
 
 
 @pytest.mark.demo_data
@@ -340,6 +374,38 @@ def test_cache_use_reads_what_the_llm_client_writes(tmp_path):
     assert use.tokens_replayed_within_run == a.usage.tokens and use.llm_retries == 0
 
 
+class _Priced(FakeBackend):
+    """A backend whose every reply costs 0.01 dollars at list price and 7 model seconds."""
+
+    def call(self, *a, **k):
+        reply = super().call(*a, **k)
+        reply.usage.usd_list, reply.usage.seconds = 0.01, 7.0
+        return reply
+
+
+def test_spent_cost_leaves_out_the_replays_within_the_run_as_tokens_spent_does(tmp_path):
+    """A reply replayed from the cache inside the run is metered again with its first call's price, seconds and call
+    count; ``usd_list_spent``, ``calls_spent`` and ``llm_seconds_spent`` leave it out, as ``tokens_spent`` does."""
+    schema = {"title": "Reply", "type": "object"}
+    client = LLMClient(LLMConfig(provider="fake", model="fake"), trace=Trace(tmp_path / "run"),
+                       cache_root=tmp_path / "cache", backend=_Priced([{"x": 1}, {"x": 2}]), retry_delays=())
+    client.call_raw("implementer", "system", "prompt A", schema)
+    client.call_raw("implementer", "system", "prompt A", schema)   # the same request again: a replay within the run
+    client.call_raw("implementer", "system", "prompt B", schema)
+    usage = client.budget.to_dict()
+    tot = usage["total"]
+    assert (tot["calls"], tot["usd_list"], tot["seconds"]) == (3, pytest.approx(0.03), pytest.approx(21.0))
+    use = cache_use(tmp_path / "run" / "trace.jsonl")
+    assert use.usd_replayed_within_run == pytest.approx(0.01) and use.seconds_replayed_within_run == pytest.approx(7.0)
+    fields = _cache_fields(use, tot, role_tokens(usage))
+    assert fields["calls_spent"] == 2
+    assert fields["usd_list_spent"] == pytest.approx(0.02) and fields["llm_seconds_spent"] == pytest.approx(14.0)
+    assert fields["tokens_spent"] == tot["tokens"] - use.tokens_replayed_within_run
+    # without a trace the spent cost is unknown, not the metered cost
+    none = _cache_fields(None, tot, role_tokens(usage))
+    assert (none["calls_spent"], none["usd_list_spent"], none["llm_seconds_spent"]) == (None, None, None)
+
+
 def test_trace_file_prefers_the_run_folder_and_falls_back_to_the_runs_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
     st = RunState(run_id="r9", system="single", request="q", spec=TaskSpec(request="q"))
@@ -364,10 +430,12 @@ def test_score_reports_cache_use_tokens_spent_and_tokens_by_role(task, tmp_path)
     # the auditor's replay is taken off the auditor; the specialist's reply came from an earlier process
     assert s.tokens_spent_by_role == {"auditor": 100, "specialist:lab": 40}
     assert sum(s.tokens_spent_by_role.values()) == s.tokens_spent
+    assert s.calls_spent == 2 and s.usd_list_spent == 0.0 and s.llm_seconds_spent == 0.0
     # without a trace the cache use is unknown, not zero
     s = score_run(task, state(task, task.reference_yaml, usage=usage))
     assert (s.calls_cached, s.calls_cached_within_run, s.calls_cached_cross_run, s.tokens_replayed_within_run,
-            s.tokens_spent, s.llm_retries, s.tokens_spent_by_role) == (None,) * 7
+            s.tokens_spent, s.llm_retries, s.tokens_spent_by_role, s.calls_spent, s.usd_list_spent,
+            s.llm_seconds_spent) == (None,) * 10
     assert s.tokens == 240 and s.tokens_by_role == {"auditor": 200, "specialist:lab": 40}
 
 

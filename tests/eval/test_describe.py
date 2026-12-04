@@ -1,6 +1,9 @@
+import errno
 import json
+import os
 import shutil
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
@@ -305,6 +308,22 @@ def test_cost_table():
     assert a["measure"] == "metered" and a["tokens"]["mean"] == 70
     assert a["specialist_tokens"]["mean"] == 15 and a["other_tokens"]["mean"] == 55
     assert a["specialists_per_task"]["mean"] == 0.5 and a["runs_without_a_call"] == 1
+
+
+def test_calls_model_seconds_and_price_leave_out_the_replays_within_the_run():
+    """``calls_spent``, ``llm_seconds_spent`` and ``usd_list_spent`` are read as confirm reads them; a row scored
+    before they existed gives its metered values, and the rows that did are counted."""
+    runs = [
+        run("fixed", "t1", 0, "correct", calls=10, calls_spent=6, llm_seconds=90.0, llm_seconds_spent=50.0,
+            usd_list=0.3, usd_list_spent=0.2, audited=False),
+        run("fixed", "t2", 0, "correct", calls=4, llm_seconds=30.0, usd_list=0.1, audited=False),     # an older row
+    ]
+    c = describe.cost_table(runs, ["fixed"])["fixed"]
+    assert (c["calls"]["mean"], c["llm_seconds"]["mean"]) == (5.0, 40.0)
+    assert c["usd_list"]["mean"] == pytest.approx(0.15) and c["usd_list"]["total"] == pytest.approx(0.3)
+    assert c["cost_rows_metered"] == 1
+    o = describe.other_table(runs, ["fixed"])["fixed"]
+    assert o["usd_list"]["total"] == pytest.approx(0.3)
 
 
 # ---------------------------------------------------------------------------
@@ -647,9 +666,11 @@ def test_describe_and_confirm_give_the_same_clarification_measures(tmp_path, mon
         assert d["unscorable_questions"] == c["unscorable_questions"] and d["runs"] == c["runs"]
     single = per_task["systems"]["single"]
     assert single["recall_any_key"]["mean_exact"] == "5/8"      # (3/4 + 1 + 0 + 3/4) / 4 over tasks
-    assert desc["clarification"]["single"]["recall_any_key"]["mean"] == 0.5     # per run, every scored run: kept
-    assert single["unscorable_questions"] == 7                  # runs of H2; every scored run gives 11
-    assert desc["clarification"]["single"]["coverage"]["unscorable"]["sum"] == 11
+    # per run, over the runs confirm counts (run index 2 of t00 is beyond R = 2): 4 of 7 runs with a recall
+    assert desc["clarification"]["single"]["recall_any_key"]["mean"] == pytest.approx(4 / 7)
+    assert single["unscorable_questions"] == 7                  # runs of H2; every counted run gives 10
+    assert desc["clarification"]["single"]["coverage"]["unscorable"]["sum"] == 10
+    assert desc["selection"]["rows_beyond_r"] == 3 and desc["n_counted"] == 30 and desc["n_rows"] == 33
     md, cmd = (batch / describe.DESCRIBE_MD).read_text(), (batch / "confirm.md").read_text()
     assert "| single | 7 | 62.5% (4 tasks) | 31.2% (4 tasks) | 37.5% (4 tasks) | 7 |" in md
     assert "| single | 62.5% |" in cmd and "| 31.2% (4 tasks) |" in cmd and "| 37.5% (" in cmd and " | 7 |" in cmd
@@ -698,18 +719,212 @@ def test_after_a_lock_with_r_below_3_the_tables_hold_the_run_indices_below_r(tmp
         describe.markdown(desc))
 
 
+def _row(lab, task, status="correct", i=0, **kw):
+    r = {"system": lab, "label": lab, "task_id": task, "run_index": i, "run_id": f"{lab}-{task}-{i}", "status": status,
+         "correct": status == "correct", "runs": status != "failed", "recall": None, "must_ask": [], "n_questions": 0,
+         "tokens_spent": 1000, "usd_list": 0.01, "audited": True, "pre_audit_status": status, "task_set": "no-tasks"}
+    r.update(kw)
+    return r
+
+
+def test_describe_counts_the_runs_confirm_counts(tmp_path, monkeypatch, capsys):
+    """Plan §9: a task and run index pair without a cell of every system is out of every table, and so is a task that
+    keeps no run index; a crashed cell is a failed run, failed before and after the audit; the description records
+    how many were left out, and confirm counts the same runs."""
+    from clinforma.eval import confirm
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, "a") for lab in labs] + [_row("single", "b"), _row("fixed", "b", "runs_but_wrong")]
+    rows += [_row("single", "c", "runs_but_wrong"), _row("adaptive", "c")]
+    batch = tmp_path / "dev-selection"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    attempts = [{"label": "adaptive", "task_id": "b", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": "fixed", "task_id": "c", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "gone"}]
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    desc = describe.describe_batch(batch, aces=False)
+    sel = desc["selection"]
+    assert (sel["runs"], sel["dropped_pairs"], sel["left_out_tasks"], sel["rows_dropped"]) == (1, 1, 1, 2)
+    assert (sel["crash_from_state"], sel["crash_without_state"], sel["runs_counted"]) == (0, 1, 6)
+    assert sel["dropped"] == [["b", 0, ["adaptive"]]] and sel["left_out"] == ["b"]
+    assert desc["n_rows"] == 7 and desc["n_counted"] == 6
+    assert {lab: desc["outcome"][lab]["runs"] for lab in labs} == {"single": 2, "fixed": 2, "adaptive": 2}
+    fixed = desc["outcome"]["fixed"]
+    assert (fixed["correct"], fixed["runs_but_wrong"], fixed["failed"], fixed["system_failures"]) == (1, 0, 1, 1)
+    assert desc["gate"]["fixed"]["before_after"]["failed"]["failed"] == 1        # failed before and after the audit
+    assert "rows_missing_fields" in desc and "audited" not in desc["rows_missing_fields"]
+    md = describe.markdown(desc)
+    assert "6 runs counted, as confirm counts them, from 7 score rows" in md
+    assert ("1 task and run index pair without a cell of every system dropped (2 rows): b run 0 (no cell for "
+            "adaptive)") in md and "1 task left out: b" in md
+    assert "1 crashed cell counted as a failed run (0 scored from its saved state, 1 without one" in md
+    assert confirm.main([str(batch), "--interim"]) == 0
+    capsys.readouterr()
+    acc = json.loads((batch / "confirm_interim.json").read_text())["secondary"]["accuracy"]
+    for lab in labs:
+        assert (acc[lab]["runs"], acc[lab]["failed"]) == (desc["outcome"][lab]["runs"], desc["outcome"][lab]["failed"])
+
+
+def test_a_crashed_cell_without_a_state_counts_in_the_outcome_and_the_gate_only(tmp_path, monkeypatch):
+    """A crashed cell whose saved state is gone is a failed run (plan §9), and nothing else of it is known: it counts
+    in the outcome and the gate, and in none of the tables of what a run did (questions, cost, routing), as
+    report.summarize_label counts such a cell."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    more = dict(tokens_spent_by_role={"planner": 1000}, calls=3, n_questions=2, n_unmatched=0)
+    rows = [_row(lab, t, **more) for lab in labs for t in ("a", "b") if (lab, t) != ("fixed", "b")]
+    batch = tmp_path / "dev-crash"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    crash = {"label": "fixed", "task_id": "b", "run_index": 0, "attempt": 1, "class": "crash_system", "run_id": "gone"}
+    (batch / "attempts.jsonl").write_text(json.dumps(crash) + "\n")
+    desc = describe.describe_batch(batch, aces=False)
+    fixed = desc["outcome"]["fixed"]
+    assert (fixed["runs"], fixed["failed"], fixed["system_failures"]) == (2, 1, 1)
+    assert desc["gate"]["fixed"]["before_after"]["failed"]["failed"] == 1
+    cost = desc["cost"]["fixed"]
+    assert (cost["runs"], cost["measure"], cost["runs_without_a_call"], cost["tokens"]["n"]) == (1, "spent", 0, 1)
+    clar = desc["clarification"]["fixed"]
+    assert clar["runs_underspecified"] + clar["runs_fully_specified"] == 1
+    assert (clar["questions"], clar["unmatched"]["missing"]) == (2, 0)
+    assert desc["cost"]["single"]["runs"] == 2 and desc["selection"]["crash_without_state"] == 1
+
+
+def test_runs_below_one_describes_run_zero_alone(tmp_path, monkeypatch):
+    """The slides read a folder that holds later run indices as run 0 alone (plan §2): describe_batch with
+    ``runs_below`` 1 reads the rows of run 0 only, and counts the runs of run 0 that confirm counts."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, t) for lab in labs for t in ("a", "b")]
+    rows += [_row(lab, t, "failed", i=1, usd_list=9.0) for lab in labs for t in ("a", "b")]
+    batch = tmp_path / "dev-two-runs"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    both = describe.describe_batch(batch, aces=False)
+    assert both["n_rows"] == 12 and both["selection"]["runs"] == 2 and both["outcome"]["fixed"]["failed"] == 2
+    run0 = describe.describe_batch(batch, aces=False, runs_below=1)
+    assert (run0["n_rows"], run0["n_counted"], run0["rows_beyond_lock"]) == (6, 6, 0)
+    assert (run0["selection"]["runs"], run0["selection"]["runs_rule"]) == (1, "given")
+    assert {lab: (run0["outcome"][lab]["runs"], run0["outcome"][lab]["failed"]) for lab in labs} == dict.fromkeys(
+        labs, (2, 0))
+    assert run0["cost"]["fixed"]["usd_list"]["mean"] == pytest.approx(0.01)
+
+
+def _heldout_set_refused(monkeypatch) -> list[str]:
+    """Every look under eval/tasks/heldout from now on is refused (PermissionError) and recorded, so that a test can
+    show that nothing there was touched, and nothing there is read even when the code under test would."""
+    heldout = str(REPO_ROOT / "eval" / "tasks" / "heldout")
+    touched: list[str] = []
+    for name in ("stat", "open", "read_text", "iterdir", "glob", "rglob"):
+        def spy(self, *args, _name=name, _orig=getattr(Path, name), **kwargs):
+            if str(self) == heldout or str(self).startswith(heldout + os.sep):
+                touched.append(f"{_name} {self}")
+                raise PermissionError(errno.EACCES, "the held-out task set (CLAUDE.md hard rule 2)", str(self))
+            return _orig(self, *args, **kwargs)
+        monkeypatch.setattr(Path, name, spy)
+    return touched
+
+
+def test_a_dev_batch_never_looks_for_a_task_folder_in_the_heldout_set(tmp_path, monkeypatch, capsys):
+    """Hard rule 2: a batch that is not held-out never resolves a task folder to eval/tasks/heldout. A task without
+    any score row (every system crashed before saving a state) gets the task set of the batch's config, and without
+    one no task folder at all: only in a held-out batch does a row without a task set mean the held-out set."""
+    from clinforma.eval import confirm, errors
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, t) for lab in labs for t in ("a", "b")]
+    batch = tmp_path / "dev-crashed-task"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    crashes = [{"label": lab, "task_id": "c", "run_index": 0, "attempt": 1, "class": "crash_system",
+                "run_id": f"gone-{lab}"} for lab in labs]
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in crashes))
+    touched = _heldout_set_refused(monkeypatch)
+    desc = describe.describe_batch(batch, aces=False)
+    assert desc["n_counted"] == 9 and desc["outcome"]["fixed"]["failed"] == 1
+    assert "c" in desc["tasks_not_found"]                        # its folder is not known: in no group
+    assert describe.main([str(batch), "--no-aces"]) == 0
+    assert errors.main([str(batch), "--allow-missing"]) == 0 and confirm.main([str(batch)]) == 0
+    capsys.readouterr()
+    assert touched == []
+    assert all(f.parent.name != "heldout" for f in describe.task_folders(
+        [confirm.crash_placeholder(("fixed", "c", 0), "fixed", None)], heldout=False).values())
+    # with the task set of the batch's config, a placeholder carries it
+    (batch / "config.resolved.yaml").write_text("task_set: dev\n")
+    placeholders = [r for r in confirm.counted_rows(batch).rows if r.get("no_row")]
+    assert len(placeholders) == 3 and {r["task_set"] for r in placeholders} == {"dev"}
+    assert describe.task_folders(placeholders, heldout=False)["c"] == REPO_ROOT / "eval" / "tasks" / "dev" / "c"
+    describe.describe_batch(batch, aces=False)
+    assert touched == []
+
+
+def test_without_a_run_that_confirm_counts_describe_gives_the_selection_and_empty_tables(tmp_path, monkeypatch,
+                                                                                        capsys):
+    """Plan §9: with no task that keeps a run index for all three systems, confirm counts no run, and neither do the
+    tables; the description is still written, with the selection note that says every task was left out."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row("single", "a"), _row("fixed", "b"), _row("adaptive", "c", "runs_but_wrong")]
+    batch = tmp_path / "dev-no-shared-task"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    desc = describe.describe_batch(batch, aces=False)
+    assert (desc["n_rows"], desc["n_counted"]) == (3, 0)
+    assert (desc["selection"]["runs_counted"], desc["selection"]["left_out_tasks"]) == (0, 3)
+    assert all(desc["outcome"][lab]["runs"] == 0 and desc["cost"][lab]["runs"] == 0 for lab in labs)
+    assert describe.main([str(batch), "--no-aces"]) == 0
+    capsys.readouterr()
+    md = (batch / describe.DESCRIBE_MD).read_text()
+    assert "0 runs counted, as confirm counts them, from 3 score rows" in md and "3 tasks left out: a, b, c." in md
+    assert "## Outcome" in md and "No adaptive run among the runs confirm counts." in md    # c's run is not counted
+    assert desc["gate"]["single"]["kind"] is None and "| single | – | 0 |" in md            # no run: no check
+    held = tmp_path / "heldout-no-shared-task"                    # counts only: no task named
+    shutil.copytree(batch, held, ignore=shutil.ignore_patterns("describe.*"))
+    assert describe.main([str(held), "--no-aces", fulldata.PREVIEW_OPTION]) == 0
+    printed = capsys.readouterr().out
+    assert "3 tasks left out." in printed and "a, b, c" not in printed
+
+
+def test_a_runs_below_above_the_r_of_the_lock_describes_the_run_indices_below_the_lock(tmp_path, monkeypatch):
+    """Plan §2: the rows below the lock's R are read, and the runs counted are those of the same run indices: the R
+    given, at most the lock's, as the selection's rule says."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, t) for lab in labs for t in ("a", "b")] + [_row(lab, t, i=1) for lab in labs for t in ("a", "b")]
+    batch = tmp_path / "dev-locked"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "R": 1}))
+    desc = describe.describe_batch(batch, aces=False, runs_below=2)
+    assert (desc["n_rows"], desc["n_counted"], desc["lock_r"]) == (6, 6, 1)
+    assert (desc["selection"]["runs"], desc["selection"]["runs_rule"]) == (1, "given 2, at most the R of the lock")
+    assert sum(o["runs"] for o in desc["outcome"].values()) == 6
+    assert (desc["clarification_per_task"]["runs"], desc["clarification_per_task"]["runs_rule"]) == (
+        1, "given 2, at most the R of the lock")
+
+
 def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, monkeypatch):
     monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
     batch = _clarification_fixture(tmp_path, labels=("single", "fixed", "single"))      # two systems, one label
     desc = describe.describe_batch(batch, aces=False)
     assert desc["clarification_per_task"] == {
         "computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    md = describe.markdown(desc)
     assert ("The clarification measures of the analysis are not computed: the batch does not have one label per "
-            "system single, fixed and adaptive.") in describe.markdown(desc)
+            "system single, fixed and adaptive.") in md
+    # no cell selection either (an ablation batch): the first line says every row is counted, not confirm's cells
+    assert f"{desc['n_rows']} scored runs, every row counted; systems:" in md
+    assert "as confirm counts them" not in md and "Every row is counted, not the cells confirm keeps" in md
 
 
 @pytest.mark.demo_data
 def test_describe_reads_rows_scored_before_the_newer_fields(tmp_path):
+    # the gate's checked runs come from the saved states, as in the m8f fixture
+    if not runs_dir().is_dir():
+        pytest.skip("no saved runs (results/runs)")
+    if any(not (runs_dir() / r["run_id"] / "state.json").is_file() for r in read_rows(M8F)):
+        pytest.skip("saved runs of dev-m8f are missing")
     batch = tmp_path / "dev-m8f-old"
     batch.mkdir()
     for name in ("scores.jsonl", "config.resolved.yaml"):

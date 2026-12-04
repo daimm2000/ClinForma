@@ -77,10 +77,13 @@ def _tool(tool_main, args: list[str], preview: list[str]) -> int:
     return tool_main(args)
 
 
-def analysed(folder, rs, full=True, demo_preview=False):
-    """A batch folder with its analysis outputs, made by the tools themselves (no model call, no run state)."""
+def analysed(folder, rs, full=True, demo_preview=False, attempts=()):
+    """A batch folder with its analysis outputs, made by the tools themselves (no model call, no run state);
+    ``attempts`` gives it the batch runner's attempt log."""
     folder.mkdir(parents=True)
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rs))
+    if attempts:
+        (folder / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
     if full:
         (folder / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": True,
                                                               "scores": {"dataset": fulldata.FULL_BUILD}}))
@@ -129,7 +132,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
             "| not testable |",
             "| H2 · must-ask answers received (key-matched): fixed, adaptive − single | fixed +50 points on every "
             "task; adaptive +50 points on every task | 5–0 and 5–0 | k = 5 and 5; 6 needed | not testable |\n"
-            "| H2 · questions under an unmatched key | single 8, fixed 0, adaptive 0 |  |  |  |\n| H3 ·",
+            "| H2 · questions under an unmatched key | single 5, fixed 0, adaptive 0 (in the runs H2 compares) |  |  "
+            "|  |\n| H3 ·",
             "| H3 · tokens: adaptive / fixed | 0.41 of the tokens (0.40 to 0.41) | 8–0 | p = 0.0078 "
             "| rejected in the claimed direction |",
             "| H3 · correctness: adaptive − fixed | 0 points (−38 to +38) | 1–1 | non-inferiority "
@@ -164,7 +168,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     # plan §14: the questions under an unmatched key beside the must-ask answers received, on every slide with H2
     assert ("| say.H2 | fixed minus single +50 points on every task, split 5–0; adaptive minus single +50 points on "
             "every task, split 5–0; 5 and 5 tasks with a difference, fewer than 6 cannot be tested; questions under an "
-            "unmatched key: single 8, fixed 0, adaptive 0 | questions-cost, takeaways | confirm_interim.json: "
+            "unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0 | questions-cost, takeaways | "
+            "confirm_interim.json: "
             "hypotheses.H2, and unmatched_questions per system |") in md
     assert "- H3: interim, run 1 of 3: 0.41 of the tokens" in md          # confirm's own sentences, for the speaker
     assert "| errors.line | 10 wrong runs: run failed 0 · " in md and "not analysed (no saved state) 10" in md
@@ -224,10 +229,11 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
              comparisons={"fixed": dict(inp.conf["hypotheses"]["H2"]["comparisons"]["fixed"], p=0.01),
                           "adaptive": dict(inp.conf["hypotheses"]["H2"]["comparisons"]["adaptive"], p=0.2)})
     assert say_h2(one, labels).startswith("only one comparison was rejected: ")
-    # the counts of questions under an unmatched key go beside H2 whatever its verdict, from the same analysis: at
-    # the end of its sentence, and in the claims table in a row of their own right under it
+    # the counts of questions under an unmatched key go beside H2 whatever its verdict, from the same analysis and
+    # over the same runs (single asked one on each of the 8 tasks, 5 of them underspecified): at the end of its
+    # sentence, and in the claims table in a row of their own right under it, each saying whose runs they count
     unmatched = unmatched_counts(inp.conf)
-    assert unmatched == "questions under an unmatched key: single 8, fixed 0, adaptive 0"
+    assert unmatched == "questions under an unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0"
     for verdict in ("not testable", "not rejected", "contradicted", "rejected in the claimed direction",
                     "rejected, condition not met", "rejected, condition not computed"):
         h = _h(inp, "H2", verdict=verdict, p=0.04, level=0.05)
@@ -235,12 +241,13 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
     table = claim_rows(inp.conf)
     assert [r[0] for r in table[2:4]] == ["H2 · must-ask answers received (key-matched): fixed, adaptive − single",
                                           "H2 · questions under an unmatched key"]
-    assert table[3] == ["H2 · questions under an unmatched key", "single 8, fixed 0, adaptive 0"]
+    assert table[3] == ["H2 · questions under an unmatched key",
+                        "single 5, fixed 0, adaptive 0 (in the runs H2 compares)"]
     lost = json.loads(json.dumps(inp.conf))
     lost["secondary"]["recall"]["systems"]["fixed"]["runs_without_unmatched_count"] = 2
     del lost["secondary"]["recall"]["systems"]["adaptive"]
-    assert unmatched_counts(lost) == ("questions under an unmatched key: single 8, fixed 0 (2 runs not recorded), "
-                                      "adaptive n/a")
+    assert unmatched_counts(lost) == ("questions under an unmatched key in the runs H2 compares: single 5, fixed 0 "
+                                      "(2 runs not recorded), adaptive n/a")
     for name in ("P", "H1", "H2", "H3"):
         for verdict in ("not testable", "not rejected", "contradicted", "rejected in the claimed direction",
                         "rejected, condition not met", "rejected, condition not computed"):
@@ -302,13 +309,17 @@ def test_the_use_slide_compares_no_systems():
     assert not any(k.startswith("acc.single") for k in KEYS)
 
 
-def test_the_guard_refuses_a_banned_word():
+def test_the_guard_warns_of_a_banned_word_and_keeps_the_text():
+    # Howie, Dec 4: a rule of wording warns, naming where and the word; the text is kept as it is
     for word in ("supported", "Supported", "unsupported", "matches", "a tie", "ties", "tied", "same accuracy",
                  "no difference", "No  difference"):
-        with pytest.raises(ValueError):
-            clean(f"the result {word} here", "x")
+        warnings = []
+        assert clean(f"the result {word} here", "x.html", warnings) == f"the result {word} here"
+        assert len(warnings) == 1 and warnings[0].startswith("x.html: ") and "analysis plan §14" in warnings[0]
+        assert repr(BANNED.search(word).group(0)) in warnings[0]
     for word in ("patients", "key-matched", "unmatched key", "matched by their example patient", "entities"):
-        assert clean(word, "x") == word
+        warnings = []
+        assert clean(word, "x", warnings) == word and warnings == []
 
 
 # ------------------------------------------------------------------------------------- writing into the slides
@@ -329,8 +340,8 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, tmp_pa
     assert cor.count('<div class="chart"') == 1 and 'class="frame' not in cor and cor.count("<table") == 2
     assert cor.count('style="table-layout:fixed"') == 2 and "chart-note" not in cor     # the chart has its title
     assert '<td>+50 points (+2 to +75)</td><td>4–0</td><td>k = 4; 6 needed</td><td>not testable</td>' in cor
-    assert ('<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 8, fixed 0, '
-            'adaptive 0</td></tr>') in cor
+    assert ('<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 5, fixed 0, '
+            'adaptive 0 (in the runs H2 compares)</td></tr>') in cor
     assert "<td>8–" + WORD_JOINER + "0</td>" in first["correctness.html"]            # a split is not broken
     assert '<span data-fill="tasks.counting">8 tasks count</span>' in cor
     assert ('<tr><td class="rowh">Single agent</td><td>50% (17–83%)</td><td>8 of 16</td><td>154k</td>'
@@ -345,14 +356,17 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, tmp_pa
         assert first[f"{sid}.html"] == (DECK / "slides" / f"{sid}.html").read_text()
 
 
-def test_nothing_is_written_when_a_value_holds_a_banned_word(inp, tmp_path, monkeypatch):
+def test_a_value_with_a_banned_word_is_written_with_a_warning_that_names_the_slide(full, tmp_path, monkeypatch,
+                                                                                       capsys):
     slides = deck_copy(tmp_path)
-    before = (slides / "takeaways.html").read_text()
     import clinforma.eval.slides as sl
     monkeypatch.setattr(sl, "say_p", lambda h: "the claim is supported")
-    with pytest.raises(ValueError, match="analysis plan §14"):
-        write_into(slides, inp)
-    assert (slides / "takeaways.html").read_text() == before
+    assert main([str(full), "--into", str(slides)]) == 0
+    printed = capsys.readouterr()
+    assert "the claim is supported" in (slides / "takeaways.html").read_text()
+    assert "warning: takeaways.html: 'supported' is not used for results (analysis plan §14)" in printed.err
+    assert "warning: the fill sheet: 'supported'" in printed.err
+    assert f"wrote {slides / 'takeaways.html'}" in printed.out
 
 
 def test_an_unknown_key_is_refused(inp):
@@ -490,10 +504,22 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
     refused("error_counts.json is out of date")
     (d / "error_counts.json").unlink()
     assert main([str(d)]) == 0                                          # the sheet says what is missing
-    assert "n/a (run python -m clinforma.eval.errors" in capsys.readouterr().out
-    with pytest.raises(SystemExit):
-        main([str(d), "--into", str(deck_copy(tmp_path))])
-    assert "has no error_counts.json" in capsys.readouterr().err
+    printed = capsys.readouterr()
+    assert "n/a (run python -m clinforma.eval.errors" in printed.out
+    assert "warning: heldout-full has no error_counts.json" in printed.err
+    assert "warning: heldout-full has no error_counts.json" in printed.out        # in the sheet too
+    slides = deck_copy(tmp_path)
+    assert main([str(d), "--into", str(slides)]) == 0                  # Howie, Dec 4: written, marked, and warned
+    printed = capsys.readouterr()
+    assert "warning: heldout-full has no error_counts.json" in printed.err
+    for sid in ("auditor", "cases"):                                    # still a placeholder, filled by a re-run
+        text = (slides / f"{sid}.html").read_text()
+        assert '<span class="ph" data-fill="errors.line">n/a (run python -m clinforma.eval.errors' in text, sid
+        assert '<span data-fill="h1.runs">16</span>' in text or sid == "cases"
+    shutil.copy(full / "error_counts.json", d / "error_counts.json")
+    assert main([str(d), "--into", str(slides)]) == 0
+    assert "warning" not in capsys.readouterr().err
+    assert '<span data-fill="errors.line">10 wrong runs: ' in (slides / "auditor.html").read_text()
 
 
 def _rescored(folder, changes: dict) -> None:
@@ -531,9 +557,10 @@ def test_an_interim_analysis_of_other_rows_is_refused_when_the_counts_of_rows_an
     assert not any(t in err for t in PATTERN)                      # counts only: no task of a held-out folder
 
 
-def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, capsys):
+def test_a_gate_that_counts_a_system_failure_by_its_config_is_warned_of(tmp_path, capsys):
     # plan §9: a run that ended in a system failure is failed, whatever its config earned. confirm's H1 and describe
-    # count it so; a describe.json that counts it by its config's status gives the auditor slide a gate that disagrees
+    # count it so; a describe.json that counts it by its config's status gives the auditor slide a gate that
+    # disagrees. Howie, Dec 4: the slides warn and are still made
     rs = rows()
     for r in rs:
         if (r["label"], r["task_id"]) in (("fixed", "h03"), ("fixed", "h04")):    # correct; runs but wrong
@@ -547,27 +574,140 @@ def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, 
     assert "whatever its config earned (analysis plan §9); fixed: 2." in (d / "describe.md").read_text()
     capsys.readouterr()
     assert main([str(d)]) == 0                                          # describe follows plan §9
+    assert "warning" not in capsys.readouterr().err
     fixed.update(correct=6, runs_but_wrong=2, failed=0)                 # as a describe that counts them by config
     (d / "describe.json").write_text(json.dumps(desc))
     capsys.readouterr()
-    with pytest.raises(SystemExit):
-        main([str(d)])
-    err = capsys.readouterr().err
-    assert "describe.json counts 2 fixed or adaptive runs that ended in a system failure" in err
-    assert "analysis plan §9" in err and "h03" not in err and "h04" not in err
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    gate = "warning: describe.json counts 2 fixed or adaptive runs that ended in a system failure by their config's"
+    assert gate in printed.err and gate.removeprefix("warning: ") in printed.out           # in the sheet too
+    assert "analysis plan §9" in printed.err and f"rerun python -m clinforma.eval.describe {d}" in printed.err
+    assert "fixed failed 0 in describe.json, 2 in confirm_interim.json" in printed.err   # disagreements, beside it
+    assert not re.search(r"\bh0\d\b", printed.err)
 
 
-def test_a_heldout_folder_with_a_later_run_index_is_refused(tmp_path, capsys):
-    # the rows of a later run come after the analysis (describe and confirm have guards of their own for such a
-    # folder): the slides refuse it before they look at any input
+def test_a_describe_json_made_before_describe_counted_confirms_cells_is_warned_of_by_its_cause(tmp_path, capsys,
+                                                                                                monkeypatch):
+    # a describe.json of the describe that counted every row (no `selection`) beside a system_error row whose
+    # status is not failed: its gate disagrees with confirm's H1 because the file is stale, not because describe
+    # counts the system failure by its config. The warning names that cause and the command that remakes the file
+    # (Howie, Dec 4: the slides are still made)
+    rs, attempts = _crash_and_gap(heldout_set(tmp_path))
+    for r in rs:
+        if (r["label"], r["task_id"]) == ("fixed", "h01"):
+            assert r["status"] == "correct"
+            r["failure_class"] = "system_error"
+    d = analysed(tmp_path / "heldout-full", rs, attempts=attempts)
+    with monkeypatch.context() as mp:                       # the describe that counted every row of the folder
+        mp.setattr(confirm, "counted_rows", lambda batch, runs=None: confirm.Counted(load_rows(batch), computed=False,
+                                                                                     reason="every row"))
+        mp.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+        assert describe.main([str(d), "--no-aces"]) == 0
+    old = json.loads((d / "describe.json").read_text())
+    del old["selection"], old["n_counted"]
+    (d / "describe.json").write_text(json.dumps(old))
+    capsys.readouterr()
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    stale = ("warning: describe.json was made before describe counted confirm's cells: rerun python -m "
+             f"clinforma.eval.describe {d}")
+    assert stale in printed.err and stale.removeprefix("warning: ") in printed.out
+    assert "fixed failed 1 in describe.json, 2 in confirm_interim.json" in printed.err
+    assert "config's status" not in printed.err                          # not the gate's warning: not its cause
+    assert not re.search(r"\bh0\d\b", printed.err)
+
+
+def test_a_heldout_folder_with_a_later_run_index_gives_run_0_alone_with_a_note(tmp_path, capsys):
+    # Howie, Dec 4: the talk uses run 0 only (plan §2), so the slides read run 0 alone, with a note, instead of
+    # refusing the folder; describe.json and summary.json, which count later rows too, are not read: the slides
+    # make those tables from run 0 themselves
     d = analysed(tmp_path / "heldout-full", rows())
-    later = [dict(r, run_index=1, run_id=r["run_id"] + "-1") for r in rows()]
+    capsys.readouterr()
+    assert main([str(d)]) == 0
+    run0 = capsys.readouterr().out
+    later = [dict(r, run_index=1, run_id=r["run_id"] + "-1", status="failed", correct=False, runs=False,
+                  pre_audit_status="failed", pre_audit_correct=False, repaired=False, seconds=999.0, usd_list=9.0,
+                  demo_status="failed", demo_correct=False, full_equal=False, full_runs=False) for r in rows()]
     with (d / "scores.jsonl").open("a") as f:
         f.write("".join(json.dumps(r) + "\n" for r in later))
+    for name in ("describe.json", "summary.json"):
+        (d / name).write_text(json.dumps({"batch": "something else"}))
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    note = ("note: heldout-full holds 24 rows of a run index above 0; the talk uses run 0 only (analysis plan §2): "
+            "the slides read run 0 alone")
+    assert note in printed.out and "warning" not in printed.err
+    def body(text):
+        return [line for line in text.splitlines() if line and not line.startswith("note: ")]
+
+    assert body(printed.out) == body(run0)
+    assert "| use.seconds | 64 s |" in printed.out and "| use.usd | $0.12 |" in printed.out
+    assert not re.search(r"\bh0\d\b", printed.out + printed.err)
+
+
+def _crash_and_gap(task_set: str) -> tuple[list[dict], list[dict]]:
+    """The rows without adaptive's run 0 of h03, whose last attempt was an infrastructure failure (the task is left
+    out, plan §9), and without fixed's run 0 of h06, which crashed (a failed run; no saved state); their attempts.
+    Counted so, 11 runs are wrong; the rows as they are hold 10 wrong runs."""
+    rs = [r for r in rows(task_set=task_set) if (r["label"], r["task_id"]) not in (("adaptive", "h03"),
+                                                                                   ("fixed", "h06"))]
+    attempts = [{"label": "adaptive", "system": "adaptive", "task_id": "h03", "run_index": 0, "attempt": 1,
+                 "class": "infra"},
+                {"label": "fixed", "system": "fixed", "task_id": "h06", "run_index": 0, "attempt": 1,
+                 "class": "crash_system", "run_id": "gone"}]
+    return rs, attempts
+
+
+def test_every_number_of_the_talk_counts_the_runs_confirm_counts(tmp_path, capsys):
+    # plan §9 for the whole deck (finding: the deck contradicted itself): a task whose run 0 lacks a cell of a system
+    # is out of describe and errors as it is out of confirm, and a crashed cell is a failed run in all three
+    rs, attempts = _crash_and_gap(heldout_set(tmp_path))
+    d = analysed(tmp_path / "heldout-full", rs, attempts=attempts)
     capsys.readouterr()
-    with pytest.raises(SystemExit):
-        main([str(d)])
-    assert "rows of a run index above 0; the talk uses run 0 only" in capsys.readouterr().err
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    warned = [line for line in printed.err.splitlines() if "warning" in line]
+    # the one warning: the crashed cell's saved state is not here (a failed run without a recall), by counts only
+    assert len(warned) == 1 and "1 crashed cell has no stored row in crash_scores.jsonl" in warned[0]
+    assert not re.search(r"\bh0\d\b", printed.err) and "warning" not in printed.out
+    inp = read_inputs(d, load_rows(d), None, heldout=True)
+    acc = inp.conf["secondary"]["accuracy"]
+    assert (inp.conf["n_tasks"], inp.conf["n_left_out"]) == (7, 1)
+    for lab in ("single", "fixed", "adaptive"):
+        o = inp.desc["outcome"][lab]
+        assert (o["runs"], o["failed"], o["runs_but_wrong"]) == (acc[lab]["runs"], acc[lab]["failed"],
+                                                                 acc[lab]["runs_but_wrong"]) == (
+            7, {"single": 1, "fixed": 1, "adaptive": 0}[lab], {"single": 5, "fixed": 2, "adaptive": 2}[lab])
+    assert inp.errors["selection"]["crash_without_state"] == 1 and inp.errors["selection"]["dropped_pairs"] == 1
+    assert inp.errors["n_wrong"] == 11 and sum(_wrong(r) for r in load_rows(d)) == 10
+    assert values(inp)["errors.line"].startswith("11 wrong runs: run failed 1 · ")   # the crash; 10 not analysed
+    assert inp.warnings == []
+
+
+def test_the_slides_warn_when_describe_or_the_error_counts_count_other_runs_than_confirm(full, tmp_path, capsys):
+    # the deck must not contradict itself (plan §9); Howie, Dec 4: a disagreement warns, and the sheet is still made
+    d = tmp_path / "heldout-full"
+    shutil.copytree(full, d)
+    desc = json.loads((d / "describe.json").read_text())
+    desc["outcome"]["fixed"].update(runs=desc["outcome"]["fixed"]["runs"] + 1, failed=1)
+    (d / "describe.json").write_text(json.dumps(desc))
+    counted = json.loads((d / "error_counts.json").read_text())
+    run0 = counted["counts"]["0"]
+    moved = next(iter(run0["single"]))
+    run0["single"][moved] -= 1
+    run0["fixed"][moved] = run0["fixed"].get(moved, 0) + 1                # the same total, another system
+    (d / "error_counts.json").write_text(json.dumps(counted))
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    assert ("warning: describe.json and confirm_interim.json count other runs of run 0: fixed runs 9 in describe.json, "
+            "8 in confirm_interim.json; fixed failed 1 in describe.json, 0 in confirm_interim.json; fixed wrong 3 in "
+            "describe.json, 2 in confirm_interim.json") in printed.err
+    assert ("warning: error_counts.json and confirm_interim.json count other wrong runs of run 0: single 5 in "
+            "error_counts.json, 6 in confirm_interim.json; fixed 3 in error_counts.json, 2 in "
+            "confirm_interim.json") in printed.err
+    assert "warning: describe.json and confirm_interim.json count other runs" in printed.out     # in the sheet too
+    assert not re.search(r"\bh0\d\b", printed.out + printed.err)
 
 
 # ------------------------------------------------------------------------------------------------------ the deck

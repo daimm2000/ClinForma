@@ -40,3 +40,7 @@ results/eval/*/.runner.lock
 results/eval/heldout-refs/
 results/eval/*/describe_tasks.md
 results/fullscore/heldout*/
+
+# Rows scored from crashed cells' saved states (eval/confirm.py, CRASH_SCORES). A held-out batch's file names held-out
+# tasks, and a held-out batch is not always known by its folder's name: the file stays out of git in every batch folder
+results/eval/*/crash_scores.jsonl

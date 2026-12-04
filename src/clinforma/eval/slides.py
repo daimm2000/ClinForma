@@ -10,8 +10,10 @@ P, H1, H2 and H3 and what §5 gives each on run 0, whatever it is, and every sta
 interval and the number of tasks, and every comparison its split: the tasks that went the claimed way and the
 other way. Key-matched recall is called "must-ask answers received (key-matched)", with the questions under an
 unmatched key beside it. H3 reads "[ratio] of the tokens; correctness difference X points (interval); the
-non-inferiority check is made on the confirmatory data". Nothing this module writes says "supported", "matches",
-"tie", "same accuracy" or "no difference" (``BANNED``): it refuses to print or write such a text.
+non-inferiority check is made on the confirmatory data". Nothing this module words says "supported", "matches",
+"tie", "same accuracy" or "no difference" (``BANNED``). A text that holds one anyway (a value from an input) is
+printed and written as it is, with a warning that names the slide and the word (Howie, Dec 4: a rule of wording
+warns instead of refusing).
 
 Where the numbers come from. The folder is one that ``fullscore apply`` wrote (every run scored on full MIMIC-IV
 and the hidden patients, plan §3), after ``confirm --interim``, ``describe`` and ``errors`` ran on it:
@@ -24,18 +26,28 @@ and the hidden patients, plan §3), after ``confirm --interim``, ``describe`` an
 - ``summary.json`` (``report.write_report``) only for what those two do not hold: the median time of a run over
   first attempts (``seconds_p50``; the times in ``describe.json`` include rows from reruns).
 - ``error_counts.json`` (``errors``) for the error categories of the wrong runs: counts per run index, system and
-  category, which name no task and no run (a held-out folder holds no per-run analysis, CLAUDE.md hard rule 2).
+  category, which name no task and no run (a held-out folder holds no per-run analysis, CLAUDE.md hard rule 2). When
+  it is missing, the error line stays a marked placeholder (``class="ph"`` on the slides), with a warning.
 
 Checks before anything is shown. The folder goes through ``fulldata.check``: a held-out folder that is not scored
 on the full data is refused unless ``--demo-preview`` is given, and a preview (that, or a development batch on the
 demo data) carries ``fulldata.PREVIEW_STAMP`` at the top of the fill sheet and of every slide ``--into`` writes.
-The talk uses run 0 only (plan §2): ``confirm_interim.json`` must be the interim analysis of this folder, and a
-held-out folder may hold no row of a later run index, because ``describe.json`` and ``summary.json`` count every
-row. Each input must have been made from the folder's present rows (``SlidesError`` says which is out of date and
-the command that remakes it); for ``confirm_interim.json`` the slides redo confirm's interim analysis of those rows
-and compare what the talk shows of it (``confirm_drift``). A ``describe.json`` that counts a fixed or adaptive run
-that ended in a system failure by its config's status, not as failed (plan §9), is refused too: its gate of the
-auditor would disagree with the H1 counts beside it (``gate_without_plan_9``).
+The talk uses run 0 only (plan §2): ``confirm_interim.json`` must be the interim analysis of this folder. A folder
+that holds rows of a later run index (held-out or not) is read as run 0 alone, with a note: ``describe.json`` and
+``summary.json`` count later rows too, so the slides make those two from the rows of run 0 themselves
+(``describe.describe_batch`` with ``runs_below`` 1, ``report.summarize``) and do not read the files. Each input must
+have been made from the folder's present rows (``SlidesError`` says which is out of date and the command that
+remakes it): these checks keep a number of other rows off the slides. For ``confirm_interim.json`` the slides redo
+confirm's interim analysis of those rows and compare what the talk shows of it (``confirm_drift``); the error
+counts of run 0 are compared with the runs of run 0 that confirm counts (``confirm.counted_rows``: plan §9 drops a
+task whose run 0 lacks a system's cell, and counts a crashed cell as a failed run). The slides warn and are still
+made (Howie, Dec 4) when ``describe.json`` was made before describe counted confirm's cells, or from other runs
+than the folder now gives (``stale_describe``: describe run again remakes it); when, made from these runs, it
+counts a fixed or adaptive run that ended in a system failure by its config's status, not as failed (plan §9), so
+that its gate of the auditor disagrees with the H1 counts beside it (``gate_without_plan_9``); and when
+``describe.json`` or ``error_counts.json`` counts other runs, failed runs or wrong runs per system than
+``confirm_interim.json`` (``disagreements``). Every warning is printed to stderr as ``warning: ...`` and, for the
+inputs, given in the fill sheet too.
 
 The fill sheet gives every value with its source (``KEYS``). ``--into`` writes them into the slides of
 ``docs/slides/project/slides``: every element marked ``data-fill="KEY"`` (a value, a table or a chart), so a
@@ -56,14 +68,17 @@ import html
 import json
 import math
 import re
+import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from clinforma.eval import confirm as cf
 from clinforma.eval.confirm import SYSTEM_FAILURE_CLASSES, analyse, jsonable, read_batch
 from clinforma.eval.errors import COUNTS_JSON, FULL_ONLY, NO_STATE, system_failure
 from clinforma.eval.fulldata import PREVIEW_OPTION, PROVENANCE, DemoPreviewRefused, check
-from clinforma.eval.rows import cell, is_heldout, load_rows
+from clinforma.eval.rows import cell, is_heldout, library_messages_silenced, load_rows
 
 CONFIRM, DESCRIBE, SUMMARY, ERRORS = "confirm_interim.json", "describe.json", "summary.json", COUNTS_JSON
 SYSTEMS = ("single", "fixed", "adaptive")
@@ -202,11 +217,18 @@ def _name(label: str) -> str:
     return NAMES.get(label, label)
 
 
-def clean(text: str, where: str) -> str:
-    """The text, unless it holds a word plan §14 keeps off the talk."""
-    m = BANNED.search(text)
-    if m:
-        raise ValueError(f"{where}: {m.group(0)!r} is not used for results (analysis plan §14)")
+def _warn(warnings: list[str], text: str) -> None:
+    if text not in warnings:
+        warnings.append(text)
+
+
+def clean(text: str, where: str, warnings: list[str]) -> str:
+    """The text as it is. A word plan §14 keeps off the talk adds a warning that names ``where`` (the slide) and the
+    word (Howie, Dec 4: a rule of wording warns, and the slides are still written)."""
+    words = sorted({m.group(0) for m in BANNED.finditer(text)}, key=str.lower)
+    if words:
+        _warn(warnings, f"{where}: {', '.join(repr(w) for w in words)} {'is' if len(words) == 1 else 'are'} not used "
+                        "for results (analysis plan §14); written as it is")
     return text
 
 
@@ -224,6 +246,7 @@ class Inputs:
     stamp: str | None = None
     dev: bool = False
     notes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)   # printed to stderr; those of the inputs in the sheet too
 
     def label(self, system: str) -> str:
         return self.conf["labels"].get(system, system)
@@ -281,12 +304,28 @@ def confirm_drift(folder: str | Path, conf: dict) -> list[str]:
     return out
 
 
+def stale_describe(folder: Path, desc: dict, counted: cf.Counted) -> str | None:
+    """Why a ``describe.json`` read from a folder without later rows does not count the runs of run 0 that confirm
+    counts (``counted``, plan §9): made before describe counted confirm's cells (no ``selection``, and every row
+    counted), or from other runs than the folder now gives (``n_counted``). None when it counts them. Either way the
+    file is out of date, not describe's counting, and running describe again remakes it."""
+    again = f"rerun python -m clinforma.eval.describe {folder}"
+    if not desc.get("selection") or "n_counted" not in desc:
+        return f"{DESCRIBE} was made before describe counted confirm's cells: {again}"
+    if desc["n_counted"] != len(counted.rows):
+        return (f"{DESCRIBE} counts {desc['n_counted']} runs, and confirm counts {len(counted.rows)} runs of run 0 in "
+                f"{folder.name} as it is now (analysis plan §9): {again}")
+    return None
+
+
 def gate_without_plan_9(rows: list[dict], desc: dict, labels: dict) -> int:
     """The runs of the fixed workflow and the adaptive graph that ended in a system failure and that
     ``describe.json`` counts by their config's status rather than as failed. Plan §9 counts them as failed, and so
     does confirm's H1, whose before and after counts stand beside the gate on the auditor slide. Whether describe
-    follows §9 shows in its outcome table, which counts every row: a system's failed runs are its rows whose status
-    is failed, plus, under §9, its other system failures. 0 when it follows §9 or there is no such run."""
+    follows §9 shows in its outcome table, which counts ``rows`` (the runs of run 0 that confirm counts,
+    ``confirm.counted_rows``): a system's failed runs are its rows whose status is failed, plus, under §9, its other
+    system failures. 0 when it follows §9 or there is no such run. Only meaningful for a ``describe.json`` that counts
+    those runs: one made before counts other runs (``stale_describe``), and its failed runs differ for that reason."""
     n = 0
     for s in AUDITED:
         lab = labels.get(s, s)
@@ -298,22 +337,81 @@ def gate_without_plan_9(rows: list[dict], desc: dict, labels: dict) -> int:
     return n
 
 
-def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False,
-                need_errors: bool = False) -> Inputs:
+def _sum(counts: dict, *keys: str):
+    """The sum of the counts under ``keys``; None when one is missing."""
+    vals = [counts.get(k) for k in keys]
+    return None if any(not isinstance(v, int) for v in vals) else sum(vals)
+
+
+def disagreements(conf: dict, desc: dict, errors: dict | None) -> list[str]:
+    """Where ``describe`` and the error counts count the runs of run 0 otherwise than ``confirm_interim.json``: per
+    system, the runs, the failed runs and the wrong runs (runs but wrong, and failed) of describe's outcome table, and
+    the wrong runs of run 0 in ``error_counts.json``, against confirm's accuracy. Plan §9: every table counts the
+    cells confirm keeps, or the deck contradicts itself. Counts only, so nothing names a task; empty when they
+    agree. Howie, Dec 4: a disagreement warns, and the slides are still made."""
+    labels = [(conf.get("labels") or {}).get(s, s) for s in SYSTEMS]
+    acc = (conf.get("secondary") or {}).get("accuracy") or {}
+    out, diffs = [], []
+    for s, lab in zip(SYSTEMS, labels):
+        c, d = acc.get(lab) or {}, (desc.get("outcome") or {}).get(lab) or {}
+        for what, mine, theirs in (("runs", d.get("runs"), c.get("runs")), ("failed", d.get("failed"), c.get("failed")),
+                                   ("wrong", _sum(d, "runs_but_wrong", "failed"), _sum(c, "runs_but_wrong", "failed"))):
+            if mine != theirs:
+                diffs.append(f"{s} {what} {mine} in {DESCRIBE}, {theirs} in {CONFIRM}")
+    if diffs:
+        out.append(f"{DESCRIBE} and {CONFIRM} count other runs of run 0: " + "; ".join(diffs))
+    if errors is not None:
+        run0 = (errors.get("counts") or {}).get("0") or {}
+        diffs = []
+        for s, lab in zip(SYSTEMS, labels):
+            mine, theirs = sum((run0.get(lab) or {}).values()), _sum(acc.get(lab) or {}, "runs_but_wrong", "failed")
+            if mine != theirs:
+                diffs.append(f"{s} {mine} in {ERRORS}, {theirs} in {CONFIRM}")
+        if diffs:
+            out.append(f"{ERRORS} and {CONFIRM} count other wrong runs of run 0: " + "; ".join(diffs))
+    return out
+
+
+def _hidden(heldout: bool, what: Callable):
+    """``what()``, for the inputs; for a held-out folder a failure says its type only (its message could quote a
+    task, CLAUDE.md hard rule 2), as ``SlidesError``."""
+    try:
+        with library_messages_silenced(heldout):
+            return what()
+    except SlidesError:
+        raise
+    except Exception as e:
+        if not heldout:
+            raise
+        raise SlidesError(f"reading run 0 failed ({type(e).__name__}); the details are not shown for a held-out "
+                          "folder") from None
+
+
+def run_zero_tables(folder: Path, rows: list[dict], stamp: str | None, labels: list[str]) -> tuple[dict, dict]:
+    """``describe.json`` and ``summary.json`` as they would be for the rows of run 0 alone: the description of the
+    runs of run 0 that confirm counts (``describe.describe_batch`` with ``runs_below`` 1, without what runs ACES), and
+    the summary of the rows of run 0 and the crashed cells of run 0 (``report.summarize``, as ``write_report``
+    makes it). For a folder that holds rows of a later run index (plan §2: the talk uses run 0 only)."""
+    from clinforma.eval import describe, report
+
+    desc = describe.describe_batch(folder, aces=False, runs_below=1)
+    first = [r for r in rows if (r.get("run_index") or 0) == 0]
+    crashed = [c for c in report.crashed_runs(folder, rows) if c["run_index"] == 0]
+    return desc, {"preview": stamp, **report.summarize(first, labels, crashed)}
+
+
+def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False) -> Inputs:
     """The four inputs, each checked against the folder's present rows (``confirm_drift`` for the interim
-    analysis); SlidesError when one is missing or made from something else. ``need_errors``: the error analysis
-    must exist (``--into`` writes its counts). A held-out
-    folder with rows of a later run index is refused first, before any input is read (plan §2: the talk uses run 0
-    only)."""
+    analysis); SlidesError when one is missing, other than the error counts, or made from something else. A folder
+    with rows of a later run index is read as run 0 alone, with a note (plan §2: the talk uses run 0 only):
+    ``describe.json`` and ``summary.json`` are then made from run 0 here (``run_zero_tables``), not read. A missing
+    ``error_counts.json``, a ``describe.json`` made before describe counted confirm's cells (``stale_describe``), a
+    gate that counts a system failure by its config (``gate_without_plan_9``) and a disagreement with confirm's
+    counts (``disagreements``) are warnings."""
     folder = Path(folder)
-    notes = []
+    notes: list[str] = []
+    warnings: list[str] = []
     later = sum(1 for r in rows if (r.get("run_index") or 0) > 0)
-    if later:
-        text = (f"{folder.name} holds {later} rows of a run index above 0; the talk uses run 0 only (analysis plan "
-                f"§2), and {DESCRIBE} and {SUMMARY} count every row")
-        if heldout:
-            raise SlidesError(text + ": score run 0 alone (python -m clinforma.eval.fullscore export ... --runs 1)")
-        notes.append(text + ".")
     conf = _json(folder, CONFIRM, f"python -m clinforma.eval.confirm {folder} --interim")
     if conf.get("interim") is not True or conf.get("runs") != 1:
         raise SlidesError(f"{CONFIRM} is not the interim analysis of run 0 (the talk uses run 0 only, analysis plan "
@@ -326,35 +424,54 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
         more = f"; {len(drift) - 3} more" if len(drift) > 3 else ""
         raise SlidesError(f"{CONFIRM} is out of date: it was not made from {folder.name}'s present rows "
                           f"({'; '.join(drift[:3])}{more}): run python -m clinforma.eval.confirm {folder} --interim")
-    desc = _json(folder, DESCRIBE, f"python -m clinforma.eval.describe {folder}")
-    if desc.get("batch") != folder.name or desc.get("n_rows") != len(rows):
-        raise SlidesError(f"{DESCRIBE} is out of date: it counts {desc.get('n_rows')} rows of {desc.get('batch')}, "
-                          f"and {folder.name} holds {len(rows)}: run python -m clinforma.eval.describe {folder}")
-    off = gate_without_plan_9(rows, desc, conf.get("labels") or {})
-    if off:
+    labels = [(conf.get("labels") or {}).get(s, s) for s in SYSTEMS]
+    counted = _hidden(heldout, lambda: cf.counted_rows(folder, runs=1))    # plan §9: the runs of run 0 confirm counts
+    stale = None
+    if later:
+        notes.append(f"{folder.name} holds {later} rows of a run index above 0; the talk uses run 0 only (analysis "
+                     f"plan §2): the slides read run 0 alone, and make the tables of {DESCRIBE} and {SUMMARY}, which "
+                     "count later rows too, from run 0 themselves.")
+        desc, summary = _hidden(heldout, lambda: run_zero_tables(folder, rows, stamp, labels))
+    else:
+        desc = _json(folder, DESCRIBE, f"python -m clinforma.eval.describe {folder}")
+        if desc.get("batch") != folder.name or desc.get("n_rows") != len(rows):
+            raise SlidesError(f"{DESCRIBE} is out of date: it counts {desc.get('n_rows')} rows of "
+                              f"{desc.get('batch')}, and {folder.name} holds {len(rows)}: run python -m "
+                              f"clinforma.eval.describe {folder}")
+        summary = None
+        stale = stale_describe(folder, desc, counted)
+        if stale:                       # Howie, Dec 4: a warning; disagreements() below gives the counts that differ
+            _warn(warnings, stale)
+    off = 0 if stale else gate_without_plan_9(counted.rows, desc, conf.get("labels") or {})
+    if off:                             # Howie, Dec 4: a warning, and the slides are still made
         runs = "run that ended in a system failure by its config's status" if off == 1 else \
             "runs that ended in a system failure by their config's status"
-        raise SlidesError(f"{DESCRIBE} counts {off} fixed or adaptive {runs}, not as failed as analysis plan §9 and "
-                          f"{CONFIRM} do, so its gate of the auditor would disagree with the H1 counts beside it on "
-                          f"the auditor slide: clinforma.eval.describe must count system failures as failed first")
-    summary = _json(folder, SUMMARY, f"python experiments/evaluate.py --table {folder}")
-    if "preview" not in summary or summary["preview"] != stamp:
-        raise SlidesError(f"{SUMMARY} was not written for {folder.name} as it is now scored: run python "
-                          f"experiments/evaluate.py --table {folder}")
+        _warn(warnings, f"{DESCRIBE} counts {off} fixed or adaptive {runs}, not as failed as analysis plan §9 and "
+                        f"{CONFIRM} do, so its gate of the auditor disagrees with the H1 counts beside it on the "
+                        f"auditor slide: rerun python -m clinforma.eval.describe {folder}, which counts them as failed")
+    if summary is None:
+        summary = _json(folder, SUMMARY, f"python experiments/evaluate.py --table {folder}")
+        if "preview" not in summary or summary["preview"] != stamp:
+            raise SlidesError(f"{SUMMARY} was not written for {folder.name} as it is now scored: run python "
+                              f"experiments/evaluate.py --table {folder}")
     errors = None
     path = folder / ERRORS
     if path.is_file():
         errors = json.loads(path.read_text())
-        wrong = sum(_wrong(r) for r in rows)
-        if (errors.get("batch") != folder.name or errors.get("n_wrong") != wrong or "preview" not in errors
-                or errors["preview"] != stamp):
-            raise SlidesError(f"{ERRORS} is out of date: it counts {errors.get('n_wrong')} wrong runs of "
-                              f"{errors.get('batch')}, {folder.name} has {wrong} as it is now scored: run python -m "
-                              f"clinforma.eval.errors {folder}")
-    elif need_errors:
-        raise SlidesError(f"{folder.name} has no {ERRORS}, whose counts the slides show: run python -m "
-                          f"clinforma.eval.errors {folder} first")
-    return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes)
+        wrong = sum(_wrong(r) for r in counted.rows)              # the wrong runs of run 0 that confirm counts
+        has = sum(sum(c.values()) for c in ((errors.get("counts") or {}).get("0") or {}).values())
+        # without a later run index, every wrong run the file counts is one of run 0
+        if (errors.get("batch") != folder.name or has != wrong or (not later and errors.get("n_wrong") != wrong)
+                or "preview" not in errors or errors["preview"] != stamp):
+            raise SlidesError(f"{ERRORS} is out of date: it counts {has} wrong runs of run 0 ({errors.get('n_wrong')} "
+                              f"in all) of {errors.get('batch')}, and {folder.name} has {wrong} as it is now scored "
+                              f"and counted (analysis plan §9): run python -m clinforma.eval.errors {folder}")
+    else:
+        _warn(warnings, f"{folder.name} has no {ERRORS}: the error line stays a marked placeholder; run python -m "
+                        f"clinforma.eval.errors {folder}")
+    for text in disagreements(conf, desc, errors):
+        _warn(warnings, text)
+    return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes, warnings)
 
 
 # -- what the talk says about each claim ----------------------------------------------------------------------
@@ -415,12 +532,16 @@ def say_h1(h: dict) -> str:
 
 
 UNMATCHED = "questions under an unmatched key"
+H2_RUNS = "in the runs H2 compares"
+"""The scope of the counts beside H2: the questions-cost table counts every question of every scored run
+(``describe``), and these count the runs whose key-matched recall H2 compares (``confirm.clarification``)."""
 
 
 def unmatched_by_system(conf: dict) -> str:
     """The questions under an unmatched key per system, over the runs H2 compares (``confirm``'s
-    ``secondary.recall``): "single 8, fixed 0, adaptive 0". Plan §14 puts them beside the must-ask answers received
-    (key-matched): in the claims table in a row of their own under H2, and at the end of the H2 sentence."""
+    ``secondary.recall``, counted by ``confirm.clarification``): "single 5, fixed 0, adaptive 0". Plan §14 puts them
+    beside the must-ask answers received (key-matched): in the claims table in a row of their own under H2, and at
+    the end of the H2 sentence, each saying whose runs they count (``H2_RUNS``)."""
     systems = (((conf.get("secondary") or {}).get("recall") or {}).get("systems")) or {}
     parts = []
     for s in SYSTEMS:
@@ -432,8 +553,8 @@ def unmatched_by_system(conf: dict) -> str:
 
 
 def unmatched_counts(conf: dict) -> str:
-    """The same, named: "questions under an unmatched key: single 8, fixed 0, adaptive 0"."""
-    return f"{UNMATCHED}: {unmatched_by_system(conf)}"
+    """The same, named: "questions under an unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0"."""
+    return f"{UNMATCHED} {H2_RUNS}: {unmatched_by_system(conf)}"
 
 
 def say_h2(h: dict, labels: dict, unmatched: str | None = None) -> str:
@@ -566,7 +687,7 @@ def correctness_row(h3: dict) -> list[str]:
 def claim_rows(conf: dict) -> list[list[str]]:
     h = conf["hypotheses"]
     rows = [claim_row(name, h[name], conf["labels"]) for name in MEMBERS]
-    rows.insert(MEMBERS.index("H2") + 1, [CLAIM_LABELS["H2 unmatched"], unmatched_by_system(conf)])
+    rows.insert(MEMBERS.index("H2") + 1, [CLAIM_LABELS["H2 unmatched"], f"{unmatched_by_system(conf)} ({H2_RUNS})"])
     return rows + [correctness_row(h["H3"])]
 
 
@@ -698,6 +819,12 @@ def errors_line(counted: dict | None, folder: Path, full: bool) -> str:
     parts += [f"{ERROR_WORDS[c]} {cats[c]}" for c in ("answer_withheld", FULL_ONLY, "demo_only", NO_STATE)
               if cats[c] and c != beyond]
     return f"{total} wrong run{'' if total == 1 else 's'}: " + " · ".join(parts)
+
+
+def placeholders(inp: Inputs) -> set[str]:
+    """The value keys left as marked placeholders on the slides (``class="ph"``): the error line without
+    ``error_counts.json`` (Howie, Dec 4: written, marked and warned of, instead of refused)."""
+    return {"errors.line"} if inp.errors is None else set()
 
 
 def values(inp: Inputs) -> dict[str, str]:
@@ -892,6 +1019,7 @@ def fill_sheet(inp: Inputs) -> str:
             f"From {CONFIRM}, {DESCRIBE}, {SUMMARY} (the time of first attempts) and {ERRORS} (the error categories) "
             f"in {inp.folder}. `--into` writes every value below into the slides.", ""]
     out += [f"note: {n}" for n in inp.notes] + ([""] if inp.notes else [])
+    out += [f"warning: {w}" for w in inp.warnings] + ([""] if inp.warnings else [])
     out += ["## The four claims (correctness)", "", *_md_table(CLAIMS_HEAD, claim_rows(conf)), "",
             "Split: tasks the claimed way–the other way (H3 tokens: fewer–more; H3 correctness: adaptive higher–fixed "
             "higher). H3's non-inferiority check is made on the confirmatory data.", "",
@@ -906,12 +1034,13 @@ def fill_sheet(inp: Inputs) -> str:
     out += [f"| {k} | {v[k]} | {', '.join(KEYS[k][0])} | {KEYS[k][1]} |" for k in KEYS if k in v]
     out += ["", "## By hand (analysis plan §13)", ""] + [f"- {sid}, {what}: {rule}" for sid, what, rule in BY_HAND]
     out += ["", f"Render each case with python -m clinforma.eval.case_study <run> --batch {inp.folder}."]
-    return clean("\n".join(out) + "\n", "the fill sheet")
+    return clean("\n".join(out) + "\n", "the fill sheet", inp.warnings)
 
 
 # -- writing into the slides -----------------------------------------------------------------------------------
 
-_SPAN = re.compile(r'<span(?: class="(?:ph|ph-dark)")? data-fill="([^"]+)">.*?</span>', re.S)
+_SPAN = re.compile(r'<span(?: class="(ph|ph-dark)")? data-fill="([^"]+)">.*?</span>', re.S)
+_MARKED = re.compile(r'class="(?:ph|ph-dark|cell-ph)" data-fill="([^"]+)"')
 _TABLE = re.compile(r'<table class="tbl" data-fill="([^"]+)"[^>]*>.*?</table>', re.S)
 _FRAME = re.compile(r'<div class="frame res-chart" data-fill="([^"]+)">.*?</div>\n', re.S)
 _COLUMN = re.compile(r'<div class="res-chart chart-col" data-fill="([^"]+)">\n<div class="chart".*?</div>\n'
@@ -922,8 +1051,10 @@ _KEY = re.compile(r'data-fill="([^"]+)"')
 
 
 def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None) -> str:
-    """The slide with every ``data-fill`` element filled, and the banner at its top for a preview."""
+    """The slide with every ``data-fill`` element filled, and the banner at its top for a preview. A key of
+    ``placeholders`` keeps its placeholder class, so the value shows as one."""
     v = values(inp) if v is None else v
+    open_ = placeholders(inp)
     conf = inp.conf
     tables = {"table.claims": lambda: table_claims(conf), "table.correctness": lambda: table_correctness(conf),
               "table.questions-cost": lambda: table_questions_cost(conf, inp.desc)}
@@ -937,10 +1068,15 @@ def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None) -> str:
         note = f'<p class="chart-note">{html.escape(notes[key])}</p>\n' if notes.get(key) else ""
         return f'<div class="res-chart chart-col" data-fill="{key}">\n{figs[key]}\n{note}</div>\n'
 
+    def span(m: re.Match) -> str:
+        cls, key = m.group(1), m.group(2)
+        mark = f' class="{cls or "ph"}"' if key in open_ else ""       # a placeholder still shows as one
+        return f'<span{mark} data-fill="{key}">{html.escape(v[key], quote=False)}</span>'
+
     text = _TABLE.sub(lambda m: tables[m.group(1)](), text)
     text = _FRAME.sub(column, text)
     text = _COLUMN.sub(column, text)
-    text = _SPAN.sub(lambda m: f'<span data-fill="{m.group(1)}">{html.escape(v[m.group(1)], quote=False)}</span>', text)
+    text = _SPAN.sub(span, text)
     text = _BANNER.sub("", text)
     top = banner(inp)
     if top:
@@ -952,8 +1088,11 @@ def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None) -> str:
 
 def write_into(slides_dir: str | Path, inp: Inputs) -> list[Path]:
     """Fill every slide in ``slides_dir`` that has a ``data-fill`` element (idempotent). Nothing is written when a
-    slide would hold a word plan §14 keeps off the talk, or a key this module does not know."""
+    slide holds a key this module does not know, or an element that was not filled (other than ``placeholders``). A
+    word plan §14 keeps off the talk is written with a warning that names the slide (``clean``, into
+    ``inp.warnings``)."""
     v = values(inp)
+    open_ = placeholders(inp)
     new = {}
     for path in sorted(Path(slides_dir).glob("*.html")):
         text = path.read_text()
@@ -961,9 +1100,9 @@ def write_into(slides_dir: str | Path, inp: Inputs) -> list[Path]:
             continue
         filled = fill_html(text, inp, v)
         left = [k for k in _KEY.findall(filled) if k != "preview" and k not in KEYS]
-        if left or re.search(r'class="(?:ph|ph-dark|cell-ph)" data-fill=', filled):
+        if left or any(k not in open_ for k in _MARKED.findall(filled)):
             raise ValueError(f"{path.name}: a data-fill element was not filled")
-        new[path] = clean(filled, path.name)
+        new[path] = clean(filled, path.name, inp.warnings)
     for path, text in new.items():
         path.write_text(text)
     return list(new)
@@ -1004,7 +1143,7 @@ def main(argv: list[str] | None = None) -> int:
                  "so); development numbers never go on the slides (--allow-dev for a preview copy)")
     try:
         stamp = check(d, rows, heldout=heldout, demo_preview=args.demo_preview)
-        inp = read_inputs(d, rows, stamp, heldout=heldout, dev=not results, need_errors=bool(args.into))
+        inp = read_inputs(d, rows, stamp, heldout=heldout, dev=not results)
         sheet = fill_sheet(inp)
     except (DemoPreviewRefused, SlidesError) as e:
         ap.error(str(e))
@@ -1020,6 +1159,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.into:
         for path in write_into(args.into, inp):
             print(f"wrote {path}")
+    for w in inp.warnings:                     # counts and slide names only: nothing names a task
+        print(f"warning: {w}", file=sys.stderr)
     return 0
 
 

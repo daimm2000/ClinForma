@@ -24,12 +24,13 @@ def test_questions_and_stratified_sample(tmp_path, monkeypatch, capsys):
         qs = [{"draft": {"key": "outcome.boundary", "question": f"Q{i}{j} | day 30?"}, "answer": f"A{i}{j}"}
               for j in range(3)]
         (runs / run_id / "state.json").write_text(json.dumps({"questions": qs}))
-        rows.append({"run_id": run_id, "system": system, "task_id": "t", "run_index": i // 3,
+        rows.append({"run_id": run_id, "system": system, "task_id": "t", "task_set": "dev", "run_index": i // 3,
                      "asked_matched": {"outcome.boundary": "outcome.boundary"}})
     batch = tmp_path / "batch"
     batch.mkdir()
     (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    qs = sq.questions(batch)
+    assert len(sq.questions(batch)) == 9                           # run index 0 alone, by default (plan §2, §13)
+    qs = sq.questions(batch, runs=2)
     assert len(qs) == 18 and qs[0]["matched"] == "outcome.boundary"
     picked = sq.sample(qs, 7, seed=1)
     assert [q["system"] for q in picked].count("adaptive") == 3 and len(picked) == 7
@@ -165,10 +166,71 @@ def test_questions_come_from_the_last_attempt_of_each_run(tmp_path, monkeypatch,
     assert "1 duplicate" in capsys.readouterr().err
 
 
-def test_a_run_without_a_saved_state_stops_the_sampling(tmp_path, monkeypatch, capsys):
-    row = {"system": "single", "task_id": "t", "run_index": 0, "asked_matched": {}}
-    batch = _batch(tmp_path, monkeypatch, {"r0": []}, [dict(row, run_id="r0"), dict(row, run_id="gone", run_index=1)])
-    with pytest.raises(SystemExit, match="1 of the 2 runs"):
-        sq.questions(batch)
+def test_a_run_without_a_saved_state_is_skipped_with_a_warning(tmp_path, monkeypatch, capsys):
+    # Howie, Dec 4: no rigid rules; the sample is drawn from the runs that have a state, and the output says so
+    asked = [{"draft": {"key": "k", "question": "Kept?"}, "answer": "A"}]
+    row = {"system": "single", "task_id": "t", "task_set": "dev", "run_index": 0, "asked_matched": {"k": "k"}}
+    batch = _batch(tmp_path, monkeypatch, {"r0": asked},
+                   [dict(row, run_id="r0"), dict(row, run_id="gone", system="fixed")])
+    pool = sq.read_pool(batch)
+    assert [q["question"] for q in pool.questions] == ["Kept?"] and (pool.runs, pool.skipped) == (2, 1)
+    assert sq.main([str(batch)]) == 0
+    printed = capsys.readouterr()
+    assert "warning: 1 of the 2 runs has no saved state under" in printed.err and "gone" not in printed.err
+    assert "1 run without a saved state skipped" in printed.out and "| 1 | single | t | 0 |" in printed.out
     with pytest.raises(SystemExit):
         sq.main([str(tmp_path / "no-such-batch")])
+
+
+def _two_runs(tmp_path, monkeypatch, name, task_set=None):
+    """A batch of run indices 0 and 1, one run of each per system, each run with one question that names it."""
+    rows, states = [], {}
+    for i in (0, 1):
+        for system in ("single", "fixed", "adaptive"):
+            run_id = f"{system}-{i}"
+            states[run_id] = [{"draft": {"key": "k", "question": f"{system} run {i}"}, "answer": "A"}]
+            rows.append({"run_id": run_id, "system": system, "task_id": "t", "run_index": i,
+                         "asked_matched": {"k": "k"}, **({"task_set": task_set} if task_set else {})})
+    batch = _batch(tmp_path, monkeypatch, states, rows)
+    return batch.rename(batch.parent / name)
+
+
+def test_the_sample_is_drawn_from_run_0_unless_runs_widens_it(tmp_path, monkeypatch, capsys):
+    # plan §2 and §13: the spot-check of Dec 7 to 9 reads run 0
+    batch = _two_runs(tmp_path, monkeypatch, "dev-x", task_set="dev")
+    assert sq.main([str(batch)]) == 0
+    printed = capsys.readouterr()
+    assert "3 questions in" in printed.out and "run index 0 (--runs 1)" in printed.out
+    assert " run 1 |" not in printed.out and printed.err == ""
+    assert sq.main([str(batch), "--runs", "2"]) == 0
+    printed = capsys.readouterr()
+    assert "6 questions in" in printed.out and "run indices 0 to 1 (--runs 2)" in printed.out
+    assert " run 1 |" in printed.out and printed.err == "" and sq.PRELOCK_STAMP not in printed.out
+    with pytest.raises(SystemExit):
+        sq.main([str(batch), "--runs", "0"])
+
+
+def test_a_wider_draw_from_a_heldout_batch_before_the_lock_warns_and_is_stamped(tmp_path, monkeypatch, capsys):
+    # plan §2: run index 1 and 2 of a held-out batch are not read before the lock; Howie, Dec 4: a process rule warns
+    # and stamps its output instead of refusing
+    batch = _two_runs(tmp_path, monkeypatch, "heldout-x")
+    assert sq.main([str(batch)]) == 0                                # run 0: nothing of run index 1 is read
+    printed = capsys.readouterr()
+    assert " run 1 |" not in printed.out and printed.err == "" and sq.PRELOCK_STAMP not in printed.out
+    assert sq.main([str(batch), "--runs", "2"]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.startswith(sq.PRELOCK_STAMP + "\n") and " run 1 |" in printed.out
+    assert "warning: " in printed.err and "not locked yet" in printed.err
+    assert "python -m clinforma.eval.lock" in printed.err
+    # once locked, the draw keeps the run indices below R; a wider one is stamped as beyond R
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 2}))
+    assert sq.main([str(batch), "--runs", "2"]) == 0
+    printed = capsys.readouterr()
+    assert "6 questions in" in printed.out and printed.err == ""
+    assert sq.PRELOCK_STAMP not in printed.out and "BEYOND THE LOCK" not in printed.out
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-10T08:00:00-05:00", "R": 1}))
+    assert sq.main([str(batch)]) == 0 and capsys.readouterr().err == ""
+    assert sq.main([str(batch), "--runs", "2"]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.startswith(sq.BEYOND_R_STAMP.format(r=1) + "\n") and " run 1 |" in printed.out
+    assert "warning: --runs 2 goes beyond R = 1 of the lock" in printed.err

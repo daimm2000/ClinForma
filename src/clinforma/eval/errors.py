@@ -48,7 +48,12 @@ per run index, system and category, the failing decision points with their cause
 and no run, and it is what the slides read (``eval/slides.py``). It never writes ``errors.jsonl`` or ``errors.md``:
 ``errors.jsonl`` is the batch runner's crash log. (Batches analysed before these outputs were renamed still hold an
 older copy of this analysis under the old names.) The batch is read one row per run, the last attempt of each
-(``eval/rows.py``). Each final config is
+(``eval/rows.py``), and the runs analysed are those that confirm counts (``confirm.counted_rows``, plan §2 and §9):
+run indices below R (the lock's, else the largest R whose cells are all settled), only the task and run index pairs
+that every system has, and each crashed cell (``crash_system``, without a score row) as a run of the category
+``failed``, whatever its config, without its saved state being read. ``error_counts.json`` (``selection``) and
+``error_analysis.md`` say how many runs were left out; a batch without one label per system (an ablation) is
+analysed row by row, as before. Each final config is
 evaluated against the task folder as it is now; when that gives a run another status than its score row holds, a
 note says how many such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored
 batch is analysed the way it was scored: with the task folders and the demo spans its ``rescore.json`` names.
@@ -86,6 +91,7 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
+from clinforma.eval import confirm as cf
 from clinforma.eval import lock as data_lock
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.fulldata import FULL_FIELD, PREVIEW_OPTION, DemoPreviewRefused, check
@@ -139,6 +145,9 @@ FULL_COUNTS = ("full_n_only_reference", "full_n_only_config", "full_n_label_diff
 has, and shared keys with another label (``fullscore`` compare)."""
 SMALL = "1-9"
 SYSTEM_ERROR = "system_error"
+CRASH_SYSTEM = "crash_system"
+"""The class of a crashed cell: the run stopped without a score row. ``confirm`` scores it from its saved state,
+else counts a placeholder (``confirm.crash_placeholder``); either is a failed, incorrect run (plan §9)."""
 
 
 class AnalysisError(Exception):
@@ -237,8 +246,16 @@ def _full_equal(row: dict) -> bool | None:
 
 
 def system_failure(row: dict) -> bool:
-    """The run ended in a system failure: incorrect, whatever its last config earned (plan §9)."""
-    return row.get("failure_class") == SYSTEM_ERROR
+    """The run ended in a system failure: incorrect, whatever its last config earned (plan §9). A crashed cell
+    (``CRASH_SYSTEM``) is one too, as confirm counts them (``confirm.SYSTEM_FAILURE_CLASSES``)."""
+    return row.get("failure_class") in cf.SYSTEM_FAILURE_CLASSES
+
+
+def crashed(row: dict) -> dict:
+    """The record of a crashed cell (``CRASH_SYSTEM``, plan §9): ``failed``, whatever its config, as confirm counts
+    it. Its config is not evaluated again, since the scorer judged none (``status_now`` None), and it needs no saved
+    state: a placeholder has none."""
+    return {**unanalysed(row), "category": "failed"}
 
 
 def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
@@ -326,10 +343,11 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
     an analysis that left such runs out would understate a system's wrong runs. With ``allow_missing`` such a run
     gets the record of ``unanalysed`` instead, so it is still counted.
 
-    A wrong run is one whose status is not correct, or one that ended in a system failure (plan §9).
+    A wrong run is one whose status is not correct, or one that ended in a system failure (plan §9). A crashed cell
+    is ``failed`` without its state being read (``crashed``).
     """
     wrong = [r for r in rows if r["status"] != "correct" or system_failure(r)]
-    lost = sum(not _state_file(r).is_file() for r in wrong)
+    lost = sum(not _state_file(r).is_file() for r in wrong if r.get("failure_class") != CRASH_SYSTEM)
     if lost and not allow_missing:
         raise AnalysisError(f"{lost} of the {len(wrong)} wrong runs have no saved state under {runs_dir()}; "
                             "the analysis needs the final config of each (--allow-missing analyses the others "
@@ -337,6 +355,9 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
     tasks: dict[Path, TaskFolder] = {}
     out = []
     for r in wrong:
+        if r.get("failure_class") == CRASH_SYSTEM:
+            out.append(crashed(r))
+            continue
         if not _state_file(r).is_file():
             out.append(unanalysed(r))
             continue
@@ -349,9 +370,9 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
 
 
 def analyse_batch(batch_dir: str | Path, allow_missing: bool = False) -> list[dict]:
-    """One record per wrong run of a batch, read one row per run (the last attempt of each) and analysed the way
-    the batch was scored. ``allow_missing``: see ``analyse_rows``."""
-    return analyse_rows(load_rows(batch_dir), *scored_against(batch_dir), allow_missing=allow_missing)
+    """One record per wrong run of a batch, among the runs that confirm counts (``confirm.counted_rows``, as ``main``
+    reads them), analysed the way the batch was scored. ``allow_missing``: see ``analyse_rows``."""
+    return analyse_rows(cf.counted_rows(batch_dir).rows, *scored_against(batch_dir), allow_missing=allow_missing)
 
 
 def counts(records: list[dict]) -> dict[str, Counter]:
@@ -386,13 +407,15 @@ def missing_note(records: list[dict]) -> str | None:
             f"other categories describe the remaining {len(records) - n} only.")
 
 
-def counts_record(records: list[dict], batch: str, heldout: bool, stamp: str | None) -> dict:
+def counts_record(records: list[dict], batch: str, heldout: bool, stamp: str | None,
+                  selection: dict | None = None) -> dict:
     """``error_counts.json``: the analysis as counts, which name no task and no run, so a held-out batch may
     commit them (CLAUDE.md hard rule 2). ``preview`` comes first (the stamp, or None on the full data); then the
     batch's name, whether it is held-out, the number of wrong runs, ``counts[run index][system][category]`` (run
     indices as strings, a row without one is run 0; categories in the order of ``CATEGORIES``), the failing
-    decision points with their cause and number of runs (most first), and the notes (``stale_note``,
-    ``missing_note``). The slides read it (``eval/slides.py``)."""
+    decision points with their cause and number of runs (most first), the notes (``stale_note``,
+    ``missing_note``), and ``selection``: how the runs were chosen (``confirm.Counted.record``, counts only for a
+    held-out batch). The slides read it (``eval/slides.py``)."""
     by: dict[int, dict[str, Counter]] = {}
     for rec in records:
         by.setdefault(int(rec.get("run_index") or 0), {}).setdefault(rec["system"], Counter())[rec["category"]] += 1
@@ -404,6 +427,7 @@ def counts_record(records: list[dict], batch: str, heldout: bool, stamp: str | N
         "decision_points": [{"key": k, "cause": cause, "runs": n}
                             for (k, cause), n in sorted(keys.items(), key=lambda kv: (-kv[1], kv[0]))],
         "notes": [note for note in (stale_note(records), missing_note(records)) if note],
+        "selection": selection,
     }
 
 
@@ -412,12 +436,18 @@ def _counts_cell(rec: dict) -> str:
     return " / ".join("–" if rec.get(k) is None else str(rec[k]) for k in FULL_COUNTS)
 
 
-def markdown(records: list[dict], title: str, per_run: bool, stamp: str | None = None) -> str:
+def markdown(records: list[dict], title: str, per_run: bool, stamp: str | None = None,
+             selection: dict | None = None) -> str:
     """The counts per category, the failing decision points and, with ``per_run``, one line per wrong run.
-    ``stamp`` (``fulldata.PREVIEW_STAMP`` for a preview) goes first."""
+    ``stamp`` (``fulldata.PREVIEW_STAMP`` for a preview) goes first; ``selection`` (``confirm.Counted.record``)
+    gives a line on the runs counted."""
     head = [stamp, ""] if stamp else []
-    if not records:
-        return "\n".join(head + [f"## Errors: {title}", "", "No wrong run in this batch."]) + "\n"
+    chosen = cf.selection_note(selection)
+    tail = ["", "Runs: " + chosen] if chosen else []
+    if not records:         # with confirm's selection the batch may still hold wrong runs: those it does not count
+        none = ("No wrong run among the runs confirm counts." if selection and selection.get("computed")
+                else "No wrong run in this batch.")
+        return "\n".join(head + [f"## Errors: {title}", "", none] + tail) + "\n"
     by = counts(records)
     used = [c for c in CATEGORIES if any(c in cnt for cnt in by.values())]
     full = any("full_variant" in r for r in records)
@@ -451,7 +481,7 @@ def markdown(records: list[dict], title: str, per_run: bool, stamp: str | None =
             lines.append(f"| {rec['system']} | {rec['task_id']} | {rec['run_index']} | {rec['category']} | {ks} |"
                          + (f" {_counts_cell(rec)} |" if full else ""))
     lines += [line for note in (stale_note(records), missing_note(records)) if note for line in ("", "Note: " + note)]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + tail) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -482,7 +512,8 @@ def main(argv: list[str] | None = None) -> int:
     per_run = args.per_run or not heldout
     try:
         with library_messages_silenced(not per_run):
-            records = analyse_rows(rows, *scored_against(batch), allow_missing=args.allow_missing)
+            counted = cf.counted_rows(batch)                  # plan §9: the runs that confirm counts
+            records = analyse_rows(counted.rows, *scored_against(batch), allow_missing=args.allow_missing)
     except AnalysisError as e:
         ap.error(str(e))
     except Exception as e:
@@ -495,15 +526,17 @@ def main(argv: list[str] | None = None) -> int:
         if note:
             print("warning: " + note, file=sys.stderr)
     per_run_lines = "".join(json.dumps({"preview": stamp, **r}) + "\n" for r in records)
-    md = markdown(records, batch.name, not heldout, stamp)       # the batch folder's: per run for a dev batch only
+    selection = counted.record(heldout)                          # counts only for a held-out batch
+    md = markdown(records, batch.name, not heldout, stamp, selection)   # the batch folder's: per run for dev only
     written = [batch / ANALYSIS_MD, batch / COUNTS_JSON]
     if not heldout:
         (batch / ANALYSIS_JSONL).write_text(per_run_lines)
         written.append(batch / ANALYSIS_JSONL)
     (batch / ANALYSIS_MD).write_text(md)
-    (batch / COUNTS_JSON).write_text(json.dumps(counts_record(records, batch.name, heldout, stamp), indent=1) + "\n")
+    (batch / COUNTS_JSON).write_text(json.dumps(counts_record(records, batch.name, heldout, stamp, selection),
+                                                indent=1) + "\n")
     if heldout and args.per_run:          # asked for: every wrong run, for Howie's eyes, where git does not look
-        shown = f"{HELDOUT_LINE}\n\n" + markdown(records, batch.name, True, stamp)
+        shown = f"{HELDOUT_LINE}\n\n" + markdown(records, batch.name, True, stamp, counted.record(False))
         logs = batch / LOGS
         logs.mkdir(exist_ok=True)
         (logs / ANALYSIS_JSONL).write_text(per_run_lines)

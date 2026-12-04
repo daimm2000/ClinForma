@@ -680,3 +680,89 @@ def test_the_counts_name_no_run_and_add_up_per_run_index_system_and_category():
                                          {"key": "cohort.sampling", "cause": "settled_wrong", "runs": 1}]
     assert counts["notes"] == [errors.missing_note(records)]
     assert not any(x in json.dumps(counts) for x in ("g1", "g2", "g3", "g4", PLAIN.name))
+
+
+# ------------------------------------------------------------------------------------- the runs confirm counts
+
+def test_a_crashed_cell_is_a_failed_run_whatever_its_config_and_needs_no_saved_state(tmp_path, runs):
+    """Plan §9: a crashed cell (``crash_system``) counts as a failed, incorrect run. Confirm scores it from its saved
+    state, or counts a placeholder without one (``confirm.crash_placeholder``); either way its category is failed,
+    its config is not evaluated again (the scorer judged none), and a missing state stops nothing."""
+    from clinforma.eval import confirm
+    placeholder = confirm.crash_placeholder(("fixed", PLAIN.name, 0), "fixed", "dev")
+    _save_state(runs, "crashed", "not a config")
+    from_state = _row(run_id="crashed", system="fixed", status="failed", failure_class="crash_system",
+                      scored_from_crash=True)
+    assert errors.system_failure(placeholder) and errors.system_failure(from_state)
+    records = errors.analyse_rows([placeholder, from_state])
+    assert [(r["run_id"], r["system"], r["category"], r["status_now"]) for r in records] == [
+        (None, "fixed", "failed", None), ("crashed", "fixed", "failed", None)]
+    assert errors.stale_note(records) is None and errors.missing_note(records) is None
+
+
+def test_without_a_run_that_confirm_counts_the_errors_say_so_and_give_the_selection(tmp_path, runs, capsys):
+    """Plan §9: with no task that keeps a run index for all three systems, confirm counts no run. The batch has a
+    wrong run, so the analysis says that no wrong run is among the runs confirm counts, not that the batch has none,
+    and keeps the selection note, which says why (every task left out)."""
+    rows = [_row(run_id="single-a", system="single", task_id="a", status="correct"),
+            _row(run_id="fixed-b", system="fixed", task_id="b", status="correct"),
+            _row(run_id="adaptive-c", system="adaptive", task_id="c")]          # wrong, but its task is left out
+    batch = _write_batch(tmp_path / "dev-x", rows)
+    assert errors.main([str(batch)]) == 0
+    printed = capsys.readouterr().out
+    md = (batch / errors.ANALYSIS_MD).read_text()
+    assert "No wrong run among the runs confirm counts." in md and "No wrong run in this batch." not in md
+    assert "Runs: The runs that confirm counts" in md and "3 tasks left out: a, b, c." in md
+    assert "No wrong run among the runs confirm counts." in printed
+    counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+    assert counts["n_wrong"] == 0 and (counts["selection"]["runs_counted"], counts["selection"]["left_out_tasks"]) == (
+        0, 3)
+    # every row counted (an ablation batch, or no selection at all): the batch itself has no wrong run
+    assert "No wrong run in this batch." in errors.markdown([], "dev-y", True)
+    assert "No wrong run in this batch." in errors.markdown([], "dev-y", True, selection={
+        "computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"})
+
+
+def test_errors_count_the_runs_confirm_counts(tmp_path, runs, capsys):
+    """Plan §9: a task and run index pair without a cell of every system is out of the analysis, and so is a task
+    that keeps no run index; a crashed cell counts as a failed run. error_counts.json records how many were left out
+    (counts only), and error_analysis.md says so."""
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(run_id=f"{s}-a", system=s, status="correct") for s in labs]
+    rows += [_row(run_id="single-b", system="single", task_id="b", status="correct"),
+             _row(run_id="fixed-b", system="fixed", task_id="b")]                  # wrong, but its pair is dropped
+    rows += [_row(run_id="single-c", system="single", task_id="c"),
+             _row(run_id="adaptive-c", task_id="c", status="correct")]
+    batch = _write_batch(tmp_path / "dev-x", rows)
+    attempts = [{"label": "adaptive", "task_id": "b", "run_index": 0, "attempt": 1, "class": "infra"},
+                {"label": "fixed", "task_id": "c", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "gone"}]
+    (batch / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+    assert errors.main([str(batch), "--allow-missing"]) == 0
+    capsys.readouterr()
+    counts = json.loads((batch / errors.COUNTS_JSON).read_text())
+    assert counts["n_wrong"] == 2
+    assert counts["counts"] == {"0": {"fixed": {"failed": 1}, "single": {"no_saved_state": 1}}}
+    sel = counts["selection"]
+    assert (sel["runs"], sel["dropped_pairs"], sel["left_out_tasks"], sel["rows_dropped"]) == (1, 1, 1, 2)
+    assert (sel["crash_from_state"], sel["crash_without_state"], sel["runs_counted"]) == (0, 1, 6)
+    md = (batch / errors.ANALYSIS_MD).read_text()
+    assert ("1 task and run index pair without a cell of every system dropped (2 rows): b run 0 (no cell for "
+            "adaptive)") in md and "1 crashed cell counted as a failed run" in md
+    records = [json.loads(line) for line in (batch / errors.ANALYSIS_JSONL).read_text().splitlines()]
+    assert sorted((r["system"], r["task_id"], r["category"]) for r in records) == [
+        ("fixed", "c", "failed"), ("single", "c", "no_saved_state")]
+    # a held-out copy: the same counts, and no task named in what may be committed
+    held = tmp_path / "heldout-x"
+    shutil.copytree(batch, held)
+    for p in (errors.ANALYSIS_MD, errors.COUNTS_JSON, errors.ANALYSIS_JSONL):
+        (held / p).unlink()
+    assert errors.main([str(held), "--allow-missing", fulldata.PREVIEW_OPTION]) == 0
+    printed = capsys.readouterr()
+    held_counts = json.loads((held / errors.COUNTS_JSON).read_text())
+    assert held_counts["counts"] == counts["counts"] and held_counts["selection"]["dropped_pairs"] == 1
+    assert "dropped" not in held_counts["selection"] and "left_out" not in held_counts["selection"]
+    written = {k: v for k, v in _texts_outside_logs(held).items() if k != "attempts.jsonl"}       # an input
+    assert sorted(written) == [errors.ANALYSIS_MD, errors.COUNTS_JSON]
+    for text in [printed.out, printed.err, *written.values()]:
+        assert " b run 0" not in text and '"b"' not in text and "single-c" not in text
