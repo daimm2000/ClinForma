@@ -68,6 +68,11 @@ alternatives that ran and whose rows equal the config's (by digest). S2a reads t
   else.
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
+- A count that others would give back by addition is withheld (``withhold``, plan §3): when a config has a
+  per-split count from 1 to 9, its tuning and held_out counts are null (train stays), and a total whose part
+  outside train is from 1 to 9 is the range of its values ("2001-2009"); when a kind of S1 span has 1 to 9 spans,
+  neither kind is written. Not closed: the identities between the row counts and the comparison counts, and what an
+  index tells about small row sets (``floor3``).
 
 Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
 does not run (``error_type``: that kind). A config whose labels stopped for memory, time or the file system only, or
@@ -181,6 +186,17 @@ TRIPLE = [*KEY, "boolean_value"]
 SPAN_CODES = tuple(code for _, leave, enter in SAME_MINUTE_PAIRS for code in (leave, enter))
 STRUCTURAL = frozenset({"n_shards", "attempt"})
 """Whole numbers of the scores file that count no patient and no row: written exactly, whatever their size."""
+SIZES = ("n_rows", "n_subjects", "n_positive")
+"""A config's size counts, written overall and per split."""
+KEPT_SPLIT = "train"
+"""The split whose counts stay when ``withhold_splits`` withholds the others: plan §13 picks the downstream task by
+its reference's positive labels in the train split."""
+SPAN_KINDS = ("n_spans_hospital", "n_spans_icu")
+WITHHELD = ("A count from 1 to 9 that other counts would give back by addition is not written: when a config has a "
+            "per-split count from 1 to 9, its tuning and held_out counts are null and a total whose part outside train "
+            "is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); when a kind of S1 span has 1 to 9 spans, "
+            "neither kind is written (null).")
+"""What the scores file says, under ``withheld``, about the counts it withholds (``withhold``)."""
 
 INFRASTRUCTURE = (MemoryError, OSError)
 """Errors of the scoring job, not of the config (plan §9, "Scoring on the full data"): memory, and the operating and
@@ -248,14 +264,85 @@ def small(n: int | None) -> int | str | None:
     return SMALL if 1 <= n <= 9 else n
 
 
+def band(lo: int, hi: int) -> str:
+    """A count known only to lie from ``lo`` to ``hi``, as the scores file writes it: "1-9" (SMALL) for a small
+    count, "2001-2009" for a total that ``withhold_splits`` writes as a range."""
+    return f"{lo}-{hi}"
+
+
+def _is_small(n) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 9
+
+
+def withhold_splits(entry: dict) -> dict:
+    """A config entry (exact counts) whose per-split counts cannot give a count from 1 to 9 back by addition
+    (plan §3: every count from 1 to 9 leaves the cluster as "1-9"). A copy: the raw entry is not changed.
+
+    The counts of the three splits add up to the total, so one banded cell next to exact ones would be their
+    difference, and an exact total next to an exact train count would give the rows of tuning and held_out
+    together. When any per-split count of the config (rows, subjects or positives) is from 1 to 9:
+
+    - the tuning and held_out counts of all three sizes are withheld (None), whatever their values, so that a
+      withheld cell does not tell whether it was the small one; all three sizes together, because one size bounds
+      another split by split (positives and subjects never exceed rows);
+    - the train counts stay, banded as usual (plan §13 picks the downstream task by its reference's positives in
+      train);
+    - a total stays exact, unless its train count is exact and the rest (tuning and held_out) is from 1 to 9: then
+      it is written as the range of its values, train + 1 to train + 9 (``band``).
+
+    An exact total minus an exact train count is then 0 or at least 10, and every split pair that sums to it is
+    possible, so neither the small cell nor any sum of cells can be told (tests/eval/test_fullscore_withheld.py
+    checks every case up to 24 per cell). Inequalities between sizes can still narrow a band in contrived cases
+    (e.g. a train split with one row, all other rows positive), and the identities between sizes and comparison
+    counts are not closed here (``floor3``)."""
+    splits = entry.get("splits")
+    if not splits or not any(_is_small(v) for counts in splits.values() for v in counts.values()):
+        return entry
+    out = {**entry, "splits": {sp: dict(c) if sp == KEPT_SPLIT else {f: None for f in c} for sp, c in splits.items()}}
+    for f in SIZES:
+        kept = (splits.get(KEPT_SPLIT) or {}).get(f, 0)
+        rest = entry[f] - kept
+        if not _is_small(kept) and 1 <= rest <= 9 and entry[f] >= 10:
+            out[f] = band(kept + 1, kept + 9)
+    return out
+
+
+def withhold_span_kinds(s1: dict) -> dict:
+    """The S1 span counts with neither kind written (None) when a kind has 1 to 9 spans: the two kinds add up to the
+    number of spans, which stays (plan §3). A copy."""
+    if not any(_is_small(s1.get(k)) for k in SPAN_KINDS):
+        return s1
+    return {**s1, **{k: None for k in SPAN_KINDS}}
+
+
+def withhold(tasks: dict) -> dict:
+    """The raw tasks with ``withhold_splits`` applied to every config; an alternative's entry repeats its config's
+    sizes as they are written, never the exact ones. A copy: the raw result keeps its exact counts."""
+    out = {}
+    for t, task in tasks.items():
+        configs = {s: withhold_splits(e) for s, e in task["configs"].items()}
+        out[t] = {**task, "configs": configs}
+        if "alternatives" in task:
+            out[t]["alternatives"] = {k: {**a, **{f: configs[a["sha"]][f] for f in SIZES}} if a.get("runs") else dict(a)
+                                      for k, a in task["alternatives"].items()}
+    return out
+
+
 def floor3(num: int, den: int) -> float:
     """``num / den`` rounded down to three decimals, computed in whole numbers so that no float error moves it.
 
     The overlap indices (``jaccard_rows``, ``jaccard_keys``, ``label_agreement`` and their ``_s1`` forms) leave the
     cluster this way. Why: small counts are banded ("1-9"), and an exact index next to an exact row count would give
-    the small count back (with 5,000 rows, 0.9992 says that 4 rows differ). Three decimals hide a band of 1 to 9 rows
-    when the row sets hold 10,000 rows or more; on smaller sets the index can still narrow it. Rounded down, never to
-    nearest, so that an index is 1.0 only when the two sets are equal."""
+    the small count back (with 5,000 rows, 0.9992 says that 4 rows differ). Rounded down, never to nearest, so that
+    an index is 1.0 only when the two sets are equal.
+
+    What three decimals do not hide (plan §3 lists these numbers; not closed here): one step of 0.001 spans about
+    n / 2,000 rows of a union of n rows, so below about 20,000 rows the index, with the two exact row counts, narrows
+    a small count and below about 2,000 rows can give it exactly; on larger sets a step that ends inside the band
+    still tells on which side the count lies. And two identities hold between published counts: the rows of a
+    config minus the reference's equal the rows only the config has minus those only the reference has, and the
+    same holds under S1 with the rows S1 leaves out; with both row counts exact, one banded side next to an exact
+    other side is given back."""
     return (num * 1000 // den) / 1000
 
 
@@ -1132,6 +1219,7 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
         "code_commit": code_commit(),
         "attempt": attempt,
         "small_counts": f"a count from 1 to 9 is written as \"{SMALL}\"",
+        "withheld": WITHHELD,
         "dataset": publish(raw["dataset"]),
         "export": {"batch": manifest["batch"], "batch_path": manifest.get("batch_path"),
                    "git_commit": manifest["git_commit"], "exported_at": manifest.get("exported_at"),
@@ -1139,8 +1227,8 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
                    "task_root": manifest.get("task_root"),
                    "references_only": bool(manifest.get("references_only")),
                    "manifest_sha256": hashlib.sha256((Path(export_dir) / MANIFEST).read_bytes()).hexdigest()},
-        "s1": publish(raw["s1"]),
-        "tasks": publish(raw["tasks"]),
+        "s1": publish(withhold_span_kinds(raw["s1"])),
+        "tasks": publish(withhold(raw["tasks"])),
         "manifest": manifest,
     }
     _write_json(Path(out), doc)
@@ -1444,14 +1532,27 @@ def share_positive(n_positive, n_rows) -> float | None:
     return round(pos / rows, 4) if pos is not None and rows else None
 
 
+def _bounds(x) -> tuple[int, int] | None:
+    """A published count as (lowest, highest) possible value: an exact count, "1-9", or a range a total is written
+    as (``band``); None when it is withheld or missing."""
+    if _int(x) is not None:
+        return x, x
+    m = re.fullmatch(r"(\d+)-(\d+)", x) if isinstance(x, str) else None
+    return (int(m[1]), int(m[2])) if m else None
+
+
 def share_text(n_positive, n_rows) -> str:
-    """``share_positive`` as a percentage; with positives banded and rows exact, the bound "<= 9/rows"."""
+    """``share_positive`` as a percentage; with positives banded and rows exact, the bound "<= 9/rows"; with a count
+    written as a range (``withhold_splits``), the lowest and the highest share the counts allow."""
     share = share_positive(n_positive, n_rows)
     if share is not None:
         return f"{share:.2%}"
     if n_positive == SMALL and _int(n_rows):
         return f"<= {9 / n_rows:.2%}"
-    return "-"
+    pos, rows = _bounds(n_positive), _bounds(n_rows)
+    if pos is None or rows is None or rows[0] < 10:          # banded rows: no share worth giving
+        return "-"
+    return f"{pos[0] / rows[1]:.2%} to {min(1.0, pos[1] / rows[0]):.2%}"
 
 
 def _one_label(e: dict) -> bool | None:
@@ -1589,7 +1690,8 @@ def references_markdown(report: dict) -> str:
     s = report["scores"]
     out = [report["note"], "", "# References on the full data", "",
            f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
-           f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; share positive comes from the counts.",
+           f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose part outside train is "
+           "from 1 to 9 is the range of its values (\"2001-2009\"); share positive comes from the counts.",
            "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
     return "\n".join(out) + "\n"
 

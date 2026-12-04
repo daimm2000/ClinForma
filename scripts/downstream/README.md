@@ -204,7 +204,7 @@ second references that differ; alternatives that did not run or give the referen
 | `$WORK/fullscore-<dataset>/.salt` | the digest key (owner-only); written nowhere else | never |
 | `$PRIVATE_LOGS/fullscore-*.log` | raw job output | never |
 | `$STATUS/fullscore-*.json` | `guard.py` status: exit code, times, output sizes, exception type and frames | yes |
-| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9"; no subject id, no timestamp of the data | yes |
+| `$C/results/fullscore/<NAME>/full_scores.json` | aggregates per task config; counts from 1 to 9 written as "1-9", and counts that others would give back by addition withheld; no subject id, no timestamp of the data | yes |
 | `$C/results/fullscore/<NAME>/full_scores.repeat.sh` | the repeat (attempt 1 only): the number of configs, their sha prefixes, memory, time and paths | read on the cluster |
 
 `full_scores.json` holds the attempt of compare and, per task and config: whether it ran on every shard (else the
@@ -214,6 +214,15 @@ reference's, the rows only the reference has, only the config has and the label 
 agreement (rounded down to three decimals), and the keys of the task's alternatives whose rows it gives, each
 again under S1; per task its alternatives and, for a references-only export, its second reference; and the
 dataset's name and version fields, shard and subject counts, the export's batch, commit and manifest.
+
+Small counts (analysis plan §3: every count from 1 to 9 leaves the cluster as "1-9"). The per-split counts add up
+to the totals, so one banded cell next to exact ones would be their difference. When a config has a per-split
+count from 1 to 9, its tuning and held_out counts are written null (train stays: plan §13 reads it), and a total
+whose part outside train is from 1 to 9 is written as the range of its values (`"2001-2009"`); when a kind of S1
+span has 1 to 9 spans, neither kind is written. Two channels stay open, because plan §3 lists the numbers they
+come from: the rows of a config minus the reference's equal the rows only the config has minus those only the
+reference has (also under S1, with the rows S1 leaves out), and an overlap index of small row sets narrows a small
+count (`floor3` in `fullscore.py`).
 
 ## Time (checked Dec 4 on the public demo)
 

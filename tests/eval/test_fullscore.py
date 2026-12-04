@@ -599,7 +599,7 @@ def test_compare_writes_aggregates_only_with_small_counts_as_a_range(synthetic, 
     assert doc["dataset"]["n_shards"] == 4 and doc["dataset"]["n_subjects"] == "1-9"
     ref = doc["tasks"]["t1"]["configs"][sha("reference")]
     assert (ref["n_rows"], ref["n_positive"], ref["n_only_reference"], ref["equal"]) == ("1-9", "1-9", 0, True)
-    assert doc["s1"]["n_spans"] == "1-9" and doc["s1"]["n_spans_icu"] == 0
+    assert doc["s1"]["n_spans"] == "1-9" and doc["s1"]["n_spans_icu"] is None      # one hospital span: kinds withheld
     assert_no_small_counts(doc)
     # the salt: made once, owner-only, and written nowhere else
     salt = (work / ".salt").read_text().strip()
@@ -656,7 +656,8 @@ def test_compare_counts_rows_subjects_and_positives_per_split(synthetic, tmp_pat
     doc = fs.compare(meds, export, work, tmp_path / "s.json", log=quiet)
     ref = doc["tasks"]["t1"]["configs"][sha("reference")]
     assert ref["splits"]["train"] == {"n_rows": "1-9", "n_subjects": "1-9", "n_positive": "1-9"}
-    assert ref["splits"]["held_out"]["n_positive"] == 0 and ref["n_rows_removed_s1"] == "1-9"
+    assert ref["splits"]["held_out"] == {"n_rows": None, "n_subjects": None, "n_positive": None}   # withheld
+    assert ref["n_rows_removed_s1"] == "1-9"
     assert_no_small_counts(doc)
 
 
@@ -948,7 +949,7 @@ def test_refs_gives_each_reference_its_size_and_checks_its_second_reference_and_
     assert (r1["runs"], r1["n_rows"], r1["n_subjects"], r1["n_positive"], r1["n_positive_train"]) == (
         True, "1-9", "1-9", "1-9", "1-9")
     assert (r1["share_positive"], r1["n_rows_removed_s1"], r1["one_label"], r1["no_rows"]) == (None, "1-9", False, False)
-    assert r1["splits"]["held_out"] == {"n_rows": "1-9", "n_subjects": "1-9", "n_positive": 0}
+    assert r1["splits"]["held_out"] == {"n_rows": None, "n_subjects": None, "n_positive": None}    # withheld
     assert t["t2"]["reference"]["one_label"] is True and t["t4"]["reference"]["no_rows"] is True
     assert t["t3"]["reference"] == {"sha": sha("broken"), "runs": False, "error_type": "ValueError"}
     assert t["t1"]["second_reference"] == {
@@ -1007,6 +1008,19 @@ def test_share_positive_comes_from_the_published_counts_only():
         assert fs.share_positive(pos, rows) is None
     assert fs.share_text(700, 5000) == "14.00%" and fs.share_text("1-9", 5000) == "<= 0.18%"
     assert fs.share_text(0, 0) == "-" and fs.share_text("1-9", "1-9") == "-"
+    # a total written as a range (fs.withhold_splits): the lowest and the highest share the counts allow
+    assert fs.share_positive("13-21", 95) is None and fs.share_text("13-21", 95) == "13.68% to 22.11%"
+    assert fs.share_text(150, "2001-2009") == "7.47% to 7.50%" and fs.share_text("1-9", "2001-2009") == "0.05% to 0.45%"
+    assert fs.share_text(None, 95) == "-" and fs.share_text("13-21", None) == "-" and fs.share_text(3, "1-9") == "-"
+
+
+def assert_no_split_given_back(doc: dict) -> None:
+    """In every config entry that ran, the per-split counts are all exact (0, or 10 and more), or the tuning and
+    held_out counts are withheld: never a banded cell next to exact ones that sum to a total (analysis plan §3)."""
+    for task in doc["tasks"].values():
+        for e in (e for e in task["configs"].values() if e["runs"]):
+            if not all(isinstance(v, int) for c in e["splits"].values() for v in c.values()):
+                assert all(v is None for sp, c in e["splits"].items() if sp != "train" for v in c.values()), e
 
 
 def assert_no_small_counts(doc: dict) -> None:
@@ -1315,9 +1329,11 @@ def test_compare_on_the_demo_writes_no_subject_id_and_no_timestamp(tmp_path):
     out = tmp_path / "full_scores.json"
     doc = fs.compare(meds_dataset_dir(), export, work, out, log=quiet)
     c = doc["tasks"]["t"]["configs"]
-    assert c[fs.config_sha(ref)]["n_rows"] == 95 and c[fs.config_sha(ref)]["n_positive"] == 15
+    # 15 positives, 12 in train: an exact total would give the 3 outside train back, so it is a range
+    assert c[fs.config_sha(ref)]["n_rows"] == 95 and c[fs.config_sha(ref)]["n_positive"] == "13-21"
     assert c[fs.config_sha(flip)]["runs"] is True and c[fs.config_sha("predicates: {}\n")]["runs"] is False
     assert_no_small_counts(doc)
+    assert_no_split_given_back(doc)
 
     text = out.read_text()
     events = pl.read_parquet(demo_data_path(), columns=["subject_id", "time"])
@@ -1370,14 +1386,18 @@ def test_references_only_on_the_demo_from_export_to_refs(tmp_path):
         "references_differ_s1": 1, "alternatives": 10, "alternatives_not_run": 0,
         "alternatives_equal_reference": 3}      # on the demo: two of the heart-failure task's, one of the plain task's
     plain, hf_r = report["tasks"][PLAIN.name], report["tasks"]["hf_readmission_30d"]
-    assert (plain["reference"]["n_rows"], plain["reference"]["n_positive"]) == (95, 15)
-    assert plain["reference"]["share_positive"] == round(15 / 95, 4) and plain["second_reference"]["equal"] is True
+    # 15 positives, 12 of them in train (3 in held_out): the total is the range above the exact train count
+    assert (plain["reference"]["n_rows"], plain["reference"]["n_positive"]) == (95, "13-21")
+    assert (plain["reference"]["n_positive_train"], plain["reference"]["share_positive"]) == (12, None)
+    assert plain["second_reference"]["equal"] is True
     assert plain["alternatives"]["outcome.boundary"]["changes_no_row"] is True
     assert plain["alternatives"]["cohort.sampling"]["changes_no_row"] is False
     assert hf_r["second_reference"]["equal"] is False and hf_r["second_reference"]["n_only_second"] != 0
     hypo = report["tasks"]["meds_dev_hyponatremia"]["reference"]          # 5 positives: banded, the share a bound
     assert (hypo["n_rows"], hypo["n_positive"], hypo["share_positive"]) == (77, "1-9", None)
-    assert "<= 11.69%" in (tmp_path / "refs" / "references.md").read_text()
+    md = (tmp_path / "refs" / "references.md").read_text()
+    assert "<= 11.69%" in md and "13.68% to 22.11%" in md                # 9/77; 13/95 to 21/95
+    assert_no_split_given_back(json.loads(scores.read_text()))
 
 
 def _demo_batch(tmp_path: Path, monkeypatch, same_minute_free: bool) -> tuple[Path, Path]:
