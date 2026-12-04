@@ -155,6 +155,39 @@ def test_a_run_that_was_never_audited_has_its_final_config_as_its_pre_audit_conf
     assert (s.pre_audit_correct, s.repaired, s.regressed) == (False, False, False)
 
 
+def test_a_crashed_run_is_scored_from_its_saved_state_and_counts_as_failed(task, wrong_config):
+    """A run that crashed in system code before its process wrote a score (crash_system) is scored from its saved
+    state: its questions and its cost as for any run, failed and not correct whatever its last config earned (plan
+    §9). For a folder scored on the full data (``before_audit=False``) nothing is evaluated on the demo data, so an
+    audited crashed run has no status before the audit."""
+    st = state(task, task.reference_yaml, status="failed", stopped="crash", error="KeyError: 'x'",
+               pre_audit_config=wrong_config, usage={"total": {"tokens": 50, "calls": 2}},
+               questions=[answered("outcome.boundary", task.hidden_spec.fields["outcome.boundary"].note)])
+    s = score_run(task, st, crashed=True, before_audit=False)
+    assert (s.status, s.correct, s.runs) == ("failed", False, False)
+    assert s.audited is True and s.pre_audit_status is None and s.pre_audit_correct is None
+    assert s.recall == pytest.approx(1 / 3) and s.asked_received == ["outcome.boundary"]
+    assert s.tokens == 50 and s.calls == 2 and s.run_error == "KeyError: 'x'" and s.error == "KeyError: 'x'"
+    assert s.ref_rows == 0 and s.jaccard is None and s.demo_equal is None          # nothing was evaluated
+    never = score_run(task, state(task, task.reference_yaml, status="failed", stopped="crash"), crashed=True,
+                      before_audit=False)
+    assert never.audited is False and never.pre_audit_status == "failed"          # failed before and after
+
+
+@pytest.mark.demo_data
+def test_a_crashed_run_keeps_the_status_of_its_first_audited_config(task, wrong_config):
+    st = state(task, task.reference_yaml, status="failed", stopped="crash", pre_audit_config=wrong_config)
+    s = score_run(task, st, crashed=True)
+    assert (s.status, s.correct) == ("failed", False)            # its final config would be correct: not evaluated
+    assert s.pre_audit_status == "runs_but_wrong" and s.pre_audit_correct is False
+    assert (s.repaired, s.regressed) == (False, False)
+    s = score_run(task, state(task, wrong_config, status="failed", stopped="crash",
+                              pre_audit_config=task.reference_yaml), crashed=True)
+    assert s.pre_audit_status == "correct" and (s.repaired, s.regressed) == (False, True)
+    never = score_run(task, state(task, task.reference_yaml, status="failed", stopped="crash"), crashed=True)
+    assert never.audited is False and never.pre_audit_status == "failed"
+
+
 @pytest.mark.demo_data
 def test_when_no_audit_round_could_run_the_first_audited_config_is_the_pre_audit_config(task, wrong_config):
     could_not_run = AuditReport(ok=False, error="config failed on the test patients", n_patients=3)

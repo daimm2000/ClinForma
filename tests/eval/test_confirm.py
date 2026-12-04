@@ -102,6 +102,107 @@ def test_a_crashed_cell_is_an_incorrect_run_not_a_dropped_one():
     assert crash.system_failure and not crash.correct and crash.status == "failed" and crash.tokens is None
 
 
+def test_a_crashed_cell_with_a_saved_state_is_scored_from_it_and_still_counts_as_failed(tmp_path, monkeypatch):
+    """Plan §3, §9: a crash_system cell whose saved state exists keeps the recall and the status before the audit
+    that the state gives, and stays an incorrect, failed run (a system failure); a crashed cell whose state is gone
+    is failed before and after the audit and has no recall, as before."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = [r for r in _six_up() if not (r["label"] == X and r["task_id"] in ("t00", "t01"))]
+    attempts = [{"label": X, "system": X, "task_id": t, "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": f"crash-{t}"} for t in ("t00", "t01")]
+    b = _write(tmp_path / "dev-x", rows, attempts=attempts)
+    (tmp_path / "runs" / "crash-t00").mkdir(parents=True)
+    (tmp_path / "runs" / "crash-t00" / "state.json").write_text("{}")          # t01's saved state is gone
+    calls = []
+
+    def scored(run_dir, task_dir, spans, before_audit):
+        calls.append((run_dir.name, task_dir.name, before_audit))
+        out = row(X, "t00", recall=0.5, pre="correct", status="failed", tokens=90_000)
+        del out["label"], out["failure_class"]
+        return out
+
+    monkeypatch.setattr(cf, "score_crashed", scored)
+    inputs = cf.read_batch(b)
+    assert calls == [("crash-t00", "t00", True)]                    # a folder not scored on the full data
+    assert inputs.crashed == {(X, "t01", 0)}
+    crash = [r for r in inputs.rows if r.get(cf.CRASH_FROM_STATE)]
+    assert [cf.cell(r) for r in crash] == [(X, "t00", 0)] and crash[0]["failure_class"] == "crash_system"
+    sel = cf.select(inputs.rows, runs=1, crashed=inputs.crashed)
+    t00, t01 = sel.cells[("t00", X)][0], sel.cells[("t01", X)][0]
+    assert (t00.correct, t00.status, t00.system_failure, t00.recall, t00.before) == (False, "failed", True, F(1, 2),
+                                                                                       "correct")
+    assert (t01.correct, t01.status, t01.system_failure, t01.recall, t01.before) == (False, "failed", True, None,
+                                                                                       "failed")
+    res = cf.analyse(inputs.rows, runs=1, crashed=inputs.crashed)
+    assert res["crashed_from_state"][X] == 1 and res["crashed_without_row"][X] == 1
+    assert res["hypotheses"]["H2"]["left_out"] == ["t01"]          # t00 keeps its recall in H2
+    assert res["hypotheses"]["H1"]["before"]["correct"] == res["hypotheses"]["H1"]["after"]["correct"] + 1
+    assert cf.main([str(b)]) == 0
+    md = (b / "confirm.md").read_text()
+    assert "1 crashed cell was scored from its saved state" in md and "1 crashed cell has no saved state" in md
+
+
+@pytest.mark.demo_data
+def test_a_crashed_cell_is_scored_from_the_saved_state_the_orchestrator_left(tmp_path, monkeypatch):
+    """The whole path on a development task: the state of the crashed attempt, its task folder, the scorer."""
+    from clinforma.agents.questions import AskedQuestion
+    from clinforma.agents.schemas import QuestionDraft
+    from clinforma.eval.check_task import load_task
+    from clinforma.paths import REPO_ROOT
+    from clinforma.spec import TaskSpec
+    from clinforma.state import RunState
+
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    task = load_task(REPO_ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d")
+    draft = QuestionDraft(key="outcome.boundary", question="?", alternatives=["a", "b"],
+                          patient={"note": "n", "events": [{"time": "2170-01-01 00:00", "code": "MEDS_BIRTH"}]},
+                          outcomes=["positive", "negative"])
+    answer = task.hidden_spec.fields["outcome.boundary"].note
+    RunState(run_id="crash-hf", system=X, request=task.request, task_id=task.task_id,
+             spec=TaskSpec(request=task.request), final_config=None, status="failed", stopped="crash",
+             error="KeyError: 'x'", pre_audit_config=task.reference_yaml,
+             questions=[AskedQuestion(draft=draft, asked_by="planner", answer=answer)]).save(tmp_path / "runs" / "crash-hf")
+    rows = [row(lab, task.task_id, recall=0.5, must_ask=["k"]) for lab in (S, A)]
+    b = _write(tmp_path / "dev-x", rows, attempts=[{"label": X, "system": X, "task_id": task.task_id, "run_index": 0,
+                                                    "attempt": 1, "class": "crash_system", "run_id": "crash-hf"}])
+    inputs = cf.read_batch(b)
+    assert not inputs.crashed and inputs.crash_not_scored == 0
+    r = cf.select(inputs.rows, runs=1, crashed=inputs.crashed).cells[(task.task_id, X)][0]
+    assert (r.correct, r.status, r.system_failure, r.before) == (False, "failed", True, "correct")
+    assert r.recall == F(1, len(task.must_ask))
+
+
+def test_a_crashed_cell_of_a_full_data_folder_is_not_scored_on_the_demo_data(tmp_path, monkeypatch):
+    """A folder scored on the full data never takes a status from the demo data: the crashed run's status before the
+    audit is not evaluated (``before_audit`` False), and counts as failed."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = _full([r for r in _six_up() if not (r["label"] == X and r["task_id"] == "t00")])
+    attempts = [{"label": X, "system": X, "task_id": "t00", "run_index": 0, "attempt": 1, "class": "crash_system",
+                 "run_id": "crash-t00"}]
+    b = _write(tmp_path / "dev-x-full", rows, attempts=attempts)
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1",
+                                                     "scores": {"dataset": fulldata.FULL_BUILD}}))
+    (tmp_path / "runs" / "crash-t00").mkdir(parents=True)
+    (tmp_path / "runs" / "crash-t00" / "state.json").write_text("{}")
+    seen = []
+
+    def scored(run_dir, task_dir, spans, before_audit):
+        seen.append(before_audit)
+        out = row(X, "t00", recall=0.5, status="failed")
+        out.update(pre_audit_status=None)
+        return out
+
+    monkeypatch.setattr(cf, "score_crashed", scored)
+    inputs = cf.read_batch(b)
+    assert seen == [False]
+    assert fulldata.scored_on_full_data(b, [r for r in inputs.rows if not r.get(cf.CRASH_FROM_STATE)])
+    t00 = cf.select(inputs.rows, runs=1, crashed=inputs.crashed).cells[("t00", X)][0]
+    assert t00.before == "failed" and t00.recall == F(1, 2)
+    res, _, _ = cf.confirm(b)                                      # still a full-data folder: no preview stamp
+    assert "preview" not in res and fulldata.PREVIEW_STAMP not in (b / "confirm.md").read_text()
+    assert res["crashed_from_state"][X] == 1 and res["crashed_before_unknown"][X] == 1
+
+
 def test_a_system_error_row_is_failed_and_not_correct():
     r = cf.run_from_row(row(A, "a", correct=True, failure_class="system_error"))
     assert (r.correct, r.status, r.system_failure) == (False, "failed", True)

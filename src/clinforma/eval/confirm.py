@@ -824,6 +824,12 @@ class Inputs:
     sessions: list[dict] | None = None              # attempt_sessions of the attempt log; None without one
     coverage: list[dict] | None = None              # the objects of coverage.jsonl; None without one
     attempt_lines_skipped: int = 0                  # lines of the attempt log that are no JSON object (lock.read_log)
+    crash_not_scored: int = 0                       # saved states of crashed cells that could not be scored
+
+    @property
+    def score_rows(self) -> list[dict]:
+        """The rows of scores.jsonl, without those scored here from a crashed cell's saved state (``crash_rows``)."""
+        return score_rows(self.rows)
 
 
 def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping] | None,
@@ -936,6 +942,11 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
         "left_out": sel.left_out, "n_left_out": len(sel.left_out),
         "system_failures": {lab: sum(1 for r in sel.of(lab) if r.system_failure) for lab in labels},
         "crashed_without_row": {lab: sum(1 for c in crashed if c[0] == lab and c[2] < runs) for lab in labels},
+        "crashed_from_state": {lab: sum(1 for r in rows if r.get(CRASH_FROM_STATE) and cell(r)[0] == lab
+                                        and cell(r)[2] < runs) for lab in labels},
+        "crashed_before_unknown": {lab: sum(1 for r in rows if r.get(CRASH_FROM_STATE) and cell(r)[0] == lab
+                                            and cell(r)[2] < runs and r.get("audited")
+                                            and r.get("pre_audit_status") is None) for lab in labels},
         "unresolved": {lab: sum(1 for c in unresolved if c[0] == lab and c[2] < runs) for lab in labels},
         "unscored": sum(1 for c in unscored if c[2] < runs),
         "dropped_cells": _dropped_cells(sel, rows),
@@ -1059,6 +1070,30 @@ def _accuracy_table(sec: Mapping, labels: Sequence[str]) -> list[str]:
     return lines
 
 
+def _crash_text(res: Mapping) -> str:
+    """The crashed cells (system failures without a score row, plan §9): those scored from their saved state and
+    those without one; empty when there is none."""
+    def n_cells(n: int) -> str:
+        return f"{n} crashed cell{'' if n == 1 else 's'}"
+
+    scored = sum((res.get("crashed_from_state") or {}).values())
+    without = sum((res.get("crashed_without_row") or {}).values())
+    unknown = sum((res.get("crashed_before_unknown") or {}).values())
+    parts = []
+    if scored:
+        parts.append(f"{n_cells(scored)} {'was' if scored == 1 else 'were'} scored from {'its' if scored == 1 else 'their'} "
+                     "saved state: the recall and the status before the audit come from it, and the run counts as "
+                     "failed and incorrect"
+                     + (f" ({unknown} of them audited, whose status before the audit is not evaluated in a folder "
+                        "scored on the full data and counts as failed)" if unknown else ""))
+    if without:
+        not_scored = res.get("crash_states_not_scored") or 0
+        parts.append(f"{n_cells(without)} {'has' if without == 1 else 'have'} no saved state"
+                     + (f" or one that could not be scored ({not_scored})" if not_scored else "")
+                     + ": failed before and after the audit, without a recall")
+    return ("; ".join(parts) + " (analysis plan §3, §9).") if parts else ""
+
+
 def markdown(res: Mapping, title: str = "") -> str:
     """confirm.md: the hypothesis table and sentences, the secondary comparisons, the sensitivity table."""
     labels = tuple(res["labels"][k] for k in SYSTEMS)
@@ -1073,6 +1108,9 @@ def markdown(res: Mapping, title: str = "") -> str:
          f"{res['n_dropped']}; tasks left out: {res['n_left_out']}. System failures (incorrect, no tokens): "
          + ", ".join(f"{lab} {res['system_failures'][lab]}" for lab in labels)
          + ". Unresolved cells: " + ", ".join(f"{lab} {res['unresolved'][lab]}" for lab in labels) + "."]
+    crash = _crash_text(res)
+    if crash:
+        L.append("\n" + crash)
     if res["unscored"]:
         if res.get("lock"):         # nothing is scored after the lock (plan §2): they stay unresolved (§9)
             text = "the confirmatory data were locked before they were scored, so they count as unresolved"
@@ -1230,10 +1268,98 @@ def s2_not_from_these_rows(batch: Path, coverage: Sequence[Mapping] | None, full
             f"python -m clinforma.eval.coverage {data_lock.show(batch)})")
 
 
+CRASH_FROM_STATE = "scored_from_crash"
+"""The key of a row that ``read_batch`` scored from the saved state of a crashed cell (``crash_rows``). No
+scores.jsonl holds such a row: the batch runner writes none for a run that crashed (failure class crash_system)."""
+
+
+def score_rows(rows: Iterable[Mapping]) -> list[dict]:
+    """``rows`` without those scored from a crashed cell's saved state: the rows that scores.jsonl holds, which the
+    checks of the folder itself read (``fulldata.check``, ``is_heldout``)."""
+    return [r for r in rows if not r.get(CRASH_FROM_STATE)]
+
+
+def score_crashed(run_dir: Path, task_dir: Path, spans, before_audit: bool) -> dict:
+    """The score row of one crashed run's saved state (``scorer.score_run`` with ``crashed``): failed and not correct,
+    with its questions, its cost and, unless ``before_audit`` is False, its status before the audit."""
+    from clinforma.eval.check_task import load_task
+    from clinforma.eval.scorer import score_run
+    from clinforma.state import RunState
+
+    score = score_run(load_task(task_dir), RunState.load(run_dir), spans, crashed=True, before_audit=before_audit)
+    return score.model_dump(mode="json", exclude={"details"})
+
+
+def _config_task_set(batch: str | Path) -> str | None:
+    path = Path(batch) / "config.resolved.yaml"
+    if not path.is_file():
+        return None
+    import yaml
+
+    try:
+        config = yaml.safe_load(path.read_text())
+    except yaml.YAMLError:
+        return None
+    value = config.get("task_set") if isinstance(config, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable[Cell],
+               rows: Sequence[Mapping]) -> tuple[list[dict], int]:
+    """Rows for the crashed cells whose saved state exists (plan §3, §9), and the number of saved states that could
+    not be scored.
+
+    A run that crashed in system code has no score row, but the orchestrator saved its state before the exception
+    went up. Its row is scored from that state (``score_crashed``), as ``--score-unscored`` scores an unscored cell,
+    and keeps the failure class crash_system, so that the analysis still counts it as a failed, incorrect run (a
+    system failure); its recall and its status before the audit come from the state. The state is that of the
+    cell's last attempt (its ``run_id`` under ``paths.runs_dir()``); the task folder is the one the batch's rows were
+    scored against (``errors.scored_against``, else the task set of the batch's rows or of its
+    ``config.resolved.yaml``). In a folder scored on the full data the status before the audit is not evaluated,
+    because the demo data must not give it there: an audited crashed run then counts as failed before the audit. A
+    cell whose state is gone, or cannot be scored, stays a crashed cell without a row (``_missing_run``). Nothing is
+    printed: the scoring's library messages are silenced, as for a held-out batch."""
+    crashed = sorted(set(crashed), key=lambda c: (str(c[0]), str(c[1]), c[2]))
+    if not crashed:
+        return [], 0
+    from clinforma.eval.errors import scored_against, task_folder
+    from clinforma.eval.rows import library_messages_silenced
+    from clinforma.paths import runs_dir
+
+    last: dict[Cell, Mapping] = {}
+    for a in failures.attempt_records(attempts):
+        last[(a.get("label") or a.get("system"), a.get("task_id"), a.get("run_index", 0))] = a
+    root, spans = scored_against(batch)
+    before_audit = not fulldata.scored_on_full_data(batch, rows)
+    sets = {r.get("task_id"): r.get("task_set") for r in rows if r.get("task_set")}
+    out, not_scored = [], 0
+    for c in crashed:
+        rec = last.get(c) or {}
+        run_dir = runs_dir() / str(rec["run_id"]) if rec.get("run_id") else None
+        if run_dir is None or not (run_dir / "state.json").is_file():
+            continue
+        task_set = sets.get(c[1]) or _config_task_set(batch)
+        if root is None and task_set is None:
+            not_scored += 1
+            continue
+        task_dir = root / c[1] if root is not None else task_folder(task_set, c[1])
+        try:
+            with library_messages_silenced():
+                row = score_crashed(run_dir, task_dir, spans, before_audit)
+        except Exception:               # a state that cannot be scored stays a crashed cell without a row
+            not_scored += 1
+            continue
+        row.update(label=c[0], task_id=c[1], run_index=c[2], task_set=task_set, failure_class="crash_system",
+                   attempt=rec.get("attempt"), returncode=rec.get("returncode"), **{CRASH_FROM_STATE: True})
+        out.append(row)
+    return out, not_scored
+
+
 def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False,
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
-    they are read. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
+    they are read. A crashed cell whose saved state exists gets the row scored from that state (``crash_rows``),
+    among ``rows`` (``Inputs.score_rows`` leaves them out); ``crashed`` holds the crashed cells without one. The attempt log is read as the batch runner reads it (``lock.read_log``): a line that is not a
     JSON object, such as the last line of a runner that was killed while writing it, is passed over and counted.
     Once the folder is locked, the attempts that ended after the time of the lock are not read, nor are their rows
     (``lock.after_lock``: outside the confirmatory data); a cell whose rerun ended later had it outstanding at the
@@ -1248,11 +1374,13 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}
+    crash, not_scored = crash_rows(batch, attempts, crashed - named, rows)
     sessions = attempt_sessions(attempts) if (Path(batch) / ATTEMPTS).is_file() else None
     cov = read_jsonl(Path(batch) / COVERAGE)
     if cov is not None:
         cov = [c for c in cov if keep(cell(c))]
-    return Inputs(rows, crashed - named, (open_ | named), unscored, sessions, cov, skipped)
+    return Inputs(rows + crash, crashed - named - {cell(r) for r in crash}, (open_ | named), unscored, sessions, cov,
+                  skipped, not_scored)
 
 
 def _parse_cell(text: str) -> Cell:
@@ -1279,9 +1407,9 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     """
     batch = Path(batch)
     inputs = read_batch(batch, labels, interim, unresolved)
-    if not inputs.rows:
+    if not inputs.score_rows:
         raise ValueError(f"no score rows for {', '.join(labels)}")
-    heldout = is_heldout(inputs.rows, batch)
+    heldout = is_heldout(inputs.score_rows, batch)
     locked = None if interim else data_lock.read_lock(batch)
     if heldout and not interim and locked is None:
         raise data_lock.LockRefused(data_lock.lock_first(batch) + " Before the lock, --interim analyses run 0.")
@@ -1303,15 +1431,16 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
     for name, folder in (("s1", s1), ("s3", s3)):
         if folder is not None:
             others[name] = read_batch(folder, labels, interim)
-            heldout = heldout or is_heldout(others[name].rows, folder)
-    stamp = fulldata.check(batch, inputs.rows, heldout=heldout, demo_preview=demo_preview)
+            heldout = heldout or is_heldout(others[name].score_rows, folder)
+    stamp = fulldata.check(batch, inputs.score_rows, heldout=heldout, demo_preview=demo_preview)
     for name, folder in (("s1", s1), ("s3", s3)):
         if folder is not None:
-            stamp = fulldata.check(folder, others[name].rows, heldout=heldout, demo_preview=demo_preview) or stamp
+            stamp = fulldata.check(folder, others[name].score_rows, heldout=heldout, demo_preview=demo_preview) or stamp
     res = analyse(inputs.rows, labels=labels, runs=runs if runs is not None else lock_r, crashed=inputs.crashed,
                   unresolved=inputs.unresolved, unscored=inputs.unscored, coverage=cov, interim=interim,
                   s1_rows=others.get("s1"), s3_rows=others.get("s3"),
-                  s2_reason=s2_not_from_these_rows(batch, cov, fulldata.scored_on_full_data(batch, inputs.rows)))
+                  s2_reason=s2_not_from_these_rows(batch, cov, fulldata.scored_on_full_data(batch, inputs.score_rows)))
+    res["crash_states_not_scored"] = inputs.crash_not_scored
     if lock_r is not None and runs is None:
         res["runs_rule"] = f"R of the lock of the confirmatory data, {locked.get('locked_at')} ({locked.get('condition')})"
     res = {"batch": batch.name, "heldout": heldout, "coverage": cov is not None,
