@@ -42,13 +42,13 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 02:20 | Where |
+| Thing | State on Dec 4, 03:00 | Where |
 |---|---|---|
 | Systems | frozen | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
-| Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session is idle and waits for Howie to paste the message | `$OUT/heldout_message_2026-12-04_full_data.md` (the two other `heldout_message_2026-12-04*.md` files are superseded) |
-| Analysis plan | amended on Dec 4 for full-data scoring; commit `954fb91`, sha256 `eca7008c953445489b2e0456a39c78bc3d0faed37fe790540d6759a1e31bdd21`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
-| Evaluation code | three branches, local only: `eval-d` `a7fcd54` (scoring fixes, analysis module, `confirm`, `coverage`, `describe`, reference check; 514 tests pass), `eval-b` `fd8f49c` (batch harness with a review's fixes, committed by a background agent at 02:10; its report was still to come), `full-score` `950ef8c` (full-data scoring; branched from an earlier `eval-d`) | `$WT/wpd`, `$WT/wpb`, `$WT/full` |
+| Held-out set | 15 tasks from the first round; one more round is due; **not frozen**. The authoring session waits for Howie to paste the message. The freeze message is ready and rehearsed (W4) | `$OUT/heldout_message_2026-12-04_full_data.md`, then `$OUT/heldout_freeze_message.md` |
+| Analysis plan | amended on Dec 4 for full-data scoring and two clarifications of §9; commit `b2cb361`, sha256 `a19595ca76e8bbd3a31591908ecc45e81c635e2bc508cd49469f8d17c90d2ff2`; pushed; not in the main tree | branch `analysis-plan`, `$WT/plan` |
+| Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1); 770 tests pass. W2c runs as one workflow (Dec 4, from 02:45): packages A, B, C in the worktrees `$WT/w2c-{a,b,c}` (branches `w2c-{a,b,c}`), each implemented, reviewed and fixed; then merged into `eval-int` | `$WT/int`, `$WT/w2c-*` |
 | Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload (31 GB) is still there until W3 has passed | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json`, `$C/raw/mimiciv_3.1` |
 | Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
 
@@ -110,9 +110,8 @@ it matters, a stop-if line. Flags marked *(to build)* do not exist yet; pick the
 
 ### W2. One integration branch, `eval-int`
 
-a. Check that the review fixes on `eval-b` are committed and its tests pass. If the background agent
-   left uncommitted work in `$WT/wpb`, read the diff, run the tests, commit or discard.
-b. `git -C $MAIN worktree add $WT/int -b eval-int eval-d`, then merge `eval-b`, then `full-score`.
+a. Done Dec 4: the review fixes on `eval-b` are committed (`fd8f49c`).
+b. Done Dec 4, 02:25 (`5b4d813`, then `34c6c6e`): `git -C $MAIN worktree add $WT/int -b eval-int eval-d`, then merge `eval-b`, then `full-score`.
    Resolve conflicts in favour of the plan's text. Full suite green. Push `eval-int` (the other topic
    branches stay local and are deleted at W14).
 c. What the plan needs and the code does not have yet. All of it lands before `eval-freeze`, each with
@@ -183,11 +182,13 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
    (`pbcopy < …`). He does not say "freeze".
 2. The session works and stops. Howie reads `review.md` and `AUTHORING_LOG.md` in
    `../ClinForma-heldout/` and tells this session "审完了", or what must change.
-3. Meanwhile this session turns `$OUT/freeze_commands_draft.md` into the message Howie pastes next
-   (`$OUT/heldout_freeze_message.md`). Check every line against the code on `eval-int`: which folders
-   count as tasks, the manifest format that `verify_manifest` accepts (make a manifest for a copy of the
-   dev tasks with the message's own command and verify it), the deny rules. The message says nothing
-   about the systems.
+3. Done Dec 4, 03:00: `$OUT/heldout_freeze_message.md`. Its copy and manifest commands were run on a
+   copy of the development tasks and the manifest passed `provenance.verify_manifest` (41 files; a changed
+   file is caught). Two things learned: `rsync -a H*/ dest/` (slash at the end) would pour every task's
+   files into one folder, so the message copies `./H[0-9][0-9]`; and main has no `provenance.py` before
+   `eval-freeze`, so the authoring session checks with `shasum -c`, and the runner's own check is the
+   dry run of W6. **From Howie's "审完了" until he relays the four facts, push nothing to main**: a push
+   in between would make the authoring session's push fail after it has tagged.
 4. The authoring session copies the tasks into `eval/tasks/heldout/`, writes `MANIFEST.sha256`, commits
    only that path, tags `heldout-freeze` and pushes. Howie relays four facts: commit, manifest sha256,
    number of files, kit commit.
@@ -214,8 +215,9 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
 
 1. After `heldout-freeze`: in `$MAIN`, `git pull --rebase -q`, merge `analysis-plan`, merge `eval-int`.
    Check `shasum -a 256 docs/analysis_plan.md` against §2 of this file.
-2. Full suite; `python scripts/preflight.py`; the demo smoke test; one small live development batch end
-   to end.
+2. Full suite; `python experiments/evaluate.py --dry-run --name heldout --task-set heldout` (expect the
+   line that the task manifest is verified); `python scripts/preflight.py`; the demo smoke test; one small
+   live development batch end to end.
 3. Gate G1 (§5).
 4. `git tag eval-freeze && git push origin main eval-freeze`. Record the commit in PROGRESS.
 - From here the evaluation code changes only through plan §13 ("Defects in the evaluation code") and an
