@@ -46,7 +46,11 @@ that ``fullscore apply`` wrote holds it, and its results carry no stamp. Any oth
 demo data and the hidden patients: a held-out one is refused (exit 3, and the message names the commands that score
 it on the full data) unless ``--demo-preview`` is given, and for any such folder ``confirm.json`` gets ``"preview"``
 as its first key, ``confirm.md`` and stdout start with ``fulldata.PREVIEW_STAMP``. The ``--s1`` and ``--s3`` batches
-are checked the same way: one preview among them makes the whole analysis a preview.
+are checked the same way: one preview among them makes the whole analysis a preview. In a folder scored on the full
+data the S2 flags of ``coverage.jsonl`` are used only when the coverage was computed on that folder (``s2a_data``
+"full" or "full_s1", ``eval/coverage.py``): ``fullscore apply`` copies the records of the folder it reads, whose S2a
+and S2b rest on demo-based statuses. S2a and S2b are then not run, and the reason names the command that computes
+them (``s2_not_from_these_rows``).
 """
 
 from __future__ import annotations
@@ -749,7 +753,7 @@ class Inputs:
 
 
 def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping] | None,
-                 s1: Inputs | None, s3: Inputs | None, interim: bool = False) -> dict:
+                 s1: Inputs | None, s3: Inputs | None, interim: bool = False, s2_reason: str | None = None) -> dict:
     out: dict[str, dict] = {"frozen": _view(sel)}
     labels, runs = sel.labels, sel.runs
     for name, other, flag in (("S1", s1, "--s1"), ("S3", s3, "--s3")):
@@ -770,8 +774,8 @@ def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping
             out[name]["coverage"] = ("the frozen batch's" if frozen is not None else f"none (no {COVERAGE})") + (
                 f"; the S3 batch's own {COVERAGE} is not used" if other.coverage is not None else "")
     for name in ("S2a", "S2b", "S2a+S2b"):
-        if coverage is None:
-            out[name] = {"run": False, "reason": f"not computed (no {COVERAGE})"}
+        if coverage is None or s2_reason is not None:
+            out[name] = {"run": False, "reason": s2_reason or f"not computed (no {COVERAGE})"}
             continue
         override = _s2_override(sel, coverage, name)
         out[name] = _with_changes(_view(sel, override), override, labels)
@@ -810,12 +814,13 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
             crashed: Iterable[Cell] = (), unresolved: Iterable[Cell] = (), unscored: Iterable[Cell] = (),
             coverage: Sequence[Mapping] | None = None, interim: bool = False,
             s1_rows: Sequence[Mapping] | Inputs | None = None, s3_rows: Sequence[Mapping] | Inputs | None = None,
-            run0_beside: bool = True) -> dict:
+            run0_beside: bool = True, s2_reason: str | None = None) -> dict:
     """Everything of plan §4-§8 for one set of score rows. Values that are shares stay exact fractions.
 
     ``crashed`` and ``unresolved`` name cells without a row (``attempt_cells``); ``coverage`` holds the objects
     of ``coverage.jsonl``; ``s1_rows`` and ``s3_rows`` the rows of the S1 and S3 batches. With ``interim`` only
-    run 0 is used and no non-inferiority verdict, no "supported" and no "robust" are given.
+    run 0 is used and no non-inferiority verdict, no "supported" and no "robust" are given. ``s2_reason``, when
+    given, says why S2a and S2b are not run although ``coverage`` exists (``s2_not_from_these_rows``).
     """
     labels = tuple(labels)
     if interim:
@@ -846,7 +851,7 @@ def analyse(rows: Sequence[Mapping], *, labels: Sequence[str] = SYSTEMS, runs: i
             return x
         return Inputs([r for r in x if cell(r)[0] in labels], set(), set(), set())
 
-    sens = _sensitivity(sel, inputs, cov, as_inputs(s1_rows), as_inputs(s3_rows), interim)
+    sens = _sensitivity(sel, inputs, cov, as_inputs(s1_rows), as_inputs(s3_rows), interim, s2_reason)
     _robust(h, sens, interim)
     _sentences(h, labels, interim)
     kept = sum(len(v) for v in sel.cells.values())
@@ -1118,6 +1123,24 @@ def markdown(res: Mapping, title: str = "") -> str:
 # Command line
 # ---------------------------------------------------------------------------
 
+def s2_not_from_these_rows(batch: Path, coverage: Sequence[Mapping] | None, full_data: bool) -> str | None:
+    """Why the S2 flags of ``coverage.jsonl`` may not be used for this folder's rows, or None when they may.
+
+    ``s2a`` and ``s2b`` read the status of the run's row (``eval/coverage.py``), and in a folder scored on the full
+    data S2a also needs the full data's condition (plan §8). ``fullscore apply`` copies ``coverage.jsonl`` from the
+    folder it reads, whose statuses are the demo data's; such records say ``s2a_data`` "demo" (or nothing, from
+    before the field). They are not used here: S2a and S2b are then not run, and the reason names the command that
+    computes the records on this folder. The recall measures and H2's condition do not read the status, so they
+    are used either way.
+    """
+    if not full_data or coverage is None:
+        return None
+    if all(str(c.get("s2a_data") or "").startswith("full") for c in coverage if not c.get("state_missing")):
+        return None
+    return (f"not run ({COVERAGE} was computed on demo-based statuses, not on this folder's full-data rows: "
+            f"python -m clinforma.eval.coverage {data_lock.show(batch)})")
+
+
 def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False,
                unresolved: Iterable[Cell] = ()) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
@@ -1185,7 +1208,8 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
             stamp = fulldata.check(folder, others[name].rows, heldout=heldout, demo_preview=demo_preview) or stamp
     res = analyse(inputs.rows, labels=labels, runs=runs if runs is not None else lock_r, crashed=inputs.crashed,
                   unresolved=inputs.unresolved, unscored=inputs.unscored, coverage=cov, interim=interim,
-                  s1_rows=others.get("s1"), s3_rows=others.get("s3"))
+                  s1_rows=others.get("s1"), s3_rows=others.get("s3"),
+                  s2_reason=s2_not_from_these_rows(batch, cov, fulldata.scored_on_full_data(batch, inputs.rows)))
     if lock_r is not None and runs is None:
         res["runs_rule"] = f"R of the lock of the confirmatory data, {locked.get('locked_at')} ({locked.get('condition')})"
     res = {"batch": batch.name, "heldout": heldout, "coverage": cov is not None,

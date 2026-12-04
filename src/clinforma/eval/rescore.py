@@ -207,9 +207,10 @@ def runner_records(source: Path, name: str, only_labels: list[str] | None = None
 
     Left out: a line that is not a JSON object (a killed runner can cut its last line short); a record of the
     error analysis, which once wrote under the name of the crash log of batches run before attempts.jsonl existed
-    (``errors.jsonl``) and gives every record a ``category``; and, with ``only_labels``, the records of other labels. A note in the attempt log (a record with
-    ``kind``, such as the lock's) is about the whole batch and is kept whatever ``only_labels`` says; it is no
-    attempt, and every reader of the log skips it (``failures.is_attempt``).
+    (``errors.jsonl``) and gives every record a ``category``; and, with ``only_labels``, the records of other
+    labels. A note in the attempt log (a record with ``kind``, such as the lock's) is about the whole batch and is
+    kept whatever ``only_labels`` says; it is no attempt, and every reader of the log skips it
+    (``failures.is_attempt``).
     """
     path = source / name
     if not path.is_file():

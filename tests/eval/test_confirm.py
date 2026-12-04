@@ -613,6 +613,27 @@ def _full(rows):
     return [dict(r, full_equal=r["correct"], demo_status=r["status"], demo_correct=r["correct"]) for r in rows]
 
 
+def test_s2_flags_of_a_full_data_folder_come_from_coverage_computed_on_its_rows(tmp_path):
+    """fullscore apply copies coverage.jsonl from the preview folder: S2a and S2b there read demo-based statuses."""
+    rows = _full(_six_up())
+    copied = _coverage(1.0, s2a={(S, "t00")})                     # records without s2a_data, as before the field
+    b = _write(tmp_path / "dev-x-full", rows, coverage=copied)
+    (b / fulldata.PROVENANCE).write_text("{}")
+    assert cf.main([str(b)]) == 0
+    sens = json.loads((b / "confirm.json").read_text())["sensitivity"]
+    assert sens["S2a"]["run"] is False and sens["S2b"]["run"] is False and sens["S2a+S2b"]["run"] is False
+    assert f"python -m clinforma.eval.coverage {b}" in sens["S2a"]["reason"] and "demo-based" in sens["S2a"]["reason"]
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["hypotheses"]["H2"]["computed"] is True           # the recall measures do not read the status
+    for marker, run in (("demo", False), ("full", True), ("full_s1", True)):
+        _write(b, rows, coverage=[dict(c, s2a_data=marker) for c in copied])
+        assert cf.main([str(b)]) == 0
+        assert json.loads((b / "confirm.json").read_text())["sensitivity"]["S2a"]["run"] is run
+    preview = _write(tmp_path / "dev-x-r", _six_up(), coverage=copied)      # a preview: its records fit its rows
+    assert cf.main([str(preview)]) == 0
+    assert json.loads((preview / "confirm.json").read_text())["sensitivity"]["S2a"]["run"] is True
+
+
 def test_a_development_batch_is_a_preview_and_says_so_first_everywhere(tmp_path, capsys):
     b = _write(tmp_path / "dev-x", _six_up())
     assert cf.main([str(b)]) == 0

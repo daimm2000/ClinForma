@@ -174,6 +174,72 @@ def test_lost_and_s2a(hf):
     assert rec["s2a"] is False
 
 
+def test_the_full_data_condition_of_s2a_reads_the_variant_s_fields():
+    lost = ["outcome.boundary"]
+    assert coverage.full_data_condition({"full_equal": True}, lost) == "equal"
+    row = {"full_equal": False, "full_equal_alternatives": ["outcome.censoring", "outcome.boundary"]}
+    assert coverage.full_data_condition(row, lost) == "alternative"
+    assert coverage.full_data_condition(row, ["codes.heart_failure"]) == "differs"      # not a lost decision
+    assert coverage.full_data_condition({"full_equal": False, "full_equal_alternatives": []}, lost) == "differs"
+    assert coverage.full_data_condition({"full_equal": False, "full_equal_alternatives": None}, lost) == "not_computed"
+    assert coverage.full_data_condition({"full_equal": False}, lost) == "not_computed"
+    assert coverage.full_data_condition({"full_equal": None}, lost) == "not_computed"
+    s1 = {"full_equal": True, "full_equal_s1": False, "full_equal_alternatives": [],
+          "full_equal_alternatives_s1": ["outcome.boundary"]}
+    assert coverage.full_data_condition(s1, lost) == "equal"
+    assert coverage.full_data_condition(s1, lost, "_s1") == "alternative"
+    assert coverage.full_data_condition(dict(s1, full_equal_alternatives_s1=None), lost, "_s1") == "not_computed"
+
+
+@pytest.mark.demo_data
+def test_s2a_on_the_full_data_needs_the_whole_row_set_of_one_lost_alternative(hf):
+    alt = {k: (HF / "alternatives" / f"{k}.yaml").read_text() for k in MUST}
+    asked_lost = [_q("outcome.day30", DAY30)]                  # boundary covered, its sentence not received
+    wrong = _row(status="runs_but_wrong", full_equal=False)
+
+    def rec(row, config, full=""):
+        return coverage.run_coverage(row, hf, _state(asked_lost, config), full)
+
+    r = rec(dict(wrong, full_equal_alternatives=["outcome.boundary"]), alt["outcome.boundary"])
+    assert r["s2a"] is True and r["s2a_data"] == "full" and r["s2a_full"] == "alternative"
+    r = rec(dict(wrong, full_equal_alternatives=["outcome.censoring"]), alt["outcome.boundary"])
+    assert r["s2a"] is False and r["s2a_full"] == "differs"    # the demo condition holds; the full data's does not
+    r = rec(wrong, alt["outcome.boundary"])                    # the alternatives were not scored on the full data
+    assert r["s2a"] is False and r["s2a_full"] == "not_computed"
+    # wrong on the full data alone: every demo and hidden patient gets the expected rows
+    r = rec(dict(wrong, full_equal_alternatives=["outcome.boundary"]), hf.task.reference_yaml)
+    assert r["n_patients_differing"] == 0 and r["s2a"] is True
+    r = rec(dict(wrong, full_equal=True), hf.task.reference_yaml)    # equal everywhere: a stale status
+    assert r["s2a"] is False and r["s2a_full"] == "equal"
+    r = rec(dict(wrong, full_equal=True), alt["outcome.boundary"])   # equal on the full data, wrong on hidden ones
+    assert r["s2a"] is True and r["s2a_full"] == "equal"
+    # the S1 variant reads its own fields
+    s1 = dict(wrong, full_equal_alternatives=[], full_equal_alternatives_s1=["outcome.boundary"])
+    assert rec(s1, alt["outcome.boundary"], "_s1")["s2a"] is True and rec(s1, alt["outcome.boundary"])["s2a"] is False
+    assert rec(s1, alt["outcome.boundary"], "_s1")["s2a_data"] == "full_s1"
+    # a preview: the full data's condition is skipped, and S2a needs a differing patient as before
+    r = rec(wrong, alt["outcome.boundary"], None)
+    assert r["s2a"] is True and r["s2a_data"] == "demo" and r["s2a_full"] is None
+    assert rec(dict(wrong, full_equal_alternatives=["outcome.boundary"]), hf.task.reference_yaml, None)["s2a"] is False
+    # a run that is not runs_but_wrong with a lost decision is not asked
+    assert rec(_row(status="correct", full_equal=True), hf.task.reference_yaml)["s2a_full"] is None
+
+
+def test_summary_counts_the_runs_whose_alternatives_were_not_scored_on_the_full_data():
+    rec = {"label": "fixed", "system": "fixed", "task_id": "t", "run_index": 0, "status": "runs_but_wrong",
+           "state_missing": False, "n_questions": 1, "n_unscorable": 0, "n_unbuilt": 0, "n_filed_not_covering": 0,
+           "left_out": [], "lost": ["outcome.boundary"], "won": [], "s2a": False, "s2b": False,
+           "n_patients_differing": 0, "patient_recall": 1.0, "patient_recall_h2": 1.0, "s2a_data": "full",
+           "s2a_full": "not_computed"}
+    text = coverage.summary([rec], counts_only=True)
+    assert "1 run(s) scored runs_but_wrong with a lost decision whose rows on the full data were not compared" in text
+    assert "S2a on the full data (full)" in text and "rescore" not in text      # no demo-row difference needed there
+    assert "rescore the batch first" in coverage.summary([dict(rec, s2a_full="equal")], counts_only=True)
+    assert "rescore the batch first" in coverage.summary([dict(rec, n_patients_differing=None)], counts_only=True)
+    text = coverage.summary([dict(rec, s2a_data="demo", s2a_full=None)], counts_only=True)
+    assert "full data" not in text and "rescore the batch first" in text
+
+
 @pytest.mark.demo_data
 def test_won_and_s2b(hf):
     censoring = _note("outcome.censoring")
@@ -383,6 +449,26 @@ def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, runs, caps
     assert "RuntimeError" in capsys.readouterr().err
     run0 = _batch(tmp_path / "heldout-y", [_row(run_id="r1")])            # run index 0 alone needs no lock
     assert coverage.main([str(run0), "--demo-preview"]) == 1 and "RuntimeError" in capsys.readouterr().err
+
+
+@pytest.mark.demo_data
+def test_a_folder_scored_on_the_full_data_takes_s2a_from_its_variant(tmp_path, runs, capsys):
+    alt = (HF / "alternatives" / "outcome.boundary.yaml").read_text()
+    _save(runs, "r1", _state([_q("outcome.day30", DAY30)], alt))
+    row = _row(run_id="r1", status="runs_but_wrong", full_equal=False, full_equal_s1=False,
+               full_equal_alternatives=[], full_equal_alternatives_s1=["outcome.boundary"])
+    for variant, expected in (("strict", False), ("s1", True)):
+        batch = _batch(tmp_path / f"dev-x-{variant}", [row])
+        (batch / fulldata.PROVENANCE).write_text(json.dumps({"variant": variant}))
+        assert coverage.main([str(batch)]) == 0
+        printed = capsys.readouterr().out
+        rec = json.loads((batch / coverage.OUTPUT).read_text())
+        assert rec["s2a"] is expected and rec["s2a_data"] == ("full_s1" if variant == "s1" else "full")
+        assert fulldata.PREVIEW_STAMP not in printed and "S2a on the full data" in printed
+    preview = _batch(tmp_path / "dev-x-r", [row])                 # no fullscore.json: a preview, the demo condition
+    assert coverage.main([str(preview)]) == 0
+    rec = json.loads((preview / coverage.OUTPUT).read_text())
+    assert rec["s2a"] is True and rec["s2a_data"] == "demo" and rec["preview"] == fulldata.PREVIEW_STAMP
 
 
 @pytest.mark.demo_data
