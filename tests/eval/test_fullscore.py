@@ -502,7 +502,8 @@ def test_export_refuses_a_task_whose_must_ask_keys_cannot_be_read(tmp_path):
     with pytest.raises(fs.FullScoreError, match="1 task folder whose must_ask.yaml is missing or cannot be read"):
         fs.export_references(root, tmp_path / "e1")
     (root / PLAIN.name / "must_ask.yaml").unlink()
-    with pytest.raises(fs.FullScoreError, match="1 task folder whose must_ask.yaml"):
+    (root / "hf_readmission_30d" / "must_ask.yaml").write_text("- key: outcome.boundary\n  answr: typo\n")
+    with pytest.raises(fs.FullScoreError, match="2 task folders whose must_ask.yaml"):    # every one counted
         fs.export_references(root, tmp_path / "e2")
     assert not (tmp_path / "e1").exists() and not (tmp_path / "e2").exists()
 
