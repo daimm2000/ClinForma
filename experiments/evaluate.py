@@ -82,7 +82,8 @@ Files in results/eval/<name>/
                           refused, also after the first one was killed and its runs go on (``eval/lock.py``,
                           ``BatchLock``)
 - lock.json               written by ``python -m clinforma.eval.lock`` once the confirmatory data are locked
-                          (analysis plan §2): after it nothing is run, rerun or scored in the folder
+                          (analysis plan §2): after it a run, rerun or scoring in the folder warns, and its
+                          attempts and rows are stamped ``after_lock``
 
 Exit codes
 - 0  every cell is settled: scored, crash_system, or out of attempts
@@ -91,8 +92,7 @@ Exit codes
 - 3  refused before anything ran: a held-out task folder that does not match its
      manifest or whose manifest differs from the batch's first session, a config that differs
      from the batch's first session (held-out), a held-out batch folder with a task set that is not held-out,
-     another runner at work on the batch folder, a batch folder with ``lock.json`` (also with ``--dry-run`` and
-     ``--score-unscored``), ``--table`` on a held-out folder that is not scored on the full data (without
+     another runner at work on the batch folder, ``--table`` on a held-out folder that is not scored on the full data (without
      ``--demo-preview``), ``--table`` on a held-out folder that holds run index 1 or 2 and has no ``lock.json``
      that gives R, ``--table`` on a locked folder that holds cells at run index R or above, ``--table`` while a
      runner is at work on the folder, a bad config or command line
@@ -132,7 +132,12 @@ and a table of a folder locked with R below 3 ends with a note that says R. ``--
 refused while a runner is at work on the folder, whose rows and attempts are then still changing.
 
 The lock (``python -m clinforma.eval.lock <folder>``, analysis plan §2): once ``lock.json`` is in a batch folder,
-nothing is run, rerun or scored in it any more. A run, a ``--dry-run`` and ``--score-unscored`` are refused.
+the plan runs, reruns and scores nothing in it any more. A command that does so all the same (a run, a ``--dry-run``,
+``--score-unscored``) prints a WARNING and goes on (Howie, Dec 4: a process rule warns and stamps): its attempts and
+rows are stamped ``after_lock``, and so is its session or ``scored_later`` entry. An attempt made after the lock ends
+after its time, so the lock leaves it out of the confirmatory data with its row (``lock.after_lock``). A row that
+``--score-unscored`` adds after the lock is of a run that ended before it: the lock's R and counts were taken
+without it, and only its stamp tells it apart.
 The confirmatory data are locked on Dec 12, 23:59 (New York, ``lock.LATEST``) at the latest, whether ``lock.json``
 is written by then or not. After it a held-out batch still runs, with a WARNING (Howie, Dec 4: a date warns and
 stamps instead of refusing): an attempt that starts after it is stamped ``after_cutoff``, and so is its row, and the
@@ -584,8 +589,10 @@ class Runner:
     """Runs the queued attempts, records each one, and decides when the batch must stop."""
 
     def __init__(self, cfg: dict, out: Path, heldout: bool, attempts: list[dict], session: int, total: int,
-                 forced: bool = False, lock_fd: int | None = None, blind: bool = False, cutoff_warned: bool = False):
+                 forced: bool = False, lock_fd: int | None = None, blind: bool = False, cutoff_warned: bool = False,
+                 after_lock: bool = False):
         self.cfg, self.out, self.heldout, self.session, self.total, self.forced = cfg, out, heldout, session, total, forced
+        self.after_lock = after_lock                # the folder is locked: every attempt and row is stamped after_lock
         self.blind = blind                          # show how many attempts settled their cell, and nothing else
         # Dec 12, 23:59 (plan §2): an attempt of a held-out batch that starts after it is stamped after_cutoff
         self.cutoff_warned = cutoff_warned          # the warning about it has been printed
@@ -652,7 +659,8 @@ class Runner:
             self.running.pop(pid, None)
             if cls in failures.RERUN and (rc == -signal.SIGINT or pid in self.killed):
                 rec["interrupted"] = True           # ended by the keyboard, not by the provider or the system
-            stamps = {k: True for k, on in (("forced", self.forced), ("after_cutoff", late)) if on}
+            stamps = {k: True for k, on in (("forced", self.forced), ("after_cutoff", late),
+                                            ("after_lock", self.after_lock)) if on}
             rec.update(stamps)                      # the stamps go on the attempt record and on its row
             rec["counted"] = failures.counted(rec)  # False: this attempt does not use up one of the cell's three
             if cls in failures.RERUN and end is not None and end.limit_reply_keys:
@@ -1068,7 +1076,7 @@ def heldout_no_report(out: Path, resolved: Mapping, beyond: bool) -> str:
     correctness on the demo data, and held-out results are reported on full MIMIC-IV (analysis plan §3). Beyond the
     runs of its first session the later run indices also stay unseen until the confirmatory data are locked (§2):
     their score rows are not read before it, so until then the commands score run index 0 alone (``--runs 1``),
-    and no preview on the demo data is offered (it would be refused). A session never runs in a locked folder."""
+    and no preview on the demo data is offered."""
     b = show(out)
     if not beyond:
         return "No report is built or printed for a held-out batch. " + fulldata.refusal(b)
@@ -1086,8 +1094,13 @@ def heldout_no_report(out: Path, resolved: Mapping, beyond: bool) -> str:
             "writes lock.json once every cell is settled and the check is closed (on Dec 12, 23:59 at the latest).")
 
 
-LOCKED = ("{out} is locked ({lock}, {at}): the confirmatory data are fixed, and nothing is run, rerun or scored after "
-          "the lock (analysis plan §2)")
+LOCKED_WARNING = ("WARNING: {out} is locked ({lock}, {at}): the confirmatory data are fixed, and the analysis plan (§2) "
+                  "runs, reruns and scores nothing after the lock. This command goes on all the same (Howie, Dec 4): "
+                  "{what}")
+RUN_AFTER_LOCK = ("the attempts it starts, and their rows, are stamped after_lock; they end after the time of the lock, "
+                  "so the lock leaves them out of the confirmatory data.")
+SCORE_AFTER_LOCK = ("the rows it scores are stamped after_lock. Their runs ended before the lock, whose R and counts "
+                    "were taken without these rows.")
 
 
 CUTOFF_WARNING = ("WARNING: Dec 12, 23:59 (New York) has passed: the confirmatory data are locked by then at the latest "
@@ -1102,13 +1115,15 @@ def past_deadline() -> bool:
     return data_lock.clock() > data_lock.LATEST
 
 
-def locked_refusal(out: Path) -> int | None:
-    """The refusal of any command that would run, rerun or score a cell of a locked batch folder; None when the
-    folder is not locked (``lock.read_lock``)."""
+def locked_warning(out: Path, what: str) -> bool:
+    """Print the warning of a command that runs, reruns or scores in a locked batch folder (``what``: how its output
+    is stamped); True when the folder is locked (``lock.read_lock``), False when it is not and nothing is printed."""
     info = read_lock(out)
     if info is None:
-        return None
-    return refuse(LOCKED.format(out=show(out), lock="lock.json", at=info.get("locked_at", "time unknown")))
+        return False
+    print(LOCKED_WARNING.format(out=show(out), lock="lock.json", at=info.get("locked_at", "time unknown"), what=what),
+          flush=True)
+    return True
 
 
 def run_batch(a: argparse.Namespace) -> int:
@@ -1132,9 +1147,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         if not lock.acquire():
             return refuse(BUSY.format(out=show(out)))
         cleanup.callback(lock.release)
-    refused = locked_refusal(out)       # also for --dry-run: after the lock no plan of attempts is made
-    if refused is not None:
-        return refused
+    after_lock = locked_warning(out, RUN_AFTER_LOCK)    # the lock warns and stamps (Howie, Dec 4)
     late = heldout and past_deadline()  # the lock is on Dec 12, 23:59 at the latest, written or not (plan §2)
     if late:                            # a date warns and stamps (Howie, Dec 4)
         print(CUTOFF_WARNING, flush=True)
@@ -1228,6 +1241,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
         session = new_session(cfg, llm, jobs, heldout, checks, a)
         if warned:
             session["provenance_warnings"] = warned
+        if after_lock:
+            session["after_lock"] = True
         if cut is not None:
             session["scores_line_set_aside"] = cut
         resolved = resolved or {**cfg, "started": session["started"]}
@@ -1237,7 +1252,7 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
             print(note, flush=True)
 
         runner = Runner(cfg, out, heldout, attempts, session=len(earlier) + 1, total=len(jobs), forced=a.force,
-                        lock_fd=lock.fd, blind=blind, cutoff_warned=late)
+                        lock_fd=lock.fd, blind=blind, cutoff_warned=late, after_lock=after_lock)
         errors = run_all(runner, jobs, int(cfg.get("workers", 1)))
         stop = runner.stop
         if errors:      # a bug or a full disk in the runner itself; the names stay out of a held-out batch's output
@@ -1333,14 +1348,15 @@ def unscored_attempts(states: Mapping[tuple, str], attempts: Iterable[dict]) -> 
 NO_SAVED_STATE = "no saved state (its run folder is gone)"
 
 
-def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, task_set: str) -> tuple[dict | None, str]:
+def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, task_set: str,
+                stamps: Mapping | None = None) -> tuple[dict | None, str]:
     """Score the saved state of one unscored attempt and append its row to scores.jsonl.
 
     Returns the row and its class, or None and the reason when the state could not be scored (``NO_SAVED_STATE``,
     or that the scoring failed, with its log). The row is the one the run's own process would have written: it
     carries that attempt's number and return code, the class of how the run ended (complete, budget or
     system_error), and ``scored_later``, the time of this scoring. Only the score that this scoring wrote for
-    this run is taken.
+    this run is taken. ``stamps`` go on the row as well (``after_lock`` in a locked folder).
     """
     label, task_id, run_index = cell_of(rec)
     run_dir = paths.runs_dir() / str(rec.get("run_id")) if rec.get("run_id") else None
@@ -1363,7 +1379,7 @@ def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, tas
     if cls not in failures.KEPT:
         return None, f"the scoring failed (log {show(log)})"
     row.update(label=entry.label, task_set=task_set, returncode=rec.get("returncode"), attempt=rec.get("attempt"),
-               failure_class=cls, scored_later=datetime.now().isoformat())
+               failure_class=cls, scored_later=datetime.now().isoformat(), **(stamps or {}))
     if entry.user:
         row["user"] = entry.user
     _append(out / "scores.jsonl", row)
@@ -1392,9 +1408,8 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
     if not lock.acquire():
         return refuse(BUSY.format(out=show(d)))
     cleanup.callback(lock.release)
-    refused = locked_refusal(d)
-    if refused is not None:
-        return refused
+    after_lock = locked_warning(d, SCORE_AFTER_LOCK)      # the lock warns and stamps (Howie, Dec 4)
+    stamps = {"after_lock": True} if after_lock else {}
     resolved, rows, attempts = read_resolved(d), load_rows(d), load_attempts(d)
     grid = resolved_grid(resolved)
     if grid is None:
@@ -1415,7 +1430,7 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
     by_label, by_task = {e.label: e for e in entries}, {t.name: t for t in tasks}
     for rec in todo:
         label, task_id, run_index = cell_of(rec)
-        row, note = score_later(d, rec, by_label[label], by_task[task_id], resolved["task_set"])
+        row, note = score_later(d, rec, by_label[label], by_task[task_id], resolved["task_set"], stamps)
         scored += row is not None
         stateless += note == NO_SAVED_STATE
         if not heldout:                 # counts only for a held-out batch: no task, no outcome
@@ -1427,6 +1442,7 @@ def _score_unscored(d: Path, cleanup: ExitStack) -> int:
                  "git_dirty": git["dirty"], **checks}
         if warned:
             entry["provenance_warnings"] = warned
+        entry.update(stamps)
         if cut is not None:
             entry["scores_line_set_aside"] = cut
         resolved.setdefault("scored_later", []).append(entry)

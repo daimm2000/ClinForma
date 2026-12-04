@@ -1409,8 +1409,9 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
     assert lab.ev.main(["--table", str(lab.out), "--after-lock", "--demo-preview"]) == 0     # still accepted
     lab.capsys.readouterr()
     rows, attempts = lab.rows(), lab.attempts()
-    code, out = lab.run("--runs", "3")                          # nothing is run or rerun after the lock
-    assert code == 3 and "is locked" in out and lab.rows() == rows and lab.attempts() == attempts
+    code, out = lab.run("--runs", "3")                          # nothing is left to run: the lock only warns
+    assert code == 0 and "WARNING" in out and "is locked" in out and "0 runs to do" in out
+    assert lab.rows() == rows and lab.attempts() == attempts
 
 
 def test_after_a_lock_with_r_below_3_no_table_counts_a_later_run_index(lab):
@@ -1447,23 +1448,39 @@ def test_the_table_of_a_development_batch_needs_no_lock(lab):
     assert "| single | 4 |" in lab.capsys.readouterr().out
 
 
-def test_a_locked_batch_runs_reruns_and_scores_nothing_more(lab):
-    lab.plan({"single/t1/r0": ["limit"]})
-    assert lab.run()[0] == 1                                    # one rerun is due
+def test_a_locked_batch_runs_reruns_and_scores_with_a_warning_and_stamps_after_lock(lab):
+    # Howie, Dec 4: the lock warns and stamps instead of refusing; an attempt after it is outside the confirmatory data
+    lab.plan({"single/t1/r0": ["limit", "complete"], "fixed/t1/r0": ["unscored"]})
+    assert lab.run()[0] == 1                                    # one rerun is due, one cell ended unscored
     lab.ran_on_dec_6()
     before = (lab.out / "attempts.jsonl").read_text()
-    code, out = lab.lock("--now", "2026-12-13T00:00")          # Dec 12, 23:59 has passed
+    code, out = lab.lock("--now", "2026-12-13T00:00", "--leave-unscored")      # Dec 12, 23:59 has passed
     assert code == 0 and "R = 1" in out                         # run indices 1 and 2 were never run
     note = lab.attempts()[-1]
     assert (lab.out / "attempts.jsonl").read_text().startswith(before) and note["kind"] == "lock"
-    for argv in ((), ("--dry-run",), ("--runs", "3")):
-        code, out = lab.run(*argv)
-        assert code == 3 and "is locked (lock.json, 2026-12-12T23:59:00-05:00)" in out and "analysis plan §2" in out
+    locked = f"WARNING: {lab.ev.show(lab.out)} is locked (lock.json, 2026-12-12T23:59:00-05:00)"
+    code, out = lab.run("--dry-run")
+    assert code == 0 and locked in out and "analysis plan (§2)" in out and "1 runs to do: 0 first attempts, 1 reruns" in out
+    assert len(lab.started()) == 4
+    code, out = lab.run()
+    assert code == 1 and locked in out and "stamped after_lock" in out                 # the unscored cell is left
+    late = lab.attempts()[-1]
+    assert (late["class"], late["attempt"], late["after_lock"]) == ("complete", 2, True)
+    assert lab.resolved()["sessions"][-1]["after_lock"] is True and "after_lock" not in lab.resolved()["sessions"][0]
+    assert [r.get("after_lock") for r in lab.rows()] == [None, None, True]
     code, out = lab.score()
-    assert code == 3 and "is locked" in out
-    assert len(lab.started()) == 4 and len(lab.attempts()) == 5 and len(lab.rows()) == 3
-    assert lab.ev.main(["--table", str(lab.out)]) == 0          # the tables are built after the lock
-    assert "| System |" in lab.capsys.readouterr().out
+    assert code == 0 and locked in out and "stamped after_lock" in out
+    assert lab.rows()[-1]["after_lock"] is True and lab.rows()[-1]["scored_later"]
+    assert lab.resolved()["scored_later"][-1]["after_lock"] is True
+    # the rerun ended after the time of the lock: the lock leaves it out of the confirmatory data, with its row
+    path = lab.out / "attempts.jsonl"
+    path.write_text("".join(json.dumps({**r, "started": "2026-12-14T10:00:00"} if r.get("after_lock") else r) + "\n"
+                            for r in jsonl(path)))
+    assert lock.after_lock(lab.out) == {("single", "t1", 0, 2)}
+    used, r = lock.confirmatory_rows(lab.out, lab.rows())
+    assert r == 1 and ("single", "t1", 0) not in {cell(x) for x in used}
+    assert lab.ev.main(["--table", str(lab.out)]) == 3          # its table would count that attempt: refused
+    assert "after the time of the lock" in lab.capsys.readouterr().out
 
 
 def test_the_lock_note_is_no_attempt_for_the_runner(lab):
