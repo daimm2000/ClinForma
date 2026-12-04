@@ -26,16 +26,20 @@ A wrong run's category is the first that applies: ``failed`` (no config, or one 
 ``demo_only`` (every hidden patient passes but the demo rows differ from the reference's: a code set or criterion
 the hidden patients do not probe), ``other``.
 
-    python -m clinforma.eval.errors results/eval/<name> [--per-run]
+    python -m clinforma.eval.errors results/eval/<name> [--per-run] [--allow-missing]
 
 writes ``error_analysis.jsonl`` (one line per wrong run) and ``error_analysis.md`` next to the batch's
 ``scores.jsonl``. It never writes ``errors.jsonl`` or ``errors.md``: ``errors.jsonl`` is the batch runner's crash
 log. (Batches analysed before these two outputs were renamed still hold an older copy of this analysis under the
-old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``), and the analysis needs
-the saved state of every wrong run (``results/runs/<run_id>/state.json``). Each final config is evaluated against
-the task folder as it is now; when that gives a run another status than its score row holds, a note says how many
-such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored batch is analysed
-the way it was scored: with the task folders and the demo subjects its ``rescore.json`` names.
+old names.) The batch is read one row per run, the last attempt of each (``eval/rows.py``). Each final config is
+evaluated against the task folder as it is now; when that gives a run another status than its score row holds, a
+note says how many such rows there are, and the batch should be rescored first (``eval/rescore.py``). A rescored
+batch is analysed the way it was scored: with the task folders and the demo subjects its ``rescore.json`` names.
+
+The analysis needs the saved state of every wrong run (``results/runs/<run_id>/state.json``). When one is missing
+it stops and writes nothing. ``--allow-missing`` goes on instead: the wrong runs that have a state are analysed,
+and each of the others is counted under a category of its own, ``no_saved_state``, with a note that says how many
+there are. A system's wrong runs then still add up, and no run is given a cause that was not looked at.
 
 For a held-out batch (and for a batch that was rescored as one) it prints the counts per category only, and
 ``error_analysis.md`` leaves out the per-run table, unless ``--per-run`` is given (CLAUDE.md hard rule 2).
@@ -56,8 +60,10 @@ from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
 from clinforma.eval.scorer import evaluate_config, prepare, question_credit
 from clinforma.paths import REPO_ROOT, runs_dir
 
+NO_STATE = "no_saved_state"
+"""The category of a wrong run that could not be analysed (``--allow-missing``): it says nothing about the config."""
 CATEGORIES = ("failed", "missed_question", "asked_unmatched", "answer_not_applied", "answer_withheld", "settled_wrong",
-              "demo_only", "other")
+              "demo_only", "other", NO_STATE)
 CAUSES = ("missed_question", "asked_unmatched", "answer_not_applied", "answer_withheld", "settled_wrong")
 
 DESCRIPTIONS = {
@@ -71,6 +77,7 @@ DESCRIPTIONS = {
     "settled_wrong": "a decision the request settled (or the usual one) is wrong in the config",
     "demo_only": "every hidden patient passes, but the demo rows differ (code sets or criteria)",
     "other": "hidden rows differ outside the tagged patients",
+    NO_STATE: "the run has no saved state, so its final config was not analysed (--allow-missing)",
 }
 
 ANALYSIS_JSONL = "error_analysis.jsonl"
@@ -150,6 +157,17 @@ def analyse_run(row: dict, task: TaskFolder, final_config: str | None,
     }
 
 
+def unanalysed(row: dict) -> dict:
+    """The record of a wrong run whose saved state is missing: the run is counted, under ``no_saved_state``, and
+    nothing is claimed about its config (every field the analysis would have filled in is None or empty)."""
+    return {
+        "run_id": row.get("run_id"), "system": row.get("label") or row["system"], "task_id": row["task_id"],
+        "task_set": row.get("task_set"), "run_index": row.get("run_index", 0), "status": row["status"],
+        "category": NO_STATE, "causes": {}, "shared": [], "hidden_failed": None, "demo_equal": None,
+        "unmatched_questions": None, "status_now": None,
+    }
+
+
 def task_folder(task_set: str | None, task_id: str) -> Path:
     """The folder of a row's task: ``eval/tasks/dev`` or ``eval/tasks/heldout`` for the two named sets (a row
     without a task set counts as held-out), else the folder the task set names. As in the batch runner, a relative
@@ -176,23 +194,28 @@ def scored_against(batch_dir: str | Path) -> tuple[Path | None, list[int]]:
 
 
 def analyse_rows(rows: list[dict], task_root: Path | None = None,
-                 exclude_demo_subjects: Iterable[int] | None = None) -> list[dict]:
+                 exclude_demo_subjects: Iterable[int] | None = None, allow_missing: bool = False) -> list[dict]:
     """One record per wrong run among the rows, in their order.
 
     ``task_root`` and ``exclude_demo_subjects`` say how the rows were scored when that differs from the default
     (see ``scored_against``): task folders taken from ``task_root/<task_id>``, and a variant of the metric.
 
     Raises AnalysisError when the saved state of a wrong run is gone: its final config is what gets analysed, and
-    an analysis that left such runs out would understate a system's wrong runs.
+    an analysis that left such runs out would understate a system's wrong runs. With ``allow_missing`` such a run
+    gets the record of ``unanalysed`` instead, so it is still counted.
     """
     wrong = [r for r in rows if r["status"] != "correct"]
     lost = sum(not _state_file(r).is_file() for r in wrong)
-    if lost:
+    if lost and not allow_missing:
         raise AnalysisError(f"{lost} of the {len(wrong)} wrong runs have no saved state under {runs_dir()}; "
-                            "the analysis needs the final config of each")
+                            "the analysis needs the final config of each (--allow-missing analyses the others "
+                            "and counts these as not analysed)")
     tasks: dict[Path, TaskFolder] = {}
     out = []
     for r in wrong:
+        if not _state_file(r).is_file():
+            out.append(unanalysed(r))
+            continue
         folder = task_root / r["task_id"] if task_root is not None else task_folder(r.get("task_set"), r["task_id"])
         if folder not in tasks:
             tasks[folder] = load_task(folder)
@@ -201,10 +224,10 @@ def analyse_rows(rows: list[dict], task_root: Path | None = None,
     return out
 
 
-def analyse_batch(batch_dir: str | Path) -> list[dict]:
+def analyse_batch(batch_dir: str | Path, allow_missing: bool = False) -> list[dict]:
     """One record per wrong run of a batch, read one row per run (the last attempt of each) and analysed the way
-    the batch was scored."""
-    return analyse_rows(load_rows(batch_dir), *scored_against(batch_dir))
+    the batch was scored. ``allow_missing``: see ``analyse_rows``."""
+    return analyse_rows(load_rows(batch_dir), *scored_against(batch_dir), allow_missing=allow_missing)
 
 
 def counts(records: list[dict]) -> dict[str, Counter]:
@@ -221,11 +244,21 @@ def stale_note(records: list[dict]) -> str | None:
     folders as they are now. After a task folder or the scorer is corrected the two can disagree, and the counts
     then mix two states of the evaluation until the batch is rescored.
     """
-    n = sum(r.get("status_now", r["status"]) != r["status"] for r in records)
+    n = sum(r.get("status_now") not in (None, r["status"]) for r in records)    # None: not evaluated again
     if not n:
         return None
     return (f"{n} of the {len(records)} wrong runs get a different status from the current scorer and task folders "
             "than their score row holds; rescore the batch first (`python -m clinforma.eval.rescore`).")
+
+
+def missing_note(records: list[dict]) -> str | None:
+    """A sentence for the wrong runs that were counted without being analysed, because their saved state is
+    missing (``--allow-missing``); None when every wrong run was analysed. It gives counts only."""
+    n = sum(r["category"] == NO_STATE for r in records)
+    if not n:
+        return None
+    return (f"{n} of the {len(records)} wrong runs have no saved state and were not analysed (`{NO_STATE}`); the "
+            f"other categories describe the remaining {len(records) - n} only.")
 
 
 def markdown(records: list[dict], title: str, per_run: bool) -> str:
@@ -253,8 +286,7 @@ def markdown(records: list[dict], title: str, per_run: bool) -> str:
             ks = ", ".join(f"`{k}` ({c}{', shared' if k in rec.get('shared', ()) else ''})"
                            for k, c in rec["causes"].items()) or "-"
             lines.append(f"| {rec['system']} | {rec['task_id']} | {rec['run_index']} | {rec['category']} | {ks} |")
-    if stale_note(records):
-        lines += ["", "Note: " + stale_note(records)]
+    lines += [line for note in (stale_note(records), missing_note(records)) if note for line in ("", "Note: " + note)]
     return "\n".join(lines) + "\n"
 
 
@@ -263,6 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("batch", help="a batch folder, e.g. results/eval/heldout")
     ap.add_argument("--per-run", action="store_true",
                     help="list every wrong run (default for dev batches; held-out batches give counts only)")
+    ap.add_argument("--allow-missing", action="store_true",
+                    help="analyse the wrong runs that have a saved state and count the others as no_saved_state "
+                         "(default: stop when a wrong run has none)")
     args = ap.parse_args(argv)
     batch = Path(args.batch)
     if not (batch / "scores.jsonl").is_file():
@@ -272,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     per_run = args.per_run or not heldout
     try:
         with library_messages_silenced(not per_run):
-            records = analyse_rows(rows, *scored_against(batch))
+            records = analyse_rows(rows, *scored_against(batch), allow_missing=args.allow_missing)
     except AnalysisError as e:
         ap.error(str(e))
     except Exception as e:
@@ -281,8 +316,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: the analysis failed ({type(e).__name__}); the details are not shown for a held-out batch "
               "(--per-run shows them)", file=sys.stderr)       # the message could quote a held-out task
         return 1
-    if stale_note(records):
-        print("warning: " + stale_note(records), file=sys.stderr)
+    for note in (stale_note(records), missing_note(records)):
+        if note:
+            print("warning: " + note, file=sys.stderr)
     (batch / ANALYSIS_JSONL).write_text("".join(json.dumps(r) + "\n" for r in records))
     md = markdown(records, batch.name, per_run)
     (batch / ANALYSIS_MD).write_text(md)
@@ -291,6 +327,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for system, cnt in sorted(counts(records).items()):
             print(system, {c: cnt[c] for c in CATEGORIES if c in cnt})
+        if missing_note(records):
+            print(missing_note(records))
     print(f"wrote {batch / ANALYSIS_MD} and {batch / ANALYSIS_JSONL}")
     return 0
 

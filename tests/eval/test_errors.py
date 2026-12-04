@@ -282,7 +282,71 @@ def test_main_stops_when_a_wrong_run_has_no_saved_state_or_the_batch_has_no_scor
             errors.main([str(batch)])
         err = capsys.readouterr().err
         assert "2 of the 2 wrong runs" in err and "gone-1" not in err and PLAIN.name not in err
+        assert "--allow-missing" in err                           # the way to go on without them
         assert sorted(p.name for p in batch.iterdir()) == ["scores.jsonl"]
+
+
+def test_unanalysed_counts_a_wrong_run_and_claims_nothing_about_its_config():
+    rec = errors.unanalysed(_row(run_id="gone", label="adaptive-no-questions", status="failed", run_index=2))
+    assert (rec["run_id"], rec["system"], rec["task_id"], rec["task_set"], rec["run_index"], rec["status"]) == (
+        "gone", "adaptive-no-questions", PLAIN.name, "dev", 2, "failed")
+    assert rec["category"] == "no_saved_state" == errors.CATEGORIES[-1] and rec["causes"] == {} and rec["shared"] == []
+    assert rec["hidden_failed"] is rec["demo_equal"] is rec["unmatched_questions"] is rec["status_now"] is None
+    assert errors.run_category(False, {}, None, None) != "no_saved_state"     # never the verdict on a config
+
+
+def test_notes_on_stale_rows_and_on_runs_without_a_state():
+    analysed = {"status": "runs_but_wrong", "status_now": "runs_but_wrong", "category": "other"}
+    stale = {"status": "runs_but_wrong", "status_now": "correct", "category": "other"}
+    gone = errors.unanalysed(_row(run_id="gone"))
+    assert errors.stale_note([analysed, gone]) is None            # a run that was not evaluated again is not stale
+    assert "1 of the 3 wrong runs" in errors.stale_note([analysed, stale, gone])
+    assert errors.missing_note([analysed, stale]) is None and errors.missing_note([]) is None
+    note = errors.missing_note([analysed, gone, gone])
+    assert "2 of the 3 wrong runs" in note and "no_saved_state" in note and "gone" not in note
+
+
+def test_analyse_rows_counts_the_runs_without_a_state_only_when_allowed(tmp_path, runs):
+    rows = [_row(run_id="gone-1"), _row(run_id="r3", status="correct", run_index=1),
+            _row(run_id="gone-2", system="single", label="single-x", status="failed")]
+    with pytest.raises(errors.AnalysisError, match="2 of the 2 wrong runs"):
+        errors.analyse_rows(rows)
+    records = errors.analyse_rows(rows, allow_missing=True)
+    assert [(r["run_id"], r["system"], r["category"]) for r in records] == [
+        ("gone-1", "adaptive", "no_saved_state"), ("gone-2", "single-x", "no_saved_state")]
+    batch = _write_batch(tmp_path / "dev-x", rows)
+    with pytest.raises(errors.AnalysisError):
+        errors.analyse_batch(batch)
+    assert errors.analyse_batch(batch, allow_missing=True) == records
+
+
+@pytest.mark.demo_data
+def test_allow_missing_analyses_the_runs_that_have_a_state_and_counts_the_others(tmp_path, runs, capsys):
+    task = load_task(PLAIN)
+    _save_state(runs, "r1", task.reference_yaml.replace(TARGET_EXCLUSIVE, TARGET_INCLUSIVE))
+    rows = [_row(), _row(run_id="gone-1", run_index=1), _row(run_id="gone-2", system="single", status="failed"),
+            _row(run_id="r3", status="correct", run_index=2)]
+    for name, per_run_shown in (("dev-x", True), ("heldout-x", False)):
+        batch = _write_batch(tmp_path / name, rows)
+        with pytest.raises(SystemExit):                           # the refusal stays the default
+            errors.main([str(batch)])
+        capsys.readouterr()
+        assert errors.main([str(batch), "--allow-missing"]) == 0
+        printed = capsys.readouterr()
+        records = [json.loads(line) for line in (batch / "error_analysis.jsonl").read_text().splitlines()]
+        assert [(r["run_id"], r["category"]) for r in records] == [
+            ("r1", "missed_question"), ("gone-1", "no_saved_state"), ("gone-2", "no_saved_state")]
+        md = (batch / "error_analysis.md").read_text()
+        # every wrong run is still counted for its system, and the note says how many were not analysed
+        assert "| adaptive | 2 | 1 | 1 |" in md and "| single | 1 | 0 | 1 |" in md
+        assert "| missed_question | no_saved_state |" in md and "- `no_saved_state`:" in md
+        assert "Note: 2 of the 3 wrong runs have no saved state" in md
+        assert "2 of the 3 wrong runs have no saved state" in printed.out      # on stdout in both modes
+        assert "2 of the 3 wrong runs have no saved state" in printed.err and "gone-1" not in printed.err
+        assert ("| adaptive | readmission_30d_plain | 1 | no_saved_state | - |" in md) is per_run_shown
+        if not per_run_shown:
+            assert PLAIN.name not in printed.out + printed.err and "gone-1" not in printed.out
+            assert "adaptive {'missed_question': 1, 'no_saved_state': 1}" in printed.out
 
 
 def test_a_failure_on_a_heldout_batch_shows_no_details(tmp_path, runs, monkeypatch, capsys, caplog):
