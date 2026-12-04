@@ -65,18 +65,25 @@ scores file withholds a system config's sizes and never the reference's.
 
 **Blinding.** Nothing in an item may tell which letter is the reference's. ``random.Random(seed)`` draws the order of
 each task's patients, so that it follows neither their kinds (whose order is public) nor their source, and then, item
-by item, the letter of the reference's side, the config item's included. Each item's letter is drawn on its own, so a
-judge who recognises one config's author learns no patient's letter. The seed is ``--seed``, or by default a fresh one
-(``secrets.randbits(64)``): a seed written in the script would let anyone draw the letters again. Only ``key.json``
-records it; the terminal and ``items.md`` never show it. What stays: one demo patient is shown per kind, and a
-patient's kind is the first that applies (plan §13). A judge who reasons from these public rules can sometimes infer
-a letter: a demo patient on whom each side has a row the other lacks is of the first kind, so another demo patient of
-the task on whom only one side has such a row is of the second, and the same holds for the two label-change kinds.
-And ``timelines.yaml`` holds one row per hidden patient and prediction time, so a labelling with two rows at one
-prediction time of a hidden patient is the systems'. Both need deliberate reasoning about the rules, and closing
-either would hide what plan §13 shows. The config item, too, shows each config as its author wrote it, up to the
-spelling: the names of its predicates and windows, and how it writes a code. A judge who knows an author's habits
-may recognise them; renaming them would hide what the item is for.
+by item, the letter of the reference's side, the config item's included. Each item's letter is drawn on its own. That
+stops a mechanical carry-over of one item's letter to the next, not inference: judging a patient means working out
+which labelling each config gives, so a judge who recognises the reference in the config item can map the letters of
+every patient item of that task. The seed is ``--seed``, or by default a fresh one (``secrets.randbits(64)``): a seed
+written in the script would let anyone draw the letters again. Only ``key.json`` records it; the terminal and
+``items.md`` never show it. What stays: one demo patient is shown per kind, and a patient's kind is the first that
+applies (plan §13). A judge who reasons from these public rules can sometimes infer a letter: a demo patient on whom
+each side has a row the other lacks is of the first kind, so another demo patient of the task on whom only one side
+has such a row is of the second, and the same holds for the two label-change kinds. And ``timelines.yaml`` holds one
+row per hidden patient and prediction time, so a labelling with two rows at one prediction time of a hidden patient
+is the systems'. Last, the config item's counts can rule a letter out: a row only the reference gives, and the
+reference's row of each label change, are rows of the reference, so when "rows only X gives" plus the label changes
+exceeds the reference's number of rows on the full data, X is not the reference. Howie receives that number for every
+held-out reference before run 0 (ROADMAP W5). Each of these needs deliberate reasoning about the rules or the
+numbers, and closing any of them would hide what plan §13 shows (closing the last would drop the per-letter counts it
+asks for): they are limits of the blinding, for the report's limitations. The config item also shows each config as
+its author wrote it, up to what ``canonical_config`` evens out: the names of its predicates and windows, and how it
+writes a code, an expression or a constraint. A judge who knows an author's habits may recognise them; renaming them
+would hide what the item is for.
 
 It writes into ``--out`` (a new or empty folder): ``items.md`` for the judge; ``specs/`` with the copies of the
 specs; ``answers.json``, one entry per item, null until the judge writes "A", "B" or "unsure"; and ``key.json``,
