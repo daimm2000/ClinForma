@@ -11,16 +11,23 @@
 # `python scripts/preflight.py` gets a live reply: an attempt made while the provider is still down gets no reply
 # and does not use up one of the cell's three, but it is one of the six.
 #
+# One runner per batch folder: while a runner, or a run it started, is at work (.runner.lock), a second one is
+# refused.
+#
 # Written to results/eval/<name>/:
 #   scores.jsonl          one row per kept attempt (with `attempt` and `failure_class`)
-#   attempts.jsonl        one line per attempt: its class, exit status, run id, log, start time, cached calls
+#   attempts.jsonl        one line per attempt: its class, exit status, run id, log, start time, cached and fresh
+#                         calls, and whether it uses up one of the cell's three (`counted`)
 #   logs/<label>__<task>__r<i>.a<attempt>.log     never overwritten (gitignored)
 #   config.resolved.yaml  this config as first run, plus one `sessions` entry per invocation that ran jobs
-#                         (model, claude CLI version, git commit, response cache, held-out checks)
+#                         (model, claude CLI version, git commit, response cache, held-out checks). The top-level
+#                         `runs` stays the first session's; the largest `runs` of `sessions` is the batch's
 #   snapshots/runs<n>/    the report as it stood before `runs` was raised above n
-#   summary.json, table.md, fig_*
+#   summary.json, table.md, fig_*   the table counts score rows only. summary.json also gets `cells` (per label the
+#                         planned cells by state) and table.md a line when a planned cell has no score row, when a
+#                         system_error row is scored correct, or when rows come from reruns
 # Exit codes: 0 every cell is settled; 1 cells are left (run the same command again) or the batch stopped at MAX_USD
-# or on Ctrl-C; 2 the provider looks unavailable (resume later); 3 refused before anything ran.
+# or on Ctrl-C; 2 the provider looks unavailable (resume later, after preflight); 3 refused before anything ran.
 #
 # The response cache is .cache/llm unless CLINFORMA_CACHE_DIR is set in the process environment (in .env it has no
 # effect). A formal batch, its reruns and its ablation must use the same cache folder; set DISABLE_AUTOUPDATER=1 so
@@ -29,7 +36,11 @@
 # Optional `after: <name>`: start a run only once results/eval/<name> has scored the same system, task and run index.
 # Held-out tasks: the batch starts only if the task folder matches its MANIFEST.sha256, the systems' code equals git
 # tag system-freeze and the task-authoring kit equals git tag heldout-freeze. Stdout shows counts and aggregate
-# scores only.
+# scores only. A folder that holds a held-out batch is refused for any other task set.
+# No report: from the first session that names more `runs` than the batch's first session had (`--runs 3` after
+# run index 0), a held-out batch builds no summary.json, table.md or figure and shows only how many cells are
+# settled (analysis plan §2). After the confirmatory lock, `--table results/eval/<name>` builds the tables once.
+# `--no-report` asks for the same in any session.
 
 name: dev                     # results go to results/eval/<name>/
 task_set: dev                 # dev | heldout | a path to a folder of task folders

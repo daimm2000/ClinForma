@@ -813,6 +813,26 @@ def test_a_lock_file_that_its_holder_removed_is_not_the_lock(tmp_path):
         os.close(late)
 
 
+def test_a_runner_that_opened_the_lock_file_before_its_holder_removed_it_locks_the_new_file(tmp_path, monkeypatch):
+    ev = load_evaluate()
+    first = ev.BatchLock(tmp_path)
+    assert first.acquire()
+    real, asked = fcntl.flock, []
+
+    def flock_after_the_holder_left(fd, operation):
+        if not asked:                   # the second runner has opened the file; only now its holder removes it
+            first.release()
+        asked.append(fd)
+        return real(fd, operation)
+    monkeypatch.setattr(ev.fcntl, "flock", flock_after_the_holder_left)
+    second = ev.BatchLock(tmp_path)
+    assert second.acquire() and len(asked) == 2                 # the lock on the removed file was given up
+    monkeypatch.undo()
+    assert os.fstat(second.fd).st_ino == (tmp_path / ".runner.lock").stat().st_ino
+    assert not ev.BatchLock(tmp_path).acquire()                 # so a third runner finds the folder locked
+    second.release()
+
+
 def test_a_new_batch_that_another_runner_started_meanwhile_is_refused(lab):
     real = lab.ev.plan_jobs
 
@@ -1171,6 +1191,7 @@ def test_the_extension_of_a_heldout_batch_builds_and_prints_no_report(make_lab):
 
     code, out = lab.run("--runs", "3")                          # the rerun settles the last cell
     assert code == 0 and "cells: settled 12, not settled 0" in out
+    assert "(11 cells already settled)" in out and "scored" not in out          # 10 rows and a crash: one number
     code, again = lab.run()                                     # the first command again: still nothing is built
     assert code == 0 and not [word for word in SHOWN + HIDDEN if word in out + again]
     assert {name: (lab.out / name).read_bytes() for name in kept} == kept
@@ -1373,9 +1394,11 @@ def test_raising_runs_snapshots_the_report_of_the_earlier_runs(lab):
 
 
 def test_lowering_runs_snapshots_nothing(lab):
-    assert lab.run("--runs", "2")[0] == 0
-    code, out = lab.run()                                       # the config's one run again
-    assert code == 0 and "runs raised" not in out and not (lab.out / "snapshots").exists()
+    lab.plan({"fixed/t1/r0": ["limit", "complete"]})
+    assert lab.run("--runs", "2")[0] == 1
+    code, out = lab.run()                                       # the config's one run again; one rerun is due
+    assert code == 0 and "1 runs to do" in out and "runs raised" not in out
+    assert not (lab.out / "snapshots").exists()
 
 
 def test_snapshot_never_replaces_an_existing_one(tmp_path):

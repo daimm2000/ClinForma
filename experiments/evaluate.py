@@ -30,13 +30,19 @@ Files in results/eval/<name>/
 - scores.jsonl            one row per kept attempt; rows also carry ``attempt`` and ``failure_class``
 - attempts.jsonl          one line per attempt: cell, attempt number, class, exit status, seconds, run id, log,
                           start time, how the run ended, how many of its model calls were replayed from the
-                          response cache of an earlier process (``calls_cached_cross_run``), and whether it
-                          uses up one of the cell's three (``counted``)
+                          response cache of an earlier process (``calls_cached_cross_run``), how many the
+                          provider answered with a model reply (``calls_fresh``), whether the attempt uses up
+                          one of the cell's three (``counted``), whether the replies it rejected were limit
+                          messages (``limit_replies``) and how many cache entries were then set aside
+                          (``cache_entries_set_aside``)
 - logs/<label>__<task>__r<i>.a<attempt>.log      what the attempt printed; never overwritten (gitignored)
 - scores/<label>__<task>__r<i>.a<attempt>.json   the score file the attempt wrote
 - config.resolved.yaml    the config of the first session, and ``sessions``: one entry per invocation that ran
                           jobs (model, claude CLI version at start and end, git commit, response cache, and for
-                          held-out batches the manifest digest and the freeze checks)
+                          held-out batches the manifest digest and the freeze checks). The top-level keys never
+                          change: after ``--runs 3`` the top-level ``runs`` still names the first session's.
+                          The batch's run indices are the largest ``runs`` of ``sessions`` (``runs_before``),
+                          which summary.json repeats as ``cells.runs``
 - snapshots/runs<n>/      the report as it stood before ``runs`` was raised above n
 - summary.json, table.md, fig_*   the report over all score rows; not rebuilt in a session without a report.
                           The table counts score rows only, so the runner adds what it leaves out: summary.json
@@ -977,8 +983,10 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
     no_report = a.no_report or (heldout and extended(resolved, runs))
     blind = no_report and heldout
     first, count = sum(j.attempt == 1 for j in jobs), Counter(states.values())
-    print(f"{len(jobs)} runs to do: {first} first attempts, {len(jobs) - first} reruns "
-          f"({count['scored']} cells already scored) -> {show(out)}", flush=True)
+    done = (f"{sum(count[s] for s in SETTLED_STATES)} cells already settled" if blind     # scored or crashed: one number
+            else f"{count['scored']} cells already scored")
+    print(f"{len(jobs)} runs to do: {first} first attempts, {len(jobs) - first} reruns ({done}) -> {show(out)}",
+          flush=True)
     if any(count[s] for s in failures.NEVER_RERUN + ("exhausted",)) and not blind:
         print(f"cells without a score that are not run again: {_counts(count, ('crash_system', 'exhausted', 'unscored'))}",
               flush=True)
@@ -1101,8 +1109,8 @@ def _run_batch(a: argparse.Namespace, cleanup: ExitStack) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = _Parser(description=__doc__.splitlines()[0],
                  epilog="Exit codes: 0 every cell is settled; 1 cells are left or the batch stopped at MAX_USD or on "
-                        "Ctrl-C (run the same command again); 2 the provider looks unavailable (resume later); "
-                        "3 refused before anything ran.")
+                        "Ctrl-C (run the same command again); 2 the provider looks unavailable (resume once "
+                        "scripts/preflight.py gets a live reply); 3 refused before anything ran.")
     ap.add_argument("--config", default=str(ROOT / "experiments" / "config.yaml"))
     ap.add_argument("--name", help="results/eval/<name> (default: the config's name)")
     ap.add_argument("--task-set", help="dev | heldout | a folder of task folders")
