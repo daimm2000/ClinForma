@@ -47,8 +47,9 @@ span of their subject (``scorer.same_minute_spans``, computed per shard) are lef
   timestamp of the data is written.
 
 **apply** writes a new batch folder, as ``eval/rescore.py`` writes one: the rows, the batch runner's logs, the batch
-config, ``rescore.json`` when the batch has one, the report, and ``fullscore.json`` (where the scores came from, and
-per system the demo-based status against the full-data status). Every row keeps its demo-based values under new
+config, ``rescore.json`` and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the
+report, and ``fullscore.json`` (where the scores came from, and per system the demo-based status against the
+full-data status). Every row keeps its demo-based values under new
 names (``demo_correct``, ``demo_status``, ``demo_runs``, ``demo_jaccard``, ``demo_pre_audit_status``,
 ``demo_pre_audit_correct``, ``demo_repaired``, ``demo_regressed``; ``demo_equal`` keeps its name) and gets the
 full-data comparison (``full_*``). Then ``correct`` is: the config runs on the full data and on the hidden patients,
@@ -113,6 +114,8 @@ MANIFEST, CONFIGS = "manifest.json", "configs"
 ROWS, ERRORS, ERROR_MARKS, SALT, DATASET = "rows", "errors.json", "errors", ".salt", "dataset.json"
 PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
+LOCK = "lock.json"
+"""The record of the lock of the confirmatory data (analysis plan §2) in a batch folder: apply copies it."""
 
 KEY = ["subject_id", "prediction_time"]
 TRIPLE = [*KEY, "boolean_value"]
@@ -931,6 +934,8 @@ def _write_batch(source: Path, out: Path, rows: list[dict], info: dict, limit: i
         shutil.copyfile(source / "config.resolved.yaml", out / "config.resolved.yaml")
     if (source / RESCORE_INFO).is_file():       # how the demo-based and hidden fields were scored (task folders)
         shutil.copyfile(source / RESCORE_INFO, out / RESCORE_INFO)
+    if (source / LOCK).is_file():               # the lock of the confirmatory data: the tables after it read it
+        shutil.copyfile(source / LOCK, out / LOCK)
     (out / PROVENANCE).write_text(json.dumps(info, indent=1) + "\n")
     write_report(out, order=label_order(config), per_task=not heldout, figures=figures)
 

@@ -648,6 +648,26 @@ def test_apply_copies_the_runner_s_logs_and_how_the_rows_were_scored(tmp_path, s
     assert (out / "rescore.json").read_text() == (batch / "rescore.json").read_text()
 
 
+def test_apply_copies_the_lock_record_of_the_confirmatory_data(tmp_path, scored):
+    batch, scores, _ = scored
+    fs.apply_scores(batch, scores, tmp_path / "unlocked", figures=False)
+    assert not (tmp_path / "unlocked" / "lock.json").exists()
+    lock = {"locked_at": "2026-12-10T08:00:00", "runs": 3, "reason": "every cell settled; reference check closed"}
+    (batch / "lock.json").write_text(json.dumps(lock))
+    out = tmp_path / "locked"
+    fs.apply_scores(batch, scores, out, figures=False)
+    assert (out / "lock.json").read_text() == (batch / "lock.json").read_text()
+
+
+def test_apply_keeps_the_fields_the_tables_read(tmp_path, scored):
+    batch, scores, _ = scored
+    _, rows = fs.apply_scores(batch, scores, tmp_path / "out", figures=False)
+    for r in rows:
+        for f in ("demo_status", "demo_correct", "status", "jaccard", "full_jaccard_keys", "full_label_agreement",
+                  "full_n_only_reference", "full_n_only_config", "full_n_label_differs"):
+            assert f in r, f
+
+
 def test_apply_follows_the_export_s_run_limit(tmp_path, batch):
     m = fs.export(batch, tmp_path / "export", run_limit=1)
     doc = scores_for(m, {fs.config_sha(REF): entry(True, reference=True), fs.config_sha(OTHER): entry(False),
