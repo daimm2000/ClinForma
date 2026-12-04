@@ -4,6 +4,9 @@ stays a development preview).
 
     # 1. development Mac, no data: every distinct config of a batch, once, with a manifest
     python -m clinforma.eval.fullscore export results/eval/<batch> --out results/fullscore/<batch> [--runs N]
+    #    or, references only (no batch): the references, second references and alternatives of a task root
+    python -m clinforma.eval.fullscore export --tasks eval/tasks/<set> --out <folder outside the repository>
+    #    (steps 2 and 3 as below; then, on the Mac: python -m clinforma.eval.fullscore refs --scores <FILE> --out <DIR>)
     # 2. cluster: every config on every shard (resumable; one slice of the configs per Slurm array task)
     python -m clinforma.eval.fullscore labels --meds-root <FULL> --export results/fullscore/<batch> --work <WORK>
         [--workers N] [--only SHA ...] [--slice I/N]
@@ -21,6 +24,13 @@ pre-audit config is its final one, or whose first audited config was not saved),
 Each distinct text is written once, as ``configs/<sha256 of the text>.yaml``; ``manifest.json`` names the batch, the
 task folders, the code commit, per task the sha of its reference and of each alternative by key, and per run the
 sha of each config (null: none).
+
+**export --tasks DIR** (references only; ROADMAP W5, plan §11 "Task checks", plan §13 "Downstream experiment") needs
+no batch: every task folder in DIR (one that holds ``request.md``, the batch runner's rule) gives its
+``reference.yaml``, its ``reference_g.yaml`` (the second reference) when there is one, and its alternatives. The
+manifest has no runs, ``references_only`` true, ``second_reference`` per task (null: none), and ``heldout`` when a
+part of DIR's path is named heldout. A held-out root's export holds its configs and names its tasks: it is refused
+inside the repository.
 
 **labels** runs every distinct config on every shard of the dataset and keeps the rows of each under
 ``WORK/rows/<sha>/<split>/<shard>.parquet`` (columns ``subject_id``, ``prediction_time``, ``boolean_value``). A shard
@@ -115,7 +125,7 @@ from clinforma.eval.rescore import (
     saved_state,
     task_dir,
 )
-from clinforma.eval.rows import RESCORE_INFO, cell, read_rows, load_rows, rescore_info
+from clinforma.eval.rows import RESCORE_INFO, cell, is_heldout, read_rows, load_rows, rescore_info
 from clinforma.eval.scorer import SAME_MINUTE_PAIRS, Span, first_audited_config, same_minute_spans, was_audited
 from clinforma.paths import REPO_ROOT, runs_dir
 from clinforma.state import RunState
@@ -129,6 +139,8 @@ PROVENANCE = "fullscore.json"
 COVERAGE = "coverage.jsonl"
 LOCK = "lock.json"
 """The record of the lock of the confirmatory data (analysis plan §2) in a batch folder: apply copies it."""
+SECOND_REFERENCE = "reference_g.yaml"
+"""A task's second reference, written apart from ``hidden_spec.yaml`` (``eval/second_reference.py``)."""
 
 KEY = ["subject_id", "prediction_time"]
 TRIPLE = [*KEY, "boolean_value"]
@@ -342,6 +354,71 @@ def export(batch: str | Path, out: str | Path, run_limit: int | None = None) -> 
         "task_root": _shown(root) if root is not None else None,
         "tasks": tasks,
         "runs": runs,
+    }
+    write_export(out, manifest, texts)
+    return manifest
+
+
+def task_folders(root: str | Path) -> list[Path]:
+    """The task folders of a task root, sorted: every folder in it that holds ``request.md``. This is the rule of the
+    batch runner (``experiments/evaluate.py``, ``task_dirs``), so both read the same tasks from one root."""
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if p.is_dir() and (p / "request.md").exists())
+
+
+def task_root_heldout(root: str | Path) -> bool:
+    """True when a task root holds held-out tasks: a part of its path is named heldout (as ``rows.is_heldout`` reads a
+    task set), before or after symlinks are resolved."""
+    path = Path(root).absolute()
+    return "heldout" in path.parts or is_heldout([{"task_set": str(path)}])
+
+
+def export_references(task_root: str | Path, out: str | Path) -> dict:
+    """References-only mode (ROADMAP W5; plan §11, task checks; plan §13, downstream experiment): every task folder of
+    ``task_root`` gives its ``reference.yaml``, its ``reference_g.yaml`` (the second reference, when present) and its
+    alternatives; no batch. The manifest has no runs and records whether the root holds held-out tasks. ``labels``
+    and ``compare`` work on it as on a batch's export.
+
+    The export of a held-out root holds the held-out configs and names the tasks, so it is refused inside the
+    repository: it goes to the cluster and is never committed."""
+    root, out = Path(task_root), Path(out)
+    folders = task_folders(root)
+    if not folders:
+        raise FullScoreError(f"no task folder (a folder with request.md) in {root}")
+    heldout = task_root_heldout(root)
+    if heldout and REPO_ROOT.resolve() in (out.resolve(), *out.resolve().parents):
+        raise FullScoreError("the export of a held-out task root holds its configs and names its tasks: give an --out "
+                             "outside the repository")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise FullScoreError(f"--out {out} exists and is not empty; give a new folder")
+    missing = sum(not (f / "reference.yaml").is_file() for f in folders)
+    if missing:
+        raise FullScoreError(f"{_n(missing, 'task folder')} without a reference.yaml")
+    texts: dict[str, str] = {}
+    tasks: dict[str, dict] = {}
+    for folder in folders:
+        ref = (folder / "reference.yaml").read_text(encoding="utf-8")
+        g = folder / SECOND_REFERENCE
+        second = g.read_text(encoding="utf-8") if g.is_file() else None
+        alts = alternative_texts(folder)
+        texts.update({config_sha(t): t for t in (ref, *alts.values(), *([second] if second is not None else []))})
+        tasks[folder.name] = {"folder": _shown(folder), "reference": config_sha(ref),
+                              "second_reference": config_sha(second) if second is not None else None,
+                              "alternatives": {k: config_sha(t) for k, t in alts.items()}}
+    manifest = {
+        "format": FORMAT,
+        "batch": None,
+        "batch_path": None,
+        "references_only": True,
+        "git_commit": code_commit(),
+        "exported_at": _now(),
+        "heldout": heldout,
+        "run_limit": None,
+        "task_root": _shown(root),
+        "tasks": tasks,
+        "runs": [],
     }
     write_export(out, manifest, texts)
     return manifest
@@ -758,6 +835,8 @@ def score_configs(meds_root: str | Path, export_dir: str | Path, work: str | Pat
             entries[s] = entry
         tasks[t] = {"reference": ref, "reference_runs": ref in complete, "configs": entries}
         task = manifest["tasks"].get(t, {})
+        if "second_reference" in task:               # references-only exports: the sha, or None when there is none
+            tasks[t]["second_reference"] = task["second_reference"]
         if "alternatives" in task:                   # an export made before alternatives were exported has none
             tasks[t]["alternatives"] = _alternatives(task["alternatives"], entries, digest)
     kinds = Counter(sp.kind for sp in spans_all)
@@ -797,6 +876,7 @@ def compare(meds_root: str | Path, export_dir: str | Path, work: str | Path, out
                    "git_commit": manifest["git_commit"], "exported_at": manifest.get("exported_at"),
                    "run_limit": manifest.get("run_limit"), "heldout": manifest.get("heldout"),
                    "task_root": manifest.get("task_root"),
+                   "references_only": bool(manifest.get("references_only")),
                    "manifest_sha256": hashlib.sha256((Path(export_dir) / MANIFEST).read_bytes()).hexdigest()},
         "s1": publish(raw["s1"]),
         "tasks": publish(raw["tasks"]),
@@ -1099,10 +1179,14 @@ def _is_heldout_batch(path: str | Path) -> bool:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.fullscore", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="step", required=True)
-    e = sub.add_parser("export", help="the configs of a batch and its tasks' references, each text once (no data)")
-    e.add_argument("batch", help="the batch folder, e.g. results/eval/<name> (it is only read)")
+    e = sub.add_parser("export", help="the configs of a batch and its tasks' references and alternatives, or (--tasks) "
+                                      "the references of a task root; each text once (no data)")
+    e.add_argument("batch", nargs="?", help="the batch folder, e.g. results/eval/<name> (it is only read)")
+    e.add_argument("--tasks", metavar="DIR", help="references-only mode, instead of a batch: every task folder in DIR "
+                                                  "(one with request.md) gives reference.yaml, reference_g.yaml and "
+                                                  "its alternatives")
     e.add_argument("--out", required=True, help="a new or empty folder for configs/ and manifest.json")
-    e.add_argument("--runs", type=int, metavar="N", help="only run indices below N")
+    e.add_argument("--runs", type=int, metavar="N", help="only run indices below N (a batch only)")
     lab = sub.add_parser("labels", help="run every config on every shard; resumable; rows stay in WORK")
     c = sub.add_parser("compare", help="the scores file: every config against its task's reference, aggregates only")
     for p in (lab, c):
@@ -1126,10 +1210,19 @@ def main(argv: list[str] | None = None) -> int:
             _outside_repository(args.work)
         except FullScoreError as err:
             ap.error(str(err))
-    heldout = args.step in ("export", "apply") and _is_heldout_batch(args.batch)
+    if args.step == "export" and (args.batch is None) == (args.tasks is None):
+        ap.error("export takes a batch folder or --tasks DIR (references only), and not both")
+    if args.step == "export" and args.tasks is not None and args.runs is not None:
+        ap.error("--runs limits the runs of a batch; --tasks exports no run")
+    if args.step == "export" and args.tasks is not None:
+        heldout = task_root_heldout(args.tasks)
+    else:
+        heldout = args.step in ("export", "apply") and _is_heldout_batch(args.batch)
     try:
         if args.step == "export":
-            print_export(export(args.batch, args.out, args.runs), args.out)
+            manifest = (export_references(args.tasks, args.out) if args.tasks is not None
+                        else export(args.batch, args.out, args.runs))
+            print_export(manifest, args.out)
         elif args.step == "labels":
             make_rows(args.meds_root, args.export, args.work, only=args.only, part=args.slice, workers=args.workers)
         elif args.step == "compare":

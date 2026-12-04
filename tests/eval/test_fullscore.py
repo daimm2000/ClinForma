@@ -366,6 +366,83 @@ def test_export_of_a_heldout_batch_prints_counts_only(tmp_path, batch, capsys):
     assert "1 task" in shown and "6 runs" in shown and "6 distinct configs" in shown
 
 
+DEV_TASKS = sorted(p.name for p in DEV.iterdir() if (p / "request.md").is_file())
+SECOND_SAME = REF + "# the second reference, written apart: the reference's rows\n"
+
+
+def dev_root(tmp_path: Path, *parts: str) -> Path:
+    """A copy of the development task root at tmp_path/<parts>, with a folder that is not a task (no request.md) and
+    a second reference for the plain task."""
+    import shutil
+    root = tmp_path.joinpath(*parts)
+    shutil.copytree(DEV, root)
+    (root / "drafts").mkdir()
+    (root / "drafts" / "reference.yaml").write_text("kind: draft\n")
+    (root / PLAIN.name / "reference_g.yaml").write_text(SECOND_SAME)
+    return root
+
+
+def test_export_of_a_task_root_takes_each_task_s_references_and_alternatives(tmp_path, capsys):
+    root = dev_root(tmp_path, "tasks")
+    out = tmp_path / "export"
+    m = fs.export_references(root, out)
+    assert sorted(m["tasks"]) == DEV_TASKS and len(DEV_TASKS) == 4
+    assert m["runs"] == [] and m["references_only"] is True and m["batch"] is None and m["run_limit"] is None
+    assert m["heldout"] is False and m["task_root"] == str(root.resolve())
+    assert m["tasks"][PLAIN.name] == {"folder": str((root / PLAIN.name).resolve()), "reference": fs.config_sha(REF),
+                                      "second_reference": fs.config_sha(SECOND_SAME),
+                                      "alternatives": {k: fs.config_sha(v) for k, v in ALTS.items()}}
+    for t in DEV_TASKS:
+        assert m["tasks"][t]["reference"] == fs.config_sha((DEV / t / "reference.yaml").read_text())
+        assert m["tasks"][t]["alternatives"] == {p.stem: fs.config_sha(p.read_text())
+                                                 for p in (DEV / t / "alternatives").glob("*.yaml")}
+        assert t == PLAIN.name or m["tasks"][t]["second_reference"] is None
+    texts = {p.stem: p.read_text() for p in (out / "configs").glob("*.yaml")}
+    assert all(fs.config_sha(t) == s for s, t in texts.items())
+    assert set(texts) == {s for v in fs.task_configs(m).values() for s in v} and fs.config_sha(SECOND_SAME) in texts
+    from tests.test_evaluate import load_evaluate                    # the batch runner's rule for task folders
+    assert [p.name for p in load_evaluate().task_dirs(str(root))] == sorted(m["tasks"])
+    manifest, configs = fs.read_export(out)                           # what labels and compare read
+    assert manifest == m and set(configs) == set(texts)
+    fs.print_export(m, out)
+    shown = capsys.readouterr().out
+    assert "exported 4 tasks, 0 runs" in shown and "1 second reference" in shown and PLAIN.name in shown
+
+
+def test_export_of_a_heldout_task_root_shows_counts_only(tmp_path, capsys):
+    root = dev_root(tmp_path, "heldout", "tasks")                     # a path part named heldout
+    assert fs.main(["export", "--tasks", str(root), "--out", str(tmp_path / "export")]) == 0
+    shown = capsys.readouterr().out
+    assert "4 tasks" in shown and "1 second reference" in shown
+    for name in [*DEV_TASKS, *ALTS, "drafts", "reference_g"]:
+        assert name not in shown, name
+    assert json.loads((tmp_path / "export" / "manifest.json").read_text())["heldout"] is True
+
+
+def test_export_of_a_heldout_task_root_stays_outside_the_repository(tmp_path, monkeypatch):
+    root = dev_root(tmp_path, "heldout")
+    monkeypatch.setattr(fs, "REPO_ROOT", tmp_path)                    # as if tmp_path were the repository
+    with pytest.raises(fs.FullScoreError, match="outside the repository"):
+        fs.export_references(root, tmp_path / "results" / "fullscore" / "heldout-refs")
+    assert not (tmp_path / "results").exists()
+    fs.export_references(dev_root(tmp_path, "dev"), tmp_path / "results" / "fullscore" / "dev-refs")   # dev: allowed
+
+
+def test_export_of_a_task_root_refuses_what_it_cannot_use(tmp_path):
+    with pytest.raises(fs.FullScoreError, match="no task folder"):
+        fs.export_references(tmp_path / "nothing", tmp_path / "e0")
+    root = dev_root(tmp_path, "tasks")
+    (root / PLAIN.name / "reference.yaml").unlink()
+    with pytest.raises(fs.FullScoreError, match="1 task folder without a reference.yaml"):
+        fs.export_references(root, tmp_path / "e1")
+    assert not (tmp_path / "e1").exists()
+    for argv in (["export", "--out", str(tmp_path / "e2")],                                     # neither
+                 ["export", str(tmp_path), "--tasks", str(root), "--out", str(tmp_path / "e2")],  # both
+                 ["export", "--tasks", str(root), "--runs", "1", "--out", str(tmp_path / "e2")]):
+        with pytest.raises(SystemExit):
+            fs.main(argv)
+
+
 # ---------------------------------------------------------------------------
 # Labels (cluster)
 # ---------------------------------------------------------------------------
