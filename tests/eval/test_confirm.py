@@ -455,6 +455,75 @@ def test_git_ignores_the_crash_rows_of_every_batch():
     assert "results/eval/*/crash_scores.jsonl" in (REPO_ROOT / ".gitignore").read_text().splitlines()
 
 
+def _listing(*folders):
+    """The names in each folder, sorted."""
+    return [sorted(p.name for p in f.iterdir()) for f in folders]
+
+
+def test_a_refusal_for_the_lock_scores_no_crashed_state_and_leaves_nothing_behind(tmp_path, monkeypatch, capsys):
+    """Plan §2: confirm decides the lock's refusals on the score rows and lock.json, before any crashed cell's saved
+    state is scored or stored. A held-out batch without a lock that gives R, and --runs other than the lock's R, are
+    refused (exit 3) before a saved state of run index 0 or 1 is scored (before the lock no run of index 1 or 2 is
+    read), and with nothing written into the folder, crash_scores.jsonl included."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    held = str(tmp_path / "heldout")              # a held-out task set outside eval/tasks/heldout (hard rule 2)
+    out = {(X, "h00", 0), (X, "h01", 1)}
+    rows = [dict(r, run_index=i, task_set=held) for i in (0, 1) for r in _six_up(prefix="h")
+            if (r["label"], r["task_id"], i) not in out]
+    b = _write(tmp_path / "heldout-x", rows,
+               attempts=_crashes(tmp_path, ("h00",)) + _crashes(tmp_path, ("h01",), run_index=1))
+    calls = []
+    monkeypatch.setattr(cf, "score_crashed", _crash_scorer(calls, task_set=held))
+    before = _listing(b)
+
+    def refused(*argv, says):
+        capsys.readouterr()
+        assert cf.main([str(b), *argv]) == cf.EXIT_REFUSED
+        assert says in capsys.readouterr().err
+        assert calls == [] and _listing(b) == before
+
+    refused(says="has no lock.json")
+    refused("--demo-preview", says="has no lock.json")
+    _lock(b, 1)
+    before = _listing(b)
+    refused("--runs", "2", "--demo-preview", says="--runs 2 goes beyond R = 1 of the lock")
+    _lock(b, 2)
+    refused("--runs", "1", "--demo-preview", says="--runs 1 is not R = 2 of the lock")
+    (b / "lock.json").write_text("{}")
+    refused("--demo-preview", says="lock.json gives no R")
+    _lock(b, 2)                                   # the analysis goes ahead: the saved states are scored now
+    assert cf.main([str(b), "--demo-preview"]) == 0
+    assert sorted(calls) == [("crash-h00", True), ("crash-h01", True)]
+    assert json.loads((b / cf.CRASH_SCORES).read_text().splitlines()[0]) == {FOR_HOWIE_KEY: FOR_HOWIE}
+
+
+def test_a_refusal_for_the_full_data_scores_no_crashed_state_and_leaves_nothing_behind(tmp_path, monkeypatch, capsys):
+    """Plan §3: a held-out folder not scored on the full data, the batch's own or its --s1 or --s3 folder, is refused
+    (exit 3) without --demo-preview. confirm decides it on the score rows of every folder before any crashed cell's
+    saved state is scored or stored, so a refused analysis scores nothing and writes nothing into any folder."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    held = str(tmp_path / "heldout")
+    calls = []
+    monkeypatch.setattr(cf, "score_crashed", _crash_scorer(calls, task_set=held))
+    h = _write(tmp_path / "heldout-y", [dict(r, task_set=held) for r in _six_up(prefix="h")
+                                        if (r["label"], r["task_id"]) != (X, "h00")],
+               attempts=_crashes(tmp_path, ("h00",)))
+    dev = _write(tmp_path / "dev-x", [r for r in _six_up() if (r["label"], r["task_id"]) != (X, "t00")],
+                 attempts=_crashes(tmp_path, ("t00",)))
+    s1 = _write(tmp_path / "heldout-y-s1", [dict(r, task_set=held) for r in _six_up(prefix="h")
+                                            if (r["label"], r["task_id"]) != (X, "h01")],
+                attempts=_crashes(tmp_path, ("h01",)))
+    before = _listing(h, dev, s1)
+    for argv in ([str(h), "--interim"], [str(dev), "--s1", str(s1), "--interim"], [str(dev), "--s3", str(s1)]):
+        capsys.readouterr()
+        assert cf.main(argv) == cf.EXIT_REFUSED
+        err = capsys.readouterr().err
+        assert "holds correctness on the demo data only" in err and "--demo-preview" in err
+        assert calls == [] and _listing(h, dev, s1) == before
+    assert cf.main([str(h), "--interim", "--demo-preview"]) == 0     # the analysis goes ahead: scored now
+    assert calls == [("crash-h00", True)] and (h / cf.CRASH_SCORES).is_file()
+
+
 def test_counted_rows_never_count_a_run_index_at_or_above_the_r_of_the_lock(tmp_path, monkeypatch):
     """Plan §2: once lock.json gives R, cells with a run index of R or more are not used, whatever R a caller gives:
     the R counted is the given one, at most the lock's, and its rule says so."""

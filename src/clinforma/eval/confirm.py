@@ -69,7 +69,7 @@ import json
 import math
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -81,7 +81,7 @@ from clinforma.eval.rows import Cell, cell, for_howie, for_howie_json, is_heldou
 from clinforma.eval.stats import quantile
 
 SYSTEMS = ("single", "fixed", "adaptive")
-EXIT_REFUSED = 3                    # refused before anything was written (no full-data scores, or no lock; see confirm)
+EXIT_REFUSED = 3                    # refused before anything was scored or written (no full-data scores, or no lock)
 SYSTEM_FAILURE_CLASSES = ("system_error", "crash_system")
 CORRECT, RBW, FAILED = "correct", "runs_but_wrong", "failed"
 STATUSES = (CORRECT, RBW, FAILED)
@@ -1532,6 +1532,31 @@ def crash_rows(batch: str | Path, attempts: Iterable[Mapping], crashed: Iterable
     return out, not_scored
 
 
+def _kept(interim: bool) -> Callable[[tuple], bool]:
+    """The cells a read keeps: run index 0 alone with ``interim``, else every one."""
+    return (lambda c: c[2] < 1) if interim else (lambda c: True)
+
+
+def _rows_and_attempts(batch: str | Path, labels: Sequence[str],
+                       keep: Callable[[tuple], bool]) -> tuple[list[dict], list[dict], int]:
+    """(the labels' score rows, the attempt records, the lines of the attempt log passed over) of the cells that
+    ``keep`` keeps (``_kept``), as ``read_batch`` reads them; nothing is scored."""
+    records, skipped = data_lock.read_log(batch)
+    late = data_lock.after_lock(batch, records)
+    rows = [r for r in load_rows(batch)
+            if cell(r)[0] in labels and keep(cell(r)) and data_lock.attempt_key(r) not in late]
+    attempts = [a for a in failures.attempt_records(records)
+                if keep((None, None, a.get("run_index", 0))) and data_lock.attempt_key(a) not in late]
+    return rows, attempts, skipped
+
+
+def read_score_rows(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False) -> list[dict]:
+    """The rows of the batch's scores.jsonl that ``read_batch`` reads (its ``Inputs.score_rows``), read without
+    scoring a crashed cell's saved state: ``confirm`` decides its refusals on them, before anything is scored or
+    written."""
+    return _rows_and_attempts(batch, labels, _kept(interim))[0]
+
+
 def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool = False,
                unresolved: Iterable[Cell] = (), runs: int | None = None) -> Inputs:
     """Rows, crashed, unresolved and unscored cells of a batch folder. ``interim`` drops run indices above 0 as
@@ -1544,13 +1569,8 @@ def read_batch(batch: str | Path, labels: Sequence[str] = SYSTEMS, interim: bool
     Once the folder is locked, the attempts that ended after the time of the lock are not read, nor are their rows
     (``lock.after_lock``: outside the confirmatory data); a cell whose rerun ended later had it outstanding at the
     lock, and is unresolved."""
-    keep = (lambda c: c[2] < 1) if interim else (lambda c: True)
-    records, skipped = data_lock.read_log(batch)
-    late = data_lock.after_lock(batch, records)
-    rows = [r for r in load_rows(batch)
-            if cell(r)[0] in labels and keep(cell(r)) and data_lock.attempt_key(r) not in late]
-    attempts = [a for a in failures.attempt_records(records)
-                if keep((None, None, a.get("run_index", 0))) and data_lock.attempt_key(a) not in late]
+    keep = _kept(interim)
+    rows, attempts, skipped = _rows_and_attempts(batch, labels, keep)
     crashed, open_, unscored = attempt_cells(attempts, rows)
     scored = {cell(r) for r in rows}
     named = {c for c in unresolved if c not in scored and keep(c)}
@@ -1731,16 +1751,18 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
             demo_preview: bool = False) -> tuple[dict, bool, Path]:
     """Read the batch, run the analysis and write confirm(.json, .md). Returns (result, held-out, folder).
 
-    Raises ``fulldata.DemoPreviewRefused`` before anything is written when the batch, or the ``s1`` or ``s3`` batch,
-    is a held-out folder without full-data scores and ``demo_preview`` is not set (plan §3). Raises
-    ``lock.LockRefused`` before anything is written when a held-out batch has no ``lock.json`` and the analysis is
-    not ``interim``, or when ``runs`` goes beyond the lock's R (plan §2: the confirmatory data are those locked).
+    Raises ``fulldata.DemoPreviewRefused`` when the batch, or the ``s1`` or ``s3`` batch, is a held-out folder without
+    full-data scores and ``demo_preview`` is not set (plan §3). Raises ``lock.LockRefused`` when a held-out batch has
+    no ``lock.json`` and the analysis is not ``interim``, when the lock gives no R, or when ``runs`` is not the lock's
+    R (plan §2: the confirmatory data are those locked). Both are decided on the folders' score rows and ``lock.json``
+    (``read_score_rows``) before anything is scored or written: a refused analysis scores no crashed cell's saved
+    state (``crash_rows``, of any run index) and writes nothing into any folder, ``CRASH_SCORES`` included.
     """
     batch = Path(batch)
-    inputs = read_batch(batch, labels, interim, unresolved, runs=given_runs(runs, data_lock.lock_r(batch))[0])
-    if not inputs.score_rows:
+    rows = read_score_rows(batch, labels, interim)      # the refusals first: nothing is scored or written before them
+    if not rows:
         raise ValueError(f"no score rows for {', '.join(labels)}")
-    heldout = is_heldout(inputs.score_rows, batch)
+    heldout = is_heldout(rows, batch)
     locked = None if interim else data_lock.read_lock(batch)
     if heldout and not interim and locked is None:
         raise data_lock.LockRefused(data_lock.lock_first(batch) + " Before the lock, --interim analyses run 0.")
@@ -1757,16 +1779,17 @@ def confirm(batch: str | Path, *, runs: int | None = None, interim: bool = False
                                     "--interim analyses run 0 alone")
     if lock_r is not None:
         runs = None                     # R itself, given or not: the lock's
+    folders = {name: folder for name, folder in (("s1", s1), ("s3", s3)) if folder is not None}
+    other_rows = {name: read_score_rows(folder, labels, interim) for name, folder in folders.items()}
+    heldout = heldout or any(is_heldout(other_rows[name], folder) for name, folder in folders.items())
+    stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=demo_preview)
+    for name, folder in folders.items():
+        stamp = fulldata.check(folder, other_rows[name], heldout=heldout, demo_preview=demo_preview) or stamp
+    # nothing is refused: the crashed cells' saved states below R are scored now, or their stored rows taken
+    inputs = read_batch(batch, labels, interim, unresolved, runs=given_runs(runs, lock_r)[0])
+    others = {name: read_batch(folder, labels, interim, runs=inputs.runs)     # their cells: with the R of this batch
+              for name, folder in folders.items()}
     cov = inputs.coverage
-    others = {}
-    for name, folder in (("s1", s1), ("s3", s3)):
-        if folder is not None:                  # their cells are selected with the R of this batch
-            others[name] = read_batch(folder, labels, interim, runs=inputs.runs)
-            heldout = heldout or is_heldout(others[name].score_rows, folder)
-    stamp = fulldata.check(batch, inputs.score_rows, heldout=heldout, demo_preview=demo_preview)
-    for name, folder in (("s1", s1), ("s3", s3)):
-        if folder is not None:
-            stamp = fulldata.check(folder, others[name].score_rows, heldout=heldout, demo_preview=demo_preview) or stamp
     res = analyse(inputs.rows, labels=labels, runs=runs if runs is not None else lock_r, crashed=inputs.crashed,
                   unresolved=inputs.unresolved, unscored=inputs.unscored, coverage=cov, interim=interim,
                   s1_rows=others.get("s1"), s3_rows=others.get("s3"), not_scored=inputs.not_scored,
