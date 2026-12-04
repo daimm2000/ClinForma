@@ -15,8 +15,8 @@ This is a course project for COMS E6998-007 (Columbia, Fall 2026). The team on t
 
 ## Deadlines (late work gets zero)
 
-- **Mon Dec 7, 2026:** presentation (30%) and live demo (30%), in the same slot. Confirm the slot on the sign-up sheet: Chen Wang's slot is Dec 7, and Parijat Dube's is still TBD.
-- **Tue Dec 15, 2026:** report (15%) and GitHub repo (15%). Aim to submit on Mon Dec 14.
+- **Mon Dec 7, 2026, 3:00–3:15 pm (Chen Wang's session):** presentation (30%) and live demo (30%), 15 minutes in all: about 8–9 minutes of talk (8–10 slides), about 4 minutes of demo (only the heart-failure 30-day readmission example), 2 minutes for switching and questions.
+- **Tue Dec 15, 2026:** report (15%) and GitHub repo (15%). Aim to submit on Mon Dec 14. The report uses the ACM template with its default layout, fonts and citation format; authors Dai, Li, Gong (as on the proposal); body at most 8 pages, then references, then at most 2 pages of appendix. If it runs over, cut content; never change the font size or margins.
 - **Work order:** brief §7 lists milestones M1–M11. Work through them in one continuous run, without waiting for a new prompt between them. Howie checks in, asks questions or pauses you when he chooses.
 - **If you fall behind,** cut scope in the order given in brief §6. Never drop a proposal commitment without telling Howie.
 
