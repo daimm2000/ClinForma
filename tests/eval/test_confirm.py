@@ -360,7 +360,13 @@ def test_missing_coverage_leaves_s2_not_computed():
     res = cf.analyse(_six_up(), runs=1)
     assert res["sensitivity"]["S2a"]["run"] is False
     assert res["sensitivity"]["S2a"]["reason"].startswith("not computed")
-    assert res["hypotheses"]["P"]["robust_over"] == []          # nothing was run: no analysis changed it
+    p = res["hypotheses"]["P"]
+    assert p["verdict"] == "supported" and p["robust_over"] == []
+    assert p["robust"] is None and p["changed_by"] == []          # nothing was run: robustness not assessed
+    assert "Robustness not assessed: no sensitivity analysis was run." in p["sentence"]
+    md = cf.markdown(res)
+    assert "P: Robustness not assessed" in md and "Robust: it holds" not in md
+    assert "; robust: not assessed" in cf.summary_lines(res)[1]
 
 
 def test_robust_names_the_analysis_that_changes_p():
@@ -477,6 +483,45 @@ def test_s3_gives_every_table_on_the_corrected_references(tmp_path):
     assert tables["hypotheses"]["P"]["k"] == 5 and tables["secondary"]["accuracy"][S]["mean"] == pytest.approx(2 / 7)
     assert data["hypotheses"]["P"]["k"] == 6                     # the verdicts stay on the frozen references
     assert "### S3: the tables on the corrected references" in (b / "confirm.md").read_text()
+
+
+def _coverage(recall_single, s2a=()):
+    return [{"label": lab, "task_id": t, "run_index": 0, "patient_recall_h2": 1.0 if lab != S else recall_single,
+             "patient_recall": 1.0 if lab != S else recall_single, "s2a": (lab, t) in s2a, "s2b": False}
+            for t in tasks(7) for lab in (S, X, A)]
+
+
+def test_s3_takes_the_recall_measures_and_s2_flags_over_from_the_frozen_batch(tmp_path):
+    rows = _six_up()
+    b = _write(tmp_path / "dev-x", rows, coverage=_coverage(.5))
+    s3 = _write(tmp_path / "dev-x-s3", rows)                     # the corrected copy has no coverage.jsonl
+    assert cf.main([str(b), "--s3", str(s3)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    s3_h2 = data["sensitivity"]["S3"]["tables"]["hypotheses"]["H2"]
+    assert s3_h2["condition"]["computed"] is True and s3_h2["condition"]["holds"] is True
+    assert s3_h2["condition"] == data["hypotheses"]["H2"]["condition"]
+    for lab in (S, X, A):
+        assert data["sensitivity"]["S3"]["tables"]["secondary"]["recall"]["systems"][lab]["patient_grounded"] == \
+            data["secondary"]["recall"]["systems"][lab]["patient_grounded"]
+    assert data["sensitivity"]["S3"]["coverage"] == "the frozen batch's"
+
+
+def test_s3_does_not_use_coverage_computed_on_the_corrected_references(tmp_path):
+    rows = _six_up()
+    b = _write(tmp_path / "dev-x", rows, coverage=_coverage(.5))
+    s3 = _write(tmp_path / "dev-x-s3", rows, coverage=_coverage(1.0))    # would fail the H2 condition
+    assert cf.main([str(b), "--s3", str(s3)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["sensitivity"]["S3"]["tables"]["hypotheses"]["H2"]["condition"]["holds"] is True
+    assert data["sensitivity"]["S3"]["coverage"] == "the frozen batch's; the S3 batch's own coverage.jsonl is not used"
+
+
+def test_s3_without_any_coverage_leaves_the_h2_condition_not_computed(tmp_path):
+    rows = _six_up()
+    b, s3 = _write(tmp_path / "dev-x", rows), _write(tmp_path / "dev-x-s3", rows, coverage=_coverage(.5))
+    assert cf.main([str(b), "--s3", str(s3)]) == 0
+    data = json.loads((b / "confirm.json").read_text())
+    assert data["sensitivity"]["S3"]["tables"]["hypotheses"]["H2"]["condition"]["computed"] is False
 
 
 def test_cli_refuses_bad_cells_and_interim_with_more_runs(tmp_path):

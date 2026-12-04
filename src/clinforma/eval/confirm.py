@@ -586,8 +586,8 @@ def _sentence_h3(m: Mapping, interim: bool) -> str:
 
 def _robust_sentence(name: str, m: Mapping) -> str:
     if m.get("robust") is None:
-        return ""
-    over = ", ".join(m["robust_over"]) or "none was run"
+        return " Robustness not assessed: no sensitivity analysis was run." if m.get("robust_over") == [] else ""
+    over = ", ".join(m["robust_over"])
     if m["robust"]:
         return f" Robust: it holds under every sensitivity analysis that was run ({over})."
     what = "difference (a) is not above zero" if name == "P" else "non-inferiority check fails"
@@ -595,6 +595,12 @@ def _robust_sentence(name: str, m: Mapping) -> str:
     if name == "P" and "S2b" in m["changed_by"]:
         text += f" Under S2b: {S2B_SENTENCE}."
     return text
+
+
+def _robust_status(m: Mapping) -> str:
+    if m.get("robust") is None:
+        return "; robust: not assessed" if m.get("robust_over") == [] else ""
+    return f"; robust: {'yes' if m['robust'] else 'no'}"
 
 
 def _sentences(h: dict[str, dict], labels: Sequence[str], interim: bool) -> None:
@@ -737,9 +743,15 @@ def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping
         out[name] = _with_changes(_view(osel), _changed(sel, osel), labels)
         out[name]["n_dropped"] = len(osel.dropped)
         if name == "S3" and osel.tasks:          # plan §8: every table on the corrected references, beside these
+            # The recall measures and the S2 flags are the frozen batch's (plan §8, S3): the corrected copy keeps the
+            # frozen alternatives/, so coverage computed against the corrected reference.yaml would not be the
+            # comparison the plan defines. A coverage.jsonl of the S3 batch is therefore not used.
+            frozen = list(coverage.values()) if coverage is not None else None
             full = analyse(other.rows, labels=labels, runs=runs, crashed=other.crashed, unresolved=other.unresolved,
-                           coverage=other.coverage, interim=interim, run0_beside=False)
+                           coverage=frozen, interim=interim, run0_beside=False)
             out[name]["tables"] = {"hypotheses": full["hypotheses"], "secondary": full["secondary"]}
+            out[name]["coverage"] = ("the frozen batch's" if frozen is not None else f"none (no {COVERAGE})") + (
+                f"; the S3 batch's own {COVERAGE} is not used" if other.coverage is not None else "")
     for name in ("S2a", "S2b", "S2a+S2b"):
         if coverage is None:
             out[name] = {"run": False, "reason": f"not computed (no {COVERAGE})"}
@@ -759,7 +771,8 @@ def _sensitivity(sel: Selection, inputs: Inputs, coverage: Mapping[Cell, Mapping
 
 def _robust(h: dict[str, dict], sens: dict, interim: bool) -> None:
     """The word robust (plan §8): for a supported P, (a) stays above zero in every analysis that was run; for a
-    supported H3, the non-inferiority check passes in each. Not given for anything else, nor in an interim."""
+    supported H3, the non-inferiority check passes in each. Not given for anything else, nor in an interim. When
+    no sensitivity analysis was run, ``robust`` is None and ``robust_over`` is empty: robustness was not assessed."""
     tests = {"P": lambda v: v["P"] is not None and v["P"]["estimate"] > 0,
              "H3": lambda v: v["H3_non_inferior"] is True}
     for name in MEMBERS:
@@ -769,7 +782,7 @@ def _robust(h: dict[str, dict], sens: dict, interim: bool) -> None:
             ran = [s for s in SENSITIVITY if sens[s]["run"]]
             m["robust_over"] = ran
             m["changed_by"] = [s for s in ran if not tests[name](sens[s])]
-            m["robust"] = not m["changed_by"]
+            m["robust"] = not m["changed_by"] if ran else None        # no analysis was run: not assessed
 
 
 # ---------------------------------------------------------------------------
@@ -1073,7 +1086,7 @@ def markdown(res: Mapping, title: str = "") -> str:
     if not interim:
         for name in ("P", "H3"):
             m = h[name]
-            if m["robust"] is None:
+            if m["robust"] is None and m.get("robust_over") != []:
                 L.append(f"\n{name}: the word robust does not apply (verdict: {m['verdict']}).")
             else:
                 L.append(f"\n{name}:{_robust_sentence(name, m)}")
@@ -1156,8 +1169,7 @@ def summary_lines(res: Mapping) -> list[str]:
         est = (f"ratio {m['ratio']:.2f}" if name == "H3" and m.get("ratio") is not None
                else f"{_pts(m['estimate'])} points")
         lines.append(f"{name}: {m['verdict']}; k = {m['k']}; estimate {est}; {_p_text(m['p'])}; "
-                     f"level {_level(m['level'])}" + ("" if m.get("robust") is None else
-                                                    f"; robust: {'yes' if m['robust'] else 'no'}"))
+                     f"level {_level(m['level'])}" + _robust_status(m))
     return lines
 
 
