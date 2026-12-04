@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from clinforma.eval import fulldata
 from clinforma.paths import REPO_ROOT
 
 spec = importlib.util.spec_from_file_location("reference_check", REPO_ROOT / "scripts" / "reference_check.py")
@@ -31,6 +33,39 @@ TWO_KINDS = REF.replace("    has:\n      died_in_hospital: (None, 0)\n  target:"
     "windows:\n", "windows:\n  min_stay:\n    start: trigger\n    end: start + 1d\n    start_inclusive: True\n"
                   "    end_inclusive: True\n    has:\n      discharge: (None, 0)\n")
 assert TWO_KINDS.count("min_stay") == 1 and "died_in_hospital: (None, 0)" not in TWO_KINDS
+MORT = DEV / "meds_dev_mortality_in_icu"
+MORT_REF = (MORT / "reference.yaml").read_text()
+# the final config of fixed and adaptive on run 0 of dev-m8f (sha 463b832bef): the reference's rows on the demo data
+# and on the hidden patients, 1-9 rows only on each side on the full data
+MORT_RUN = """predicates:
+  icu_admission: {code: {regex: "^ICU_ADMISSION//.*"}}
+  icu_discharge: {code: {regex: "^ICU_DISCHARGE//.*"}}
+  death: {code: MEDS_DEATH}
+trigger: icu_admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  gap:
+    start: trigger
+    end: start + 48h
+    start_inclusive: True
+    end_inclusive: True
+    has:
+      icu_discharge: (None, 0)
+      death: (None, 0)
+  target:
+    start: input.end
+    end: start -> icu_discharge
+    start_inclusive: False
+    end_inclusive: True
+    label: death
+"""
+assert hashlib.sha256(MORT_RUN.encode()).hexdigest().startswith("463b832bef")
+DEMO_BUILD = {"dataset_name": "MIMIC-IV", "dataset_version": "2.2:0.5.0", "n_shards": 3, "n_subjects": 100}
 
 
 @pytest.fixture
@@ -54,6 +89,57 @@ def _batch(tmp_path, runs, configs, task=PLAIN, run_index=0, name="dev-x", task_
     with (batch / "scores.jsonl").open("a") as f:
         f.write("".join(json.dumps(rows[s]) + "\n" for s in order))
     return batch
+
+
+def _sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _entry(digest, ref_digest, counts, reference=False):
+    """A config's entry in a scores file: ``digest`` and ``ref_digest`` are a digest or a pair (strict, S1); a None
+    digest is a config that did not run on the full data; ``counts`` are the rows only the reference has, only the
+    config has, and the label changes, when the config differs."""
+    if digest is None:
+        return {"reference": reference, "runs": False, "error_type": "AcesError"}
+    out = {"reference": reference, "runs": True}
+    for i, sfx in enumerate(("", "_s1")):
+        d = digest if isinstance(digest, str) else digest[i]
+        r = ref_digest if isinstance(ref_digest, str) else ref_digest[i]
+        c = (0, 0, 0) if d == r else counts
+        out.update({f"digest{sfx}": d, f"equal{sfx}": d == r, f"n_only_reference{sfx}": c[0],
+                    f"n_only_config{sfx}": c[1], f"n_label_differs{sfx}": c[2]})
+    return out
+
+
+def _full(batch, runs, digests, *, ref_digest="R", counts=(12, "1-9", 0), variant="strict", dataset=None):
+    """Make ``batch`` a folder that ``fullscore apply`` wrote: a scores file in which the final config of each system
+    has the digest ``digests[system]`` (a config with the reference's text has the reference's), and fullscore.json,
+    which names the file. Returns the scores file."""
+    dataset = fulldata.FULL_BUILD if dataset is None else dataset
+    rows = [json.loads(line) for line in (batch / "scores.jsonl").read_text().splitlines()]
+    tasks, manifest = {}, []
+    for r in rows:
+        folder = (DEV if r["task_set"] == "dev" else Path(r["task_set"])) / r["task_id"]
+        ref = _sha((folder / "reference.yaml").read_text())
+        task = tasks.setdefault(r["task_id"], {"reference": ref, "reference_runs": True,
+                                               "configs": {ref: _entry(ref_digest, ref_digest, None, True)}})
+        final = json.loads((runs / r["run_id"] / "state.json").read_text())["final_config"]
+        sha = _sha(final) if final and final.strip() else None
+        if sha is not None and sha not in task["configs"]:
+            task["configs"][sha] = _entry(digests[r["system"]], ref_digest, counts)
+        manifest.append({"label": r["system"], "system": r["system"], "task_id": r["task_id"],
+                         "run_index": r["run_index"], "run_id": r["run_id"], "audited": False, "final": sha,
+                         "pre_audit": sha})
+        r["full_equal"] = task["configs"][sha].get("equal") if sha else None
+    scores = batch.parent / f"{batch.name}-full_scores.json"
+    scores.write_text(json.dumps({"format": "clinforma-fullscore/1", "dataset": dataset, "tasks": tasks,
+                                  "manifest": {"batch": batch.name, "runs": manifest}}))
+    (batch / "fullscore.json").write_text(json.dumps({
+        "source": str(batch), "variant": variant, "heldout": "heldout" in batch.name,
+        "scores": {"file": str(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(),
+                   "dataset": dataset, "full_data": fulldata.is_full_build(dataset)}}))
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return scores
 
 
 def _key(out):
@@ -137,13 +223,19 @@ def test_a_task_gives_every_differing_hidden_patient_and_one_demo_patient_per_ki
 
 
 @pytest.mark.demo_data
-def test_items_name_no_system_and_no_score_and_hide_the_hidden_patients_notes(tmp_path, runs):
+@pytest.mark.parametrize("full", [True, False])
+def test_items_name_no_system_and_no_score_and_hide_the_hidden_patients_notes(tmp_path, runs, full):
     batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF)
+    if full:
+        _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
     out = tmp_path / "check"
     rc.main([str(batch), "--out", str(out)])
-    md = (out / "items.md").read_text().lower()
+    header, md = (out / "items.md").read_text().lower().split("\n## ", 1)
     for word in (*SYSTEMS, "correct", "score", "reference", "expected", "run_id", "probes", "kind"):
         assert word not in md, word
+    for word in (*SYSTEMS, "reference", "expected", "kind"):           # the header may carry the preview stamp
+        assert word not in header, word
+    assert ("demo preview" in header) is not full
     assert "labelling a" in md and "labelling b" in md and HF.name in md
     task = yaml.safe_load((HF / "timelines.yaml").read_text())
     shown = {i["subject_id"] for i in _key(out)["items"] if i["source"] == "hidden"}
@@ -282,6 +374,162 @@ def test_the_out_folder_must_be_new_or_empty(tmp_path, runs):
         rc.main([str(batch), "--out", str(tmp_path / "used")])
 
 
+# ------------------------------------------------------------------------------------------------ the full data
+
+
+@pytest.mark.demo_data
+def test_a_task_is_looked_at_when_two_systems_agree_on_the_full_data_and_the_hidden_patients(tmp_path, runs, capsys):
+    # dev-m8f, meds_dev_mortality_in_icu, run 0: fixed and adaptive share a config that gives the reference's rows on
+    # the demo data and on the hidden patients, and other rows on the full data; plan §13 looks at the task
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    te = rc.prepared(MORT)
+    assert rc.config_rows(te, MORT_RUN) == rc.reference_rows(te)
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"}, counts=("1-9", "1-9", 0))
+    out = tmp_path / "check"
+    capsys.readouterr()
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    key = _key(out)
+    assert key["trigger"] == "full_data" and "preview" not in key
+    assert key["scores"]["sha256"] == json.loads((batch / "fullscore.json").read_text())["scores"]["sha256"]
+    entry = key["tasks"][MORT.name]
+    assert entry["labels"] == ["fixed", "adaptive"] and entry["config"] == MORT_RUN
+    assert entry["full"] == {"equal": False, "only_reference": "1-9", "only_config": "1-9", "label_differs": 0}
+    assert entry["differing"]["hidden"]["total"] == entry["differing"]["demo"]["total"] == 0
+    printed = capsys.readouterr()
+    assert "tasks looked at: 1 of 1" in printed.out and fulldata.PREVIEW_STAMP not in printed.out + printed.err
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("digests, looked_at", [
+    ({"single": "R", "fixed": "S", "adaptive": "S"}, True),
+    ({"single": "R", "fixed": "S", "adaptive": "T"}, False),      # they agree on the demo, not on the full data
+    ({"single": "R", "fixed": None, "adaptive": None}, False),    # neither ran on the full data
+])
+def test_configs_are_grouped_by_their_digest_on_the_full_data_not_by_their_demo_rows(tmp_path, runs, digests,
+                                                                                    looked_at):
+    other = SAMPLING + "\n# the same answer, written otherwise\n"
+    batch = _batch(tmp_path, runs, [REF, SAMPLING, other])
+    _full(batch, runs, digests)
+    assert rc.main([str(batch), "--out", str(tmp_path / "check")]) == 0
+    key = _key(tmp_path / "check")
+    assert list(key["tasks"]) == ([PLAIN.name] if looked_at else []) and key["trigger"] == "full_data"
+    if looked_at:
+        assert key["tasks"][PLAIN.name]["config_texts_differ"] is True
+
+
+@pytest.mark.demo_data
+def test_agreement_on_the_full_data_needs_the_same_rows_on_the_hidden_patients(tmp_path, runs):
+    batch = _batch(tmp_path, runs, [REF, SAMPLING, BOUNDARY])
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"})
+    assert rc.main([str(batch), "--out", str(tmp_path / "check")]) == 0
+    assert _key(tmp_path / "check")["tasks"] == {}
+
+
+@pytest.mark.demo_data
+def test_the_reference_s_rows_on_the_full_data_with_other_hidden_rows_are_looked_at(tmp_path, runs):
+    batch = _batch(tmp_path, runs, [REF, BOUNDARY, BOUNDARY])
+    _full(batch, runs, {"single": "R", "fixed": "R", "adaptive": "R"})
+    assert rc.main([str(batch), "--out", str(tmp_path / "check")]) == 0
+    entry = _key(tmp_path / "check")["tasks"][PLAIN.name]
+    assert entry["full"]["equal"] is True and entry["differing"]["hidden"]["total"] == 1
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("variant, looked_at", [("strict", True), ("s1", False)])
+def test_a_folder_scored_with_s1_compares_the_digests_under_s1(tmp_path, runs, variant, looked_at):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    _full(batch, runs, {"single": ("R", "R1"), "fixed": ("S", "R1"), "adaptive": ("S", "R1")},
+          ref_digest=("R", "R1"), variant=variant)
+    assert rc.main([str(batch), "--out", str(tmp_path / "check")]) == 0
+    key = _key(tmp_path / "check")
+    assert list(key["tasks"]) == ([MORT.name] if looked_at else []) and key["scores"]["variant"] == variant
+
+
+@pytest.mark.demo_data
+def test_a_batch_without_full_data_scores_falls_back_to_the_demo_and_says_so(tmp_path, runs, capsys):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    out = tmp_path / "check"
+    capsys.readouterr()
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    key = _key(out)
+    assert key["trigger"] == "demo" and key["scores"] is None and key["tasks"] == {}   # §13's task is missed
+    for text in (printed, (out / "items.md").read_text(), key["preview"]):
+        assert text.startswith(fulldata.PREVIEW_STAMP) and "not by their rows on full MIMIC-IV" in text
+
+
+@pytest.mark.demo_data
+def test_a_folder_scored_on_another_build_uses_its_digests_and_is_stamped(tmp_path, runs, capsys):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"}, dataset=DEMO_BUILD)
+    out = tmp_path / "check"
+    capsys.readouterr()
+    assert rc.main([str(batch), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    key = _key(out)
+    assert key["trigger"] == "full_data" and list(key["tasks"]) == [MORT.name]
+    assert printed.startswith(fulldata.PREVIEW_STAMP) and "2.2:0.5.0" in printed
+    assert key["preview"] == fulldata.check(batch)
+
+
+@pytest.mark.demo_data
+def test_a_heldout_batch_without_full_data_scores_is_refused_unless_a_preview_is_asked_for(tmp_path, runs, capsys):
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks), name="heldout-x")
+    out = tmp_path / "check"
+    with pytest.raises(SystemExit):
+        rc.main([str(batch), "--out", str(out)])
+    err = capsys.readouterr().err
+    assert "fullscore apply" in err and "--demo-preview" in err and not out.exists()
+    assert rc.main([str(batch), "--out", str(out), "--demo-preview"]) == 0
+    printed = capsys.readouterr()
+    assert printed.out.startswith(fulldata.PREVIEW_STAMP) and _key(out)["trigger"] == "demo"
+    for secret in (HF.name, *SYSTEMS):
+        assert secret not in printed.out + printed.err
+
+
+@pytest.mark.demo_data
+def test_the_scores_file_must_be_the_one_the_folder_was_scored_with(tmp_path, runs, capsys):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    scores = _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"})
+    moved = tmp_path / "elsewhere.json"
+    scores.rename(moved)
+    with pytest.raises(SystemExit):
+        rc.main([str(batch), "--out", str(tmp_path / "a")])
+    assert "--scores" in capsys.readouterr().err
+    assert rc.main([str(batch), "--out", str(tmp_path / "b"), "--scores", str(moved)]) == 0
+    assert list(_key(tmp_path / "b")["tasks"]) == [MORT.name]
+    other = json.loads(moved.read_text())
+    other["tasks"][MORT.name]["configs"][_sha(MORT_RUN)]["digest"] = "R"       # another file: no correction from it
+    moved.write_text(json.dumps(other))
+    with pytest.raises(SystemExit):
+        rc.main([str(batch), "--out", str(tmp_path / "c"), "--scores", str(moved)])
+    assert "SHA-256" in capsys.readouterr().err
+
+
+@pytest.mark.demo_data
+def test_runs_and_references_that_changed_since_the_export_are_refused(tmp_path, runs, capsys):
+    batch = _batch(tmp_path, runs, [MORT_REF, MORT_RUN, MORT_RUN], task=MORT)
+    _full(batch, runs, {"single": "R", "fixed": "S", "adaptive": "S"})
+    # another reference: the task folders of --task-root are not those the scores were computed with
+    tasks = tmp_path / "tasks"
+    shutil.copytree(DEV, tasks)
+    (tasks / MORT.name / "reference.yaml").write_text(MORT_RUN)
+    with pytest.raises(SystemExit):
+        rc.main([str(batch), "--out", str(tmp_path / "a"), "--task-root", str(tasks)])
+    err = capsys.readouterr().err
+    assert "the reference of 1 task(s) is not the one" in err and "run(s)" not in err and MORT.name not in err
+    # another final config: the run is not the one that was scored
+    state = runs / f"adaptive-{MORT.name}-r0" / "state.json"
+    state.write_text(json.dumps({"system": "adaptive", "final_config": MORT_RUN + "\n# changed\n"}))
+    with pytest.raises(SystemExit):
+        rc.main([str(batch), "--out", str(tmp_path / "b")])
+    err = capsys.readouterr().err
+    assert "1 run(s) of the batch are not the runs" in err and MORT.name not in err
+    assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+
+
 # ------------------------------------------------------------------------------------------------- --apply
 
 
@@ -358,6 +606,17 @@ def test_apply_corrects_a_task_only_when_every_item_of_it_picked_the_systems(jud
 
 
 @pytest.mark.demo_data
+def test_apply_carries_the_preview_stamp_of_a_check_on_the_demo(judged, tmp_path, capsys):
+    tasks, out, key = judged                    # a development batch without full-data scores
+    assert key["preview"].startswith(fulldata.PREVIEW_STAMP)
+    _answer(out, key, {HF.name: "systems"})
+    capsys.readouterr()
+    assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")]) == 0
+    assert capsys.readouterr().out.startswith(key["preview"])
+    assert json.loads((out / "corrections.json").read_text())["preview"] == key["preview"]
+
+
+@pytest.mark.demo_data
 @pytest.mark.parametrize("plain", ["reference", None])
 def test_the_reference_s_letter_or_no_answer_leaves_the_task(judged, tmp_path, capsys, plain):
     tasks, out, key = judged
@@ -410,10 +669,11 @@ def test_a_heldout_check_and_apply_print_counts_only(tmp_path, runs, capsys):
     tasks = tmp_path / "tasks"
     shutil.copytree(DEV, tasks)
     batch = _batch(tmp_path, runs, [CENSORING, CENSORING, HF_REF], task=HF, task_set=str(tasks), name="heldout-x")
+    _full(batch, runs, {"single": "S", "fixed": "S", "adaptive": "R"})
     out = tmp_path / "check"
     assert rc.main([str(batch), "--out", str(out)]) == 0
     key = _key(out)
-    assert key["heldout"] is True
+    assert key["heldout"] is True and key["trigger"] == "full_data" and list(key["tasks"]) == [HF.name]
     _answer(out, key, {HF.name: "systems"})
     assert rc.main(["--apply", str(out / "answers.json"), "--copy-to", str(tmp_path / "corrected")]) == 0
     printed = capsys.readouterr()

@@ -1,17 +1,32 @@
 """The reference check of the analysis plan (§13, "Corrections of the tasks"): items for a blind judge, then the
 corrected copy of the task set that his answers call for (S3, §8).
 
-    python scripts/reference_check.py results/eval/<batch> --out DIR [--runs 0] [--seed N] [--task-root DIR]
+    python scripts/reference_check.py results/eval/<batch>-full --out DIR [--runs 0] [--seed N] [--task-root DIR]
+        [--scores FILE] [--demo-preview]
     python scripts/reference_check.py --apply DIR/answers.json --copy-to NEW_DIR
 
 **Which tasks are looked at.** A task is looked at when the final configs of at least two systems on run index
-``--runs`` (default 0) give the same rows on the demo data and on the hidden patients, and those rows differ from the
-reference's. The reference's rows are those of ``reference.yaml`` on the demo data and the expected rows of
-``timelines.yaml`` on the hidden patients: the rows a run is scored against. A config that is missing, or does not
-run, has no rows and agrees with nothing. The batch is read one row per run (``eval/rows.py``) and the way it was
-scored (``rescore.json``: its task folders, and the S1 spans whose demo rows were left out, which are then left
-out of the demo rows of the reference and of every config here too); ``--task-root DIR`` takes the task
-folders from ``DIR/<task_id>``.
+``--runs`` (default 0) give the same rows on the full data and on the hidden patients, and those rows differ from the
+reference's (plan §13). The batch folder is the one ``python -m clinforma.eval.fullscore apply`` wrote: the scores
+file that its ``fullscore.json`` names (``--scores FILE`` when the file has moved; it must have the SHA-256 that
+``fullscore.json`` records) gives a keyed digest of every config's rows on the full data, equal for equal rows. Two
+configs give the same rows there when their digests are equal (``digest``, or ``digest_s1`` in a folder that apply
+wrote with ``--s1``), and the reference's are its own digest there and the expected rows of ``timelines.yaml`` on the
+hidden patients: the rows a run is scored against. Every run of that index must be the run the scores were computed
+from (its run and the sha of its final config are the export's), every final config must have a score, and every
+reference must be the one scored (``--task-root`` may not swap it); otherwise nothing is written. A config that is
+missing, or does not run on the full data or the hidden patients, has no rows and agrees with nothing. The batch is
+read one row per run (``eval/rows.py``) and the way it was scored (``rescore.json``: its task folders, and the S1
+spans whose demo rows were left out, which are then left out of the demo rows of the reference and of every config
+here too); ``--task-root DIR`` takes the task folders from ``DIR/<task_id>``.
+
+A folder that holds no full-data scores (a development batch scored on the demo data only) falls back to the rows on
+the demo data and the hidden patients, which can miss a task whose configs differ only on the full data and can
+group configs that differ there; the terminal output, ``items.md``, ``key.json`` and the corrections of ``--apply``
+then start with the preview stamp of ``eval/fulldata.py`` and a line that says so. A held-out folder without
+full-data scores is refused, as by every tool that reads a batch (``fulldata.check``), unless ``--demo-preview`` is
+given. A folder that apply wrote from scores of another build is checked on its digests and stamped with the build.
+``key.json`` records the trigger (``full_data`` or ``demo``) and the scores file (its path, SHA-256 and variant).
 
 **Which patients are shown.** Every hidden patient on which the two labellings differ, and one demo patient for each
 kind of difference. The kinds, in this order: ``reference_only`` (a row only the reference has), ``systems_only`` (a
@@ -80,7 +95,7 @@ import shutil
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -92,11 +107,14 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 from ruamel.yaml.util import load_yaml_guess_indent
 
+from clinforma.eval import fulldata
+from clinforma.eval import fullscore as fs
 from clinforma.eval.check_task import TaskFolder, load_task
 from clinforma.eval.compare import row_counter
 from clinforma.eval.coverage import by_subject, subjects_differing
 from clinforma.eval.errors import scored_against, task_folder
-from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
+from clinforma.eval.rows import (PREVIEW_KEY, cell, is_heldout, library_messages_silenced, load_rows, stamped,
+                                 stamped_json)
 from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import REPO_ROOT, demo_data_path, runs_dir
 from clinforma.spec import Timelines
@@ -109,6 +127,14 @@ KINDS = ("reference_only", "systems_only", "reference_1_systems_0", "reference_0
 FROZEN = (REPO_ROOT / "eval" / "tasks" / "heldout", REPO_ROOT / "eval" / "tasks" / "dev")
 Rows = tuple[Counter, Counter]
 """A config's rows: on the demo data (without the subjects the batch leaves out), and on the hidden patients."""
+FULL_DATA, DEMO = "full_data", "demo"
+"""How the tasks were picked (``trigger`` in key.json): by the rows on the full data, or on the demo data."""
+COUNTS = ("only_reference", "only_config", "label_differs")
+"""The counts of a config's comparison with its reference in the scores file (``n_<count>``, with ``_s1`` under S1)."""
+DEMO_TRIGGER = ("The tasks were picked by their rows on the demo data and the hidden patients, not by their rows on "
+                "full MIMIC-IV as analysis plan §13 picks them: this folder holds no full-data scores (python -m "
+                "clinforma.eval.fullscore apply writes a folder that holds them).")
+"""The line after the preview stamp when the folder holds no full-data scores."""
 
 
 class CheckError(Exception):
@@ -119,7 +145,7 @@ class CheckError(Exception):
 
 
 _PREPARED: dict[tuple, TaskEval] = {}
-_ROWS: dict[tuple, Rows | None] = {}
+_ROWS: dict[tuple, Counter | None] = {}
 
 
 @functools.lru_cache(maxsize=None)
@@ -140,20 +166,41 @@ def reference_rows(te: TaskEval) -> Rows:
     return te.ref_demo, te.expected
 
 
-def config_rows(te: TaskEval, config: str | None) -> Rows | None:
-    """A config's rows on the demo data and the hidden patients; None when there is no config or it does not run."""
-    if not config or not config.strip():
+def has_config(config: str | None) -> bool:
+    """Whether a run has a final config (``fullscore`` exports none for an empty one)."""
+    return bool(config and config.strip())
+
+
+def _rows_on(te: TaskEval, config: str | None, source: str) -> Counter | None:
+    if not has_config(config):
         return None
-    key = (id(te), hashlib.sha256(config.encode()).hexdigest())
+    key = (id(te), hashlib.sha256(config.encode()).hexdigest(), source)
     if key not in _ROWS:
         try:
-            demo = without_spans(row_counter(run_aces_df(config, demo_data_path())), te.excluded)
-            hidden = row_counter(run_aces_df(config, te.hidden_path))
+            if source == "demo":
+                _ROWS[key] = without_spans(row_counter(run_aces_df(config, demo_data_path())), te.excluded)
+            else:
+                _ROWS[key] = row_counter(run_aces_df(config, te.hidden_path))
         except Exception:
             _ROWS[key] = None
-        else:
-            _ROWS[key] = (demo, hidden)
     return _ROWS[key]
+
+
+def demo_rows(te: TaskEval, config: str | None) -> Counter | None:
+    """A config's rows on the demo data (without the rows of the batch's S1 spans); None when there is no config or
+    it does not run there."""
+    return _rows_on(te, config, "demo")
+
+
+def hidden_rows(te: TaskEval, config: str | None) -> Counter | None:
+    """A config's rows on the hidden patients; None when there is no config or it does not run on them."""
+    return _rows_on(te, config, "hidden")
+
+
+def config_rows(te: TaskEval, config: str | None) -> Rows | None:
+    """A config's rows on the demo data and the hidden patients; None when there is no config or it does not run."""
+    demo, hidden = demo_rows(te, config), hidden_rows(te, config)
+    return None if demo is None or hidden is None else (demo, hidden)
 
 
 def differing_subjects(te: TaskEval, rows: Rows) -> dict[str, list[int]]:
@@ -171,15 +218,15 @@ def label_order(labels: list[str]) -> list[str]:
     return sorted(labels, key=lambda x: (SYSTEMS.index(x) if x in SYSTEMS else len(SYSTEMS), labels.index(x)))
 
 
-def agreeing_groups(rows_by_label: dict[str, Rows | None], reference: Rows) -> list[list[str]]:
+def agreeing_groups(rows_by_label: dict[str, Hashable | None], reference: Hashable) -> list[list[str]]:
     """The groups of at least two labels whose configs give the same rows, rows that differ from the reference's
-    (labels in ``label_order``; configs without rows are in no group)."""
-    groups: dict[tuple, list[str]] = {}
+    (labels in ``label_order``; configs without rows are in no group). Rows are given as a key that is equal for
+    equal rows: ``_frozen`` rows on the demo data and the hidden patients, or (full-data digest, hidden rows)."""
+    groups: dict[Hashable, list[str]] = {}
     for label, rows in rows_by_label.items():
         if rows is not None:
-            groups.setdefault(_frozen(rows), []).append(label)
-    ref = _frozen(reference)
-    return [label_order(labels) for k, labels in groups.items() if len(labels) >= 2 and k != ref]
+            groups.setdefault(rows, []).append(label)
+    return [label_order(labels) for k, labels in groups.items() if len(labels) >= 2 and k != reference]
 
 
 # ------------------------------------------------------------------------------------------------ kinds
@@ -213,11 +260,15 @@ def patient_kind(reference: Counter, systems: Counter) -> str | None:
     return next((k for k in KINDS if k in found), None)
 
 
-def kinds_of(te: TaskEval, rows: Rows) -> dict[str, dict[int, str]]:
-    """The kind of every differing patient: {"hidden": {subject: kind}, "demo": {subject: kind}}."""
+def kinds_of(te: TaskEval, rows: tuple[Counter | None, Counter]) -> dict[str, dict[int, str]]:
+    """The kind of every differing patient: {"hidden": {subject: kind}, "demo": {subject: kind}} (no demo patient
+    when the config does not run on the demo data)."""
     ref = reference_rows(te)
     out = {}
     for i, source in ((1, "hidden"), (0, "demo")):
+        if rows[i] is None:
+            out[source] = {}
+            continue
         r, s = by_subject(ref[i]), by_subject(rows[i])
         out[source] = {sid: patient_kind(r.get(sid, Counter()), s.get(sid, Counter()))
                        for sid in sorted(subjects_differing(rows[i], ref[i]))}
@@ -283,6 +334,81 @@ def shown_event_counts(subjects: list[int], configs: list[str]) -> dict[int, int
     return {sid: int(got.get(sid, 0)) for sid in subjects}
 
 
+# ------------------------------------------------------------------------------------------------ full data
+
+
+@dataclass
+class FullScores:
+    """The full-data scores of a folder that ``fullscore apply`` wrote, as the trigger reads them (plan §13: the
+    scoring job gives a keyed digest of every config's rows)."""
+
+    file: Path
+    sha256: str
+    variant: str                          # "strict", or "s1" for a folder written by ``fullscore apply --s1``
+    tasks: dict                           # the scores file's ``tasks``: per task its reference and its configs
+    runs: dict                            # the export's runs by cell (label, task id, run index)
+
+    @property
+    def suffix(self) -> str:
+        return "_s1" if self.variant == "s1" else ""
+
+    def entry(self, task_id: str, sha: str | None) -> dict | None:
+        """The scores entry of a config of a task (by its sha); None for no config, or one the file does not hold."""
+        return None if sha is None else ((self.tasks.get(task_id) or {}).get("configs") or {}).get(sha)
+
+    def digest(self, entry: dict | None) -> str | None:
+        """The keyed digest of a config's rows on the full data (under S1 in an S1 folder); None when there is no
+        config or it did not run there."""
+        return entry.get("digest" + self.suffix) if entry and entry.get("runs") else None
+
+    def counts(self, entry: dict) -> dict:
+        """Whether a config's rows equal the reference's, and its counts (``COUNTS``) as the scores file writes them:
+        from 1 to 9 as "1-9", None where the file withholds one."""
+        return {"equal": entry.get("equal" + self.suffix), **{c: entry.get(f"n_{c}{self.suffix}") for c in COUNTS}}
+
+
+def applied(batch: Path, rows: list[dict]) -> bool:
+    """Whether ``fullscore apply`` wrote the folder, from scores of the accepted full build or of another build
+    (``fulldata``; the stamp of ``fulldata.check`` says which)."""
+    return fulldata.scored_on_full_data(batch, rows) or fulldata.other_build(batch, rows) is not None
+
+
+def load_full_scores(batch: Path, scores: Path | None = None) -> FullScores:
+    """The full-data scores of a folder that ``fullscore apply`` wrote: the scores file that its ``fullscore.json``
+    names, or ``scores``, which must be the file the folder was scored with (the SHA-256 that ``fullscore.json``
+    records). Raises CheckError (no task named)."""
+    try:
+        info = json.loads((batch / fulldata.PROVENANCE).read_text())
+    except (OSError, ValueError):
+        info = None
+    recorded = info.get("scores") if isinstance(info, dict) else None
+    if not isinstance(recorded, dict):
+        raise CheckError(f"{batch / fulldata.PROVENANCE} cannot be read, or records no scores file")
+    if scores is None:
+        named = recorded.get("file")
+        if not isinstance(named, str) or not named:
+            raise CheckError(f"{fulldata.PROVENANCE} names no scores file: give the file that fullscore apply read "
+                             "with --scores FILE")
+        scores = Path(named) if Path(named).is_absolute() else REPO_ROOT / named
+    if not scores.is_file():
+        raise CheckError(f"the full-data scores file is not at {scores}: give the file that fullscore apply read with "
+                         "--scores FILE")
+    data = scores.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    if sha != recorded.get("sha256"):
+        raise CheckError(f"{scores} is not the scores file that {batch} was scored with: its SHA-256 is not the one "
+                         f"{fulldata.PROVENANCE} records")
+    try:
+        doc = json.loads(data)
+        tasks, runs = doc["tasks"], doc["manifest"]["runs"]
+    except (ValueError, KeyError, TypeError):
+        raise CheckError(f"{scores} is not a scores file of python -m clinforma.eval.fullscore") from None
+    if doc.get("format") != fs.FORMAT:
+        raise CheckError(f"{scores} is not a scores file of python -m clinforma.eval.fullscore ({fs.FORMAT})")
+    return FullScores(scores, sha, "s1" if info.get("variant") == "s1" else "strict", tasks,
+                      {(r["label"], r["task_id"], r.get("run_index", 0)): r for r in runs})
+
+
 # ------------------------------------------------------------------------------------------------ which tasks
 
 
@@ -294,8 +420,11 @@ class Case:
     folder: Path
     te: TaskEval
     labels: list[str]                     # the agreeing labels, in ``label_order``
-    rows: Rows
+    rows: tuple[Counter | None, Counter]  # the rows of the config a correction takes: demo (None: it does not run
+                                          # there), hidden patients
     configs: dict[str, str]               # label -> final config, for the agreeing labels
+    full: dict | None = None              # its comparison with the reference on the full data (``FullScores.counts``)
+    demo_rows_differ: bool = False        # the agreeing configs agree on the full data, not on the demo data
 
     @property
     def config_label(self) -> str:
@@ -317,16 +446,73 @@ def folders_of(rows: list[dict], run_index: int, task_root: Path | None) -> dict
     return out
 
 
+def _on_full_data(task_id: str, te: TaskEval, by_label: dict[str, dict], configs: dict[str, str | None],
+                  full: FullScores, problems: Counter) -> tuple[dict[str, Hashable | None], Hashable, dict]:
+    """The keys the full-data trigger groups configs by, (full-data digest, rows on the hidden patients), per label,
+    the reference's key and the scores entries per label. A run that changed since the export, a config without a
+    score and a reference other than the one scored are counted in ``problems``."""
+    ref_sha = fs.config_sha(te.task.reference_yaml)
+    if (full.tasks.get(task_id) or {}).get("reference") != ref_sha:
+        problems["reference"] += 1
+        return {}, None, {}
+    ref_digest = full.digest(full.entry(task_id, ref_sha))
+    if ref_digest is None:
+        problems["reference_not_run"] += 1
+        return {}, None, {}
+    keys, entries = {}, {}
+    for label, config in configs.items():
+        r = by_label[label]
+        if config is None and not (runs_dir() / str(r.get("run_id")) / "state.json").is_file():
+            keys[label] = None                 # no saved state: no config, as on the demo
+            continue
+        sha = fs.config_sha(config) if has_config(config) else None
+        exported = full.runs.get(cell(r))
+        if exported is None or exported.get("run_id") != r.get("run_id") or exported.get("final") != sha:
+            problems["run"] += 1
+            continue
+        entry = full.entry(task_id, sha)
+        if sha is not None and entry is None:
+            problems["unscored"] += 1
+            continue
+        digest = full.digest(entry)
+        hidden = hidden_rows(te, config) if digest is not None else None
+        keys[label] = None if hidden is None else (digest, frozenset(hidden.items()))
+        entries[label] = entry
+    return keys, (ref_digest, frozenset(te.expected.items())), entries
+
+
+PROBLEMS = {
+    "run": "{n} run(s) of the batch are not the runs the full-data scores were computed from (the run, or the sha of "
+           "its final config, is not the export's)",
+    "unscored": "{n} final config(s) of the batch have no full-data score",
+    "reference": "the reference of {n} task(s) is not the one the full-data scores were computed from",
+    "reference_not_run": "the reference of {n} task(s) did not run on the full data",
+}
+"""What ``_on_full_data`` counts when the full-data scores do not belong to the batch: counts only, no task named."""
+
+
+def _problems(problems: Counter) -> str:
+    return ("; ".join(text.format(n=problems[k]) for k, text in PROBLEMS.items() if problems[k])
+            + ": give the task folders the batch was scored with, or export, label, compare and apply again; nothing "
+              "was written")
+
+
 def select(rows: list[dict], run_index: int = 0, task_root: Path | None = None,
-           exclude_demo_spans: Iterable[Span] | None = None) -> tuple[list[Case], dict]:
+           exclude_demo_spans: Iterable[Span] | None = None,
+           full: FullScores | None = None) -> tuple[list[Case], dict]:
     """The tasks looked at among the rows of one run index, and counts: tasks with rows of that run index, and
-    runs without a saved state (their configs count as missing)."""
+    runs without a saved state (their configs count as missing).
+
+    With ``full`` (a folder scored on the full data) configs are grouped by their rows on the full data (the keyed
+    digest of the scores file) and on the hidden patients, against the reference's digest and the expected rows;
+    without it (no full-data scores) by their rows on the demo data and the hidden patients. Raises CheckError when
+    the full-data scores do not belong to the batch's runs or task folders."""
     by_task: dict[str, dict[str, dict]] = {}
     for r in rows:
         if r.get("run_index", 0) == run_index:
             by_task.setdefault(r["task_id"], {})[r.get("label") or r["system"]] = r
     folders = folders_of(rows, run_index, task_root)
-    cases, no_state = [], 0
+    cases, no_state, problems = [], 0, Counter()
     for task_id in sorted(by_task):
         te = prepared(folders[task_id], exclude_demo_spans)
         configs = {}
@@ -334,10 +520,20 @@ def select(rows: list[dict], run_index: int = 0, task_root: Path | None = None,
             if not (runs_dir() / str(r.get("run_id")) / "state.json").is_file():
                 no_state += 1
             configs[label] = _final_config(r)
-        rows_by_label = {label: config_rows(te, c) for label, c in configs.items()}
-        for labels in agreeing_groups(rows_by_label, reference_rows(te)):
-            cases.append(Case(task_id, folders[task_id], te, labels, rows_by_label[labels[0]],
-                              {x: configs[x] for x in labels}))
+        if full is None:
+            keys = {label: None if (rs := config_rows(te, c)) is None else _frozen(rs) for label, c in configs.items()}
+            reference, entries = _frozen(reference_rows(te)), {}
+        else:
+            keys, reference, entries = _on_full_data(task_id, te, by_task[task_id], configs, full, problems)
+        for labels in agreeing_groups(keys, reference):
+            config = configs[labels[0]]
+            demo = demo_rows(te, config)
+            cases.append(Case(task_id, folders[task_id], te, labels, (demo, hidden_rows(te, config)),
+                              {x: configs[x] for x in labels},
+                              full=full.counts(entries[labels[0]]) if full is not None else None,
+                              demo_rows_differ=any(demo_rows(te, configs[x]) != demo for x in labels)))
+    if problems:
+        raise CheckError(_problems(problems))
     return cases, {"tasks": len(by_task), "no_state": no_state}
 
 
@@ -396,6 +592,9 @@ def make_items(cases: list[Case], seed: int) -> tuple[list[dict], dict[str, dict
                                    **{k: sum(1 for v in kinds[source].values() if v == k) for k in KINDS}}
                           for source in SOURCES},
             "shown": {"hidden": sorted(kinds["hidden"]), "demo": {k: demo_pick.get(k) for k in KINDS}},
+            "full": case.full,
+            "demo_runs": case.rows[0] is not None,
+            "demo_rows_differ": case.demo_rows_differ,
             "items": ids,
         }
     return items, tasks
@@ -452,7 +651,9 @@ def item_markdown(item: dict, out: Path, filter_configs: list[str]) -> list[str]
     return lines + [""]
 
 
-def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict) -> None:
+def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict, stamp: str | None = None) -> None:
+    """Write ``items.md``, ``specs/``, ``events/``, ``answers.json`` and ``key.json``; ``items.md`` and ``key.json``
+    start with ``stamp`` (``fulldata.check``'s preview stamp) when there is one."""
     out.mkdir(parents=True, exist_ok=True)
     if tasks:
         (out / "specs").mkdir(exist_ok=True)
@@ -465,9 +666,10 @@ def write_items(out: Path, items: list[dict], tasks: dict[str, dict], meta: dict
           "next to this file. Do not open `key.json`, nor the task folders: they would tell which is which.", ""]
     for item in items:
         md += item_markdown(item, out, tasks[item["task_id"]]["filter_configs"])
-    (out / "items.md").write_text("\n".join(md))
+    (out / "items.md").write_text(stamped("\n".join(md), stamp))
     (out / "answers.json").write_text(json.dumps({i["id"]: None for i in items}, indent=1) + "\n")
-    (out / "key.json").write_text(json.dumps({**meta, "tasks": tasks, "items": items}, indent=1) + "\n")
+    (out / "key.json").write_text(json.dumps(stamped_json({**meta, "tasks": tasks, "items": items}, stamp),
+                                             indent=1) + "\n")
 
 
 # ------------------------------------------------------------------------------------------------ --apply
@@ -637,24 +839,26 @@ def apply(answers_path: Path, copy_to: Path) -> int:
     def answers_of(t: str) -> dict:
         return {i: answers.get(i) for i in key["tasks"][t]["items"]}
 
+    stamp = key.get(PREVIEW_KEY)               # a check on the demo data: its corrections are a preview too
     record = {
-        "copy": str(target), "task_set": str(source),
+        "copy": str(target), "task_set": str(source), "trigger": key.get("trigger"),
         "corrected": [{"task_id": t, "config_label": key["tasks"][t]["config_label"],
                        "hidden_patients_changed": rewritten[t][1], "answers": answers_of(t)} for t in corrected],
         "left": [{"task_id": t, "answers": answers_of(t)} for t in left],
     }
-    (answers_path.parent / "corrections.json").write_text(json.dumps(record, indent=1) + "\n")
+    (answers_path.parent / "corrections.json").write_text(json.dumps(stamped_json(record, stamp), indent=1) + "\n")
     n_sys = sum(1 for i, a in answers.items() if a == _other(items[i]["reference"]))
     n_ref = sum(1 for i, a in answers.items() if a == items[i]["reference"])
-    print(f"tasks corrected: {len(corrected)} of {len(key['tasks'])} looked at; items: {len(items)} (the systems' "
-          f"labelling picked on {n_sys}, the reference's on {n_ref}, unsure or unanswered {len(items) - n_sys - n_ref})")
+    lines = [f"tasks corrected: {len(corrected)} of {len(key['tasks'])} looked at; items: {len(items)} (the systems' "
+             f"side picked on {n_sys}, the reference's on {n_ref}, unsure or unanswered {len(items) - n_sys - n_ref})"]
     if not key.get("heldout", True):
         for t in corrected:
-            print(f"- corrected: {t} (reference.yaml from {key['tasks'][t]['config_label']}; hidden patients "
-                  f"changed: {', '.join(map(str, rewritten[t][1])) or 'none'})")
+            lines.append(f"- corrected: {t} (reference.yaml from {key['tasks'][t]['config_label']}; hidden patients "
+                         f"changed: {', '.join(map(str, rewritten[t][1])) or 'none'})")
         for t in left:
-            print(f"- left: {t}")
-    print(f"wrote the task set to {copy_to}, and {answers_path.parent / 'corrections.json'}")
+            lines.append(f"- left: {t}")
+    lines.append(f"wrote the task set to {copy_to}, and {answers_path.parent / 'corrections.json'}")
+    print(stamped("\n".join(lines), stamp))
     return 0
 
 
@@ -669,6 +873,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, help="the seed of the A/B letters and of the order of the items (default: a "
                                              "fresh one; key.json records it, and nothing else shows it)")
     ap.add_argument("--task-root", help="take every task folder from DIR/<task_id> (default: as the batch was scored)")
+    ap.add_argument("--scores", metavar="FILE", help="for a folder that fullscore apply wrote: the scores file it read, "
+                                                     "when it is no longer where fullscore.json says")
+    ap.add_argument(fulldata.PREVIEW_OPTION, action="store_true", dest="demo_preview",
+                    help="check a held-out folder that holds no full-data scores on the demo data, as a preview: "
+                         "everything written then says so (analysis plan §3)")
     ap.add_argument("--apply", metavar="ANSWERS", help="write the corrected copy of the task set that answers.json "
                                                        "calls for")
     ap.add_argument("--copy-to", metavar="NEW_DIR", help="with --apply: a new or empty folder for the corrected copy")
@@ -695,26 +904,45 @@ def main(argv: list[str] | None = None) -> int:
     folders = folders_of(rows, args.runs, root)
     heldout = is_heldout(rows, batch) or any("heldout" in f.resolve().parts for f in folders.values())
     parents = sorted({str(f.resolve().parent) for f in folders.values()})
+    try:                                       # plan §3 and §13: the trigger reads the full data
+        stamp = fulldata.check(batch, rows, heldout=heldout, demo_preview=args.demo_preview)
+    except fulldata.DemoPreviewRefused as e:  # names folders and commands only
+        ap.error(str(e))
+    full = None
+    if applied(batch, rows):
+        try:
+            full = load_full_scores(batch, Path(args.scores) if args.scores else None)
+        except CheckError as e:
+            ap.error(str(e))
+    elif args.scores:
+        ap.error(f"--scores is for a folder that fullscore apply wrote, and {batch} holds no {fulldata.PROVENANCE}")
+    else:
+        stamp = f"{stamp}\n{DEMO_TRIGGER}"
     seed = args.seed if args.seed is not None else fresh_seed()
+    meta = {"batch": str(batch), "run_index": args.runs, "seed": seed, "trigger": FULL_DATA if full else DEMO,
+            "scores": {"file": str(full.file), "sha256": full.sha256, "variant": full.variant} if full else None,
+            "excluded_demo_spans": [sp.to_json() for sp in sorted(spans)], "heldout": heldout,
+            "task_set": parents[0] if len(parents) == 1 else None, "task_sets": parents}
     try:
         with library_messages_silenced(True):
-            cases, counts = select(rows, args.runs, root, spans)
+            cases, counts = select(rows, args.runs, root, spans, full)
             items, tasks = make_items(cases, seed)
-            write_items(out, items, tasks, {"batch": str(batch), "run_index": args.runs, "seed": seed,
-                                            "excluded_demo_spans": [sp.to_json() for sp in sorted(spans)],
-                                            "heldout": heldout,
-                                            "task_set": parents[0] if len(parents) == 1 else None,
-                                            "task_sets": parents})
+            write_items(out, items, tasks, meta, stamp)
+    except CheckError as e:                    # its message names no task or patient
+        ap.error(str(e))
     except Exception as e:
         if not heldout:
             raise
         print(f"error: the check failed ({type(e).__name__}); details are not shown for a held-out batch",
               file=sys.stderr)
         return 1
-    print(f"tasks looked at: {len(tasks)} of {counts['tasks']} with run-{args.runs} rows; items written: {len(items)}")
+    lines = [f"tasks looked at: {len(tasks)} of {counts['tasks']} with run-{args.runs} rows, picked by their rows on "
+             + (f"the full data ({full.variant}) and the hidden patients" if full else
+                "the demo data and the hidden patients") + f"; items written: {len(items)}"]
     if counts["no_state"]:
-        print(f"runs without a saved state: {counts['no_state']} (no config, so they agree with nothing)")
-    print(f"wrote {out / 'items.md'}, {out / 'answers.json'} and {out / 'key.json'}")
+        lines.append(f"runs without a saved state: {counts['no_state']} (no config, so they agree with nothing)")
+    lines.append(f"wrote {out / 'items.md'}, {out / 'answers.json'} and {out / 'key.json'}")
+    print(stamped("\n".join(lines), stamp))
     return 0
 
 
