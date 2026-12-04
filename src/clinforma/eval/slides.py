@@ -40,12 +40,14 @@ have been made from the folder's present rows (``SlidesError`` says which is out
 remakes it): these checks keep a number of other rows off the slides. For ``confirm_interim.json`` the slides redo
 confirm's interim analysis of those rows and compare what the talk shows of it (``confirm_drift``); the error
 counts of run 0 are compared with the runs of run 0 that confirm counts (``confirm.counted_rows``: plan §9 drops a
-task whose run 0 lacks a system's cell, and counts a crashed cell as a failed run). A ``describe.json`` that counts
-a fixed or adaptive run that ended in a system failure by its config's status, not as failed (plan §9), is refused
-too: its gate of the auditor would disagree with the H1 counts beside it (``gate_without_plan_9``). When
+task whose run 0 lacks a system's cell, and counts a crashed cell as a failed run). The slides warn and are still
+made (Howie, Dec 4) when ``describe.json`` was made before describe counted confirm's cells, or from other runs
+than the folder now gives (``stale_describe``: describe run again remakes it); when, made from these runs, it
+counts a fixed or adaptive run that ended in a system failure by its config's status, not as failed (plan §9), so
+that its gate of the auditor disagrees with the H1 counts beside it (``gate_without_plan_9``); and when
 ``describe.json`` or ``error_counts.json`` counts other runs, failed runs or wrong runs per system than
-``confirm_interim.json`` (``disagreements``), the slides warn and are still made (Howie, Dec 4). Every warning is
-printed to stderr as ``warning: ...`` and, for the inputs, given in the fill sheet too.
+``confirm_interim.json`` (``disagreements``). Every warning is printed to stderr as ``warning: ...`` and, for the
+inputs, given in the fill sheet too.
 
 The fill sheet gives every value with its source (``KEYS``). ``--into`` writes them into the slides of
 ``docs/slides/project/slides``: every element marked ``data-fill="KEY"`` (a value, a table or a chart), so a
@@ -302,13 +304,28 @@ def confirm_drift(folder: str | Path, conf: dict) -> list[str]:
     return out
 
 
+def stale_describe(folder: Path, desc: dict, counted: cf.Counted) -> str | None:
+    """Why a ``describe.json`` read from a folder without later rows does not count the runs of run 0 that confirm
+    counts (``counted``, plan §9): made before describe counted confirm's cells (no ``selection``, and every row
+    counted), or from other runs than the folder now gives (``n_counted``). None when it counts them. Either way the
+    file is out of date, not describe's counting, and running describe again remakes it."""
+    again = f"rerun python -m clinforma.eval.describe {folder}"
+    if not desc.get("selection") or "n_counted" not in desc:
+        return f"{DESCRIBE} was made before describe counted confirm's cells: {again}"
+    if desc["n_counted"] != len(counted.rows):
+        return (f"{DESCRIBE} counts {desc['n_counted']} runs, and confirm counts {len(counted.rows)} runs of run 0 in "
+                f"{folder.name} as it is now (analysis plan §9): {again}")
+    return None
+
+
 def gate_without_plan_9(rows: list[dict], desc: dict, labels: dict) -> int:
     """The runs of the fixed workflow and the adaptive graph that ended in a system failure and that
     ``describe.json`` counts by their config's status rather than as failed. Plan §9 counts them as failed, and so
     does confirm's H1, whose before and after counts stand beside the gate on the auditor slide. Whether describe
     follows §9 shows in its outcome table, which counts ``rows`` (the runs of run 0 that confirm counts,
     ``confirm.counted_rows``): a system's failed runs are its rows whose status is failed, plus, under §9, its other
-    system failures. 0 when it follows §9 or there is no such run."""
+    system failures. 0 when it follows §9 or there is no such run. Only meaningful for a ``describe.json`` that counts
+    those runs: one made before counts other runs (``stale_describe``), and its failed runs differ for that reason."""
     n = 0
     for s in AUDITED:
         lab = labels.get(s, s)
@@ -388,7 +405,9 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
     analysis); SlidesError when one is missing, other than the error counts, or made from something else. A folder
     with rows of a later run index is read as run 0 alone, with a note (plan §2: the talk uses run 0 only):
     ``describe.json`` and ``summary.json`` are then made from run 0 here (``run_zero_tables``), not read. A missing
-    ``error_counts.json`` and a disagreement with confirm's counts (``disagreements``) are warnings."""
+    ``error_counts.json``, a ``describe.json`` made before describe counted confirm's cells (``stale_describe``), a
+    gate that counts a system failure by its config (``gate_without_plan_9``) and a disagreement with confirm's
+    counts (``disagreements``) are warnings."""
     folder = Path(folder)
     notes: list[str] = []
     warnings: list[str] = []
@@ -407,6 +426,7 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
                           f"({'; '.join(drift[:3])}{more}): run python -m clinforma.eval.confirm {folder} --interim")
     labels = [(conf.get("labels") or {}).get(s, s) for s in SYSTEMS]
     counted = _hidden(heldout, lambda: cf.counted_rows(folder, runs=1))    # plan §9: the runs of run 0 confirm counts
+    stale = None
     if later:
         notes.append(f"{folder.name} holds {later} rows of a run index above 0; the talk uses run 0 only (analysis "
                      f"plan §2): the slides read run 0 alone, and make the tables of {DESCRIBE} and {SUMMARY}, which "
@@ -419,13 +439,16 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
                               f"{desc.get('batch')}, and {folder.name} holds {len(rows)}: run python -m "
                               f"clinforma.eval.describe {folder}")
         summary = None
-    off = gate_without_plan_9(counted.rows, desc, conf.get("labels") or {})
-    if off:
+        stale = stale_describe(folder, desc, counted)
+        if stale:                       # Howie, Dec 4: a warning; disagreements() below gives the counts that differ
+            _warn(warnings, stale)
+    off = 0 if stale else gate_without_plan_9(counted.rows, desc, conf.get("labels") or {})
+    if off:                             # Howie, Dec 4: a warning, and the slides are still made
         runs = "run that ended in a system failure by its config's status" if off == 1 else \
             "runs that ended in a system failure by their config's status"
-        raise SlidesError(f"{DESCRIBE} counts {off} fixed or adaptive {runs}, not as failed as analysis plan §9 and "
-                          f"{CONFIRM} do, so its gate of the auditor would disagree with the H1 counts beside it on "
-                          f"the auditor slide: clinforma.eval.describe must count system failures as failed first")
+        _warn(warnings, f"{DESCRIBE} counts {off} fixed or adaptive {runs}, not as failed as analysis plan §9 and "
+                        f"{CONFIRM} do, so its gate of the auditor disagrees with the H1 counts beside it on the "
+                        f"auditor slide: rerun python -m clinforma.eval.describe {folder}, which counts them as failed")
     if summary is None:
         summary = _json(folder, SUMMARY, f"python experiments/evaluate.py --table {folder}")
         if "preview" not in summary or summary["preview"] != stamp:

@@ -557,9 +557,10 @@ def test_an_interim_analysis_of_other_rows_is_refused_when_the_counts_of_rows_an
     assert not any(t in err for t in PATTERN)                      # counts only: no task of a held-out folder
 
 
-def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, capsys):
+def test_a_gate_that_counts_a_system_failure_by_its_config_is_warned_of(tmp_path, capsys):
     # plan §9: a run that ended in a system failure is failed, whatever its config earned. confirm's H1 and describe
-    # count it so; a describe.json that counts it by its config's status gives the auditor slide a gate that disagrees
+    # count it so; a describe.json that counts it by its config's status gives the auditor slide a gate that
+    # disagrees. Howie, Dec 4: the slides warn and are still made
     rs = rows()
     for r in rs:
         if (r["label"], r["task_id"]) in (("fixed", "h03"), ("fixed", "h04")):    # correct; runs but wrong
@@ -573,14 +574,48 @@ def test_a_gate_that_counts_a_system_failure_by_its_config_is_refused(tmp_path, 
     assert "whatever its config earned (analysis plan §9); fixed: 2." in (d / "describe.md").read_text()
     capsys.readouterr()
     assert main([str(d)]) == 0                                          # describe follows plan §9
+    assert "warning" not in capsys.readouterr().err
     fixed.update(correct=6, runs_but_wrong=2, failed=0)                 # as a describe that counts them by config
     (d / "describe.json").write_text(json.dumps(desc))
     capsys.readouterr()
-    with pytest.raises(SystemExit):
-        main([str(d)])
-    err = capsys.readouterr().err
-    assert "describe.json counts 2 fixed or adaptive runs that ended in a system failure" in err
-    assert "analysis plan §9" in err and "h03" not in err and "h04" not in err
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    gate = "warning: describe.json counts 2 fixed or adaptive runs that ended in a system failure by their config's"
+    assert gate in printed.err and gate.removeprefix("warning: ") in printed.out           # in the sheet too
+    assert "analysis plan §9" in printed.err and f"rerun python -m clinforma.eval.describe {d}" in printed.err
+    assert "fixed failed 0 in describe.json, 2 in confirm_interim.json" in printed.err   # disagreements, beside it
+    assert not re.search(r"\bh0\d\b", printed.err)
+
+
+def test_a_describe_json_made_before_describe_counted_confirms_cells_is_warned_of_by_its_cause(tmp_path, capsys,
+                                                                                                monkeypatch):
+    # a describe.json of the describe that counted every row (no `selection`) beside a system_error row whose
+    # status is not failed: its gate disagrees with confirm's H1 because the file is stale, not because describe
+    # counts the system failure by its config. The warning names that cause and the command that remakes the file
+    # (Howie, Dec 4: the slides are still made)
+    rs, attempts = _crash_and_gap(heldout_set(tmp_path))
+    for r in rs:
+        if (r["label"], r["task_id"]) == ("fixed", "h01"):
+            assert r["status"] == "correct"
+            r["failure_class"] = "system_error"
+    d = analysed(tmp_path / "heldout-full", rs, attempts=attempts)
+    with monkeypatch.context() as mp:                       # the describe that counted every row of the folder
+        mp.setattr(confirm, "counted_rows", lambda batch, runs=None: confirm.Counted(load_rows(batch), computed=False,
+                                                                                     reason="every row"))
+        mp.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+        assert describe.main([str(d), "--no-aces"]) == 0
+    old = json.loads((d / "describe.json").read_text())
+    del old["selection"], old["n_counted"]
+    (d / "describe.json").write_text(json.dumps(old))
+    capsys.readouterr()
+    assert main([str(d)]) == 0
+    printed = capsys.readouterr()
+    stale = ("warning: describe.json was made before describe counted confirm's cells: rerun python -m "
+             f"clinforma.eval.describe {d}")
+    assert stale in printed.err and stale.removeprefix("warning: ") in printed.out
+    assert "fixed failed 1 in describe.json, 2 in confirm_interim.json" in printed.err
+    assert "config's status" not in printed.err                          # not the gate's warning: not its cause
+    assert not re.search(r"\bh0\d\b", printed.err)
 
 
 def test_a_heldout_folder_with_a_later_run_index_gives_run_0_alone_with_a_note(tmp_path, capsys):
