@@ -1117,6 +1117,10 @@ def test_the_report_says_which_planned_cells_the_table_does_not_count(lab):
     for line in (missing, wrong):
         assert line in out and line in table
     assert table.index("### Per task") < table.index(missing) < table.index(wrong) and "Note: score rows from a rerun" not in out
+    # the lines say what the table does with them (plan §9, report.py), and never the opposite
+    assert "The table counts a crash_system cell as a failed run" in table
+    assert "the table counts these rows as failed" in table
+    assert "counts score rows only" not in table and "counts these rows as correct" not in table
 
     (lab.out / "summary.json").unlink()                         # --table writes the same block and the same lines
     assert lab.ev.main(["--table", str(lab.out)]) == 0
@@ -1213,6 +1217,7 @@ def test_cell_counts_and_the_lines_made_from_them():
     assert missing.startswith("WARNING: cells without a score row: 6 of 8 planned (single: crash_system 1, exhausted 1, "
                               "unscored 1; fixed: rerun 1, new 1, waiting 1).")
     assert "analysis plan §9" in missing and reruns.startswith("Note: score rows from a rerun (attempt > 1): 2 (single 1, fixed 1).")
+    assert "Time p50 / p90 leave these rows out" in reruns and "understate" not in reruns
     counts["fixed"]["system_error_correct"] = 1
     assert [line.split(":")[1] for line in ev.cells_notes(cells)] == [
         " cells without a score row", " system_error rows that are scored correct", " score rows from a rerun (attempt > 1)"]

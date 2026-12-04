@@ -59,12 +59,15 @@ Files in results/eval/<name>/
                           rows hold correctness on the 100 demo patients and the hidden patients, a development
                           preview (analysis plan §3): table.md and the printed table start with
                           ``fulldata.PREVIEW_STAMP`` and summary.json gets ``"preview"`` as its first key.
-                          The table counts score rows only, so the runner adds what it leaves out: summary.json
+                          The table follows analysis plan §9 (report.py): a system_error row is failed and not
+                          correct, and a crash_system cell without a row is a failed run in its system's
+                          denominator. The runner adds what the table leaves out: summary.json
                           gets ``cells`` (the batch's ``runs`` and number of tasks, and per label the planned
                           cells by state, its system_error rows, those of them scored correct, and its rows from
                           reruns), and table.md gets a line when a planned cell has no score row, when a
-                          system_error row is scored correct (under the analysis plan both are incorrect runs),
-                          or when rows come from reruns (their seconds leave out the replayed calls)
+                          system_error row is scored correct (the table counts it as failed), or when rows come
+                          from reruns (their seconds leave out the replayed calls, so the time columns leave them
+                          out)
 - .runner.lock            only while a runner, or a run it started, is at work on the folder: a second runner is
                           refused, also after the first one was killed and its runs go on (``eval/lock.py``,
                           ``BatchLock``)
@@ -467,9 +470,10 @@ def _per_label(cells: Mapping, keys: Iterable[str]) -> str:
 def cells_notes(cells: Mapping) -> list[str]:
     """The lines that go under the table: what its numbers leave out. Counts per label only, never a task.
 
-    The table counts score rows. A planned cell without a row is missing from its system's denominator, a
-    ``system_error`` row is counted with the status its last config earned, and the time columns take a rerun's
-    seconds as if it had made every call. None of this changes a number of the table; the lines say so.
+    The table follows analysis plan §9 (``report.summarize``): a ``system_error`` row is failed and not correct,
+    and a ``crash_system`` cell without a row is a failed run in its system's denominator. A planned cell that is
+    still to be run or scored, or that is unresolved, is in no denominator, and the time columns leave out the rows
+    from reruns. The lines give how many of each there are; none of them changes a number of the table.
     """
     total: Counter = Counter()
     for counts in cells["labels"].values():
@@ -478,17 +482,17 @@ def cells_notes(cells: Mapping) -> list[str]:
     missing = total["planned"] - total["scored"]
     if missing:
         lines.append(f"WARNING: cells without a score row: {missing} of {total['planned']} planned "
-                     f"({_per_label(cells, NOT_SCORED)}). The table counts score rows only. A crash_system cell is an "
-                     "incorrect run and an exhausted cell is unresolved (analysis plan §9); the others are still to "
-                     "be run or scored.")
+                     f"({_per_label(cells, NOT_SCORED)}). The table counts a crash_system cell as a failed run, as "
+                     "analysis plan §9 does; an exhausted cell is unresolved (§9) and the others are still to be run "
+                     "or scored, and the table counts neither.")
     if total["system_error_correct"]:
         lines.append(f"WARNING: system_error rows that are scored correct: {total['system_error_correct']} "
                      f"({_per_label(cells, ('system_error_correct',))}). A run that ended in a system failure counts as "
-                     "failed (analysis plan §3 and §9); the table counts these rows as correct.")
+                     "failed (analysis plan §3 and §9), and the table counts these rows as failed.")
     if total["rows_from_reruns"]:
         lines.append(f"Note: score rows from a rerun (attempt > 1): {total['rows_from_reruns']} "
                      f"({_per_label(cells, ('rows_from_reruns',))}). Their seconds leave out the model calls that the rerun "
-                     "replayed from the response cache, so Time p50 / p90 understate these runs; tokens are not affected.")
+                     "replayed from the response cache, so Time p50 / p90 leave these rows out; tokens are not affected.")
     return lines
 
 
