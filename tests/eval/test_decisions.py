@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import pytest
 import yaml
 
 from clinforma.eval.check_task import check_task, load_task
@@ -88,6 +89,7 @@ def test_recall_and_precision_follow_the_answer_not_the_key(tmp_path):
     assert clarification(dup, ["timing.gap", asked[0]])[1] == 1 / len(dup.must_ask)
 
 
+@pytest.mark.demo_data
 def test_check_task_reports_the_other_keys(tmp_path):
     rep = check_task(_icu_with_duplicate(tmp_path), run_mutation=False)
     assert rep.ok, rep.to_text()

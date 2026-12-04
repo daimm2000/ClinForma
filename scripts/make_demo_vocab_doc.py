@@ -81,8 +81,9 @@ def main() -> None:
     # 1. Prefixes
     w("## 1. Code prefixes\n")
     pref = vocab.group_by("prefix").agg(
-        pl.col("count").sum().alias("events"), pl.len().alias("codes"), pl.col("code").sort_by("count", descending=True).first().alias("most common code")
-    ).sort("events", descending=True)
+        pl.col("count").sum().alias("events"), pl.len().alias("codes"),
+        pl.col("code").sort_by(["count", "code"], descending=[True, False]).first().alias("most common code")
+    ).sort(["events", "prefix"], descending=[True, False])          # ties in a fixed order, so the file is reproducible
     w(md_table(pref) + "\n")
 
     # 2. Formats
@@ -108,20 +109,25 @@ def main() -> None:
 | Procedure (ICD) | `PROCEDURE//ICD//{9CM,10PCS}//<code>` | **the admission's discharge time** |
 | ICU procedure event | `PROCEDURE//START//<itemid>`, `PROCEDURE//END//<itemid>` | start / end time |
 | DRG | `DRG//{HCFA,APR}//<code>` | **the admission's discharge time** |
+| HCPCS | `HCPCS//<short description>` | **the admission's discharge time** |
 """)
     # verify the diagnosis timing claim from data
     adm = data.filter(pl.col("code").str.starts_with("HOSPITAL_ADMISSION//")).select("subject_id", "hadm_id", pl.col("time").alias("adm_t"))
     dis = data.filter(pl.col("code").str.starts_with("HOSPITAL_DISCHARGE//")).select("hadm_id", pl.col("time").alias("dis_t"), pl.col("code").alias("dis_code"))
-    dx = data.filter(pl.col("code").str.starts_with("DIAGNOSIS//")).select("hadm_id", "time").join(dis, on="hadm_id", how="left")
-    n_dx_at_dis = int((dx["time"] == dx["dis_t"]).sum())
+    late = []                                  # (family, events at their own admission's discharge time, events)
+    for name, prefix in (("diagnosis", "DIAGNOSIS//"), ("ICD-procedure", "PROCEDURE//ICD//"), ("DRG", "DRG//"), ("HCPCS", "HCPCS//")):
+        ev = data.filter(pl.col("code").str.starts_with(prefix)).select("hadm_id", "time").join(dis, on="hadm_id", how="left")
+        late.append((name, int((ev["time"] == ev["dis_t"]).sum()), ev.height))
     res = data.filter(pl.col("code").str.starts_with("LAB//RESULT//")).select("subject_id", "time").unique()
     spc = data.filter(pl.col("code").str.starts_with("LAB//SPECIMEN_COLLECTED//")).select("subject_id", "time").unique()
     same_time = res.join(spc, on=["subject_id", "time"], how="inner").height
-    w(f"**Leakage warning.** {n_dx_at_dis:,} of {dx.height:,} diagnosis events carry their admission's discharge time. "
-      "A diagnosis from the current stay is therefore not known before discharge. Inclusion criteria evaluated at "
-      "admission or 24 h after admission can only use diagnoses from **earlier** admissions; criteria evaluated at "
-      "discharge can use the current stay's diagnoses (they share the discharge timestamp, so the window must include "
-      "its end point).\n")
+    w("**Leakage warning.** Diagnosis, ICD-procedure, DRG and HCPCS events carry their admission's discharge time: "
+      + ", ".join(f"{at:,} of {n:,} {name} events" for name, at, n in late) + ". "
+      "A code from the current stay is therefore not known before discharge. Inclusion criteria evaluated at "
+      "admission or 24 h after admission can only use codes from **earlier** admissions; criteria evaluated at "
+      "discharge can use the current stay's codes (they share the discharge timestamp, so the window must include "
+      "its end point). In `timelines.yaml`, give each of these events the time of its stay's `HOSPITAL_DISCHARGE` "
+      "event.\n")
     w(f"Lab results: {same_time:,} of {res.height:,} distinct (patient, result time) pairs coincide with a specimen-collection "
       "time; the rest are stamped later.\n")
     w("ICD codes: both ICD-9-CM and ICD-10-CM occur (admissions before about 2015 use ICD-9). A diagnosis concept "

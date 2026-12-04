@@ -1,4 +1,4 @@
-# The other answer to outcome.censoring: A discharge followed by death within 30 days stays in the cohort and counts as not readmitted.
+# The other answer to outcome.censoring: A discharge followed by death within 30 days stays in the cohort; it is not readmitted unless a new admission came before the death.
 # reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
 predicates:
   admission:
