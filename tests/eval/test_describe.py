@@ -808,6 +808,24 @@ def test_runs_below_one_describes_run_zero_alone(tmp_path, monkeypatch):
     assert run0["cost"]["fixed"]["usd_list"]["mean"] == pytest.approx(0.01)
 
 
+def test_a_runs_below_above_the_r_of_the_lock_describes_the_run_indices_below_the_lock(tmp_path, monkeypatch):
+    """Plan §2: the rows below the lock's R are read, and the runs counted are those of the same run indices: the R
+    given, at most the lock's, as the selection's rule says."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    labs = ("single", "fixed", "adaptive")
+    rows = [_row(lab, t) for lab in labs for t in ("a", "b")] + [_row(lab, t, i=1) for lab in labs for t in ("a", "b")]
+    batch = tmp_path / "dev-locked"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / "lock.json").write_text(json.dumps({"locked_at": "2026-12-13T00:00:00-05:00", "R": 1}))
+    desc = describe.describe_batch(batch, aces=False, runs_below=2)
+    assert (desc["n_rows"], desc["n_counted"], desc["lock_r"]) == (6, 6, 1)
+    assert (desc["selection"]["runs"], desc["selection"]["runs_rule"]) == (1, "given 2, at most the R of the lock")
+    assert sum(o["runs"] for o in desc["outcome"].values()) == 6
+    assert (desc["clarification_per_task"]["runs"], desc["clarification_per_task"]["runs_rule"]) == (
+        1, "given 2, at most the R of the lock")
+
+
 def test_the_shared_clarification_measures_need_one_label_per_system(tmp_path, monkeypatch):
     monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
     batch = _clarification_fixture(tmp_path, labels=("single", "fixed", "single"))      # two systems, one label

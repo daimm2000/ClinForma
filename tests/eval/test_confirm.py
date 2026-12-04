@@ -241,6 +241,24 @@ def test_counted_rows_are_the_cells_confirm_keeps_with_a_crashed_cell_as_a_faile
     assert not other.computed and other.reason == cf.NOT_ONE_LABEL and len(other.rows) == 9
 
 
+def test_counted_rows_never_count_a_run_index_at_or_above_the_r_of_the_lock(tmp_path, monkeypatch):
+    """Plan §2: once lock.json gives R, cells with a run index of R or more are not used, whatever R a caller gives:
+    the R counted is the given one, at most the lock's, and its rule says so."""
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    rows = batch({"a": (1, 1, 1), "b": (0, 1, 1)}) + batch({"a": (1, 1, 1), "b": (0, 1, 1)}, 1)
+    b = _write(tmp_path / "dev-x", rows)
+    assert cf.counted_rows(b, runs=2).runs == 2                          # no lock: the R given
+    _lock(b, 1)
+    capped = cf.counted_rows(b, runs=2)
+    assert (capped.runs, capped.runs_rule) == (1, "given 2, at most the R of the lock")
+    assert len(capped.rows) == 6 and all(cf.cell(r)[2] == 0 for r in capped.rows)
+    assert (capped.rows_read, capped.rows_beyond_r, capped.rows_dropped) == (12, 6, 0)
+    assert (cf.counted_rows(b, runs=1).runs, cf.counted_rows(b, runs=1).runs_rule) == (1, "given")
+    assert (cf.counted_rows(b).runs, cf.counted_rows(b).runs_rule) == (1, "R of the lock")
+    assert cf.given_runs(3, 2) == (2, "given 3, at most the R of the lock")
+    assert cf.given_runs(None, None) == (None, None)
+
+
 def test_a_system_error_row_is_failed_and_not_correct():
     r = cf.run_from_row(row(A, "a", correct=True, failure_class="system_error"))
     assert (r.correct, r.status, r.system_failure) == (False, "failed", True)

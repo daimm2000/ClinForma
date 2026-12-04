@@ -1439,29 +1439,41 @@ class Counted:
         return out
 
 
+def given_runs(runs: int | None, lock_r: int | None) -> tuple[int | None, str | None]:
+    """R and its rule when R is given or locked (plan §2): ``runs`` as given, but at most the lock's R, since cells
+    with a run index of the lock's R or more are not used; else the lock's R; else (None, None), and R is chosen
+    from the cells (``choose_runs``)."""
+    if runs is not None:
+        if lock_r is not None and runs > lock_r:
+            return lock_r, f"given {runs}, at most the R of the lock"
+        return runs, "given"
+    if lock_r is not None:
+        return lock_r, "R of the lock"
+    return None, None
+
+
+SETTLED_RULE = "largest R whose cells are all settled"
+
+
 def counted_rows(batch: str | Path, *, runs: int | None = None) -> Counted:
     """The runs that every analysis of the batch counts, selected as ``confirm`` selects its cells (plan §2, §9): run
-    indices below R (``runs``; else the R of ``lock.json`` once the batch is locked; else the largest R whose cells
-    are all settled, ``choose_runs``); only the task and run index pairs that every system has (a dropped pair, and
-    a task that keeps no run index, are out); and a crashed cell as a failed, incorrect run: the row scored from its
-    saved state (``crash_rows``), else a placeholder that is failed before and after the audit
-    (``crash_placeholder``). With ``runs`` 1 run index 0 alone is read. A batch without one label per system (an
-    ablation) gives its rows below the lock's R as they are, with ``computed`` False."""
+    indices below R (``runs``, at most the R of ``lock.json`` once the batch is locked: ``given_runs``; else the
+    lock's R; else the largest R whose cells are all settled, ``choose_runs``); only the task and run index pairs
+    that every system has (a dropped pair, and a task that keeps no run index, are out); and a crashed cell as a
+    failed, incorrect run: the row scored from its saved state (``crash_rows``), else a placeholder that is failed
+    before and after the audit (``crash_placeholder``). With ``runs`` 1 run index 0 alone is read. A batch without one
+    label per system (an ablation) gives its rows below R as they are, with ``computed`` False."""
     batch = Path(batch)
     below, lock_r = data_lock.confirmatory_rows(batch, load_rows(batch))
+    r_, rule = given_runs(runs, lock_r)
     labels = batch_labels(below)
     if labels is None:
-        rows = [r for r in below if runs is None or cell(r)[2] < runs]
-        return Counted(rows, computed=False, reason=NOT_ONE_LABEL, runs=runs or lock_r, rows_read=len(below),
+        rows = [r for r in below if r_ is None or cell(r)[2] < r_]
+        return Counted(rows, computed=False, reason=NOT_ONE_LABEL, runs=r_, runs_rule=rule, rows_read=len(below),
                        rows_beyond_r=len(below) - len(rows))
     inputs = read_batch(batch, labels, interim=runs == 1)
-    if runs is not None:
-        r_, rule = runs, "given"
-    elif lock_r:
-        r_, rule = lock_r, "R of the lock"
-    else:
-        r_, rule = choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), \
-            "largest R whose cells are all settled"
+    if r_ is None:
+        r_, rule = choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), SETTLED_RULE
     sel = select(inputs.rows, labels, r_, inputs.crashed, inputs.unresolved)
     kept = {r.cell for rs in sel.cells.values() for r in rs}
     rows = [r for r in inputs.rows if cell(r) in kept]

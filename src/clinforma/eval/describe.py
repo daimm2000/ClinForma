@@ -483,12 +483,13 @@ def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, d
     """The clarification measures as the confirmatory analysis computes them, on the runs it uses: one definition
     (``confirm.clarification``), so that the two reports give the same numbers (plan §3, §4, §6, §11).
 
-    The runs are those of ``confirm.select``: run indices below R (the R of ``lock.json`` once the batch is locked,
-    else the largest R whose cells are all settled, ``confirm.choose_runs``), and the task and run index pairs that
-    every system has. Only for a batch with one label per system single, fixed and adaptive; for any other batch
-    (an ablation) ``computed`` is False and ``reason`` says why. Means are floats with the exact fraction beside
-    them (``mean_exact``), as in confirm.json. The coverage records are those describe reads: the batch's own
-    ``coverage.jsonl``, which confirm reads, unless ``--coverage`` names another file.
+    The runs are those of ``confirm.select``: run indices below R (``runs_below``, at most the R of ``lock.json``;
+    else the lock's R once the batch is locked; else the largest R whose cells are all settled, ``confirm.choose_runs``;
+    ``confirm.given_runs``), and the task and run index pairs that every system has. Only for a batch with one label
+    per system single, fixed and adaptive; for any other batch (an ablation) ``computed`` is False and ``reason`` says
+    why. Means are floats with the exact fraction beside them (``mean_exact``), as in confirm.json. The coverage
+    records are those describe reads: the batch's own ``coverage.jsonl``, which confirm reads, unless ``--coverage``
+    names another file.
     """
     by_system: dict[str, set[str]] = defaultdict(set)
     for r in rows:
@@ -496,11 +497,11 @@ def clarification_per_task(batch: Path, rows: list[dict], coverage: dict[Cell, d
     labels = tuple(next(iter(by_system[s])) for s in cf.SYSTEMS if len(by_system.get(s, ())) == 1)
     if sorted(by_system, key=str) != sorted(cf.SYSTEMS) or len(set(labels)) != len(cf.SYSTEMS):
         return {"computed": False, "reason": "the batch does not have one label per system single, fixed and adaptive"}
+    runs, rule = cf.given_runs(runs_below, data_lock.lock_r(batch))
     inputs = cf.read_batch(batch, labels, interim=runs_below == 1)
-    lock_r = data_lock.lock_r(batch)
-    runs = runs_below or lock_r or cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved)
+    if runs is None:
+        runs, rule = cf.choose_runs(inputs.rows, labels, inputs.crashed | inputs.unresolved), cf.SETTLED_RULE
     sel = cf.select(inputs.rows, labels, runs, inputs.crashed, inputs.unresolved)
-    rule = "given" if runs_below else "R of the lock" if lock_r else "largest R whose cells are all settled"
     return {"computed": True, "runs": runs, "runs_rule": rule, **cf.jsonable(cf.clarification(sel, coverage))}
 
 
