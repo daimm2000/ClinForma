@@ -112,6 +112,9 @@ no lock, run index 0 alone, whatever the export holds; ``fullscore.json`` gives 
 batch runner's logs, the batch config, ``rescore.json`` (the task folders and the variant the rows were scored with)
 and ``lock.json`` (the lock of the confirmatory data, plan §2) when the batch has them, the report, and
 ``fullscore.json`` (where the scores came from, and per system the demo-based status against the full-data status).
+Apply takes scores of any build, so that the jobs can be tested on the demo build; ``scores.full_data`` in
+``fullscore.json`` records whether they come from the accepted full build (``fulldata.FULL_BUILD``), and when they do
+not, apply says so and the new folder is a preview, not a result (``fulldata.check``).
 Nothing computed from the source's demo-based statuses is copied (``NOT_COPIED``, listed in ``fullscore.json`` as
 ``not_copied``): ``coverage.jsonl``, whose S2 flags read the run's status, is computed on the new folder
 afterwards (``python -m clinforma.eval.coverage``). Every row keeps its demo-based values under new
@@ -1622,7 +1625,8 @@ def apply_scores(batch: str | Path, scores: str | Path, out: str | Path, *, s1: 
         "heldout": heldout,
         "variant": "s1" if s1 else "strict",
         "source_same_minute_free": source_variant,
-        "scores": {"file": _shown(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(), **meta},
+        "scores": {"file": _shown(scores), "sha256": hashlib.sha256(scores.read_bytes()).hexdigest(), **meta,
+                   "full_data": fulldata.is_full_build(meta.get("dataset"))},
         "export_batch": manifest["batch"],
         "run_limit": limit,
         "run_limit_rule": limit_rule,
@@ -1681,6 +1685,9 @@ def print_apply(info: dict, rows: list[dict], out: str | Path) -> None:
     ds = info["scores"].get("dataset") or {}
     print(f"full data: {ds.get('dataset_name')} {ds.get('dataset_version')}, {ds.get('n_shards')} shards; scores of "
           f"{info['scores'].get('created')}, code {info['scores'].get('code_commit')}")
+    if not info["scores"].get("full_data"):
+        print(f"these scores do not come from the accepted full build, {fulldata.described(fulldata.FULL_BUILD)}: "
+              f"{_shown(Path(out))} is a preview, not a result")
     if info["source_same_minute_free"] is not None and bool(info["source_same_minute_free"]) != (info["variant"] == "s1"):
         print(f"note: the demo-based values of the source rows were scored "
               f"{'with' if info['source_same_minute_free'] else 'without'} S1, the full-data ones "

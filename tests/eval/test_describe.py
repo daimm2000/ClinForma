@@ -781,7 +781,7 @@ def test_s2_flags_computed_on_the_demo_data_are_not_shown_for_a_folder_scored_on
     rows = [dict(run(lab, "t", 0, "runs_but_wrong", task_set=str(tmp_path / "no-tasks"), full_equal=False).row)
             for lab in ("single", "fixed", "adaptive")]
     (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    (batch / fulldata.PROVENANCE).write_text("{}")
+    (batch / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     for data, shown in (("demo", False), (None, False), ("full", True)):
         cov = [{"label": r["label"], "task_id": "t", "run_index": 0, "s2a": True, "s2b": False, "s2a_data": data}
                for r in rows]
@@ -807,7 +807,7 @@ def test_the_full_data_tables_are_built_and_shown_only_for_a_folder_scored_on_th
         batch.mkdir()
         (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         if full:
-            (batch / fulldata.PROVENANCE).write_text("{}")
+            (batch / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
         desc = describe.describe_batch(batch, aces=False)
         assert desc["full_data"] is full and (desc["demo_preview"] is None) is not full
         md = describe.markdown(desc)

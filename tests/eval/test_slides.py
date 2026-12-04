@@ -82,7 +82,8 @@ def analysed(folder, rs, full=True, demo_preview=False):
     folder.mkdir(parents=True)
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rs))
     if full:
-        (folder / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": True}))
+        (folder / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": True,
+                                                              "scores": {"dataset": fulldata.FULL_BUILD}}))
     preview = [fulldata.PREVIEW_OPTION] if demo_preview else []
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("CLINFORMA_RUNS_DIR", str(folder.parent / "runs"))     # no saved state: nothing real is read
@@ -436,7 +437,8 @@ def test_into_takes_a_folder_for_held_out_only_when_its_rows_and_fullscore_say_s
     # review C-DEVRULE: a folder whose name says held-out is not enough; every row must come from a held-out task
     # set, and fullscore.json, when it says, must agree
     named = analysed(tmp_path / "heldout-looking-dev-full", rows())              # development rows
-    (named / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": False}))
+    (named / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": False,
+                                                         "scores": {"dataset": fulldata.FULL_BUILD}}))
     slides = deck_copy(tmp_path)
     with pytest.raises(SystemExit):
         main([str(named), "--into", str(slides)])
@@ -447,7 +449,8 @@ def test_into_takes_a_folder_for_held_out_only_when_its_rows_and_fullscore_say_s
     said = tmp_path / "said"
     said.mkdir()
     mixed = analysed(said / "heldout-full", rows(task_set=heldout_set(tmp_path)))
-    (mixed / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": False}))
+    (mixed / fulldata.PROVENANCE).write_text(json.dumps({"format": "clinforma-fullscore/1", "heldout": False,
+                                                         "scores": {"dataset": fulldata.FULL_BUILD}}))
     with pytest.raises(SystemExit):
         main([str(mixed), "--into", str(deck_copy(said))])
     assert "development numbers never go on the slides" in capsys.readouterr().err

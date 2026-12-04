@@ -83,7 +83,7 @@ def batch(folder: Path, rows: list[dict], attempts=(), full: bool = False) -> Pa
         (folder / "attempts.jsonl").write_text(
             "".join((a if isinstance(a, str) else json.dumps(a)) + "\n" for a in attempts))
     if full:
-        (folder / fulldata.PROVENANCE).write_text("{}")
+        (folder / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     return folder
 
 

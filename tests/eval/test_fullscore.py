@@ -1455,8 +1455,8 @@ def assert_no_small_counts(doc: dict) -> None:
 def scores_for(manifest: dict, entries: dict[str, dict], reference_runs: bool = True) -> dict:
     """A scores document as compare writes it, with the given entries for the configs of the plain task."""
     return {"format": fs.FORMAT, "created": "2026-12-05T10:00:00", "code_commit": "def5678",
-            "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "n_shards": 300,
-                        "n_subjects": 300000},
+            "dataset": {"dataset_name": "MIMIC-IV", "dataset_version": "3.1:0.5.0", "etl_name": "MEDS_transforms",
+                        "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 366, "n_subjects": 364627},
             "export": {"batch": manifest["batch"], "git_commit": manifest["git_commit"]},
             "s1": {"n_spans": 1000, "n_spans_hospital": 900, "n_spans_icu": 100, "n_subjects_with_span": 900},
             "tasks": {PLAIN.name: {"reference": manifest["tasks"][PLAIN.name]["reference"],
@@ -1537,6 +1537,7 @@ def test_apply_rescores_every_row_from_the_full_data_and_keeps_the_demo_values(t
     prov = json.loads((out / fs.PROVENANCE).read_text())
     assert prov == info and prov["source"].endswith("dev-x") and prov["rows"] == 6
     assert prov["scores"]["dataset"]["dataset_version"] == "3.1:0.5.0" and prov["scores"]["code_commit"] == "def5678"
+    assert prov["scores"]["full_data"] is True and fulldata.check(out) is None      # the accepted full build
     assert prov["crosstab"]["fixed"] == {"correct": {"runs_but_wrong": 1, "correct": 1}}
     assert prov["crosstab"]["adaptive"] == {"runs_but_wrong": {"failed": 1}, "failed": {"failed": 1}}
     assert prov["changed"]["status"] == 2 and prov["status_changes"] and prov["status_changes_count"] == 2
@@ -1792,6 +1793,48 @@ def test_apply_to_a_locked_batch_takes_the_run_indices_below_r(tmp_path, runs, c
     assert "3 rows at or above run index 2 left out (R of the lock" in capsys.readouterr().out
 
 
+# The demo build, as compare records it when the jobs are tested with MEDS_ROOT=$C/data/mimiciv_demo (README)
+DEMO_BUILD = {"dataset_name": "MIMIC-IV", "dataset_version": "2.2:0.5.0", "etl_name": "MEDS_transforms",
+              "etl_version": "0.7.4", "meds_version": "0.4.1", "n_shards": 3, "n_subjects": 100}
+
+
+def test_apply_with_scores_of_another_build_writes_a_preview_and_says_so(tmp_path, scored, capsys):
+    # ROADMAP W2c.1: a folder made from scores of the demo build (or any build but the accepted one) must not pass
+    # as a result. Apply does not refuse it, so the jobs can still be tested on the demo build.
+    batch, scores, doc = scored
+    scores.write_text(json.dumps({**doc, "dataset": DEMO_BUILD}))
+    out = tmp_path / "eval" / "dev-x-full"
+    assert fs.main(["apply", str(batch), "--scores", str(scores), "--out", str(out)]) == 0
+    shown = capsys.readouterr().out
+    [line] = [x for x in shown.splitlines() if "accepted full build" in x]
+    assert f"{out} is a preview, not a result" in line and fulldata.described(fulldata.FULL_BUILD) in line
+    info = json.loads((out / fs.PROVENANCE).read_text())
+    assert info["scores"]["full_data"] is False and info["scores"]["dataset"] == DEMO_BUILD
+    stamp = fulldata.check(out)
+    assert stamp.startswith(fulldata.PREVIEW_STAMP + "\n") and fulldata.described(DEMO_BUILD) in stamp
+    assert (out / "table.md").read_text().startswith(stamp + "\n\n## ")
+    assert json.loads((out / "summary.json").read_text())["preview"] == stamp
+
+
+def test_a_heldout_batch_applied_from_another_build_is_refused_by_the_next_tool(tmp_path, scored, capsys):
+    from tests.test_evaluate import load_evaluate
+
+    batch, scores, doc = scored
+    held = batch.parent / "heldout-x"
+    batch.rename(held)
+    scores.write_text(json.dumps({**doc, "dataset": DEMO_BUILD}))
+    out = tmp_path / "eval" / "heldout-x-full"
+    assert fs.main(["apply", str(held), "--scores", str(scores), "--out", str(out)]) == 0      # apply goes on
+    assert "is a preview, not a result" in capsys.readouterr().out
+    ev = load_evaluate()
+    assert ev.main(["--table", str(out)]) == 3                  # the next tool: refused without --demo-preview
+    refused = capsys.readouterr().out
+    assert fulldata.described(DEMO_BUILD) in refused and fulldata.PREVIEW_OPTION in refused
+    assert f"fullscore apply {fs._shown(held)}" in refused       # how to score it on the accepted build
+    assert ev.main(["--table", str(out), fulldata.PREVIEW_OPTION]) == 0
+    assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP + "\n" + fulldata.other_build(out))
+
+
 def test_apply_on_a_heldout_batch_prints_counts_per_system_only(tmp_path, scored, capsys):
     batch, scores, _ = scored
     held = batch.parent / "heldout-x"
@@ -1943,6 +1986,9 @@ def test_with_the_demo_as_the_full_data_every_verdict_stays_the_same(tmp_path, m
 
     _, rows = fs.apply_scores(strict, scores, tmp_path / "eval" / "full", figures=False)
     _, rows_s1 = fs.apply_scores(s1, scores, tmp_path / "eval" / "full-s1", s1=True, figures=False)
+    for folder in ("full", "full-s1"):              # scores of the demo build: the folders are previews, not results
+        stamp = fulldata.check(tmp_path / "eval" / folder)
+        assert stamp.startswith(fulldata.PREVIEW_STAMP + "\n") and "MIMIC-IV 2.2:0.5.0" in stamp
     for r in rows + rows_s1:
         assert r["full_equal" if r["full_variant"] == "strict" else "full_equal_s1"] == r["demo_equal"], r["label"]
         assert (r["status"], r["correct"], r["runs"]) == (r["demo_status"], r["demo_correct"], r["demo_runs"])

@@ -55,7 +55,7 @@ def batch(folder, rows, full=False):
     folder.mkdir()
     (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     if full:
-        (folder / fulldata.PROVENANCE).write_text("{}")
+        (folder / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     return folder
 
 

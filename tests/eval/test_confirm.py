@@ -732,7 +732,7 @@ def test_s2_flags_of_a_full_data_folder_come_from_coverage_computed_on_its_rows(
     rows = _full(_six_up())
     copied = _coverage(1.0, s2a={(S, "t00")})                     # records without s2a_data, as before the field
     b = _write(tmp_path / "dev-x-full", rows, coverage=copied)
-    (b / fulldata.PROVENANCE).write_text("{}")
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     assert cf.main([str(b)]) == 0
     sens = json.loads((b / "confirm.json").read_text())["sensitivity"]
     assert sens["S2a"]["run"] is False and sens["S2b"]["run"] is False and sens["S2a+S2b"]["run"] is False
@@ -761,7 +761,7 @@ def test_a_development_batch_is_a_preview_and_says_so_first_everywhere(tmp_path,
 
 def test_a_folder_scored_on_the_full_data_carries_no_stamp(tmp_path, capsys):
     b = _write(tmp_path / "dev-x-full", _full(_six_up()))
-    (b / fulldata.PROVENANCE).write_text("{}")
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     assert cf.main([str(b)]) == 0
     out = capsys.readouterr().out
     assert fulldata.PREVIEW_STAMP not in out + (b / "confirm.md").read_text()
@@ -782,7 +782,7 @@ def test_a_heldout_batch_without_full_data_scores_is_refused_unless_previewed(tm
 
 def test_an_s1_or_s3_batch_on_the_demo_data_makes_the_analysis_a_preview(tmp_path, capsys):
     b = _write(tmp_path / "dev-x-full", _full(_six_up()))
-    (b / fulldata.PROVENANCE).write_text("{}")
+    (b / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
     s1 = _write(tmp_path / "dev-x-s1", _six_up())                 # rescored on the demo data, not applied
     assert cf.main([str(b), "--s1", str(s1)]) == 0
     assert capsys.readouterr().out.startswith(fulldata.PREVIEW_STAMP)

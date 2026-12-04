@@ -148,7 +148,11 @@ python -m clinforma.eval.confirm results/eval/<batch>-full
   are not run again, and a config that the first round's repeat labelled stays as the repeat left it (a config
   that stopped twice stays not running).
 - To test the jobs, use `MEDS_ROOT=$C/data/mimiciv_demo`. Each dataset gets its own work folder
-  (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset.
+  (`$WORK/fullscore-<dataset folder>`), and a work folder refuses rows from another dataset. `apply` takes the
+  scores of such a test, but the folder it writes is then a preview, not a result, and apply says so: only scores of
+  the accepted full build (`fulldata.FULL_BUILD`: MIMIC-IV 3.1:0.5.0, 366 shards, 364,627 subjects) count as full
+  data, and `fullscore.json` records which build they came from (`scores.dataset`, `scores.full_data`). Every tool
+  stamps such a folder, and refuses a held-out one without `--demo-preview`.
 - `apply` refuses rows that lack the hidden-patient fields, configs, references or alternatives that changed
   since the export, a config without a score, and a reference that did not run on the full data. It copies
   `lock.json` when the batch has one, and nothing computed from the demo-based statuses: `coverage.jsonl` stays
