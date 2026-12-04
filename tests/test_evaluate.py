@@ -71,6 +71,7 @@ ENDS = {
     "killed": ("running", None, None),
 }
 status, stopped, error = ENDS[end]
+error = step.get("error", error)          # another message for the same ending
 run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{system}-{task}-r{run_index}-{os.urandom(2).hex()}"
 run_dir = Path(os.environ["CLINFORMA_RUNS_DIR"]) / run_id
 run_dir.mkdir(parents=True)
@@ -93,8 +94,10 @@ with open(run_dir / "trace.jsonl", "w") as f:
 (run_dir / "state.json").write_text(json.dumps({"status": status, "stopped": stopped, "error": error}))
 if end == "killed":
     os.kill(os.getpid(), signal.SIGKILL)
-if end == "crash":
-    print('Traceback (most recent call last):\n  File "/x/agents/workflow.py", line 10, in run\n    w["window"]\n' + error)
+if end == "crash":                        # "in_model_call": raised inside llm.py's backend call, else in system code
+    frame = ('  File "/x/clinforma/llm.py", line 593, in _backend_call\n    return self.backend.call(system, prompt)\n'
+             if step.get("in_model_call") else '  File "/x/agents/workflow.py", line 10, in run\n    w["window"]\n')
+    print("Traceback (most recent call last):\n" + frame + error)
     sys.exit(1)
 if end == "unscored" or step.get("no_score"):      # the run ended, then its process died while scoring
     print('Traceback (most recent call last):\n  File "/x/eval/scorer.py", line 5, in score_run\nValueError: boom')
@@ -646,6 +649,20 @@ def test_a_system_crash_is_recorded_once_and_never_run_again(lab):
     assert (lab.tmp / "runs" / a["run_id"]).is_dir() and len(lab.rows()) == 3
     code, out = lab.run()
     assert code == 0 and "0 runs to do" in out and len(lab.started()) == 4
+
+
+def test_a_system_crash_that_quotes_a_status_number_or_a_limit_is_never_run_again(lab):
+    # rerun as a provider failure, it would replay its cache and crash the same way until the cell is dropped
+    lab.plan({"single/t1/r0": [{"end": "crash", "error": "ValueError: cohort window of 429 days is longer than the record"}],
+              "fixed/t1/r0": [{"end": "crash", "error": "RuntimeError: step limit reached"}],
+              "single/t2/r0": [{"end": "crash", "error": "RuntimeError: the reply stream ended early (503)",
+                                "in_model_call": True}, "complete"]})
+    code, out = lab.run()
+    assert code == 1 and "crash_system 2" in out
+    assert [a["class"] for a in lab.of("single", "t1")] == [a["class"] for a in lab.of("fixed", "t1")] == ["crash_system"]
+    assert [a["class"] for a in lab.of("single", "t2")] == ["infra"]        # raised inside the model call: the provider
+    code, out = lab.run()
+    assert code == 0 and lab.started()[4:] == ["single/t2/r0/a2"]
 
 
 def test_a_run_that_ended_but_was_not_scored_is_not_run_again(lab):

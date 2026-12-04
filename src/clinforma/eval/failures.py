@@ -13,11 +13,15 @@ Classes
                     validation on every retry (``LLMValidationError``), or the same provider error came back at the
                     same place on a rerun although the provider was working (``repeated_system_failure``).
 - ``infra``         scored or not; the model provider failed: transient retries exhausted, a usage or rate limit,
-                    the CLI missing or failing, a timeout, the spend cap, an exception raised inside the model call.
-                    Also a validation failure whose rejected replies were the provider's limit messages: llm.py
-                    caches such a reply like any other, so the runner takes those entries out of the response
-                    cache (``RunEnd.limit_reply_keys``) and the rerun asks the provider again.
-- ``crash_system``  no score; the process died on an exception that is not an infrastructure error.
+                    the CLI missing or failing, a timeout, the spend cap, an exception raised inside the model call
+                    (the last traceback of the log passes through llm.py's backend call) or one of a provider SDK's
+                    error types (``PROVIDER_ERROR_TYPES``). Also a validation failure whose rejected replies were the
+                    provider's limit messages: llm.py caches such a reply like any other, so the runner takes those
+                    entries out of the response cache (``RunEnd.limit_reply_keys``) and the rerun asks the provider
+                    again.
+- ``crash_system``  no score; the process died on an exception that is not an infrastructure error. That holds
+                    whatever the message names: an error that system code raised stays the system's when it quotes
+                    429, 503 or a limit ("index 503 is out of bounds", "step limit reached").
 - ``infra_missing`` no score; no usable run folder (the process died before or without a checkpoint, or was
                     killed), or the run died on an OS, connection or memory error.
 - ``unscored``      no score; the run itself ended (normally, at the cap or on a validation failure) and the
@@ -296,15 +300,31 @@ _ENV_NAME = re.compile(r"Timeout|TimedOut|Connect|Network|Transport|Protocol|Pro
                        r"|Cancelled")
 _ENV_MESSAGE = re.compile(r"can't start new thread|cannot allocate memory|out of memory|too many open files", re.I)
 _ERROR_TYPE = re.compile(r"^\s*(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*(?::|$)")
+# The errors that a provider's SDK raises for a reply it could not give: google.genai's APIError family and its
+# unknown-response error, and httpx's status error. Told by name, so that a crash whose log is gone still counts as
+# the provider's. Any other crash is the provider's only when it was raised inside the model call.
+PROVIDER_ERROR_TYPES = frozenset({"APIError", "ClientError", "ServerError", "UnknownApiResponseError",
+                                  "HTTPStatusError"})
 _BACKEND_FRAME = re.compile(rf'llm\.py", line \d+, in (?:\w+\.)*{LLMClient._backend_call.__name__}\b')
 _TRACEBACK = "Traceback (most recent call last):"
 
 
+def _error_type(error: str) -> str:
+    """The exception's name at the start of ``error`` (``"KeyError: 'x'"`` -> ``KeyError``); "" when there is none."""
+    m = _ERROR_TYPE.match(error)
+    return m.group(1) if m else ""
+
+
 def _environment_error(error: str) -> bool:
     """True for an OS, connection or memory error, told by the exception's name at the start of ``error``."""
-    m = _ERROR_TYPE.match(error)
-    name = m.group(1) if m else ""
+    name = _error_type(error)
     return name in _ENV_TYPES or bool(_ENV_NAME.search(name)) or bool(_ENV_MESSAGE.search(error))
+
+
+def _provider_error(error: str) -> bool:
+    """True when the exception at the start of ``error`` is one that a provider's SDK raises (``PROVIDER_ERROR_TYPES``).
+    The message is not looked at: an error of the system may name 429, 503 or a limit as well."""
+    return _error_type(error) in PROVIDER_ERROR_TYPES
 
 
 def _raised_in_model_call(log_text: str) -> bool:
@@ -327,10 +347,10 @@ def _ending(row: Mapping | None, end: RunEnd | None, log_text: str) -> str:
         if error.startswith(LLMValidationError.__name__ + ":") and not (known and end.limit_replies):
             return "validation"
         return "provider"
-    if stopped == "crash":
+    if stopped == "crash":                  # not an LLMError: the provider's only when it came from the model call
         if _environment_error(error):
             return "environment"
-        return "provider" if _raised_in_model_call(log_text) or limit_wording(error) else "crash"
+        return "provider" if _raised_in_model_call(log_text) or _provider_error(error) else "crash"
     return "normal"
 
 

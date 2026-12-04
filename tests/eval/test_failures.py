@@ -328,11 +328,65 @@ def test_transport_errors_by_name_are_infra_missing(tmp_path, error):
 def test_a_crash_that_names_a_code_like_a_status_number_stays_a_system_crash(tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    for error in ("KeyError: 'DIAGNOSIS//ICD//9CM//429'", "ValueError: 4290 rows", "IndexError: list index out of range"):
+    for error in ("KeyError: 'DIAGNOSIS//ICD//9CM//429'", "ValueError: 4290 rows", "IndexError: list index out of range",
+                  # a status number or limit words in the message of an error of the system (review finding 1/0)
+                  "IndexError: index 503 is out of bounds for axis 0 with size 12",
+                  "ValueError: cohort window of 429 days is longer than the record",
+                  "RuntimeError: too many requests for one predicate", "RuntimeError: step limit reached",
+                  "ValidationError: 1 validation error for Window\nend_inclusive\n  Input should be a valid boolean "
+                  "[type=bool_parsing, input_value=503, input_type=int]"):
         (run_dir / "state.json").write_text(json.dumps({"status": "failed", "stopped": "crash", "error": error}))
-        assert classify_attempt(None, run_dir, "") == "crash_system"
+        assert classify_attempt(None, run_dir, "") == "crash_system", error
     (run_dir / "state.json").write_text(json.dumps({"status": "failed", "stopped": "crash",
                                                     "error": "ClientError: 429 RESOURCE_EXHAUSTED rate limit"}))
+    assert classify_attempt(None, run_dir, "") == "infra"          # an error type of a provider's SDK
+
+
+class _Window(BaseModel):
+    end_inclusive: bool
+
+
+def _invalid_window():
+    _Window.model_validate({"end_inclusive": 503})     # pydantic quotes the value it rejected: input_value=503
+
+
+@pytest.mark.parametrize("fail", [IndexError("index 503 is out of bounds for axis 0 with size 12"),
+                                  ValueError("cohort window of 429 days is longer than the record"),
+                                  RuntimeError("too many requests for one predicate"),
+                                  RuntimeError("step limit reached"), _invalid_window])
+def test_a_crash_raised_in_system_code_is_crash_system_whatever_its_message_names(tmp_path, fail):
+    # the words of a limit or a status number do not make a provider failure of an error that system code raised:
+    # rerun, it would replay its cache and crash the same way until the cell is dropped for every system
+    def system_code():
+        if isinstance(fail, BaseException):
+            raise fail
+        fail()
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    try:
+        system_code()
+    except Exception as e:
+        (run_dir / "state.json").write_text(json.dumps(ended(e)))
+        log = traceback.format_exc()
+    assert failures.limit_wording(error_of(run_dir)) and "_backend_call" not in log
+    assert classify_attempt(None, run_dir, log) == "crash_system"
+    assert classify_attempt(None, run_dir, "") == "crash_system"            # the log is not needed for that
+    assert classify_attempt({"run_id": "run", "stopped": "crash"}, run_dir, log) == "system_error"
+
+
+def test_an_error_type_of_a_provider_sdk_is_infra_without_a_model_call_in_the_log(tmp_path):
+    errors = pytest.importorskip("google.genai.errors")
+    sdk = {name for name, obj in vars(errors).items() if isinstance(obj, type) and issubclass(obj, errors.APIError)}
+    assert {"APIError", "ClientError", "ServerError"} <= sdk <= failures.PROVIDER_ERROR_TYPES
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    try:
+        raise errors.ServerError(503, {"error": {"code": 503, "message": "The model is overloaded.",
+                                                 "status": "UNAVAILABLE"}})
+    except errors.APIError as e:
+        (run_dir / "state.json").write_text(json.dumps(ended(e)))
+    assert error_of(run_dir).startswith("ServerError: 503 UNAVAILABLE")
     assert classify_attempt(None, run_dir, "") == "infra"
 
 
