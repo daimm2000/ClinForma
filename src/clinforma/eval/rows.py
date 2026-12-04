@@ -1,0 +1,99 @@
+"""Read the scored runs of a batch: ``results/eval/<name>/scores.jsonl``, one JSON object per line.
+
+The batch runner appends a row each time a run is scored. Redoing runs that are already scored (``--force``)
+therefore leaves two rows for the same system, task and run index, and a reader that counted both would double
+that run in every total and narrow every interval. So every reader takes its rows from ``load_rows``, which keeps
+one row per cell: the last one in the file, that is, the latest attempt.
+
+Rows are plain dicts. A row written before a Score field existed simply lacks that key; nothing here needs any
+key beyond ``task_id`` and ``system``.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from clinforma.paths import REPO_ROOT
+
+Cell = tuple[str, str, int]
+"""(label or system, task id, run index): one planned run of a batch."""
+
+
+def scores_path(path: str | Path) -> Path:
+    """The scores file of a batch folder (a path to the file itself is returned as it is)."""
+    p = Path(path)
+    return p / "scores.jsonl" if p.is_dir() else p
+
+
+def cell(row: dict) -> Cell:
+    """The cell a row belongs to. An ablation entry runs a system under its own label, so the label comes first."""
+    return (row.get("label") or row["system"], row["task_id"], row.get("run_index", 0))
+
+
+def read_rows(path: str | Path) -> list[dict]:
+    """Every row in file order, duplicates included; an empty list when there is no scores file.
+
+    A line that is not JSON raises ValueError: dropping it silently would shrink a system's denominator.
+    """
+    p = scores_path(path)
+    if not p.exists():
+        return []
+    out = []
+    for i, line in enumerate(p.read_text().splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError as e:
+            raise ValueError(f"{p}: line {i} is not JSON ({e.msg})") from e
+    return out
+
+
+def duplicates(path: str | Path) -> list[Cell]:
+    """The cells that have more than one row, in the order they first appear in the file."""
+    seen: dict[Cell, int] = {}
+    for r in read_rows(path):
+        seen[cell(r)] = seen.get(cell(r), 0) + 1
+    return [c for c, n in seen.items() if n > 1]
+
+
+def load_rows(path: str | Path) -> list[dict]:
+    """One row per (label or system, task, run index): the last one in file order.
+
+    When earlier rows of a cell were dropped, one line on stderr says how many. It gives the count only, because
+    the cells name tasks and a held-out batch may show aggregate numbers only (``duplicates`` lists the cells).
+    """
+    rows = read_rows(path)
+    last: dict[Cell, dict] = {}
+    for r in rows:
+        last.pop(cell(r), None)          # re-insert, so the kept row stays where the latest attempt is in the file
+        last[cell(r)] = r
+    dropped = len(rows) - len(last)
+    if dropped:
+        print(f"warning: {scores_path(path)}: {dropped} duplicate row(s) dropped (same system, task and run index); "
+              "the last row of each is kept", file=sys.stderr)
+    return list(last.values())
+
+
+def is_heldout(rows: list[dict], batch: str | Path | None = None) -> bool:
+    """True when the rows come from held-out tasks, so only aggregate numbers may be printed (CLAUDE.md hard rule 2).
+
+    A row is held-out when its ``task_set`` is "heldout", is missing (the task folder then defaults to
+    ``eval/tasks/heldout``) or names a folder with a ``heldout`` part (relative folders are taken from the
+    repository root, as the batch runner does). A batch folder whose name contains "heldout" counts as held-out
+    whatever its rows say.
+    """
+    if batch is not None and "heldout" in Path(batch).name:
+        return True
+    return any(_heldout_task_set(r.get("task_set")) for r in rows)
+
+
+def _heldout_task_set(task_set: str | None) -> bool:
+    if task_set is None or task_set == "heldout":
+        return True
+    if task_set == "dev":
+        return False
+    folder = Path(task_set)
+    return "heldout" in (folder if folder.is_absolute() else REPO_ROOT / folder).resolve().parts

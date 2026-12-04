@@ -18,12 +18,10 @@ STATUS_MARK = {"correct": "correct", "runs_but_wrong": "wrong", "failed": "faile
 
 
 def load_rows(path: str | Path) -> list[dict]:
-    p = Path(path)
-    if p.is_dir():
-        p = p / "scores.jsonl"
-    if not p.exists():
-        return []
-    return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+    """One row per (label or system, task, run index), the last in file order: see ``eval/rows.py``."""
+    from clinforma.eval.rows import load_rows as load
+
+    return load(path)
 
 
 def _rate(rows: list[dict], status: str) -> float:

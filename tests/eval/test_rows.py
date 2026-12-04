@@ -1,0 +1,87 @@
+import json
+
+import pytest
+
+from clinforma.eval import report, rows
+from clinforma.paths import REPO_ROOT
+
+
+def row(system, task, run_index=0, **kw):
+    return {"system": system, "task_id": task, "run_index": run_index, "status": "correct", **kw}
+
+
+def write(folder, items):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in items))
+    return folder
+
+
+def test_cell_uses_the_label_before_the_system_and_run_index_zero_by_default():
+    assert rows.cell({"system": "adaptive", "task_id": "t", "run_index": 2}) == ("adaptive", "t", 2)
+    assert rows.cell({"system": "adaptive", "label": "adaptive-no-answers", "task_id": "t"}) == ("adaptive-no-answers", "t", 0)
+    assert rows.cell({"system": "adaptive", "label": None, "task_id": "t"}) == ("adaptive", "t", 0)
+
+
+def test_read_rows_keeps_every_row_and_takes_a_folder_or_a_file(tmp_path):
+    items = [row("single", "a"), row("single", "a", tokens=5), row("fixed", "a")]
+    batch = write(tmp_path / "b", items)
+    assert rows.read_rows(batch) == rows.read_rows(batch / "scores.jsonl") == items
+    assert rows.read_rows(tmp_path / "missing") == []
+
+
+def test_load_rows_keeps_the_last_row_of_each_cell_and_warns_once_with_the_count(tmp_path, capsys):
+    # --force appends a second row for a run that was already scored (findings M2, F11)
+    items = [row("single", "a", tokens=1), row("fixed", "a"), row("single", "a", tokens=2), row("single", "b"),
+             row("single", "a", run_index=1), row("single", "a", tokens=3)]
+    batch = write(tmp_path / "b", items)
+    got = rows.load_rows(batch)
+    assert [(rows.cell(r), r.get("tokens")) for r in got] == [
+        (("fixed", "a", 0), None), (("single", "b", 0), None), (("single", "a", 1), None), (("single", "a", 0), 3)]
+    err = capsys.readouterr().err
+    assert err.count("\n") == 1 and "2 duplicate" in err          # one line, the count only
+    assert "single" not in err and '"a"' not in err                # never the cells: they name held-out tasks
+    assert rows.duplicates(batch) == [("single", "a", 0)]
+
+
+def test_load_rows_is_silent_without_duplicates_and_empty_without_a_file(tmp_path, capsys):
+    batch = write(tmp_path / "b", [row("single", "a"), row("single", "a", label="single-noq")])
+    assert len(rows.load_rows(batch)) == 2 and rows.duplicates(batch) == []
+    assert rows.load_rows(tmp_path / "nothing") == [] and rows.duplicates(tmp_path / "nothing") == []
+    assert capsys.readouterr().err == ""
+
+
+def test_a_malformed_line_fails_loudly_instead_of_shrinking_a_denominator(tmp_path):
+    batch = write(tmp_path / "b", [row("single", "a")])
+    with (batch / "scores.jsonl").open("a") as f:
+        f.write('{"system": "fixed", "task_id"\n\n')
+    with pytest.raises(ValueError, match="scores.jsonl: line 2"):
+        rows.load_rows(batch)
+
+
+def test_report_load_rows_delegates(tmp_path, capsys):
+    batch = write(tmp_path / "b", [row("single", "a", tokens=1), row("single", "a", tokens=2)])
+    assert report.load_rows(batch) == [row("single", "a", tokens=2)]
+    assert "1 duplicate" in capsys.readouterr().err
+
+
+def test_rows_written_before_the_new_score_fields_still_load():
+    # the tracked development batches were scored before run_error, audited, calls_cached, ... existed
+    old = rows.load_rows(REPO_ROOT / "results" / "eval" / "dev-m8f")
+    assert len(old) == 24 and all("status" in r and "calls_cached" not in r for r in old)
+    assert rows.duplicates(REPO_ROOT / "results" / "eval" / "dev-m8f") == []
+
+
+@pytest.mark.parametrize("task_set, name, expected", [
+    ("dev", "dev-m8f", False), ("heldout", "formal", True), (None, "formal", True),
+    ("eval/tasks/heldout", "formal", True), ("/somewhere/else/tasks", "formal", False),
+    ("dev", "heldout-3runs", True), ("dev", "dev-m8f-rescored", False)])
+def test_is_heldout(tmp_path, task_set, name, expected):
+    r = row("single", "a")
+    if task_set is not None:
+        r["task_set"] = task_set
+    assert rows.is_heldout([r], tmp_path / name) is expected
+
+
+def test_is_heldout_counts_one_heldout_row_and_handles_no_rows(tmp_path):
+    assert rows.is_heldout([row("single", "a", task_set="dev"), row("single", "b", task_set="heldout")]) is True
+    assert rows.is_heldout([]) is False and rows.is_heldout([], tmp_path / "heldout") is True
