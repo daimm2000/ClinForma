@@ -704,6 +704,36 @@ def test_a_heldout_batch_does_not_continue_on_a_changed_task_set(make_lab):
     assert code == 3 and "task set changed" in out and len(lab.started()) == 2 and len(lab.resolved()["sessions"]) == 1
 
 
+def test_a_heldout_batch_folder_is_not_continued_with_another_task_set(make_lab):
+    lab = make_lab(kind="heldout", tasks=("aki_stage2", "sepsis_onset"))
+    lab.manifest()
+    assert lab.run()[0] == 0
+    dev = lab.tmp / "tasks" / "dev"             # the operator repeats the command and forgets --task-set heldout
+    for t in ("d1", "d2"):
+        (dev / t).mkdir(parents=True)
+        (dev / t / "request.md").write_text("a development task\n")
+    names = ("scores.jsonl", "attempts.jsonl", "table.md", "summary.json", "config.resolved.yaml")
+    kept = {n: (lab.out / n).read_bytes() for n in names}
+    for argv in ((), ("--force",), ("--dry-run",)):
+        code, out = lab.run(*argv, task_set=str(dev))
+        assert code == 3 and "holds a held-out batch" in out and "runs to do" not in out
+        assert not [word for word in HIDDEN if word in out]
+    assert len(lab.started()) == 4 and {n: (lab.out / n).read_bytes() for n in names} == kept
+    assert "### Per task" not in (lab.out / "table.md").read_text()
+    (lab.out / "config.resolved.yaml").unlink()                 # the rows alone still say what the folder holds
+    assert lab.run(task_set=str(dev))[0] == 3 and len(lab.started()) == 4
+
+
+def test_batch_is_heldout_reads_the_config_the_sessions_and_the_rows():
+    ev = load_evaluate()
+    assert not ev.batch_is_heldout({}, [])
+    assert not ev.batch_is_heldout({"task_set": "dev", "sessions": [{"heldout": False}]}, [{"task_set": "dev"}, {}])
+    assert ev.batch_is_heldout({"task_set": "heldout"}, [])
+    assert ev.batch_is_heldout({"task_set": "/somewhere/heldout/batch2"}, [])
+    assert ev.batch_is_heldout({"task_set": "eval/tasks/formal", "sessions": [{"heldout": False}, {"heldout": True}]}, [])
+    assert ev.batch_is_heldout({}, [{"task_set": "dev"}, {"task_set": "eval/tasks/heldout"}])
+
+
 def test_a_heldout_batch_checks_its_provenance_again_at_the_end(make_lab, monkeypatch):
     lab = make_lab(kind="heldout", tasks=("aki_stage2",), systems=("single",))
     lab.manifest()

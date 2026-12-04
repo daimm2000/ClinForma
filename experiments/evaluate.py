@@ -160,6 +160,18 @@ def heldout_task_set(task_set: object) -> bool:
     return isinstance(task_set, str) and bool(task_set) and (task_set == "heldout" or is_heldout(task_base(task_set)))
 
 
+def batch_is_heldout(resolved: Mapping, rows: Iterable[Mapping]) -> bool:
+    """True when a batch folder already holds a held-out batch: its resolved ``task_set`` names held-out tasks,
+    one of its sessions ran as held-out, or a score row carries a held-out ``task_set``.
+
+    Three records, because each can be missing: a folder from before sessions, a task folder reached through a
+    link that is gone, a config.resolved.yaml that was removed.
+    """
+    return (heldout_task_set(resolved.get("task_set"))
+            or any(s.get("heldout") for s in resolved.get("sessions") or [] if isinstance(s, Mapping))
+            or any(heldout_task_set(r.get("task_set")) for r in rows))
+
+
 def command(job: Job, cfg: dict, score_out: Path) -> list[str]:
     llm = {**(cfg.get("llm") or {}), **job.entry.llm}
     caps = {**(cfg.get("caps") or {}), **job.entry.caps}
@@ -656,14 +668,13 @@ def rebuild_table(d: Path, per_task: bool) -> int:
     """``--table``: write summary.json, table.md and the figures of a results folder again, and run nothing.
 
     The system order and the heading (the batch's name, which for a snapshot is not the folder's) come from the
-    folder's config.resolved.yaml. The batch is held-out when its resolved ``task_set``, or the ``task_set`` of
-    a row, names held-out tasks; then the per-task matrix is left out.
+    folder's config.resolved.yaml. For a held-out batch (``batch_is_heldout``) the per-task matrix is left out.
     """
     if not d.is_dir():
         return refuse(f"no results folder {show(d)}")
     rows, resolved = load_rows(d), read_resolved(d)
     order = [it if isinstance(it, str) else it.get("label") or it.get("system") for it in resolved.get("systems") or []]
-    heldout = heldout_task_set(resolved.get("task_set")) or any(heldout_task_set(r.get("task_set")) for r in rows)
+    heldout = batch_is_heldout(resolved, rows)
     title = str(resolved.get("name") or d.name)
     summary = write_report(d, order=order or None, per_task=per_task or not heldout, title=title)
     print(markdown(summary, title))
@@ -682,12 +693,18 @@ def run_batch(a: argparse.Namespace) -> int:
     if a.only_tasks:
         tasks = [t for t in tasks if t.name in a.only_tasks]
     out, runs = RESULTS / cfg["name"], int(cfg.get("runs", 1))
+    resolved, rows = read_resolved(out), load_rows(out)
+    if batch_is_heldout(resolved, rows) and not heldout:
+        # without this, development rows would be appended to the held-out scores and the per-task matrix,
+        # with the held-out task names, would be written into table.md
+        return refuse(f"{show(out)} holds a held-out batch, but the task set of this command is not held-out: "
+                      "add --task-set heldout, or use another --name")
     if heldout and a.force:
         return refuse("--force is refused for a held-out batch: a formal run is not redone. Cells that ended on an "
                       "infrastructure failure are run again by the same command without --force")
 
     attempts = load_attempts(out)
-    jobs, states = plan_jobs(entries, tasks, runs, load_rows(out), attempts, force=a.force)
+    jobs, states = plan_jobs(entries, tasks, runs, rows, attempts, force=a.force)
     waiting: set[tuple] = set()
     if cfg.get("after"):
         jobs, held_back = split_after(jobs, load_rows(RESULTS / cfg["after"]))
@@ -707,7 +724,6 @@ def run_batch(a: argparse.Namespace) -> int:
         print(f"{last} queued cells are on their last attempt ({failures.MAX_ATTEMPTS} per cell): an attempt made while "
               "the provider is unavailable is used up", flush=True)
 
-    resolved = read_resolved(out)
     earlier = resolved.get("sessions") or []
     try:
         llm = resolved_llm(entries, cfg)
