@@ -6,8 +6,9 @@ writes ``describe.json`` and ``describe.md`` into the batch folder and prints th
 
 - ``outcome_table``: per system, correct, runs but wrong and failed; how each run stopped; *silent* runs (the final
   config runs, is wrong, and its last check passed every audit patient: the auditor's last report for the fixed
-  workflow and the adaptive graph, the last ``test_config`` self-test for the single agent); and, for the single
-  agent, *untested* runs (its final config was never tested, or differs from the config it tested last);
+  workflow and the adaptive graph, the last ``test_config`` self-test of the final config for the single agent);
+  and, for the single agent, *untested* runs (it never tested its final config), with the runs that finished with
+  a config they had tested but not with the config they tested last counted apart;
 - ``gate_table``: the auditor as a gate. Status before the audit against final status, repaired and regressed runs,
   the share of wrong final configs that passed the audit, and the share of correct final configs that ran into the
   repair cap. For the single agent the same table runs from its first self-tested config and is labelled
@@ -59,6 +60,7 @@ from clinforma.eval.errors import scored_against, task_folder
 from clinforma.eval.rows import Cell, cell, is_heldout, library_messages_silenced, load_rows, rescore_info
 from clinforma.eval.stats import quantile
 from clinforma.paths import runs_dir
+from clinforma.audit import AuditReport
 from clinforma.state import Caps, RunState
 
 DESCRIBE_JSON = "describe.json"
@@ -172,41 +174,55 @@ def is_checked(run: Run) -> bool | None:
     return bool(run.state.audit_reports) or run.state.pre_audit_config is not None
 
 
-def last_check_passed(run: Run) -> bool | None:
-    """Whether the run's last audit report (or last self-test) passed every audit patient; None without a saved
-    state or without a report."""
-    if run.state is None or not run.state.audit_reports:
+def final_config_check(run: Run) -> AuditReport | None:
+    """The last check of the run's final config (plan §11): the auditor's last report for the fixed workflow and
+    the adaptive graph; for the single agent the last self-test of the final config itself, None when it never
+    tested that config. None as well without a saved state or without any report."""
+    st = run.state
+    if st is None or not st.audit_reports:
         return None
-    return run.state.audit_reports[-1].all_passed
+    if run.system != "single":
+        return st.audit_reports[-1]
+    if not st.final_config:
+        return None
+    return next((c.audit for c in reversed(st.configs) if c.audit is not None and same_config(c.yaml, st.final_config)),
+                None)
 
 
 def untested(run: Run) -> str | None:
-    """Why a run's final config is untested: it was never tested, or it differs from the config tested last. None
-    when it is the config tested last, when the run has no final config, or without a saved state."""
+    """Whether a run never tested its final config: "never tested" when no check ran on a config equal to the final
+    one; None when it did, when the run has no final config, or without a saved state."""
     st = run.state
     if st is None or not st.final_config:
         return None
-    if not st.audit_reports:
-        return "never tested"
+    if any(c.audit is not None and same_config(c.yaml, st.final_config) for c in st.configs):
+        return None
+    return "never tested"
+
+
+def tested_earlier(run: Run) -> bool | None:
+    """The final config was tested, but it is not the config tested last (the single agent can finish with an
+    earlier config, and a run stopped at the token cap returns the config that passed the most patients). None
+    without a saved state or a final config."""
+    st = run.state
+    if st is None or not st.final_config:
+        return None
     last = last_checked_config(st)
-    if last is None or not same_config(st.final_config, last):
-        return "differs from the config tested last"
-    return None
+    return untested(run) is None and last is not None and not same_config(last, st.final_config)
 
 
 def final_passed_check(run: Run) -> bool | None:
-    """Whether the final config itself passed the last check: the last report passed every patient and, for the
-    single agent, the final config is the one it tested last. None when that cannot be told."""
-    passed = last_check_passed(run)
-    if passed is None:
+    """Whether the final config passed its last check on every audit patient (``final_config_check``); False when
+    it had no check, None without a saved state."""
+    if run.state is None:
         return None
-    if run.system == "single" and untested(run) is not None:
-        return False
-    return passed
+    rep = final_config_check(run)
+    return rep is not None and rep.all_passed
 
 
 def is_silent(run: Run) -> bool | None:
-    """The final config runs, is wrong, and its last check passed every audit patient (plan §11)."""
+    """The final config runs, is wrong, and its last check passed every audit patient (plan §11). A single-agent
+    run that never tested its final config is untested, never silent. None without a saved state."""
     if run.status != "runs_but_wrong":
         return False
     return final_passed_check(run)
@@ -280,11 +296,11 @@ def outcome_table(runs: list[Run], labels: list[str]) -> dict:
             "no_state": sum(r.state is None for r in rs),
         }
         if entry["system"] == "single":
-            unt = [(r, untested(r)) for r in rs]
-            unt = [(r, why) for r, why in unt if why]
+            unt = [r for r in rs if untested(r)]
             entry["untested"] = len(unt)
-            entry["untested_wrong"] = sum(r.status == "runs_but_wrong" for r, _ in unt)
-            entry["untested_runs"] = [[r.task_id, r.run_index, why, r.status] for r, why in unt]
+            entry["untested_wrong"] = sum(r.status == "runs_but_wrong" for r in unt)
+            entry["untested_runs"] = [[r.task_id, r.run_index, r.status] for r in unt]
+            entry["tested_earlier"] = sum(tested_earlier(r) is True for r in rs)
         out[lab] = entry
     return out
 
@@ -888,21 +904,23 @@ def markdown(desc: dict) -> str:
     for lab in labels:
         o = desc["outcome"][lab]
         stopped = ", ".join(f"{k} {v}" for k, v in o["stopped"].items())
-        unt = f"{o['untested']} ({o['untested_wrong']} wrong)" if "untested" in o else "n/a"
+        unt = (f"{o['untested']} ({o['untested_wrong']} wrong)" if "untested" in o else "n/a")
         rows.append([lab, o["runs"], o["correct"], o["runs_but_wrong"], o["failed"], stopped, o["silent"], unt,
                      o["no_state"]])
     out += _table(["System", "Runs", "Correct", "Runs but wrong", "Failed", "Stopped", "Silent", "Untested",
                    "No saved state"], rows)
     out += ["Silent: the final config runs, is wrong, and its last check passed every audit patient (the auditor's "
-            "last report; for the single agent its last self-test, when the final config is the config it tested). "
-            "Untested (single agent): the final config was never tested, or differs from the config tested last; "
-            "such a run is never silent.", ""]
+            "last report; for the single agent the last self-test of its final config). Untested (single agent): "
+            "the run never tested its final config; such a run is listed here and is never silent.", ""]
     for lab in labels:
         o = desc["outcome"][lab]
         if o["silent_runs"]:
             out.append(f"- {lab}, silent: {_runs(o['silent_runs'])}")
         if o.get("untested_runs"):
             out.append(f"- {lab}, untested: {_runs(o['untested_runs'])}")
+        if o.get("tested_earlier"):
+            out.append(f"- {lab}: {o['tested_earlier']} runs finished with a config they had tested, but not with the "
+                       "config they tested last")
     out.append("")
 
     # Gate
@@ -936,9 +954,9 @@ def markdown(desc: dict) -> str:
             gnotes.append(f"{lab}: for {g['unknown']} runs neither the row nor a saved state says whether they were "
                           "checked.")
     out += ["The self-test rows run from the single agent's first self-tested config to its final config. A wrong "
-            "final config passed the check when the last check passed every audit patient (for the single agent: "
-            "and the final config is the config it tested last). Runs never audited or self-tested are counted in "
-            "the last column only."] + [f"- {n}" for n in gnotes] + [""]
+            "final config passed the check when its last check passed every audit patient (for the single agent: "
+            "the last self-test of the final config itself; a final config it never tested did not pass). Runs "
+            "never audited or self-tested are counted in the last column only."] + [f"- {n}" for n in gnotes] + [""]
 
     # Clarification
     out += ["## Clarification", ""]

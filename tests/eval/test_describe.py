@@ -52,20 +52,36 @@ def test_same_config_ignores_surrounding_whitespace_and_yaml_layout():
 
 
 def test_untested_and_silent_for_the_single_agent():
-    tested = [("A", report(3)), ("B", report(4))]
-    assert describe.untested(run("single", "t", 0, "runs_but_wrong", state("single", "B", tested))) is None
-    assert describe.untested(run("single", "t", 0, "runs_but_wrong", state("single", "B\n", tested))) is None
-    assert describe.untested(run("single", "t", 0, "runs_but_wrong", state("single", "C", tested))) == \
-        "differs from the config tested last"
-    assert describe.untested(run("single", "t", 0, "runs_but_wrong", state("single", "C"))) == "never tested"
+    tested = [("A", report(4)), ("B", report(3))]
+    wrong = "runs_but_wrong"
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "B", tested))) is None
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "B\n", tested))) is None
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "A", tested))) is None   # tested, earlier
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "C", tested))) == "never tested"
+    assert describe.untested(run("single", "t", 0, wrong, state("single", "C"))) == "never tested"
     assert describe.untested(run("single", "t", 0, "failed", state("single", None))) is None
     assert describe.untested(run("single", "t", 0, "failed")) is None    # no saved state
-    # silent needs a wrong final config whose last check passed; for the single agent also the final one tested
-    assert describe.is_silent(run("single", "t", 0, "runs_but_wrong", state("single", "B", tested))) is True
-    assert describe.is_silent(run("single", "t", 0, "runs_but_wrong", state("single", "C", tested))) is False
-    assert describe.is_silent(run("single", "t", 0, "correct", state("single", "B", tested))) is False
-    assert describe.is_silent(run("single", "t", 0, "runs_but_wrong", state("single", "A", tested[:1]))) is False
-    assert describe.is_silent(run("single", "t", 0, "runs_but_wrong")) is None
+    assert describe.tested_earlier(run("single", "t", 0, wrong, state("single", "A", tested))) is True
+    assert describe.tested_earlier(run("single", "t", 0, wrong, state("single", "B", tested))) is False
+    assert describe.tested_earlier(run("single", "t", 0, wrong, state("single", "C", tested))) is False
+    # silent: a wrong final config whose own last self-test passed every patient
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "A", tested))) is True
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "B", tested))) is False
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "C", tested))) is False   # untested
+    assert describe.is_silent(run("single", "t", 0, "correct", state("single", "A", tested))) is False
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "A"))) is False           # no self-test
+    assert describe.is_silent(run("single", "t", 0, wrong)) is None
+    # the last test of the final config counts, not an earlier one
+    retested = [("A", report(4)), ("B", report(3)), ("A", report(3))]
+    assert describe.is_silent(run("single", "t", 0, wrong, state("single", "A", retested))) is False
+
+
+def test_silent_for_the_audit_is_the_auditor_s_last_report():
+    wrong = "runs_but_wrong"
+    assert describe.is_silent(run("fixed", "t", 0, wrong, state("fixed", "B", [("A", report(3)), ("B", report(4))])))
+    assert not describe.is_silent(run("adaptive", "t", 0, wrong, state("adaptive", "B", [("B", report(3))])))
+    assert describe.is_silent(run("adaptive", "t", 0, wrong, state("adaptive", "B"))) is False       # never audited
+    assert describe.is_silent(run("fixed", "t", 0, wrong, state("fixed", "B", [("B", report(4, ok=False))]))) is False
 
 
 def test_ran_into_the_repair_cap():
@@ -91,7 +107,7 @@ def test_outcome_table():
         run("single", "t1", 0, "runs_but_wrong", state("single", "B", tested), stopped="finish"),     # silent
         run("single", "t1", 1, "runs_but_wrong", state("single", "C", tested), stopped="finish"),     # untested
         run("single", "t2", 0, "runs_but_wrong", state("single", "C"), stopped="step_cap"),           # never tested
-        run("single", "t2", 1, "correct", state("single", "B", tested), stopped="finish"),
+        run("single", "t2", 1, "correct", state("single", "A", tested), stopped="finish"),        # tested earlier
         run("single", "t3", 0, "failed", state("single", None), stopped="error"),
         run("fixed", "t1", 0, "runs_but_wrong", state("fixed", "B", tested), stopped="audit_pass"),   # silent
         run("fixed", "t1", 1, "runs_but_wrong", state("fixed", "A", tested[:1] * 4), stopped="repair_cap"),
@@ -102,9 +118,8 @@ def test_outcome_table():
     assert (s["runs"], s["correct"], s["runs_but_wrong"], s["failed"]) == (5, 1, 3, 1)
     assert s["stopped"] == {"error": 1, "finish": 3, "step_cap": 1}
     assert (s["silent"], s["silent_runs"]) == (1, [["t1", 0]])
-    assert (s["untested"], s["untested_wrong"]) == (2, 2)
-    assert s["untested_runs"] == [["t1", 1, "differs from the config tested last", "runs_but_wrong"],
-                                  ["t2", 0, "never tested", "runs_but_wrong"]]
+    assert (s["untested"], s["untested_wrong"], s["tested_earlier"]) == (2, 2, 1)
+    assert s["untested_runs"] == [["t1", 1, "runs_but_wrong"], ["t2", 0, "runs_but_wrong"]]
     assert (f["runs"], f["correct"], f["runs_but_wrong"], f["silent"], f["no_state"]) == (3, 1, 2, 1, 1)
     assert f["silent_runs"] == [["t1", 0]] and "untested" not in f
     assert f["stopped"] == {"audit_pass": 2, "repair_cap": 1}
