@@ -768,6 +768,35 @@ def test_overlap_on_the_full_data_covers_the_wrong_runs_with_medians_and_bands()
     assert o["only_config"] == {"0": 1, "1-9": 1, "10-99": 0, "100-999": 1, "1000 or more": 0, "not recorded": 1}
 
 
+def test_overlap_on_the_full_data_is_over_the_runs_whose_indices_the_scores_give():
+    """The scores file writes no index for a comparison with a count from 1 to 9 (fullscore.withhold_comparison):
+    such a run is counted as withheld and left out of the medians and of the runs at 0.99 or above; its counts
+    still go into the bands. A row of an older scores file that has both is read as it is."""
+    def wrong(task, jac, keys, agree, only_ref, only_cfg, differs=0, variant="strict", **kw):
+        x = "_s1" if variant == "s1" else ""
+        return run("fixed", task, 0, "runs_but_wrong", jaccard=jac, full_variant=variant,
+                   **{f"full_jaccard_keys{x}": keys, f"full_label_agreement{x}": agree,
+                      f"full_n_only_reference{x}": only_ref, f"full_n_only_config{x}": only_cfg,
+                      f"full_n_label_differs{x}": differs}, **kw)
+
+    runs = [wrong("a", 0.5, 0.6, 0.9, 120, 0),
+            wrong("b", None, None, None, "1-9", 0),                        # withheld
+            wrong("c", None, None, None, 15, 0, differs="1-9"),            # withheld: label changes
+            wrong("d", 0.995, 0.999, 1.0, 12, 0),
+            wrong("e", None, None, None, 0, "1-9", variant="s1", full_jaccard_keys=0.4),  # withheld under S1
+            wrong("f", 0.992, 0.995, 1.0, "1-9", 0),                       # an older scores file: read
+            wrong("g", 0.3, None, None, 300, 40)]                          # no shared key: not withheld
+    o = describe.full_overlap_table(runs, ["fixed"])["fixed"]
+    assert (o["runs"], o["withheld"]) == (7, 3)
+    assert o["jaccard_rows"] == {"median": pytest.approx(0.746), "n": 4, "missing": 0, "at_least_0_99": 2}
+    assert o["jaccard_keys"] == {"median": pytest.approx(0.995), "n": 3, "missing": 1, "at_least_0_99": 2}
+    assert o["label_agreement"]["n"] == 3 and o["label_agreement"]["at_least_0_99"] == 2
+    assert o["only_reference"] == {"0": 1, "1-9": 2, "10-99": 2, "100-999": 2, "1000 or more": 0}
+    assert describe.overlap_withheld(runs[1].row) and not describe.overlap_withheld(runs[5].row)
+    t = describe.other_table(runs, ["fixed"])["fixed"]
+    assert (t["jaccard"]["n"], t["jaccard"]["missing"], t["jaccard_withheld"]) == (4, 0, 3)
+
+
 def test_a_value_of_0_99_is_at_0_99_or_above():
     assert describe._median_near([0.99, 0.989, 1.0, None])["at_least_0_99"] == 2
 
@@ -822,6 +851,32 @@ def test_the_full_data_tables_are_built_and_shown_only_for_a_folder_scored_on_th
                     "at 0.99 or above) | 0 / 1 / 0 / 0 / 0 | 1 / 0 / 0 / 0 / 0 |") in md
             section = md[md.index("## Demo preview against the full data"):]
             assert "secret_t" not in section                     # aggregates only, whatever the batch
+
+
+def test_the_full_data_tables_say_how_many_runs_had_their_indices_withheld_and_why(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINFORMA_RUNS_DIR", str(tmp_path / "runs"))
+    common = {"demo_status": "correct", "task_set": str(tmp_path / "no-tasks"), "full_equal": False,
+              "full_variant": "strict", "full_n_only_config": 0}
+    rows = [dict(run("single", "t1", 0, "runs_but_wrong", jaccard=0.995, full_jaccard_keys=1.0,
+                     full_label_agreement=1.0, full_n_only_reference=40, **common).row),
+            dict(run("single", "t2", 0, "runs_but_wrong", jaccard=None, full_jaccard_keys=None,
+                     full_label_agreement=None, full_n_only_reference="1-9", **common).row),
+            dict(run("fixed", "t1", 0, "runs_but_wrong", jaccard=0.5, full_jaccard_keys=0.6,
+                     full_label_agreement=0.7, full_n_only_reference=4000, **common).row)]
+    batch = tmp_path / "heldout-x-full"
+    batch.mkdir()
+    (batch / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (batch / fulldata.PROVENANCE).write_text(json.dumps({"scores": {"dataset": fulldata.FULL_BUILD}}))
+    desc = describe.describe_batch(batch, aces=False)
+    md = describe.markdown(desc)
+    assert desc["full_overlap"]["single"]["withheld"] == 1 and desc["full_overlap"]["fixed"]["withheld"] == 0
+    assert ("| single | 2 | 0.995 (1 of 1 at 0.99 or above) | 1.000 (1 of 1 at 0.99 or above) | 1.000 (1 of 1 at "
+            "0.99 or above) | 0 / 1 / 1 / 0 / 0 | 2 / 0 / 0 / 0 / 0 |") in md
+    assert ("Indices withheld: single 1 of 2, fixed 0 of 1 runs, because a count of rows that only one side has, "
+            "or of label changes, is from 1 to 9, and the scores file then gives no index (analysis plan §3). The "
+            "medians and the runs at 0.99 or above are over the other runs.") in md
+    assert "| 0.99 (n=1), 1 withheld |" in md and "It is withheld for a run when a count of rows" in md
+    assert "t1" not in md[md.index("## Other metrics of the brief"):] and "t2" not in md   # held-out: aggregates
 
 
 def test_a_heldout_batch_with_later_runs_waits_for_the_lock(tmp_path, capsys, monkeypatch):

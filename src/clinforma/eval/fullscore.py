@@ -77,11 +77,20 @@ alternatives that ran and whose rows equal the config's (by digest). S2a reads t
   else.
 - Every count from 1 to 9 is written as the string "1-9" (0, and 10 or more, are exact). No subject id and no
   timestamp of the data is written.
-- A count that others would give back by addition is withheld (``withhold``, plan §3): when a config has a
-  per-split count from 1 to 9, its tuning and held_out counts are null (train stays), and a total whose train
-  count is 10 or more and whose part outside train is from 1 to 9 is the range of its values ("2001-2009"); when a
-  kind of S1 span has 1 to 9 spans, neither kind is written. Not closed: the identities between the row counts and the comparison counts, and what an
-  index tells about small row sets (``floor3``).
+- What would give a count from 1 to 9 back, or narrow it, is withheld (``withhold``, plan §3; the scores file says
+  so under ``withheld``). A config that is not its task's reference (a system's config, an alternative, a second
+  reference) and whose strict or S1 comparison has a count of rows only one side has, or of label changes, from 1
+  to 9 writes none of that comparison's overlap indices, and none of its sizes (rows, subjects, positives, per
+  split too, the rows S1 leaves out, one label only) when either comparison has one (``withhold_comparison``).
+  Otherwise, when a config has a per-split count from 1 to 9, its tuning and held_out counts are null (train
+  stays), and a total whose train count is 10 or more and whose part outside train is from 1 to 9 is the range of
+  its values ("2001-2009"); when a kind of S1 span has 1 to 9 spans, neither kind is written. Not closed, because
+  plan §11 reports the references' sizes and the digests stay: a reference's rows are the rows a config keeps
+  unchanged plus those only the reference has plus the label changes, and the rows S1 leaves out of it are the same
+  at the spans' keys, so they narrow a config's count from 1 to 9 when the config keeps fewer than 9 of the
+  reference's rows unchanged (in all, or at the spans' keys: a config that drops or relabels the reference's rows
+  at the spans); and an equal digest ties a config to another entry that writes its sizes (another task's
+  reference, say). tests/eval/test_fullscore_withheld.py pins both.
 
 Configs whose labels failed (plan §9, "Scoring on the full data"): a config with an error of its own on any shard
 does not run (``error_type``: that kind). A config whose labels stopped for memory, time or the file system only, or
@@ -231,11 +240,25 @@ KEPT_SPLIT = "train"
 """The split whose counts stay when ``withhold_splits`` withholds the others: plan §13 picks the downstream task by
 its reference's positive labels in the train split."""
 SPAN_KINDS = ("n_spans_hospital", "n_spans_icu")
-WITHHELD = ("A count from 1 to 9 that other counts would give back by addition is not written: when a config has a "
-            "per-split count from 1 to 9, its tuning and held_out counts are null, and a total whose train count is "
-            "10 or more and whose part outside train is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); "
-            "when a kind of S1 span has 1 to 9 spans, neither kind is written (null).")
-"""What the scores file says, under ``withheld``, about the counts it withholds (``withhold``)."""
+COMPARISONS = ("", "_s1")
+"""The suffixes of a config's two comparisons with its reference: strict, and under S1."""
+DIFF_COUNTS = ("n_only_reference", "n_only_config", "n_label_differs")
+"""The counts of a comparison: the rows only the reference has, only the config has, and the label changes."""
+INDICES = ("jaccard_rows", "jaccard_keys", "label_agreement")
+"""The overlap indices of a comparison (``floor3``)."""
+ENTRY_SIZES = (*SIZES, "n_rows_removed_s1", "one_label")
+"""A config's sizes besides its per-split counts: ``withhold_comparison`` withholds them all together."""
+WITHHELD = ("A count from 1 to 9 that other numbers would give back or narrow is not written. For a config that is "
+            "not its task's reference (a system's config, an alternative, a second reference): when its strict or "
+            "its S1 comparison with the reference has a count of rows only one side has, or of label changes, from 1 "
+            "to 9, that comparison's overlap indices (jaccard_rows, jaccard_keys, label_agreement; with _s1 under "
+            "S1) are null; and when either comparison has one, all of the config's sizes are null too (n_rows, "
+            "n_subjects, n_positive, every per-split count, n_rows_removed_s1 and one_label), also where the task's "
+            "alternatives repeat them. References keep their sizes. Otherwise, when a config has a per-split count "
+            "from 1 to 9, its tuning and held_out counts are null, and a total whose train count is 10 or more and "
+            "whose part outside train is from 1 to 9 is the range of its values (e.g. \"2001-2009\"); when a kind "
+            "of S1 span has 1 to 9 spans, neither kind is written (null).")
+"""What the scores file says, under ``withheld``, about the numbers it withholds (``withhold``)."""
 
 INFRASTRUCTURE = (MemoryError, OSError)
 """Errors of the scoring job, not of the config (plan §9, "Scoring on the full data"): memory, and the operating and
@@ -335,8 +358,8 @@ def withhold_splits(entry: dict) -> dict:
     An exact total minus an exact train count is then 0 or at least 10, and every split pair that sums to it is
     possible, so neither the small cell nor any sum of cells can be told (tests/eval/test_fullscore_withheld.py
     checks every case of up to 45 rows, as an attacker who knows this rule). Inequalities between sizes (positives
-    and subjects never exceed rows) can still narrow a band in contrived cases, and the identities between sizes and
-    comparison counts are not closed here (``floor3``)."""
+    and subjects never exceed rows) can still narrow a band in contrived cases. The identities between a config's
+    sizes and its comparison counts are closed by ``withhold_comparison``, which ``withhold`` applies first."""
     splits = entry.get("splits")
     if not splits or not any(_is_small(v) for counts in splits.values() for v in counts.values()):
         return entry
@@ -357,12 +380,52 @@ def withhold_span_kinds(s1: dict) -> dict:
     return {**s1, **{k: None for k in SPAN_KINDS}}
 
 
+def small_comparison(entry: dict, suffix: str = "") -> bool:
+    """Whether a config's comparison with its reference (strict, or S1 with ``suffix`` "_s1") has a count of rows
+    only one side has, or of label changes, from 1 to 9: exact in a raw entry, "1-9" in a written one."""
+    return any(_is_small(entry.get(c + suffix)) or entry.get(c + suffix) == SMALL for c in DIFF_COUNTS)
+
+
+def withhold_comparison(entry: dict) -> dict:
+    """A config entry (exact counts) whose other numbers tell nothing more about a comparison count from 1 to 9
+    than the reference's sizes do (plan §3; the residual channels of finding A-1). A copy: the raw entry is not
+    changed. Only an entry that is not its task's reference and that ran: a system's config, an alternative, a
+    second reference.
+
+    - A comparison (strict, or S1) with a count from 1 to 9 among the rows only the reference has, only the config
+      has, and the label changes writes none of its overlap indices (null). With one exact count beside the small
+      one, a floor3 index places their sum in a window of union/1000 rows, and the window's edge can fall inside
+      the band, whatever the union; the label agreement does the same with the label changes.
+    - When either comparison has one, none of the entry's sizes is written either (``ENTRY_SIZES`` and every
+      per-split count): its rows minus the reference's equal the rows only it has minus those only the reference
+      has (also under S1, with the rows S1 leaves out), and one label only bounds the counts by the reference's
+      positives (a config whose rows are all negative changes the label of every positive of the reference that
+      it keeps).
+    - Everything else stays: equal and equal_s1, the digests, equal_alternatives, and the counts themselves.
+
+    tests/eval/test_fullscore_withheld.py checks this as an attacker who knows the rule: for one exact count beside
+    one from 1 to 9 at every union of up to 3,000 rows, and with sizes, splits and S1 spans. What stays open is
+    told there and in the module docstring: the reference's sizes, which plan §11 reports, still bound such a count
+    when the config keeps fewer than 9 of the reference's rows unchanged, in all or at the S1 spans' keys; and an
+    equal digest ties an entry to another that writes its sizes."""
+    if entry.get("reference") or not entry.get("runs"):
+        return entry
+    small = [x for x in COMPARISONS if small_comparison(entry, x)]
+    if not small:
+        return entry
+    out = {**entry, **{f + x: None for x in small for f in INDICES}, **{f: None for f in ENTRY_SIZES if f in entry}}
+    if "splits" in entry:
+        out["splits"] = {sp: {f: None for f in c} for sp, c in entry["splits"].items()}
+    return out
+
+
 def withhold(tasks: dict) -> dict:
-    """The raw tasks with ``withhold_splits`` applied to every config; an alternative's entry repeats its config's
-    sizes as they are written, never the exact ones. A copy: the raw result keeps its exact counts."""
+    """The raw tasks with ``withhold_comparison`` and then ``withhold_splits`` applied to every config; an
+    alternative's entry repeats its config's sizes as they are written, never the exact ones. A copy: the raw
+    result keeps its exact counts."""
     out = {}
     for t, task in tasks.items():
-        configs = {s: withhold_splits(e) for s, e in task["configs"].items()}
+        configs = {s: withhold_splits(withhold_comparison(e)) for s, e in task["configs"].items()}
         out[t] = {**task, "configs": configs}
         if "alternatives" in task:
             out[t]["alternatives"] = {k: {**a, **{f: configs[a["sha"]][f] for f in SIZES}} if a.get("runs") else dict(a)
@@ -378,13 +441,11 @@ def floor3(num: int, den: int) -> float:
     the small count back (with 5,000 rows, 0.9992 says that 4 rows differ). Rounded down, never to nearest, so that
     an index is 1.0 only when the two sets are equal.
 
-    What three decimals do not hide (plan §3 lists these numbers; not closed here): one step of 0.001 spans about
-    n / 2,000 rows of a union of n rows, so below about 20,000 rows the index, with the two exact row counts, narrows
-    a small count and below about 2,000 rows can give it exactly; on larger sets a step that ends inside the band
-    still tells on which side the count lies. And two identities hold between published counts: the rows of a
-    config minus the reference's equal the rows only the config has minus those only the reference has, and the
-    same holds under S1 with the rows S1 leaves out; with both row counts exact, one banded side next to an exact
-    other side is given back."""
+    What three decimals do not hide: one step of 0.001 spans about n / 2,000 rows of a union of n rows, so below
+    about 20,000 rows the index, with the two exact row counts, narrows a small count and below about 2,000 rows can
+    give it exactly; on larger sets a step that ends inside the band still tells on which side the count lies (the
+    same holds with one exact count beside the small one, finding A-1). So a comparison with a count from 1 to 9
+    writes no index at all (``withhold_comparison``)."""
     return (num * 1000 // den) / 1000
 
 
@@ -1466,7 +1527,11 @@ def full_row(row: dict, run: dict, scores: dict[str, dict], s1: bool = False, *,
     ``full_equal_alternatives`` (and ``_s1``): the keys of the alternatives whose rows the final config gives on the
     full data, [] for none, when the final config ran on the full data; None when there is no final config, it did
     not run there, or the scores file has no alternatives for the task (an older export). Coverage reads them for
-    the full-data condition of S2a (plan §8)."""
+    the full-data condition of S2a (plan §8).
+
+    The overlap indices (``jaccard``, from the variant's ``jaccard_rows``; ``full_jaccard_keys``,
+    ``full_label_agreement`` and their ``_s1`` forms) are null where the scores file withholds them: a comparison
+    with a count from 1 to 9 (``withhold_comparison``); the banded counts beside them say so."""
     sfx = "_s1" if s1 else ""
     fe = scores[run["final"]] if run["final"] else None
     fin = _verdict(fe, row.get("hidden_runs"), row.get("hidden_pass"), s1)
@@ -1813,6 +1878,8 @@ def _second_reference(mt: dict, configs: dict[str, dict]) -> dict | None:
 
 
 def _alternative_check(a: dict) -> dict:
+    """An alternative as refs reports it. Its rows and positives are None where the scores file withholds them: it
+    differs from the reference by 1 to 9 rows of one side or label changes (``withhold_comparison``)."""
     if not a.get("runs"):
         return {"sha": a.get("sha"), "runs": False, "error_type": a.get("error_type"), "changes_no_row": None}
     return {"sha": a.get("sha"), "runs": True, "n_rows": a.get("n_rows"), "n_positive": a.get("n_positive"),
@@ -1857,7 +1924,7 @@ def references_report(doc: dict, scores: Path | None = None, out: Path | None = 
     heldout = bool(manifest.get("heldout") or (doc.get("export") or {}).get("heldout")
                    or (out is not None and "heldout" in Path(out).name)
                    or (manifest.get("task_root") and "heldout" in Path(manifest["task_root"]).parts))
-    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "dataset", "s1")}
+    meta = {k: doc.get(k) for k in ("created", "code_commit", "attempt", "dataset", "s1", "withheld")}
     return {
         "note": REFS_NOTE_HELDOUT if heldout else REFS_NOTE_DEV,
         "format": REFS_FORMAT,
@@ -1907,7 +1974,9 @@ def references_markdown(report: dict) -> str:
            f"Scores file {s.get('file')} (sha256 {str(s.get('sha256'))[:12]}, made {s.get('created')}, code "
            f"{s.get('code_commit')}). Counts from 1 to 9 are written \"1-9\"; a total whose train count is 10 or "
            "more and whose part outside train is from 1 to 9 is the range of its values (\"2001-2009\"); share "
-           "positive comes from the counts.",
+           "positive comes from the counts. An alternative's rows and positives are withheld when it differs from "
+           "the reference by 1 to 9 rows that only one side has, or label changes (strictly or under S1); the "
+           "references keep theirs.",
            "", *[f"- {line}" for line in references_lines(report)], "", *references_tables(report)]
     return "\n".join(out) + "\n"
 
@@ -1945,9 +2014,14 @@ def references_tables(report: dict) -> list[str]:
                 out.append(f"| {t} | {k} | no ({a.get('error_type')}) | - | - | - | does not run on the full data |")
                 continue
             flag = "its other answer changes no row on the full data" if a["changes_no_row"] else ""
-            out.append(f"| {t} | {k} | yes | {_v(a['n_rows'])} | {_v(a['n_positive'])} | {_yes(a['equal'])} | "
-                       f"{flag} |")
+            out.append(f"| {t} | {k} | yes | {_withheld(a['n_rows'])} | {_withheld(a['n_positive'])} | "
+                       f"{_yes(a['equal'])} | {flag} |")
     return out
+
+
+def _withheld(x) -> str:
+    """A size of an entry that ran: None only where the scores file withholds it."""
+    return "withheld" if x is None else str(x)
 
 
 def _json_with_note(obj: dict) -> str:
