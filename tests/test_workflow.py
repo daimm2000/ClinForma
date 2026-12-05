@@ -123,6 +123,64 @@ def test_fixed_runs_every_specialist_and_reviews(task, wrong, tmp_path):
     assert [(r["by"], r["round"], r["issues"]) for r in reviews] == [("specialists", 1, [])]
 
 
+HF_RX = "^DIAGNOSIS//ICD//(9CM//428|10CM//I50)"
+HF_QUESTION = {
+    "key": "codes.heart_failure", "question": "Do hypertensive heart disease codes with heart failure (I11.0) count?",
+    "alternatives": ["only ICD-9 428 and ICD-10 I50 count", "I11.0 counts too"],
+    "patient": {"note": "coded I11.0 only, readmitted 10 days after discharge", "events": [
+        {"time": "2170-01-01 08:00", "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM", "value": None},
+        {"time": "2170-01-05 08:00", "code": "DIAGNOSIS//ICD//10CM//I110", "value": None},
+        {"time": "2170-01-05 08:00", "code": "HOSPITAL_DISCHARGE//HOME", "value": None},
+        {"time": "2170-01-15 08:00", "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM", "value": None}]},
+    "outcomes": ["excluded", "positive"],
+}
+
+
+class CodesQuestion(Scripted):
+    """The cardiologist asks which codes count; the user's answer is resolved into codes by the cardiologist."""
+
+    def __init__(self, task, wrong, right):
+        super().__init__(task, wrong, right)
+        self.prompts: dict[str, list[str]] = {}
+
+    def __call__(self, system, prompt, schema):
+        title = schema.get("title")
+        self.prompts.setdefault(title, []).append(prompt)
+        if title == "ProposalOutStep" and self.n["spec_steps"] % 2 == 1:   # the specialist's finish step
+            self.n["spec_steps"] += 1
+            self.seen.append((title, ""))
+            return {"thought": "done", "action": "finish", "args": {},
+                    "final": {"fields": [{"key": "codes.heart_failure", "value": HF_RX, "source": "agent",
+                                          "evidence": ["DIAGNOSIS//ICD//10CM//I5023"]}],
+                              "questions": [HF_QUESTION]}}
+        if title == "ResolveOutStep":
+            self.seen.append((title, ""))
+            if "lookup_codes" not in prompt.split("# Answered code sets to resolve", 1)[1]:
+                return {"thought": "check", "action": "lookup_codes", "args": {"query": "I50", "prefix": "DIAGNOSIS"}}
+            return {"thought": "done", "action": "finish", "args": {},
+                    "final": {"code_sets": [{"key": "codes.heart_failure", "codes": [HF_RX],
+                                             "left_out": ["DIAGNOSIS//ICD//10CM//I110: hypertensive, not counted"]}]}}
+        return super().__call__(system, prompt, schema)
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("system", ["fixed", "adaptive"])
+def test_an_answered_code_set_reaches_the_implementer_and_the_auditor(task, wrong, tmp_path, system):
+    script = CodesQuestion(task, wrong, task.reference_yaml)
+    state = run_system(system, task.request, user=SimulatedUser(task.hidden_spec),
+                       llm_cfg=LLMConfig(provider="fake", model="fake"), caps=Caps(), task_id=task.task_id,
+                       use_cache=False, tools_backend="local", run_dir=tmp_path / system, backend=FakeBackend(script))
+    assert state.stopped == "audit_pass", state.error
+    assert "codes.heart_failure" in [q.draft.key for q in state.questions]
+    nodes = [n.node for n in state.nodes]
+    assert nodes.index("questions") < nodes.index("resolve") < nodes.index("implement+audit")
+    assert state.meta["resolved_codes"] == {"codes.heart_failure": [HF_RX]}
+    assert state.meta["resolved_left_out"] == {"codes.heart_failure": ["DIAGNOSIS//ICD//10CM//I110"]}
+    line = f"codes that implement the user's answer (use exactly these for this field): {HF_RX}"
+    assert line in script.prompts["ImplementerOut"][0] and line in script.prompts["AuditorOut"][0]
+    assert not [r for r in read_trace(tmp_path / system) if r["kind"] == "lint"]   # the reference conforms
+
+
 class Variant(Scripted):
     """The implementer gets it right at once; the auditor gets patient #0 wrong; the review blames ``category``."""
 

@@ -76,7 +76,8 @@ def render_spec(ctx: Context) -> str:
         lines.append(f"- {k} [{f.status.value}; source: {src}; owner: {f.owner}]: {f.value or '(open)'}")
         codes = resolved_codes(ctx).get(k)
         if codes:
-            lines.append(f"    codes that implement the answer (use exactly these): {', '.join(codes)}")
+            lines.append(f"    codes that implement the user's answer (use exactly these for this field): "
+                         f"{', '.join(codes)}")
         elif f.evidence:
             lines.append(f"    evidence: {', '.join(f.evidence[:15])}")
     out = "\n".join(lines) if lines else "(empty)"
@@ -378,8 +379,10 @@ def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedba
     res = ctx.llm.tool_loop(prof.role, system, task, [lookup_tool(ctx)], ProposalOut, max_steps=SPECIALIST_STEPS,
                             accept=accept)
     final = res.final
-    if proposal_problems(final, MAX_PROPOSER_QUESTIONS):  # a forced final after the step cap may carry a bad question
-        final = final.model_copy(update={"questions": []})
+    if proposal_problems(final, MAX_PROPOSER_QUESTIONS):  # a forced final after the step cap may carry a bad question:
+        final = _proposal_fallback(ctx, prof.role, MAX_PROPOSER_QUESTIONS)(final, "")  # drop the invalid ones
+        if proposal_problems(final, MAX_PROPOSER_QUESTIONS):
+            final = final.model_copy(update={"questions": []})
     _trace_not_asked(ctx, prof.role, final)
     return final
 
@@ -393,14 +396,21 @@ def resolved_codes(ctx: Context) -> dict[str, list[str]]:
     return ctx.state.meta.get("resolved_codes", {})
 
 
+def resolved_left_out(ctx: Context) -> dict[str, list[str]]:
+    """Demo codes the owner left out because of the user's answer, per resolved key (for the lint)."""
+    return ctx.state.meta.get("resolved_left_out", {})
+
+
 def answered_code_keys(ctx: Context) -> list[str]:
-    """`codes.<concept>` keys (not thresholds) that hold a user's answer and have no resolved codes yet."""
+    """`codes.<concept>` keys (not thresholds) that hold a user's answer and have no resolved codes yet. A key whose
+    resolve failed is not tried again for the same answer."""
     done = resolved_codes(ctx)
+    tried = ctx.state.meta.get("resolve_tried", {})
     keys: list[str] = []
     for q in ctx.desk.asked:
         k = q.draft.key
         if (q.answer.strip() == NO_PREFERENCE or not k.startswith("codes.") or k.endswith(".threshold")
-                or k in done or k in keys):
+                or k in done or k in keys or tried.get(k) == q.answer):
             continue
         f = ctx.state.spec.get(k)
         if f is not None and f.source == FieldSource.USER:
@@ -442,10 +452,16 @@ def _resolve(ctx: Context, prof: Profile, keys: list[str]) -> int:
     n = 0
     with ctx.lock:
         store = ctx.state.meta.setdefault("resolved_codes", {})
+        dropped = ctx.state.meta.setdefault("resolved_left_out", {})
+        tried = ctx.state.meta.setdefault("resolve_tried", {})
+        for k in keys:
+            tried[k] = asked[k].answer
         for c in res.final.code_sets:
-            valid = [e for e in c.codes if codesets.matches(e)]  # a forced final after the step cap is filtered
-            if c.key in keys and c.key not in store and valid:
-                store[c.key] = valid
+            # a forced final after the step cap is kept only if every entry checks: a trimmed set would be
+            # applied as the whole answer
+            if c.key in keys and c.key not in store and c.codes and not codesets.entry_problems(c.codes):
+                store[c.key] = [e.strip() for e in c.codes]
+                dropped[c.key] = codesets.left_out_codes(c.left_out)
                 n += 1
     ctx.trace.event("resolve", by=prof.role, code_sets=[c.model_dump() for c in res.final.code_sets],
                     stopped=res.stopped)
@@ -453,11 +469,22 @@ def _resolve(ctx: Context, prof: Profile, keys: list[str]) -> int:
     return n
 
 
+LINT_NOTE = ("Code checked your config against the codes that implement the user's answers (listed in the spec "
+             "under their keys) and against the demo data. These checks are advice: a predicate that serves another "
+             "field, such as a broader outcome or a stay end, may match other codes. If your config is right, "
+             "return it unchanged.")
+
+
 def node_implement(ctx: Context, problem: str | None = None, prev: str | None = None) -> str | None:
-    """Write (or repair) the config; retry until it runs on the demo data and passes the code-set lints (at most
-    IMPLEMENT_ATTEMPTS calls). Each lint message is shown once: the implementer may keep its config."""
-    config = prev
-    shown: set[str] = set()
+    """Write (or repair) the config; retry until it runs on the demo data (at most IMPLEMENT_ATTEMPTS calls).
+
+    A config that runs is checked by the code-set lints. A lint message is shown once per run (kept in
+    ``state.meta``), after the problem being repaired, and the implementer may keep its config. If a rewrite made
+    after a lint does not run, the last config that ran is returned (trace ``lint_reverted``)."""
+    config, last_ok, linted = prev, None, False
+    task = problem
+    with ctx.lock:
+        shown = ctx.state.meta.setdefault("lint_shown", [])
     for attempt in range(IMPLEMENT_ATTEMPTS):
         repairing = prev is not None
         prompt = base_prompt(ctx, "Spec")
@@ -470,14 +497,23 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
         ctx.sync()
         config = out.config_yaml
         if demo.get("ok"):
-            new = [p for p in codesets.lint(config, resolved_codes(ctx)) if p not in shown]
+            last_ok = config
+            new = [p for p in codesets.lint(config, resolved_codes(ctx), resolved_left_out(ctx)) if p not in shown]
             if not new or attempt == IMPLEMENT_ATTEMPTS - 1:
                 return config
-            shown.update(new)
+            with ctx.lock:
+                shown.extend(new)
             ctx.trace.event("lint", by="code", version=len(ctx.state.configs), problems=new)
-            prev, problem = config, "Code checked your config:\n" + "\n".join(f"- {p}" for p in new)
+            linted = True
+            lint_text = LINT_NOTE + "\n" + "\n".join(f"- {p}" for p in new)
+            prev, problem = config, (f"{task}\n\n{lint_text}" if task else lint_text)
             continue
         prev, problem = config, f"ACES error on the demo data:\n{demo.get('error')}"
+        if task:
+            problem += f"\n\nThe problem this config was meant to fix:\n{task}"
+    if linted and last_ok is not None and last_ok != config:
+        ctx.trace.event("lint_reverted", by="code", version=len(ctx.state.configs))
+        return last_ok
     return config
 
 

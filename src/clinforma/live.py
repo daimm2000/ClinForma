@@ -254,7 +254,8 @@ def cost_summary(state: RunState, events: list[dict]) -> dict:
             "seconds": round(state.seconds or (events[-1].get("elapsed_s", 0) if events else 0), 1)}
 
 
-STEPS = ["triage", "proposals", "questions", "implement+audit", "repair", "done"]
+STEPS = ["triage", "proposals", "questions", "resolve", "implement+audit", "repair", "done"]
+OPTIONAL = ("resolve", "repair")  # only when an answer names codes / when the audit fails
 
 
 def progress(events: list[dict], system: str) -> list[tuple[str, str]]:
@@ -270,7 +271,7 @@ def progress(events: list[dict], system: str) -> list[tuple[str, str]]:
     for s in STEPS:
         if s in seen:
             out.append((s, "done"))
-        elif not active_set and s != "repair":
+        elif not active_set and s not in OPTIONAL:
             out.append((s, "active"))
             active_set = True
         else:

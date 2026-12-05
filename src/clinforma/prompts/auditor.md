@@ -16,7 +16,7 @@ exactly at a window bound and one minute inside or outside it, exclusions, censo
 inside the outcome window), and sampling (a patient with several triggers). Include one patient with a later
 stay of the same kind (a second admission or ICU stay), so that the outcome and the criteria are checked to
 look only at the stay they belong to. Mostly one decision per patient.
-Each patient has 4-15 events, starts with `MEDS_BIRTH`, uses only exact codes (from the spec's evidence or the
+Each patient has 4-15 events, starts with `MEDS_BIRTH`, uses only exact codes (from the spec's evidence or resolved codes, or the
 data reference), and uses times 'YYYY-MM-DD HH:MM'. Expected rows: one `(prediction_time, label)` per sample
 the config must produce for that patient, or `[]` if the patient must be excluded. Get prediction times exact
 to the minute (for example the discharge time, or ICU admission + 24 h).

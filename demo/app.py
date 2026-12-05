@@ -28,6 +28,7 @@ from clinforma.state import SYSTEMS, Caps, RunState  # noqa: E402
 
 SAMPLES = json.loads((ROOT / "demo" / "sample_inputs.json").read_text())
 STEP_LABEL = {"triage": "Triage", "proposals": "Specialists propose", "questions": "Questions",
+              "resolve": "Codes for your answers",
               "implement+audit": "Config + audit", "repair": "Repair", "done": "Done", "agent": "Single agent"}
 MARK = {"done": "✅", "active": "⏳", "todo": "▫️"}
 

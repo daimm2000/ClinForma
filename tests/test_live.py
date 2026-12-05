@@ -97,3 +97,10 @@ def test_review_rows_show_each_verdict_and_its_route():
     assert review_rows(events, 2) == [{"#": None, "verdict": "review by cardiology", "key": "general",
                                        "why": "I11.0 missing", "sent to": "implementer"}]
     assert review_rows(events, 3) == []
+
+
+def test_the_tracker_shows_the_resolve_step_only_when_it_ran():
+    ran = [{"kind": "node", "node": n} for n in ("triage", "proposals", "questions", "resolve")]
+    assert progress(ran, "adaptive")[2:5] == [("questions", "done"), ("resolve", "done"), ("implement+audit", "active")]
+    skipped = [{"kind": "node", "node": n} for n in ("triage", "proposals", "questions")]
+    assert progress(skipped, "fixed")[3:5] == [("resolve", "todo"), ("implement+audit", "active")]
