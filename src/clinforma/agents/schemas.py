@@ -177,6 +177,22 @@ class ProposalOut(BaseModel):
                                       description="Every open key you own that you do not ask about, with the reason")
 
 
+class ResolvedCodeSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(description="The answered key, for example codes.glucose")
+    codes: list[str] = Field(description="Every code that counts under the user's answer, each exactly as lookup_codes "
+                                         "shows it, or an ACES regex starting with ^ that lookup_codes confirmed; "
+                                         "nothing the answer leaves out")
+    left_out: list[str] = Field(default_factory=list,
+                                description="Codes you found that the answer leaves out, each with a few words of why")
+
+
+class ResolveOut(BaseModel):
+    """An owner's codes for the code sets the user answered (r2)."""
+    model_config = ConfigDict(extra="forbid")
+    code_sets: list[ResolvedCodeSet]
+
+
 class ImplementerOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
     config_yaml: str = Field(description="The complete ACES task config (YAML)")

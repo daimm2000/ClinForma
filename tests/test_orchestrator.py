@@ -73,3 +73,20 @@ def test_budget_stop_returns_best_config(tmp_path):
                        task_id=task.task_id, use_cache=False, tools_backend="local", run_dir=tmp_path / "r", backend=backend)
     assert state.stopped == "budget" and state.status == "done"
     assert len(backend.calls) == 1 and state.final_config is None
+
+
+@pytest.mark.demo_data
+def test_single_agent_sees_the_vacuous_bound_lint_once(tmp_path):
+    """r2's shared lint: a value bound that every recorded value passes only drops results without a number; the
+    single agent is told once at finish and may keep its config by finishing again."""
+    task = load_task(HF)
+    cfg = task.reference_yaml.replace("predicates:\n", "predicates:\n  hb: {code: LAB//RESULT//51222//g/dL, value_min: 0}\n", 1)
+    script = single_script(task, cfg)
+    backend = FakeBackend(script + [script[-1]])
+    state = run_system("single", task.request, user=SimulatedUser(task.hidden_spec),
+                       llm_cfg=LLMConfig(provider="fake", model="fake"), caps=Caps(), task_id=task.task_id,
+                       use_cache=False, tools_backend="local", run_dir=tmp_path / "run", backend=backend)
+    assert state.stopped == "finish" and state.final_config == cfg
+    lint = [r for r in read_trace(tmp_path / "run") if r["kind"] == "lint"]
+    assert len(lint) == 1 and "`hb` has value_min 0" in lint[0]["problems"][0]
+    assert "Code checked your config" in backend.calls[-1]["prompt"]

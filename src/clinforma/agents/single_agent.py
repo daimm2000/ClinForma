@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 
 from clinforma import prompts
+from clinforma.agents import codesets
 from clinforma.agents.questions import coverage_problems, user_source_problems
 from clinforma.agents.schemas import SingleAgentFinal
 from clinforma.agents.toolkit import Context, ask_tool, lookup_tool, run_config_tool, run_on_demo, test_config_tool
@@ -48,6 +49,8 @@ def run_single(ctx: Context) -> None:
         ask_tool(ctx, ROLE),
     ]
 
+    linted: set[str] = set()
+
     def accept(final: SingleAgentFinal) -> str | None:
         if not ctx.state.audit_reports:
             return ("run test_config on your test patients at least once before you finish (step 5); "
@@ -59,6 +62,11 @@ def run_single(ctx: Context) -> None:
         ctx.sync()
         if not demo.get("ok"):
             return f"the config does not run on the demo data: {demo.get('error')}"
+        new = [p for p in codesets.vacuous_bound_problems(final.config_yaml) if p not in linted]
+        if new:  # the shared lint (r2), shown once: finishing again keeps the config
+            linted.update(new)
+            ctx.trace.event("lint", by="code", problems=new)
+            return "Code checked your config: " + "; ".join(new) + " (finish again to keep it as it is)"
         return None
 
     extra = prompts.specialist_notes() if ctx.state.meta.get("notes") == "specialist" else ""

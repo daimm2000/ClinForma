@@ -28,9 +28,11 @@ from clinforma.agents.schemas import (
     Concept,
     ImplementerOut,
     ProposalOut,
+    ResolveOut,
     ReviewOut,
     TriageOut,
 )
+from clinforma.agents import codesets
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
 from clinforma.audit import AuditReport, run_audit
 from clinforma.llm import LLMValidationError
@@ -41,7 +43,8 @@ PLANNER = "planner"
 MAX_PROPOSER_QUESTIONS = 3  # per proposer (planner or specialist); code asks round-robin up to the shared cap
 SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
-PROMPTS = ["team", "triage", "planner", "specialist", "implementer", "implementer_fix", "auditor",
+RESOLVE_STEPS = 6
+PROMPTS = ["team", "triage", "planner", "specialist", "resolve", "implementer", "implementer_fix", "auditor",
            "auditor_review", "reviewer", "data_guide", "aces_guide"]
 
 
@@ -71,7 +74,10 @@ def render_spec(ctx: Context) -> str:
         f = spec.fields[k]
         src = f.source.value if f.source else "-"
         lines.append(f"- {k} [{f.status.value}; source: {src}; owner: {f.owner}]: {f.value or '(open)'}")
-        if f.evidence:
+        codes = resolved_codes(ctx).get(k)
+        if codes:
+            lines.append(f"    codes that implement the answer (use exactly these): {', '.join(codes)}")
+        elif f.evidence:
             lines.append(f"    evidence: {', '.join(f.evidence[:15])}")
     out = "\n".join(lines) if lines else "(empty)"
     if ctx.desk.asked:
@@ -378,9 +384,80 @@ def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedba
     return final
 
 
+# ---------------------------------------------------------------------------
+# Answers about code sets, turned into codes by the owner (r2)
+# ---------------------------------------------------------------------------
+
+def resolved_codes(ctx: Context) -> dict[str, list[str]]:
+    """Codes that implement the user's answer, per answered `codes.<concept>` key (``node_resolve``)."""
+    return ctx.state.meta.get("resolved_codes", {})
+
+
+def answered_code_keys(ctx: Context) -> list[str]:
+    """`codes.<concept>` keys (not thresholds) that hold a user's answer and have no resolved codes yet."""
+    done = resolved_codes(ctx)
+    keys: list[str] = []
+    for q in ctx.desk.asked:
+        k = q.draft.key
+        if (q.answer.strip() == NO_PREFERENCE or not k.startswith("codes.") or k.endswith(".threshold")
+                or k in done or k in keys):
+            continue
+        f = ctx.state.spec.get(k)
+        if f is not None and f.source == FieldSource.USER:
+            keys.append(k)
+    return keys
+
+
+def node_resolve(ctx: Context, profiles: dict[str, Profile]) -> int:
+    """The specialist who owns an answered code set turns the answer into codes with lookup_codes (an answer is
+    plain language, and the implementer has no lookup); code validates the codes and keeps them for the
+    implementer, the auditor and the conformance lint. Returns how many code sets were resolved."""
+    by_owner: dict[str, list[str]] = defaultdict(list)
+    for k in answered_code_keys(ctx):
+        owner = _owner(ctx, k)
+        if owner in profiles:
+            by_owner[owner].append(k)
+        else:
+            ctx.trace.event("resolve_skipped", key=k, reason="no specialist owns it")
+    return sum(_resolve(ctx, profiles[owner], keys) for owner, keys in by_owner.items())
+
+
+def _resolve(ctx: Context, prof: Profile, keys: list[str]) -> int:
+    system = sys_prompt("resolve", guides=("data_guide",),
+                        repl={"{title}": prof.title, "{domain}": prof.domain, "{profile}": prof.notes})
+    asked = {q.draft.key: q for q in ctx.desk.asked}
+    items = [f"## {k}\nQuestion: {asked[k].draft.question}\nAlternatives offered: {asked[k].draft.alternatives[0]} / "
+             f"{asked[k].draft.alternatives[1]}\nThe user's answer: {asked[k].answer}" for k in keys]
+    task = base_prompt(ctx, "Spec") + "\n\n# Answered code sets to resolve\n" + "\n\n".join(items)
+
+    def problems(o: ResolveOut) -> list[str]:
+        got = [c.key for c in o.code_sets]
+        errs = [] if sorted(got) == sorted(keys) else [f"give exactly one code set for each of: {', '.join(keys)}"]
+        for c in o.code_sets:
+            errs += [f"{c.key}: {e}" for e in codesets.entry_problems(c.codes)] if c.codes else [f"{c.key}: no codes"]
+        return errs
+
+    res = ctx.llm.tool_loop(prof.role, system, task, [lookup_tool(ctx)], ResolveOut, max_steps=RESOLVE_STEPS,
+                            accept=lambda o: "; ".join(problems(o)) or None)
+    n = 0
+    with ctx.lock:
+        store = ctx.state.meta.setdefault("resolved_codes", {})
+        for c in res.final.code_sets:
+            valid = [e for e in c.codes if codesets.matches(e)]  # a forced final after the step cap is filtered
+            if c.key in keys and c.key not in store and valid:
+                store[c.key] = valid
+                n += 1
+    ctx.trace.event("resolve", by=prof.role, code_sets=[c.model_dump() for c in res.final.code_sets],
+                    stopped=res.stopped)
+    ctx.sync()
+    return n
+
+
 def node_implement(ctx: Context, problem: str | None = None, prev: str | None = None) -> str | None:
-    """Write (or repair) the config; retry until it runs on the demo data (at most IMPLEMENT_ATTEMPTS calls)."""
+    """Write (or repair) the config; retry until it runs on the demo data and passes the code-set lints (at most
+    IMPLEMENT_ATTEMPTS calls). Each lint message is shown once: the implementer may keep its config."""
     config = prev
+    shown: set[str] = set()
     for attempt in range(IMPLEMENT_ATTEMPTS):
         repairing = prev is not None
         prompt = base_prompt(ctx, "Spec")
@@ -393,7 +470,13 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
         ctx.sync()
         config = out.config_yaml
         if demo.get("ok"):
-            return config
+            new = [p for p in codesets.lint(config, resolved_codes(ctx)) if p not in shown]
+            if not new or attempt == IMPLEMENT_ATTEMPTS - 1:
+                return config
+            shown.update(new)
+            ctx.trace.event("lint", by="code", version=len(ctx.state.configs), problems=new)
+            prev, problem = config, "Code checked your config:\n" + "\n".join(f"- {p}" for p in new)
+            continue
         prev, problem = config, f"ACES error on the demo data:\n{demo.get('error')}"
     return config
 
@@ -553,6 +636,10 @@ def _initial(ctx: Context, adaptive: bool) -> tuple[dict, dict, list[str]]:
     n = ask_round(ctx, proposals)
     confirm_all(ctx)
     ctx.node("questions", f"{n} asked ({ctx.desk.remaining} left)", seconds=time.perf_counter() - t0)
+    if answered_code_keys(ctx):
+        t0 = time.perf_counter()
+        n = node_resolve(ctx, profiles)
+        ctx.node("resolve", f"{n} answered code sets turned into codes", seconds=time.perf_counter() - t0)
     return profiles, concepts, chosen
 
 
@@ -620,6 +707,7 @@ def run_adaptive(ctx: Context) -> None:
                 changed_keys += [k for k, f in ctx.state.spec.fields.items() if before.get(k) != f.value]
             ask_round(ctx, props)
             confirm_all(ctx)
+            node_resolve(ctx, profiles)
         if config_bugs or ambiguous:
             problem = ""
             if config_bugs:
