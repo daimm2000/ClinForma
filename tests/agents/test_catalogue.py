@@ -14,7 +14,7 @@ from clinforma.agents.profiles import load_profiles
 from clinforma.agents.questions import QuestionDesk, ScriptedUser
 from clinforma.agents.schemas import Concept, ProposalOut, QuestionDraft, TeamQuestionDraft, TriageOut
 from clinforma.agents.toolkit import Context
-from clinforma.agents.workflow import PLANNER, ask_round, proposal_problems, question_tier
+from clinforma.agents.workflow import PLANNER, ask_round, proposal_problems, question_queue, question_tier
 from clinforma.llm import Budget, FakeBackend, LLMClient, LLMConfig, LLMValidationError
 from clinforma.spec import FIXED_KEYS, TaskSpec
 from clinforma.state import Caps, RunState
@@ -370,13 +370,14 @@ def test_the_initial_round_keeps_the_shape_and_asks_the_catalogue_drafts(kc):
         "readmission", True, [], [])
     assert [i["id"] for i in events(c, "catalogue_items")[0]["items"]] == [
         "readmission_definition", "transfer", "hospice", "against_advice"]
-    # the user sees plain QuestionDrafts; the reserve draft (tier 4) finds no slot left
+    # the user sees plain QuestionDrafts; the extras come after the first 3 drafts, by tier: the readmission
+    # definition (tier 1) takes the last slot, ahead of the hospice and against-advice extras (tier 3)
     assert asked == [("QuestionDraft", "outcome.boundary"), ("QuestionDraft", "cohort.sampling"),
-                     ("QuestionDraft", "cohort.exclusion.transfer"), ("QuestionDraft", "cohort.exclusion.hospice")]
+                     ("QuestionDraft", "cohort.exclusion.transfer"), ("QuestionDraft", "outcome.event")]
     assert [(e["item"], e["tier"], e["extra"]) for e in events(c, "catalogue_asked")] == [
-        ("transfer", 3, False), ("hospice", 3, True)]
+        ("transfer", 3, False), ("readmission_definition", 1, True)]
     assert len(events(c, "question")) == 4 and all("item" not in e["question"] for e in events(c, "question"))
-    assert c.state.meta.get("catalogue_reserve_asked", 0) == 0
+    assert c.state.meta["catalogue_extra_asked"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -414,45 +415,72 @@ def P(*drafts):
     return ProposalOut.model_validate({"questions": [q(*d) if isinstance(d, tuple) else q(d) for d in drafts]})
 
 
-def test_an_extra_reserve_draft_only_takes_a_slot_the_others_left(no_apply):
+def test_an_extra_draft_only_takes_a_slot_the_first_drafts_left(no_apply):
     planner = P("outcome.boundary", "cohort.sampling", "cohort.inclusion.adult", ("outcome.event", "readmission_definition"))
     c = desk_ctx(4)
     assert ask_round(c, [(PLANNER, planner), ("lab", P("codes.sodium"))]) == 4
     assert c.desk.asked == [("lab", "codes.sodium"), (PLANNER, "outcome.boundary"), (PLANNER, "cohort.sampling"),
-                            (PLANNER, "cohort.inclusion.adult")]           # never displaces an r2 draft
+                            (PLANNER, "cohort.inclusion.adult")]           # never displaces a first draft
     assert events(c, "catalogue_asked") == []
     c = desk_ctx(4)
     assert ask_round(c, [(PLANNER, planner), ("lab", P())]) == 4
-    assert c.desk.asked[-1] == (PLANNER, "outcome.event")                  # the slot the r2 drafts left
+    assert c.desk.asked[-1] == (PLANNER, "outcome.event")                  # the slot the first drafts left
     assert events(c, "catalogue_asked") == [{"by": PLANNER, "item": "readmission_definition", "key": "outcome.event",
-                                             "tier": 4, "extra": True}]
-    assert c.state.meta["catalogue_reserve_asked"] == 1
+                                             "tier": 1, "extra": True}]
+    assert c.state.meta["catalogue_extra_asked"] == 1
 
 
-def test_the_reserve_tier_asks_the_death_record_first_and_at_most_two_per_run(no_apply):
-    planner = P("outcome.boundary", "cohort.sampling", "outcome.censoring",
-                ("cohort.exclusion.planned", "readmission_definition"), ("codes.death", "death_record"))
-    meta = {}
-    c = desk_ctx(10, meta)
-    assert ask_round(c, [(PLANNER, planner)]) == 5
-    assert [k for _, k in c.desk.asked][3:] == ["codes.death", "cohort.exclusion.planned"]
-    again = P("timing.gap", "outcome.window", "timing.input_window", ("outcome.event", "death_record"))
-    c = desk_ctx(10, meta)                                                 # a later round of the same run
-    assert ask_round(c, [(PLANNER, again)]) == 3
-    assert [k for _, k in c.desk.asked] == ["timing.gap", "outcome.window", "timing.input_window"]
-    assert meta["catalogue_reserve_asked"] == workflow.MAX_RESERVE_ASKED == 2
-
-
-def test_an_extra_draft_of_another_item_keeps_its_tier_after_every_proposers_first_drafts(no_apply):
+def test_an_extra_tier_1_lab_draft_never_goes_ahead_of_another_proposers_first_drafts(no_apply):
     lab = P("codes.sodium", "cohort.exclusion.prior_low_sodium", "cohort.inclusion.adult",
             ("codes.sodium.threshold", "lab_threshold:sodium"))
     planner = P("timing.gap", "outcome.boundary")
-    c = desk_ctx(6)
-    ask_round(c, [(PLANNER, planner), ("lab", lab)])
+    c = desk_ctx(4)
+    assert ask_round(c, [(PLANNER, planner), ("lab", lab)]) == 4
     assert c.desk.asked == [(PLANNER, "timing.gap"), ("lab", "codes.sodium"), ("lab", "cohort.exclusion.prior_low_sodium"),
-                            ("lab", "codes.sodium.threshold"), (PLANNER, "outcome.boundary"),
-                            ("lab", "cohort.inclusion.adult")]
-    assert events(c, "catalogue_asked")[0]["tier"] == 1
+                            (PLANNER, "outcome.boundary")]                 # the planner's tier-2 draft keeps its slot
+    assert events(c, "catalogue_asked") == [] and c.state.meta.get("catalogue_extra_asked", 0) == 0
+    c = desk_ctx(6)
+    assert ask_round(c, [(PLANNER, planner), ("lab", lab)]) == 6
+    assert c.desk.asked[3:] == [(PLANNER, "outcome.boundary"), ("lab", "cohort.inclusion.adult"),
+                                ("lab", "codes.sodium.threshold")]         # after the tier-3 first draft too
+    assert events(c, "catalogue_asked") == [{"by": "lab", "item": "lab_threshold:sodium",
+                                             "key": "codes.sodium.threshold", "tier": 1, "extra": True}]
+
+
+def test_among_the_extras_the_death_record_goes_ahead_of_the_readmission_definition(no_apply):
+    planner = P("outcome.boundary", "cohort.sampling", "outcome.censoring",
+                ("outcome.event", "readmission_definition"), ("outcome.event", "death_record"))
+    lab = P("codes.sodium", "cohort.exclusion.prior_low_sodium", "cohort.inclusion.adult",
+            ("codes.sodium.threshold", "lab_threshold:sodium"))
+    proposals = [(PLANNER, planner), ("lab", lab)]
+    # the extras by tier, round-robin; the two reserve items trade places, the lab's extra keeps its place
+    assert [(by, m["item"]) for by, _, m in question_queue(proposals)[6:]] == [
+        (PLANNER, "death_record"), ("lab", "lab_threshold:sodium"), (PLANNER, "readmission_definition")]
+    assert all(not m["extra"] for _, _, m in question_queue(proposals)[:6] if m)
+    c = desk_ctx(10)
+    assert ask_round(c, proposals) == 8                                    # 6 first drafts and 2 extras
+    assert [e["item"] for e in events(c, "catalogue_asked")] == ["death_record", "lab_threshold:sodium"]
+
+
+def test_at_most_two_extra_drafts_are_asked_per_run_reserve_items_or_not(no_apply):
+    planner = P("outcome.boundary", "cohort.sampling", "outcome.censoring", ("cohort.exclusion.hospice", "hospice"),
+                ("cohort.exclusion.transfer", "transfer"), ("cohort.exclusion.against_advice", "against_advice"))
+    meta = {}
+    c = desk_ctx(10, meta)
+    assert ask_round(c, [(PLANNER, planner)]) == 5                          # no reserve item among them
+    assert [k for _, k in c.desk.asked][3:] == ["cohort.exclusion.hospice", "cohort.exclusion.transfer"]
+    assert meta["catalogue_extra_asked"] == workflow.MAX_EXTRA_ASKED == 2
+    again = [(PLANNER, P("timing.gap", "outcome.window", "timing.input_window",
+                         ("outcome.event", "readmission_definition"))),
+             ("lab", P("codes.sodium", "cohort.inclusion.sodium_measured", "cohort.exclusion.prior_hyponatremia",
+                       ("codes.sodium.threshold", "lab_threshold:sodium")))]
+    c = desk_ctx(10, meta)                                                 # a later round of the same run
+    assert ask_round(c, again) == 6                                        # every first draft; neither extra
+    assert events(c, "catalogue_asked") == [] and meta["catalogue_extra_asked"] == 2
+    meta = {"catalogue_extra_asked": 1}                                    # one extra asked earlier in the run
+    c = desk_ctx(10, meta)
+    assert ask_round(c, again) == 7
+    assert c.desk.asked[-1] == (PLANNER, "outcome.event") and meta["catalogue_extra_asked"] == 2
 
 
 # The no-change rule: with at most 3 drafts per proposer, the r3 queue asks what r2 asked, in r2's order.
@@ -513,4 +541,54 @@ def test_with_no_extra_drafts_the_round_asks_what_r2_asked_in_r2s_order(n, no_ap
     c = desk_ctx(remaining)
     assert ask_round(c, proposals) == len(c.desk.asked)
     assert c.desk.asked == r2_asked(proposals, remaining)
-    assert all(e["tier"] < workflow.RESERVE_TIER and not e["extra"] for e in events(c, "catalogue_asked"))
+    assert all(not e["extra"] for e in events(c, "catalogue_asked"))
+    assert c.state.meta.get("catalogue_extra_asked", 0) == 0
+
+
+# Position decides, not key: with extra drafts added, the first drafts are still asked as r2 asks them, and the
+# extras (their keys are their items' keys, as normalize files them) only fill the slots left, at most 2 per run.
+
+EXTRAS = {PLANNER: [("outcome.event", "readmission_definition"), ("cohort.exclusion.hospice", "hospice"),
+                    ("cohort.exclusion.transfer", "transfer"), ("cohort.exclusion.against_advice", "against_advice")],
+          "lab": [("codes.sodium.threshold", "lab_threshold:sodium"),
+                  ("cohort.inclusion.sodium_measured", "lab_measured:sodium")],
+          "cardiology": [("codes.potassium.threshold", "lab_threshold:potassium")],
+          "critical_care": [("codes.lactate.threshold", "lab_threshold:lactate")]}
+
+
+def sets_with_extras():
+    rnd = random.Random(1214)
+    taken = {k for drafts in EXTRAS.values() for k, _ in drafts}
+    sets = []
+    for _ in range(40):
+        keys = rnd.sample([k for k in POOL if k not in taken], len(POOL) - len(taken))
+        props = []
+        for by in rnd.sample(list(EXTRAS), rnd.randint(1, 4)):
+            pool = EXTRAS[by]
+            if by == PLANNER and rnd.random() < 0.5:                       # a death outcome: the death record
+                pool = [("outcome.event", "death_record")] + pool[1:]
+            extras = rnd.sample(pool, rnd.randint(0, min(catalogue.MAX_EXTRA, len(pool))))
+            n = workflow.MAX_PROPOSER_QUESTIONS if extras else rnd.randint(0, workflow.MAX_PROPOSER_QUESTIONS)
+            firsts = [(keys.pop(), rnd.choice(MARKS)) if rnd.random() < 0.3 else keys.pop() for _ in range(n)]
+            props.append((by, P(*firsts, *extras)))
+        sets.append((props, rnd.randint(0, 12), rnd.randint(0, workflow.MAX_EXTRA_ASKED)))
+    return sets
+
+
+@pytest.mark.parametrize("n", range(40))
+def test_extra_drafts_never_displace_a_first_draft(n, no_apply):
+    proposals, remaining, before = sets_with_extras()[n]
+    first = workflow.MAX_PROPOSER_QUESTIONS
+    meta = {"catalogue_extra_asked": before}                               # extras asked earlier in the run
+    c = desk_ctx(remaining, meta)
+    assert ask_round(c, proposals) == len(c.desk.asked)
+    head = r2_asked([(by, SimpleNamespace(questions=p.questions[:first])) for by, p in proposals], remaining)
+    assert c.desk.asked[:len(head)] == head
+    extras = [(by, d.key) for by, p in proposals for d in p.questions[first:]]
+    tail = c.desk.asked[len(head):]
+    assert set(tail) <= set(extras)
+    assert len(tail) == min(remaining - len(head), workflow.MAX_EXTRA_ASKED - before, len(extras))
+    assert [question_tier(k) for _, k in tail] == sorted(question_tier(k) for _, k in tail)
+    assert meta["catalogue_extra_asked"] == before + len(tail)
+    assert [e["item"] for e in events(c, "catalogue_asked") if e["extra"]] == [
+        d.item for by, k in tail for b, p in proposals if b == by for d in p.questions[first:] if d.key == k]

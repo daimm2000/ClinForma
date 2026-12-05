@@ -8,8 +8,9 @@ a quote of the request that names it (``cover``). LLMs only tag the shape and dr
 
 Drafts: a proposer's first ``MAX_PROPOSER_QUESTIONS`` drafts are as in r2 (their keys and tiers stay the proposer's,
 also for a draft marked with an item); up to ``MAX_EXTRA`` more are allowed, only for checklist items. Code files an
-extra draft under its item's key (``normalize``), and the workflow asks it only if a slot remains: an extra draft of a
-reserve item waits in a reserve tier after tiers 1-3 (``reserve_rank``).
+extra draft under its item's key (``normalize``). The workflow queues every extra draft after every proposer's first
+drafts, so that it takes only a slot they left, and asks at most two per run (``workflow.MAX_EXTRA_ASKED``); among
+the extras the death record goes ahead of the readmission definition (``reserve_rank``).
 
 Every row of ``TABLE`` cites its basis outside the held-out set (``Entry.source``).
 """
@@ -35,12 +36,12 @@ class Entry:
     owner: str                  # PLANNER, or CONCEPT (the concept's owner; the planner if that one is not called)
     applies: str                # 'death', 'readmission', 'discharge' or 'lab' (see ``applicable``)
     keywords: tuple[str, ...]   # a quote settles the item only if it holds one of these (whole words)
-    reserve: bool               # an extra draft waits in the reserve tier
+    reserve: bool               # an outcome-definition item: its extra drafts are ordered by ``rank``
     source: str                 # the documented basis, outside the held-out set
     text: str                   # what the item decides (checklist line; '{c}' as above)
     hint: str                   # the words that settle it (checklist line)
     number: bool = False        # the quote must also give a number (a cut-off)
-    rank: int = 2               # order in the reserve tier: the death record, the readmission definition, the rest
+    rank: int = 2               # order of the reserve items' extra drafts: the death record, then the readmission one
 
 
 TABLE: tuple[Entry, ...] = (
@@ -141,7 +142,7 @@ def entry_of(item_id: str | None) -> Entry | None:
 
 
 def reserve_rank(item_id: str | None) -> int | None:
-    """The item's place in the reserve tier (lower first), or None if it is not a reserve item."""
+    """The item's place among the reserve items' extra drafts (lower first), or None if it is not a reserve item."""
     e = entry_of(item_id)
     return e.rank if e is not None and e.reserve else None
 

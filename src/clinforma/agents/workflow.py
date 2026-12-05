@@ -42,8 +42,7 @@ from clinforma.tools.lookup_codes import known_codes
 
 PLANNER = "planner"
 MAX_PROPOSER_QUESTIONS = 3  # per proposer (planner or specialist); code asks round-robin up to the shared cap
-RESERVE_TIER = 4            # r3: extra drafts of reserve catalogue items, after tiers 1-3 (catalogue.py)
-MAX_RESERVE_ASKED = 2       # r3: reserve-tier questions asked per run, at most
+MAX_EXTRA_ASKED = 2         # r3: extra drafts (beyond a proposer's first 3, catalogue.py) asked per run, at most
 SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
 RESOLVE_STEPS = 6
@@ -212,50 +211,57 @@ def question_tier(key: str) -> int:
 
 
 def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, QuestionDraft, dict | None]]:
-    """The proposers' questions in asking order: by tier (``question_tier``), round-robin by each proposer's ranking
-    within a tier (r2). Each comes as the plain QuestionDraft the user sees, with its catalogue mark (None if
-    unmarked). A proposer's first MAX_PROPOSER_QUESTIONS drafts keep the r2 order, also when marked. An extra draft
-    beyond them (r3, only for a catalogue item) of a reserve item goes to the reserve tier after tiers 1-3 (the death
-    record, then the readmission definition, then the rest), so that it only takes a slot the others left; an extra
-    draft of another item keeps its key's tier, after every proposer's first drafts in that tier."""
-    rows = []
+    """The proposers' questions in asking order. Each comes as the plain QuestionDraft the user sees, with its mark
+    (``item``, ``key``, ``tier``, ``extra``; None for an unmarked draft among a proposer's first drafts).
+
+    Every proposer's first MAX_PROPOSER_QUESTIONS drafts come first, in the r2 order (also when marked): by tier
+    (``question_tier``), round-robin by each proposer's ranking within a tier. The extra drafts (r3: beyond a
+    proposer's first drafts, only for catalogue items) all come after them, so that no extra draft can displace a
+    proposer's first draft, whatever its key's tier: position decides, not key. The extras keep the same order among
+    themselves, except that the death record goes ahead of the readmission definition (``catalogue.reserve_rank``)."""
+    first, extra = [], []
     depth = max((len(p.questions) for _, p in proposals), default=0)
     for rank in range(depth):
         for by, p in proposals:
             if rank < len(p.questions):
                 d = p.questions[rank]
                 item = getattr(d, "item", None)
-                extra = rank >= MAX_PROPOSER_QUESTIONS
-                order = catalogue.reserve_rank(item) if item and extra else None
-                tier = RESERVE_TIER if order is not None else question_tier(d.key)
+                beyond = rank >= MAX_PROPOSER_QUESTIONS
                 plain = d if type(d) is QuestionDraft else QuestionDraft.model_validate(d.model_dump(exclude={"item"}))
-                mark = {"item": item, "key": d.key, "tier": tier, "extra": extra} if item else None
-                rows.append(((tier, order or 0), by, plain, mark))
-    rows.sort(key=lambda r: r[0])      # stable: the round-robin order within a tier
-    return [(by, q, mark) for _, by, q, mark in rows]
+                mark = {"item": item, "key": d.key, "tier": question_tier(d.key), "extra": beyond} \
+                    if item or beyond else None
+                (extra if beyond else first).append((by, plain, mark))
+    first.sort(key=lambda r: question_tier(r[1].key))      # stable: the round-robin order within a tier (r2)
+    extra.sort(key=lambda r: r[2]["tier"])                 # the same among the extras
+    # the reserve items' drafts trade places among themselves only (code files each under outcome.event, tier 1)
+    at = [i for i, r in enumerate(extra) if catalogue.reserve_rank(r[2]["item"]) is not None]
+    for i, r in zip(at, sorted((extra[i] for i in at), key=lambda r: catalogue.reserve_rank(r[2]["item"]))):
+        extra[i] = r
+    return first + extra
 
 
-def _reserve_full(ctx: Context, mark: dict | None) -> bool:
-    return bool(mark) and mark["tier"] == RESERVE_TIER and \
-        ctx.state.meta.get("catalogue_reserve_asked", 0) >= MAX_RESERVE_ASKED
+def _extras_full(ctx: Context, mark: dict | None) -> bool:
+    return bool(mark) and mark["extra"] and ctx.state.meta.get("catalogue_extra_asked", 0) >= MAX_EXTRA_ASKED
 
 
 def _catalogue_asked(ctx: Context, by: str, mark: dict) -> None:
-    """Trace a catalogue draft that was asked (the report counts the answers won through the catalogue)."""
-    if mark["tier"] == RESERVE_TIER:
+    """Count an extra draft that was asked (``state.meta``, for MAX_EXTRA_ASKED) and trace a catalogue draft that was
+    asked (the report counts the answers won through the catalogue)."""
+    if mark["extra"]:
         with ctx.lock:
-            ctx.state.meta["catalogue_reserve_asked"] = ctx.state.meta.get("catalogue_reserve_asked", 0) + 1
-    ctx.trace.event("catalogue_asked", by=by, **mark)
+            ctx.state.meta["catalogue_extra_asked"] = ctx.state.meta.get("catalogue_extra_asked", 0) + 1
+    if mark["item"]:
+        ctx.trace.event("catalogue_asked", by=by, **mark)
 
 
 def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
     """Ask the proposers' questions in ``question_queue`` order until the shared cap is used up; at most
-    MAX_RESERVE_ASKED reserve-tier questions per run."""
+    MAX_EXTRA_ASKED extra drafts per run, reserve items or not (counted in ``state.meta``)."""
     n = 0
     for by, q, mark in question_queue(proposals):
         if ctx.desk.remaining <= 0:
             break
-        if _reserve_full(ctx, mark):
+        if _extras_full(ctx, mark):
             continue
         f = ctx.state.spec.get(q.key)
         if f is not None and f.source == FieldSource.USER:
