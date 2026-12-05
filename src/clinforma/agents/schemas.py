@@ -193,10 +193,20 @@ class ResolveOut(BaseModel):
     code_sets: list[ResolvedCodeSet]
 
 
+class KeptCheck(BaseModel):
+    """A code check the implementer leaves as it is, with the words that require it (r3)."""
+    model_config = ConfigDict(extra="forbid")
+    check: str = Field(description="The predicate or window the check names")
+    quote: str = Field(description="The words of the request or of a user's answer that require it, copied exactly")
+
+
 class ImplementerOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
     config_yaml: str = Field(description="The complete ACES task config (YAML)")
     notes: str = Field(default="", description="How the non-obvious fields are implemented, or what changed")
+    kept: list[KeptCheck] = Field(default_factory=list,
+                                  description="Code checks of your config that you leave as they are, each with the "
+                                              "words of the request or of an answer that require it")
 
 
 class AuditorOut(BaseModel):

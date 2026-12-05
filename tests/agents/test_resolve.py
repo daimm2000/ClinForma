@@ -171,12 +171,13 @@ def test_a_lint_rewrite_that_does_not_run_falls_back_to_the_config_that_ran():
     assert "ACES error" in seen[1][1] and "meant to fix:\nAUDIT: patient #2 differs" in seen[1][1]
 
 
-def test_the_multi_agent_implementer_gets_the_value_bound_lints():
+def test_the_multi_agent_implementer_vacuous_bound_is_removed_by_code():
+    # r2 showed it as a lint; r3 removes it (tests/agents/test_r3_checks.py)
     hb = CONFIG.replace('glucose: {{code: {{regex: "{rx}"}}}}',
                         'glucose: {{code: "LAB//RESULT//51222//g/dL", value_min: 0, value_min_inclusive: true}}')
     hb = hb.format()
     c, seen = ctx([{"config_yaml": hb, "notes": ""}])
-    assert node_implement(c) == hb and len(seen) == 2 and "has value_min 0" in seen[1][1]
+    assert "value_min" not in node_implement(c) and len(seen) == 1
 
 
 def test_a_specialists_forced_final_keeps_its_valid_questions():

@@ -165,9 +165,12 @@ def test_vacuous_lower_bound_is_flagged():
 def test_an_omitted_inclusive_flag_is_strict_as_in_aces():
     # ICU_CHART//220045//bpm has demo values down to 0: "value_min: 0" without the flag drops the zeros
     strict = cfg("ICU_CHART//220045//bpm", "    value_min: 0\n")
-    assert vacuous_bound_problems(strict) == []
-    assert len(vacuous_bound_problems(cfg("ICU_CHART//220045//bpm", "    value_min: 0\n    value_min_inclusive: true\n"))) == 1
-    assert len(vacuous_bound_problems(cfg("ICU_CHART//220045//bpm", "    value_min: -1\n"))) == 1
+    assert vacuous_bound_problems(strict, aces_flag_default=True) == []
+    assert len(vacuous_bound_problems(cfg("ICU_CHART//220045//bpm", "    value_min: 0\n    value_min_inclusive: true\n"),
+                                      aces_flag_default=True)) == 1
+    assert len(vacuous_bound_problems(cfg("ICU_CHART//220045//bpm", "    value_min: -1\n"), aces_flag_default=True)) == 1
+    # the single agent's finish check keeps r2's reading (an omitted flag is inclusive): its code path is r2's
+    assert len(vacuous_bound_problems(strict)) == 1
 
 
 def test_a_value_bound_on_codes_without_values_never_matches():

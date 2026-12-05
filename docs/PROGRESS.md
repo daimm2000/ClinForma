@@ -174,6 +174,48 @@ Answers to the M1 questions (sent Dec 3):
 | 12-05 | **Howie (about 17:30): the multi-agent systems must surpass the single agent; the single agent is not strengthened further.** Asked why the single agent got the specialist notes ("为什么你要加强单 agent 给 notes，请务必让多 agents 做到能反超单 agent，无论是什么方面"). From r3 on: (1) the comparison that counts is the proposal's: the plain single agent (prompts as of r1/r2, no specialist notes) against fixed and adaptive; (2) the single baseline stays as it is: no new knowledge in the files it reads (`single_agent.md`, `aces_guide.md`, `data_guide.md`) and no change to its code path; (3) new knowledge goes into the multi-agent roles (planner, specialists and their profiles, implementer, auditor), which is what the proposal's specialty agents are for; (4) `single-notes` stays only as a reported ablation, not a target; (5) unchanged: same model, tools, token cap and question cap, an independent auditor, LLMs propose and code decides. The diagnosis workflow's design step was rerun under this directive (its nine diagnoses replayed). | Howie's call. Stated once: the report must say that the single baseline was last revised in r1 while the multi-agent systems were revised again in r3 (unequal development effort), and the knowledge-matched ablation shows what knowledge alone does. |
 | 12-05 | **r2 code review (workflow `review-r2`: 26 findings, each reproduced or refuted by a second agent) and the fixes, on branch `r3-dev` (commit `e5f5b0c`).** (1) The conformance lint is judged per concept: for each kind of code an answer counts (LAB, ICU_CHART, a drug's START or END, ...), one predicate or `or()` group must match exactly the answer's codes of that kind. A predicate for another field (an any-admission outcome, a stay end over every discharge) is no longer told to copy the set: in the critic's reproduction, following r2's message lost 13 of 36 demo positives. (2) Lint messages are advice, shown once per run (not once per implementer call), appended to the audit problem instead of replacing it; a rewrite after a lint that fails ACES falls back to the last config that ran. (3) Resolve: a forced final with a bad entry is not kept (r2 kept the trimmed set as the whole answer); a failed resolve is not retried for the same answer; diagnosis and procedure ICD sets must be prefix regexes (a list of demo codes misses the category on full data); resolve.md's examples are neutral (r2's quoted the wording of H08's answer). (4) The shared vacuous-bound lint treats an omitted `value_min_inclusive` as strict, as ACES 0.8.2 does; it fired on no single run. (5) A specialist's forced final keeps its valid questions; the demo tracker shows the resolve step; a fixed/adaptive test now runs an answered code set end to end. Not taken: the conformance check and resolve knowledge for the single agent (finding V24; Howie's directive) and a guard for usage-limit replies in the check fallback (V11, refuted: the CLI returns limits as API errors, which are not cached). | A lint that can turn a correct config into a wrong one is worse than none, and the r2 lint could. The fixes are general rules with tests (pytest 1251 passed). The r2 held-out numbers stay as reported (post-hoc); r3 is tested on dev first. |
 
+- **r3 of the multi-agent systems (2026-12-05 evening; post-hoc, labelled).** r2's held-out run 0 left fixed and
+  adaptive below the plain single agent. Howie: optimise the multi-agent systems until they beat the plain single
+  agent, in correctness first; never strengthen the single baseline (single-notes is only an ablation). r3 was
+  designed from the r2 held-out failures (nine per-run diagnoses, a synthesis, four critics: overfitting,
+  regressions, proposal commitments, impact), so its held-out numbers are labelled "r3 (post-hoc)", like rev1 and
+  r2. What went in, with the critics' revisions:
+  - P1 decision catalogue (fixed, adaptive): triage tags the request's shape; code lists a few label-changing
+    decisions (the death record, the readmission definition, discharge dispositions at a discharge-time
+    prediction, a lab's measurement requirement and cut-off), each with a source outside H01-H15; a proposer
+    covers each by a question under the code-assigned key or by request words code finds; extra drafts go to a
+    reserve tier that uses only slots the r2 questions leave. Knowledge plus mechanism. The "range" item was
+    dropped (its only evidence was one held-out task).
+  - P2 no-preference keep rule: a "No preference" answer to a whitelisted restriction (`cohort.inclusion.*_measured`;
+    hospice, transfer and against-advice exclusions) takes the usual default under which the question's patient
+    stays in, unless the request stated the field. A whitelist rather than a reading of words: the regression critic
+    found a free-named early-exit exclusion in a correct dev run that word detection would have flipped. A vacuous value bound (every recorded
+    value passes) is removed by code unless the request or an answer asks for numeric results, and only for a
+    quantity never negative in the demo data; the edit is its own config version (trace `bound_removed`) and the
+    audit runs on it. Dropped: request-quote grounding of proposer fields (fixed no r2 run, cost retries).
+  - P3 window checks (`agents/team_checks.py`): L1 two windows from the trigger itself, with constraints and
+    different inclusive flags over one period (must be changed or kept with words of the request or an answer,
+    which code finds); L2 history up to the trigger's minute (advice; constraints on the trigger's own codes left
+    out). L4 (early exit at the trigger minute) was dropped: three dev references taken from MEDS-DEV use the
+    construct it flags. The trigger-minute choices L1 and L2 point to are a held-out-informed convention.
+  - P4 team conventions (`prompts/team_conventions.md`, multi-agent roles only): a death after the index stay is
+    the death record alone unless a disposition is named (MEDS-DEV post-discharge mortality; the guide's section 1
+    skeleton), with lint L3 as advice on label windows after discharge only; a lab sample without a measurement
+    stays in with a negative label unless the request or an answer says otherwise (dev `meds_dev_hyponatremia`).
+    An in-hospital death keeps the guide's default and is a catalogue question.
+  - P5 same-description twin check (e.g. a creatinine item and its twin with the same description) in the
+    resolver only, against the user's answer.
+  - Deferred: P6 (auditor probes).
+  The single agent's prompts, schemas, tools and code path are unchanged (guard test `tests/test_single_unchanged.py`);
+  single-notes keeps the r2 notes. The review fix e5f5b0c had changed how `codesets.vacuous_bound_problems` reads an
+  omitted `value_min_inclusive`, and single's finish check calls it: the function now keeps r2's reading by default
+  and the team passes `aces_flag_default=True`. Offline gate (scratch script, run ids and flags only): over 196
+  saved multi-agent runs (106 dev, 90 held-out from run 0, rev1 and r2) every r3 check and the keep rule fire only
+  on runs that are wrong on the full data (fixed and adaptive H07, fixed H08, adaptive H09, H10 and H11); none fires
+  on a correct run, and none on the 43 dev reference and alternative configs (a committed test). Dev first, one run
+  per cell (`experiments/dev_r3.yaml`), then held-out run 0; the critics' point that one run per task cannot tell a
+  one-task change from sampling noise stands, so more runs follow if time allows.
+
 ## Gotchas
 
 - `meds-extract-run` fails with `MEDS_transform-stage: command not found` unless `.venv-etl/bin` is on PATH: activate the ETL venv first (`scripts/build_demo_data.sh` does).

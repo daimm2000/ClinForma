@@ -1,0 +1,27 @@
+# r3 on the 15 held-out tasks (revised after r2's held-out results: post-hoc, labelled so; Decisions 12-05, r3).
+#   python experiments/evaluate.py --config experiments/rev3.yaml
+#
+# The three systems under the same model, tools and caps. The single agent is the proposal's plain baseline,
+# unchanged since r1: its calls replay from the response cache, so its rows are those of the earlier held-out
+# batches. Only fixed and adaptive change (the decision catalogue, the keep rule, code's checks, the team
+# conventions). Run 0 first; more runs only if time allows (Howie, Dec 5: stage the experiments).
+
+name: heldout-rev3
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

@@ -20,6 +20,7 @@ A lint only points the implementer at a problem; the implementer may keep its co
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
 import yaml
@@ -186,6 +187,47 @@ def left_out_codes(notes: list[str]) -> list[str]:
     return sorted(found)
 
 
+TWIN_KINDS = ("LAB//RESULT", "ICU_CHART")  # measurements: one test can sit under two item numbers or two units
+
+
+def _twin_kind(code: str) -> str:
+    parts = code.split("//", 2)
+    return f"{parts[0]}//{parts[1]}" if parts[0] == "LAB" and len(parts) > 1 else parts[0]
+
+
+@lru_cache(maxsize=1)
+def _by_description() -> dict[tuple[str, str], list[str]]:
+    vocab = load_vocab()
+    out: dict[tuple[str, str], list[str]] = {}
+    for code, desc in zip(vocab["code"].to_list(), vocab["description"].to_list()):
+        if desc and _twin_kind(code) in TWIN_KINDS:
+            out.setdefault((_twin_kind(code), desc), []).append(code)
+    return out
+
+
+def twin_problems(entries: list[str], left_out: list[str]) -> list[str]:
+    """Measurement codes with the same description and kind as a code of the set (a second item number for one
+    test, or the same item under another unit) that the set neither includes nor leaves out with a reason (r3)."""
+    want = expand(entries)
+    if not want:
+        return []
+    vocab = load_vocab()
+    desc = dict(zip(vocab["code"].to_list(), vocab["description"].to_list()))
+    dropped = set(left_out_codes(left_out))
+    twins: dict[str, str] = {}
+    for c in sorted(want):
+        if _twin_kind(c) not in TWIN_KINDS or not desc.get(c):
+            continue
+        for t in _by_description().get((_twin_kind(c), desc[c]), ()):
+            if t not in want and t not in dropped:
+                twins.setdefault(t, c)
+    if not twins:
+        return []
+    shown = "; ".join(f"{t} (same description as {c}: '{desc[c]}')" for t, c in sorted(twins.items())[:SHOW])
+    return [f"codes with the same description as codes of the set: {shown}. Add each one the answer counts, or list "
+            "it in left_out with the reason"]
+
+
 def conformance_problems(config_yaml: str, resolved: dict[str, list[str]],
                          left_out: dict[str, list[str]] | None = None) -> list[str]:
     """For each resolved code set and each kind of code in it: some predicate, alone or as an ``or()`` of
@@ -236,10 +278,13 @@ def _stats() -> dict[str, dict]:
     return {r["code"]: r for r in vocab.select("code", "n_numeric", "value_min").iter_rows(named=True)}
 
 
-def vacuous_bound_problems(config_yaml: str) -> list[str]:
+def vacuous_bound_problems(config_yaml: str, *, aces_flag_default: bool = False) -> list[str]:
     """A ``value_min`` of 0 or less (and no ``value_max``) that every recorded demo value of the predicate's codes
-    passes only drops results without a numeric value. An omitted ``value_min_inclusive`` is strict, as in ACES
-    0.8.2."""
+    passes only drops results without a numeric value.
+
+    ``aces_flag_default``: an omitted ``value_min_inclusive`` is strict, as in ACES 0.8.2 (the multi-agent systems,
+    r3). The default keeps r2's reading (an omitted flag is inclusive) for the single agent's finish check, whose
+    code path stays as it was in r2's held-out run."""
     stats = _stats()
     pm = predicate_matches(config_yaml)
     out = []
@@ -249,7 +294,8 @@ def vacuous_bound_problems(config_yaml: str) -> list[str]:
         lo = p.get("value_min")
         if not isinstance(lo, (int, float)) or isinstance(lo, bool) or lo > 0:
             continue
-        inclusive = p.get("value_min_inclusive") is True
+        inclusive = (p.get("value_min_inclusive") is True if aces_flag_default
+                     else bool(p.get("value_min_inclusive", True)))
         vals = [stats[c]["value_min"] for c in pm.get(name, set())
                 if c in stats and (stats[c]["n_numeric"] or 0) > 0 and stats[c]["value_min"] is not None]
         if vals and (lo < min(vals) or (lo == min(vals) and inclusive)):
@@ -257,6 +303,42 @@ def vacuous_bound_problems(config_yaml: str) -> list[str]:
                        "only effect is to drop results without a numeric value. A measurement is the code alone "
                        "(guide section 3, item 10); remove the bound unless the spec asks for numeric results")
     return out
+
+
+def strippable_bounds(config_yaml: str) -> list[str]:
+    """Predicates whose ``value_min`` is vacuous in the sense of ``vacuous_bound_problems`` and whose codes have no
+    negative value in the demo data, so the bound is vacuous on any data: a quantity that is never negative (r3: the
+    multi-agent implementer's vacuous bounds are removed by code; a negative bound on a quantity that can be negative,
+    such as a base excess, may be a real threshold and is left alone)."""
+    stats = _stats()
+    pm = predicate_matches(config_yaml)
+    flagged = {m.group(1) for p in vacuous_bound_problems(config_yaml, aces_flag_default=True)
+               if (m := re.match(r"predicate `([^`]+)`", p))}
+    out = []
+    for name in sorted(flagged):
+        vals = [stats[c]["value_min"] for c in pm.get(name, set())
+                if c in stats and (stats[c]["n_numeric"] or 0) > 0 and stats[c]["value_min"] is not None]
+        if vals and min(vals) >= 0:
+            out.append(name)
+    return out
+
+
+def strip_value_min(config_yaml: str, names: list[str]) -> str:
+    """The config with ``value_min`` (and its inclusive flag) removed from the named predicates."""
+    try:
+        cfg = yaml.safe_load(config_yaml)
+    except yaml.YAMLError:
+        return config_yaml
+    preds = cfg.get("predicates") if isinstance(cfg, dict) else None
+    if not isinstance(preds, dict):
+        return config_yaml
+    changed = False
+    for key, p in preds.items():
+        if str(key) in names and isinstance(p, dict) and "value_min" in p:
+            p.pop("value_min")
+            p.pop("value_min_inclusive", None)
+            changed = True
+    return yaml.safe_dump(cfg, sort_keys=False) if changed else config_yaml
 
 
 def never_matches_problems(config_yaml: str) -> list[str]:
@@ -279,5 +361,6 @@ def never_matches_problems(config_yaml: str) -> list[str]:
 def lint(config_yaml: str, resolved: dict[str, list[str]] | None = None,
          left_out: dict[str, list[str]] | None = None) -> list[str]:
     """Every lint, for the multi-agent implementer."""
-    return (conformance_problems(config_yaml, resolved or {}, left_out) + vacuous_bound_problems(config_yaml)
+    return (conformance_problems(config_yaml, resolved or {}, left_out)
+            + vacuous_bound_problems(config_yaml, aces_flag_default=True)
             + never_matches_problems(config_yaml))

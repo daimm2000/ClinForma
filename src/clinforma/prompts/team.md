@@ -22,4 +22,5 @@ knows which one they mean. Never ask about what the request states. Every questi
 key and carries two alternatives, a concrete example patient (exact codes and times) and that patient's
 outcome under each alternative; the outcomes must differ. For a key you ask about, still give the
 usual definition as its value: it stands if the user has no preference (not "pending", and not the other
-alternative).
+alternative). The exception is a restriction of the cohort that is not a usual exclusion: when the user has no
+preference, code leaves it out, and the question's example patient stays in the cohort.

@@ -280,9 +280,10 @@ def test_no_preference_answers_carry_no_example_patient():
     q = QuestionDraft.model_validate(QUESTION)
     desk = SimpleNamespace(asked=[AskedQuestion(draft=q, asked_by="planner", answer=NO_PREFERENCE),
                                   AskedQuestion(draft=q, asked_by="planner", answer="Day 30 counts.")])
-    text = answered_examples_text(SimpleNamespace(desk=desk))
+    state = SimpleNamespace(meta={})
+    text = answered_examples_text(SimpleNamespace(desk=desk, state=state))
     assert text.count("## Question") == 1 and text.startswith("## Question 2 [outcome.boundary]")
-    assert answered_examples_text(SimpleNamespace(desk=SimpleNamespace(asked=desk.asked[:1]))) == ""
+    assert answered_examples_text(SimpleNamespace(desk=SimpleNamespace(asked=desk.asked[:1]), state=state)) == ""
 
 
 def test_shared_reference_reads_age_bounds_and_key_names_from_the_request():

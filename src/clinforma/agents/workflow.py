@@ -14,6 +14,7 @@ Both stop when all audit patients pass, after ``max_repair_rounds`` rounds, or a
 
 from __future__ import annotations
 
+import re
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -28,11 +29,12 @@ from clinforma.agents.schemas import (
     Concept,
     ImplementerOut,
     ProposalOut,
+    QuestionDraft,
     ResolveOut,
     ReviewOut,
     TriageOut,
 )
-from clinforma.agents import codesets
+from clinforma.agents import codesets, grounding, team_checks
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
 from clinforma.audit import AuditReport, run_audit
 from clinforma.llm import LLMValidationError
@@ -60,7 +62,8 @@ def sys_prompt(role_file: str, *, guides: tuple[str, ...] = prompts.FULL_GUIDE, 
     role = prompts.load(role_file)
     for k, v in (repl or {}).items():
         role = role.replace(k, v)
-    return "\n\n".join([prompts.load("team"), role] + [prompts.load(g) for g in guides] + [prompts.keys_text()])
+    return "\n\n".join([prompts.load("team"), role] + [prompts.load(g) for g in guides]
+                       + [prompts.load("team_conventions"), prompts.keys_text()])
 
 
 def _key_order(key: str) -> tuple:
@@ -101,14 +104,18 @@ def answered_examples_text(ctx: Context) -> str:
     auditor, who turns each into a test patient with the rows the answer implies."""
     parts = []
     for i, q in enumerate(ctx.desk.asked, 1):
-        if q.answer.strip() == NO_PREFERENCE:
-            continue
         d = q.draft
+        answer = q.answer
+        if answer.strip() == NO_PREFERENCE:
+            kept = ctx.state.meta.get("no_preference_kept", {}).get(d.key)
+            if kept is None:
+                continue
+            answer = f"no preference, so the usual default holds and the patient stays in: {kept}"
         parts.append(f"## Question {i} [{d.key}]: {d.question}\n"
                      f"  alternative 1: {d.alternatives[0]} (the patient: {d.outcomes[0]})\n"
                      f"  alternative 2: {d.alternatives[1]} (the patient: {d.outcomes[1]})\n"
                      f"  example patient: {d.patient.note}\n  events:\n{events_text(d.patient.events)}\n"
-                     f"  the user's answer: {q.answer}")
+                     f"  the user's answer: {answer}")
     return "\n\n".join(parts)
 
 
@@ -164,10 +171,45 @@ def apply_proposal(ctx: Context, prop: ProposalOut, by: str) -> list[str]:
     return ignored
 
 
-def apply_answer(ctx: Context, key: str, question: str, answer: str, by: str) -> None:
+# r3: a "No preference" answer to one of these restrictions takes the guide's or the team's usual default, under
+# which the question's example patient stays in: a sample without a measurement stays in (team conventions), and
+# hospice, transfer and against-advice discharges stay in (aces_guide section 5). A whitelist, not a reading of the
+# key's or question's words: every other key keeps r2's rule (the proposer's value stands).
+def keep_rule_applies(key: str) -> bool:
+    family, _, name = key.rpartition(".")
+    words = set(name.split("_"))
+    if family == "cohort.inclusion":
+        return "measured" in words
+    if family == "cohort.exclusion":
+        return bool(words & {"hospice", "transfer", "ama"}) or "against_advice" in name
+    return False
+
+
+def kept_alternative(draft: QuestionDraft | None) -> int | None:
+    """For a whitelisted restriction (``keep_rule_applies``): the alternative (0 or 1) that keeps the question's
+    example patient in the cohort; None when the rule does not apply."""
+    if draft is None or not keep_rule_applies(draft.key):
+        return None
+    out = draft.outcomes
+    if (out[0] == "excluded") == (out[1] == "excluded"):
+        return None
+    return 1 if out[0] == "excluded" else 0
+
+
+def apply_answer(ctx: Context, key: str, question: str, answer: str, by: str,
+                 draft: QuestionDraft | None = None) -> None:
     with ctx.lock:
         spec = ctx.state.spec
-        if answer.strip() == NO_PREFERENCE:
+        before = spec.get(key)
+        keep = (kept_alternative(draft) if answer.strip() == NO_PREFERENCE
+                and (before is None or before.source != FieldSource.REQUEST) else None)
+        if keep is not None:
+            spec.set(key, draft.alternatives[keep], status=FieldStatus.CONFIRMED, source=FieldSource.DEFAULT,
+                     decided_by="code", rationale="asked; the user has no preference, so the usual default holds: "
+                                                  "the example patient stays in the cohort")
+            ctx.state.meta.setdefault("no_preference_kept", {})[key] = draft.alternatives[keep]
+            ctx.trace.event("no_preference_kept", key=key, value=draft.alternatives[keep])
+        elif answer.strip() == NO_PREFERENCE:
             f = spec.ensure(key, owner=by)
             f.status = FieldStatus.CONFIRMED
             f.rationale = (f.rationale + " " if f.rationale else "") + "(asked; the user has no preference)"
@@ -226,7 +268,7 @@ def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
         answer, _err = ctx.desk.ask(q, by)
         if answer is None:
             continue
-        apply_answer(ctx, q.key, q.question, answer, by)
+        apply_answer(ctx, q.key, q.question, answer, by, draft=q)
         n += 1
         ctx.sync()  # checkpoint after every answer (the demo UI reads it)
     ctx.sync()
@@ -445,6 +487,7 @@ def _resolve(ctx: Context, prof: Profile, keys: list[str]) -> int:
         errs = [] if sorted(got) == sorted(keys) else [f"give exactly one code set for each of: {', '.join(keys)}"]
         for c in o.code_sets:
             errs += [f"{c.key}: {e}" for e in codesets.entry_problems(c.codes)] if c.codes else [f"{c.key}: no codes"]
+            errs += [f"{c.key}: {e}" for e in codesets.twin_problems(c.codes, c.left_out)]
         return errs
 
     res = ctx.llm.tool_loop(prof.role, system, task, [lookup_tool(ctx)], ResolveOut, max_steps=RESOLVE_STEPS,
@@ -469,22 +512,81 @@ def _resolve(ctx: Context, prof: Profile, keys: list[str]) -> int:
     return n
 
 
-LINT_NOTE = ("Code checked your config against the codes that implement the user's answers (listed in the spec "
-             "under their keys) and against the demo data. These checks are advice: a predicate that serves another "
-             "field, such as a broader outcome or a stay end, may match other codes. If your config is right, "
-             "return it unchanged.")
+ADVICE_NOTE = ("Code checked your config against the codes that implement the user's answers (listed in the spec "
+               "under their keys), against the demo data and at the trigger's minute. These checks are advice: a "
+               "predicate that serves another field, such as a broader outcome or a stay end, may match other codes. "
+               "If your config is right, return it unchanged.")
+STRICT_NOTE = ("Code checked the windows of your config. Change a flagged construct, or keep it only if the request or "
+               "a user's answer requires it: then put those words in `kept`, copied exactly, with the window they "
+               "are about (code finds the words).")
+RESHOW_NOTE = ("You kept these without words of the request or of a user's answer that code found there. Change the "
+               "config, or put those words in `kept`:")
+# r3: words that ask for numeric results, which justify a value bound that every recorded value passes
+NUMERIC_WORDS = re.compile(r"\b(numeric|numerical|non-?numeric|quantitative)\b")
+
+
+def _answers(ctx: Context) -> list[str]:
+    return [q.answer for q in ctx.desk.asked if q.answer.strip() != NO_PREFERENCE]
+
+
+def _numeric(words: list[str]) -> bool:
+    return any(NUMERIC_WORDS.search((w or "").lower()) for w in words)
+
+
+def _justified(problem: str, kept: list, words: list[str]) -> bool:
+    """A check kept with words that code finds in the request or an answer, about a window the check names."""
+    names = re.findall(r"`([^`]+)`", problem)
+    for k in kept:
+        if not grounding.quote_found(k.quote, words):
+            continue
+        if not names or any(n in k.check for n in names):
+            return True
+    return False
+
+
+def config_checks(ctx: Context, config: str, kept: list) -> tuple[list[str], list[str]]:
+    """(advice, strict) for a config that runs. Advice: the code-set lints and team_checks' advice. Strict:
+    team_checks' strict checks that ``kept`` does not justify with words of the request or an answer."""
+    words = [ctx.state.request] + _answers(ctx)
+    removed = set() if _numeric(words) else set(codesets.strippable_bounds(config))   # settle_bounds removes these
+    vacuous = [] if _numeric(words) else [p for p in codesets.vacuous_bound_problems(config, aces_flag_default=True)
+                                          if re.match(r"predicate `([^`]+)`", p).group(1) not in removed]
+    advice = (codesets.conformance_problems(config, resolved_codes(ctx), resolved_left_out(ctx)) + vacuous
+              + codesets.never_matches_problems(config) + team_checks.advice_problems(config, words))
+    strict = team_checks.strict_problems(config)
+    return advice, [p for p in strict if not _justified(p, kept, words)]
+
+
+def settle_bounds(ctx: Context, config: str) -> str:
+    """A value bound that every recorded value passes only drops results without a number (aces_guide section 3,
+    item 10). Unless the request or an answer asks for numeric results, code removes it (r3: a config edit of its
+    own, traced ``bound_removed``), if the config still runs; the audit then runs on the edited config."""
+    if _numeric([ctx.state.request] + _answers(ctx)):
+        return config
+    names = codesets.strippable_bounds(config)
+    stripped = codesets.strip_value_min(config, names) if names else config
+    if stripped == config:
+        return config
+    demo = run_on_demo(ctx, stripped, "code", "vacuous value bound removed")
+    if not demo.get("ok"):
+        return config
+    ctx.trace.event("bound_removed", by="code", version=len(ctx.state.configs), predicates=names)
+    ctx.sync()
+    return stripped
 
 
 def node_implement(ctx: Context, problem: str | None = None, prev: str | None = None) -> str | None:
     """Write (or repair) the config; retry until it runs on the demo data (at most IMPLEMENT_ATTEMPTS calls).
 
-    A config that runs is checked by the code-set lints. A lint message is shown once per run (kept in
-    ``state.meta``), after the problem being repaired, and the implementer may keep its config. If a rewrite made
-    after a lint does not run, the last config that ran is returned (trace ``lint_reverted``)."""
+    A config that runs is checked by code (``config_checks``). Each check is shown once per run (kept in
+    ``state.meta``), after the problem being repaired; a strict check kept without words of the request or an answer
+    is shown once more. If a rewrite made after a check does not run, the last config that ran is returned (trace
+    ``lint_reverted``). The config returned passes through ``settle_bounds``."""
     config, last_ok, linted = prev, None, False
     task = problem
     with ctx.lock:
         shown = ctx.state.meta.setdefault("lint_shown", [])
+        reshown = ctx.state.meta.setdefault("lint_reshown", [])
     for attempt in range(IMPLEMENT_ATTEMPTS):
         repairing = prev is not None
         prompt = base_prompt(ctx, "Spec")
@@ -493,27 +595,40 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
         out = ctx.llm.structured("implementer", sys_prompt("implementer_fix" if repairing else "implementer"),
                                  prompt, ImplementerOut)
         demo = run_on_demo(ctx, out.config_yaml, "implementer", "repair" if repairing else "draft")
-        ctx.trace.event("config", by="implementer", version=len(ctx.state.configs), demo=demo, notes=out.notes)
+        ctx.trace.event("config", by="implementer", version=len(ctx.state.configs), demo=demo, notes=out.notes,
+                        kept=[k.model_dump() for k in out.kept])
         ctx.sync()
         config = out.config_yaml
         if demo.get("ok"):
             last_ok = config
-            new = [p for p in codesets.lint(config, resolved_codes(ctx), resolved_left_out(ctx)) if p not in shown]
-            if not new or attempt == IMPLEMENT_ATTEMPTS - 1:
-                return config
+            advice, strict = config_checks(ctx, config, out.kept)
+            new = [p for p in advice + strict if p not in shown]
+            again = [p for p in strict if p in shown and p not in reshown]
+            if not (new or again) or attempt == IMPLEMENT_ATTEMPTS - 1:
+                return settle_bounds(ctx, config)
             with ctx.lock:
                 shown.extend(new)
-            ctx.trace.event("lint", by="code", version=len(ctx.state.configs), problems=new)
+                reshown.extend(again)
+            ctx.trace.event("lint", by="code", version=len(ctx.state.configs), problems=new, again=again)
             linted = True
-            lint_text = LINT_NOTE + "\n" + "\n".join(f"- {p}" for p in new)
-            prev, problem = config, (f"{task}\n\n{lint_text}" if task else lint_text)
+            new_advice = [p for p in new if p in advice]
+            new_strict = [p for p in new if p not in advice]
+            parts = []
+            if new_advice:
+                parts.append(ADVICE_NOTE + "\n" + "\n".join(f"- {p}" for p in new_advice))
+            if new_strict:
+                parts.append(STRICT_NOTE + "\n" + "\n".join(f"- {p}" for p in new_strict))
+            if again:
+                parts.append(RESHOW_NOTE + "\n" + "\n".join(f"- {p}" for p in again))
+            text = "\n\n".join(parts)
+            prev, problem = config, (f"{task}\n\n{text}" if task else text)
             continue
         prev, problem = config, f"ACES error on the demo data:\n{demo.get('error')}"
         if task:
             problem += f"\n\nThe problem this config was meant to fix:\n{task}"
     if linted and last_ok is not None and last_ok != config:
         ctx.trace.event("lint_reverted", by="code", version=len(ctx.state.configs))
-        return last_ok
+        return settle_bounds(ctx, last_ok)
     return config
 
 
