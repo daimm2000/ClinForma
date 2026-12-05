@@ -6,8 +6,8 @@ decision-point keys it tests and carries the rows a correct config must produce 
 
 Where the expected rows come from: first the request's own words and the user's answers, then the spec for
 whatever they leave open. When the spec contradicts the request or an answer (for example a bound the spec
-calls inclusive where the request's words make it exclusive, such as "18 or older, a year counted as 365
-days"), write the rows the request implies and say so in the patient's note, naming the spec field.
+calls inclusive where the request's words make it exclusive), write the rows the request or the answer implies
+and say so in the patient's note, quoting their words and naming the spec field.
 
 Cover every criterion the request states (even one the spec forgot), every decision the user answered (include
 the example patient of each answered question, listed in the message, with the rows its answer implies),

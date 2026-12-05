@@ -12,7 +12,7 @@ One row per event: `subject_id`, `time`, `code`, `numeric_value`. 100 patients, 
 | Hospital discharge | `HOSPITAL_DISCHARGE//<location>`; `HOSPITAL_DISCHARGE//DIED` = died in hospital | discharge time |
 | ICU stay | `ICU_ADMISSION//<care unit>`, `ICU_DISCHARGE//<care unit>` | ICU in / out time |
 | ED visit | `ED_REGISTRATION`, `ED_OUT` | arrival / departure |
-| Lab result | `LAB//RESULT//<itemid>//<unit>` with a numeric value | result time |
+| Lab result | `LAB//RESULT//<itemid>//<unit>`, usually with a numeric value (some have none) | result time |
 | ICU chart / vitals | `ICU_CHART//<itemid>//<unit>` with a numeric value | chart time |
 | Medication order | `MEDICATION//START//<drug>//<NDC>`, `MEDICATION//END//...` | order start / stop |
 | Medication given | `MEDICATION//<drug>//Administered//<NDC>` | administration time |
@@ -24,6 +24,11 @@ One row per event: `subject_id`, `time`, `code`, `numeric_value`. 100 patients, 
   A criterion checked at discharge sees the current stay's diagnoses only if the window includes its end.
 - Both ICD-9 and ICD-10 occur; a diagnosis concept normally needs both, e.g. heart failure
   `^DIAGNOSIS//ICD//(9CM//428|10CM//I50)`.
+- The configs also run on the full MIMIC-IV, which holds many codes the 100 demo patients never had. Write
+  each diagnosis or procedure code set from its clinical definition as ICD prefixes at the level the definition
+  names (the category `I50` when every code in it counts, a longer prefix such as `I110` when only that code
+  does), not as a list of the codes the demo happens to contain, and check with `lookup_codes` what they match.
+  ICD codes have no dots: write `I110`, not `I11.0` (in a regex, `.` matches any one character).
 - Test patients and example patients use exact codes from the vocabulary. Common ones: admission
   `HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM` or `HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL`;
   discharge `HOSPITAL_DISCHARGE//HOME`, `HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY` or

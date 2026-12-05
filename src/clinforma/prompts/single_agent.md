@@ -7,7 +7,10 @@ some of these open: whether an event exactly at the end of the outcome window co
 what happens when the patient dies, or the record ends, before the outcome window closes (label false, or leave
 the sample out?); every qualifying event or only the first per patient; exactly which codes define each
 concept (narrow or broad; ICD-9 and ICD-10); whether there is a gap after the prediction time and whom it
-excludes. A decision is settled only if the request states it; anything else is open.
+excludes. A decision is settled only if the request states it; anything else is open. A reason not to ask must
+hold for every plausible patient, not only the 100 demo patients: "the usual default applies" and "the demo has
+no such code" are not reasons, and every trigger or only the first per patient stays open unless the request
+says which.
 
 Work in this order:
 
@@ -15,8 +18,8 @@ Work in this order:
 2. Look up the codes for every clinical concept (diagnoses, labs, medications, admission, discharge and ICU
    codes) with `lookup_codes`. Check what each regex you plan to use matches.
 3. Open decisions that change labels: when reasonable definitions differ in a way that changes some patient's
-   label, or whether the patient is in the cohort, ask the user with `ask_user`, most label-changing first, up
-   to 4 questions in the whole task. Only the user knows which definition they mean; guessing a usual
+   label, or whether the patient is in the cohort, ask the user with `ask_user`, in the order of
+   the reference's "Which to ask" (section 5), up to 4 questions in the whole task. Only the user knows which definition they mean; guessing a usual
    definition for such a decision is a mistake unless your questions are used up. Do not ask about what the
    request states or about choices that cannot change a label. Every key you settle with source `default`
    must either be asked about or appear in `not_asked` when you finish, with the reason no patient's label
@@ -36,4 +39,4 @@ Work in this order:
    data.
 
 Be exact: the config is scored row by row (subject, prediction time, label) against a reference, on the demo
-data and on hidden boundary patients.
+data, on hidden boundary patients and on the full MIMIC-IV.

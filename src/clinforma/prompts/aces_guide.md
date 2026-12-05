@@ -48,7 +48,8 @@ and `value_min_inclusive` / `value_max_inclusive` (e.g. creatinine above 1.3:
 `expr: or(a, b)` or `expr: and(a, b)`, one level only; for `or(a, and(b, c))` define `b_and_c` first.
 `_ANY_EVENT` is built in (any event).
 
-**Trigger.** One predicate. Every event of it starts a candidate sample (one row per trigger event).
+**Trigger.** One predicate. Every event of it starts a candidate sample (one row per trigger event; two in the
+same minute give one row).
 
 **Windows.** Bounds are `trigger`, `<window>.start` / `<window>.end`, the window's other bound plus or minus a
 duration (`start + 30d`, `end - 6570d`, `trigger + 24h`), `start -> <predicate>` (up to the next event of the
@@ -63,28 +64,26 @@ line, exactly as above (flow style such as `has: {death: (None, 0)}` breaks).
 
 | Decision | ACES pattern |
 |---|---|
-| Predict at discharge of each stay | `index_stay` window `start: trigger`, `end: start -> discharge`, `index_timestamp: end` |
-| Predict N hours after the trigger | `input` window `start: null`, `end: trigger + 24h`, `index_timestamp: end` |
+| Predict at discharge of each stay | trigger on the admission; `index_stay` window `start: trigger`, `end: start -> discharge`, `index_timestamp: end` (a trigger on the discharge itself gives other rows where stays overlap, where a stay starts in the minute the previous one ends, or where a discharge has no admission before it) |
+| Predict N hours after the trigger | `input` window `start: null`, `end: trigger + 24h`, `index_timestamp: end`; a `has` on it covers the whole record up to then (for the stay's first 24 hours use a window `start: trigger`) |
 | Only the first trigger per patient | window `start: null`, `end: trigger`, `start_inclusive: True`, `end_inclusive: False`, `has: <trigger predicate>: (None, 0)` |
 | Age N or older at the trigger | window `start: end - <N x 365>d` (18: `6570d`), `end: trigger`, `end_inclusive: True`, `has: birth: (None, 0)`; `start_inclusive` decides a birth exactly N x 365 days before (see "Age at a boundary" below) |
-| Prior / current diagnosis | window ending at the trigger (earlier stays only) or at `index_stay.end` (includes this stay), `has: dx: (1, None)` |
+| Prior / current diagnosis | window `start: null` ending at the trigger (earlier stays only) or at `index_stay.end` with `end_inclusive: True` (includes this stay, whose diagnoses carry its discharge time), `has: dx: (1, None)` |
 | Exclusion during the stay or a gap | `has: <predicate>: (None, 0)` on the window that covers that period |
-| Gap after the prediction time | window `start: trigger` (or `input.end`), `end: start + 48h`, with the exclusions as `has` |
+| Gap after the prediction time | window `start: trigger`, `end: start + 48h` (prediction at 24 h plus a 24 h gap), `start_inclusive: False`, with the exclusions as `has`; it also leaves out stays that end before the prediction time (`start: input.end` would not). A window from the trigger with `start_inclusive: True` holds the trigger event itself, so `has: <trigger predicate>: (None, 0)` there drops every sample |
 | Outcome within N days | `target` window `start: <prediction window>.end`, `end: start + Nd`, `start_inclusive: False`, `label: <event>` |
 | Day-N boundary | `end_inclusive: True` (an event exactly at day N counts) or `False` (it does not) |
-| Outcome until a stay ends | `end: start -> <discharge predicate>`; for "until ICU discharge or death" define `or(icu_discharge, death)` |
+| Outcome until a stay ends | `end: start -> <discharge predicate>`, `end_inclusive: True`; for "until ICU discharge or death" define `or(icu_discharge, death)` (with `end_inclusive: False` the death that ends the window does not count) |
 | Death during the outcome window: exclude | `has: death: (None, 0)` on the target window |
 | Record ends before the window closes | default: label false. To exclude such samples add `followup`: `start: target.end`, `end: null`, `start_inclusive: False`, `end_inclusive: True`, `has: _ANY_EVENT: (1, None)` (this also drops positives whose record ends before day N) |
-| Lab above / below a threshold | predicate with `value_min` / `value_max`; the inclusive flags decide whether the cut-off itself counts |
+| Lab above / below a threshold | predicate with `value_min` / `value_max`; the inclusive flags decide whether the cut-off itself counts (an omitted flag means it does not) |
 
 **Age at a boundary.** `MEDS_BIRTH` is Jan 1 00:00 of the birth year, so a patient born exactly N x 365 days
-before the trigger sits right on the age-N boundary. When the request counts a year as 365 days (for example
-"18 or older, a year counted as 365 days from the recorded birth date"), that patient is exactly N: "N or
-older" includes them (`start_inclusive: False`, no birth in `(trigger - N x 365d, trigger]`) and "older than
-N" leaves them out (`start_inclusive: True`). When the request does not say how a year is counted, this
-boundary is an open decision (`cohort.inclusion.<name>`); the usual default is `start_inclusive: True` (N x
-365 days is a little less than N calendar years, so the patient is not yet N). Read the request's own words
-for every bound before using a pattern from this table.
+before the trigger sits right on the age-N boundary. Use `start_inclusive: True` (that patient is left out: N x
+365 days is a little less than N calendar years), except when the request itself counts a year as 365 days and
+says "N or older": that patient is then exactly N and included (`start_inclusive: False`, no birth in
+`(trigger - N x 365d, trigger]`). This follows from the request's words (source `request`); it is not a
+question for the user. Read the request's own words for every bound before using a pattern from this table.
 
 **Request wording and the inclusive flags.** Each phrase fixes one flag; follow the request's words, not a
 pattern's default.
@@ -97,8 +96,8 @@ pattern's default.
   at the discharge has `start_inclusive: True`.
 - "exactly 30 days after discharge still counts": `end_inclusive: True`; "within 30 days" alone leaves the
   day-30 bound open (`outcome.boundary`).
-- "between 140 and 400": whether 140 and 400 themselves are in range is open unless the request says
-  "inclusive", "at least" or "above".
+- "between A and B": whether A and B themselves are in range is an open decision unless the request settles each
+  end ("inclusive"; "at least" and "at most" include the number, "above" and "below" leave it out).
 
 ## 3. Traps (verified on this data)
 
@@ -116,16 +115,24 @@ pattern's default.
    would set the label.
 9. A `has` constraint the spec does not state (for example "no new admission inside the outcome window")
    silently drops samples on the full data, where such records are common. Add one only when the spec
-   asks for it.
+   asks for it or section 5 gives it as a usual default (a prediction at discharge leaves out stays that end
+   in death in the hospital).
+10. Some lab results have no numeric value (text such as "NEG", or nothing). A predicate with `value_min` or
+   `value_max` never matches them; a predicate on the code alone does. "At least one lactate measured" is the
+   code alone, `(1, None)`; "every lactate below 2" is no result at or above 2, `(None, 0)`, not "at least one
+   result below 2"; `(None, 0)` also keeps a sample with no result at all, so add the code's `(1, None)` when a
+   measurement is required.
 
 ## 4. Test patients
 
-A test patient is a short synthetic timeline (8-15 events) built to sit on one decision boundary, for example a
+A test patient is a short synthetic timeline (4-15 events) built to sit on one decision boundary, for example a
 readmission exactly 30 days after discharge, a death 1 minute inside the gap, or a patient who turns 18 in the
 admission year. Include `MEDS_BIRTH` (time `YYYY-01-01 00:00`) so age criteria can be checked, use exact codes,
 and keep patients independent. The expected rows are one `(prediction_time, label)` pair per sample the config
-must produce for that patient, or `[]` if the patient must be excluded. Prediction times must be exact to the
-minute (for example the discharge time, or ICU admission + 24 h).
+must produce for that patient, or `[]` if the patient must be excluded; a sample that any criterion or answer
+leaves out has no row, whatever its outcome would have been. Prediction times must be exact to the
+minute (for example the discharge time, or ICU admission + 24 h). Keep another stay's events off the minute of a
+trigger or window bound unless the decision is about them: events of one minute are merged (trap 2).
 
 ## 5. Decisions requests usually leave open, and the usual defaults
 
@@ -136,38 +143,23 @@ A request rarely settles these; each changes some patient's label or cohort memb
 - `outcome.boundary`: whether an event exactly at the end of the outcome window counts.
 - `outcome.censoring`: a death or record end before the window closes: a negative, or left out.
 - For an abnormal-lab outcome: whether a sample needs at least one measurement of the test in the outcome window
-  (without one it is left out rather than negative); whether an abnormal value at or before the prediction time
-  (in this stay or an earlier one) leaves the sample out; which specimen types count (serum or plasma, whole blood
-  from a blood gas, ICU chart); and whether the cut-off value itself is abnormal.
+  (without one it is left out rather than negative) [`cohort.inclusion.<name>`]; whether an abnormal value at or
+  before the prediction time (in this stay or an earlier one) leaves the sample out [`cohort.exclusion.<name>`];
+  which specimen types count (serum or plasma, whole blood from a blood gas, ICU chart) [`codes.<concept>`]; and
+  whether the cut-off value itself is abnormal [`codes.<concept>.threshold`].
 - Each concept's code set: narrow or broad.
 
-By kind of task, these are also usually open (the key to file a question under is in brackets):
-
-- A prediction at discharge with an outcome after it (readmission, death after discharge): whether stays
-  discharged to hospice (`HOSPITAL_DISCHARGE//HOSPICE`) [`cohort.exclusion.hospice`], transferred to another
-  acute-care hospital (`HOSPITAL_DISCHARGE//ACUTE HOSPITAL`: the outcome happens out of sight)
-  [`cohort.exclusion.transfer`] or discharged against medical advice (`HOSPITAL_DISCHARGE//AGAINST ADVICE`)
-  [`cohort.exclusion.against_advice`] stay in the cohort.
-- Readmission: which admissions count: any type, including elective or planned admissions and observation
-  stays, or only unplanned ones [`outcome.event`].
-- Death: which records count: `HOSPITAL_DISCHARGE//DIED`, `MEDS_DEATH`, or either; "dies in the ICU" and "dies
-  in the hospital" differ [`outcome.event`].
-- ICU stays: which care units count as an ICU (step-down and intermediate units are borderline), whenever an
-  ICU admission is the trigger, a criterion or the outcome [`codes.icu`].
-- Labs, also: whether results recorded without a unit count; whether every value or any value in a period must
-  be in a range; whether the range includes its ends [`codes.<concept>`, `cohort.inclusion.<name>`].
-- Diagnosis code sets, also: subtypes (type 1 or type 2 diabetes, ICD-9 fifth digits), combination codes,
-  related conditions that are not the concept itself, and which stays' diagnoses count: this stay, earlier
-  stays only, or within a look-back such as 365 days [`codes.<concept>`, `cohort.inclusion.<name>`].
-- A criterion the request names as a group ("limited life expectancy", "chronic disease"): which conditions
-  belong to it, their code sets and their look-back [`cohort.exclusion.<name>` with the request's words].
-
 Which to ask: a decision changes labels when some plausible patient is labelled or kept differently under its
-two readings. Ask about those that the request leaves open, most patients affected first: the outcome's
-definition and code set, then exclusions and inclusions that remove many stays, then code-set borderlines.
+two readings. Of those the request leaves open, ask first about the outcome's definition and code set, the code
+set of the concept that defines the cohort, and criteria that remove many stays (for a lab outcome: an abnormal
+value up to the prediction time, no measurement in the outcome window; for a prediction during a stay: stays
+that end early, `timing.gap`); then every trigger or only the first, the window's end, and a death or record
+end inside the outcome window; then exclusions of small groups of stays and other
+borderline codes. While questions remain, a default on any of these is a guess.
 
 Usual defaults when nothing settles a decision: every trigger is a sample; no gap; the outcome window ends
 inclusively; a death or record end before the window closes leaves a negative label; a prediction at hospital
 discharge leaves out stays that end in death in the hospital (`cohort.exclusion.in_hospital_death`); hospice,
 transfer and against-advice discharges stay in; a readmission is any new admission; a death is either record;
-every ICU care unit counts; adults only when the request says adults.
+every ICU care unit counts; adults only when the request says adults. An answer that does not choose between a
+question's two alternatives settles only what it says; the rest takes the usual default.

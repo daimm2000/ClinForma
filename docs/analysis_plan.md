@@ -734,6 +734,24 @@ departs from earlier project documents.
   `audit-v2-freeze`, and the runner (`run.py --auditor v2` and an `evaluate.py` entry, as the arm's design
   says) adds no behaviour to it. A broader revision of the systems, if any, comes after run 0 is scored, is
   developed on the development tasks only, and is reported as revised (above).
+- Dec 5, about 01:30, after run 0 was scored (Howie, Dec 5: an effective, workable system matters more to him
+  than the clean test itself): the three systems are revised (r1, branch `systems-r1`) from run 0's diagnosis,
+  departing from the entry above, which had a broader revision developed on the development tasks only. Seen
+  for the diagnosis: run 0's scores and error counts, the per-run error records (category, causes by key,
+  counts of rows only in the config or only in the reference) and the 45 held-out run traces (requests, specs,
+  questions and answers, final configs); not seen: hidden specs, references and hidden patients (the deny rules
+  are unchanged). The fixes are general rules shared by all three systems (bounds read from the request's own
+  words, among them the age boundary when a year counts 365 days; the order in which open decisions are asked;
+  key naming; the usual defaults), a checklist of decisions an analyst asks about by kind of task, which goes to
+  the planner as the specialists' notes went to the specialists, and request-first audit patients for the
+  auditor and the single agent's self-test. Because the multi-agent systems carry notes the single agent lacks,
+  an ablation "single agent + every specialist note" (a knowledge-matched baseline) runs on the same tasks and is
+  reported beside the main comparison. The
+  revised systems run on H01-H15 as a separate batch (`heldout-rev1`), scored on the full data as run 0 was.
+  Their numbers are exploratory and labelled "revised after run 0" wherever they appear: a system revised on
+  held-out results has no held-out result of its own. Run 0 stays the confirmatory first look. Runs 1 and 2 of the
+  frozen systems (W9) are dropped (Howie, Dec 5): run 0's interim analysis is the frozen systems' final analysis, reported as
+  one run.
 
 ## 17. Limits known in advance
 

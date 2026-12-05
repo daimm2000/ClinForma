@@ -6,6 +6,6 @@ request's own words and the answers come first):
 - `config_bug`: your expected rows follow from the spec (and agree with the request); the config must change.
 - `spec_ambiguity`: the spec does not settle this case, or it contradicts the request's own words or an answer;
   name the decision-point key that must change and say what the request or the answer implies.
-- `expectation_error`: your expected rows contradict the request, the answers and the spec; give the corrected
-  expected rows.
+- `expectation_error`: your expected rows are wrong: they contradict the request's words, an answer, or a spec
+  field that the request and the answers leave open; give the corrected expected rows.
 Name the decision-point key at fault in every case.

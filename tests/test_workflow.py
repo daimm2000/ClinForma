@@ -228,15 +228,22 @@ def test_no_preference_answers_carry_no_example_patient():
 
 
 def test_shared_reference_reads_age_bounds_and_key_names_from_the_request():
-    """Revision r1: the age pattern follows the request's year rule, and parametric keys use the short core word."""
+    """Revision r1: the age bound follows the request's year rule and is not a question; parametric keys use the
+    fewest plain words. The checklist of discharge groups and outcome records is the planner's (as the specialists'
+    notes always were), while the usual defaults stay in the reference that every system reads."""
     from clinforma import prompts
 
     guide = prompts.load("aces_guide")
     assert "Age at a boundary" in guide and "(trigger - N x 365d, trigger]" in guide
+    assert "it is not a\nquestion for the user" in guide
     assert "both inclusive, `has: birth: (None, 0)`" not in guide
+    assert "By kind of task" not in guide and "Which to ask" in guide
     keys = prompts.keys_text()
-    assert "`cohort.exclusion.hospice`" in keys and "under `outcome.event`" in keys
-    planner = prompts.load("planner")
+    assert "under `outcome.event`" in keys and "`cohort.exclusion.hospice`" not in keys
+    planner = prompts.system_prompt("planner")
     assert "(admission - 6570 days, admission]" in planner
+    assert "`cohort.exclusion.hospice`" in planner and "`cohort.exclusion.transfer`" in planner
     single = prompts.system_prompt("single_agent")
-    assert "Age at a boundary" in single and "`cohort.exclusion.transfer`" in single
+    assert "Age at a boundary" in single and "the reference's \"Which to ask\"" in single
+    assert "`cohort.exclusion.transfer`" not in single and "HOSPITAL_DISCHARGE//HOSPICE" not in single
+    assert "hospice,\ntransfer and against-advice discharges stay in" in single

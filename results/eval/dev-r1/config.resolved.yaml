@@ -1,0 +1,52 @@
+name: dev-r1
+task_set: dev
+runs: 1
+workers: 2
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- single
+- fixed
+- adaptive
+started: '2026-12-05T00:10:14.680725'
+sessions:
+- started: '2026-12-05T00:10:14.680725'
+  ended: '2026-12-05T00:18:49.490968'
+  runs: 1
+  workers: 2
+  queued_first: 12
+  queued_reruns: 0
+  llm:
+    single:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    fixed:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    adaptive:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 6803577f52b48a8e2bbdb2be038f65b9c593eb2e
+  git_dirty: false
+  cache_dir: .cache/llm
+  cache_dir_from_env: false
+  cache_entries_start: 1248
+  heldout: false
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 12
+  first_attempts: 12
+  first_attempts_replaying_cache: 0
