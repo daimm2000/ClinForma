@@ -57,14 +57,14 @@ for Howie that are not part of the repo).
 
 ## 2. State (update this table)
 
-| Thing | State on Dec 4, 18:25 | Where |
+| Thing | State on Dec 4, 19:47 | Where |
 |---|---|---|
 | Systems | as run 0 will use them (revisions after run 0 allowed, §1 item 9) | tag `system-freeze` |
 | Authoring kit | final at `d546941`; no kit file changes before `heldout-freeze` | main |
-| Held-out set | **frozen** Dec 4, about 17:20, after an independent review inside the authoring session (W4 as changed): commit `0b0854a`, tag `heldout-freeze`, `MANIFEST.sha256` sha256 `0aa9326406df8cee02f3086eea567045b14159f8b4ac001a1c699e16df611d6b` (175 lines), 15 task folders, kit `d546941` | main, `eval/tasks/heldout/` (not read by this session before run 0 is scored) |
-| Analysis plan | amended on Dec 4 for full-data scoring, two clarifications of §9, no rigid freeze, the check against the proposal (the research question in two halves; when the adaptive graph helps), and at the freeze the independent review of the held-out set and the auditor v2 arm with its inclusion rule (§12, §16), then the v2 verdict (§16, Dec 4, 18:25); sha256 `dbdeb5e8c818b361f6ff1ad9ba61fabad0c8e4312dbdb29910179fcb07c82813` | main (merged at `108a166`) |
+| Held-out set | **frozen again** Dec 4, 19:34, after W5's correction: commit `8f19e09`, tag `heldout-freeze-2`, `MANIFEST.sha256` sha256 `f2241e5054fb85d52cabcb4b19eacdc2954829bae4f64a5bc2971d317afae4c9` (177 lines), 15 task folders, kit `d546941`. First frozen Dec 4, about 17:20, after an independent review inside the authoring session (W4 as changed): commit `0b0854a`, tag `heldout-freeze` (kept), sha256 `0aa9326406df…` (175 lines) | main, `eval/tasks/heldout/` (not read by this session before run 0 is scored) |
+| Analysis plan | amended on Dec 4 for full-data scoring, two clarifications of §9, no rigid freeze, the check against the proposal (the research question in two halves; when the adaptive graph helps), and at the freeze the independent review of the held-out set and the auditor v2 arm with its inclusion rule (§12, §16), then the v2 verdict (§16, Dec 4, 18:25), the held-out correction and Howie's choice A (§16, Dec 4, 19:35 and 19:45); sha256 `b1d347d2db8f25a0472f9298adfca55eb7dd3f14de93f5209555557d75832c1f` | main (merged at `108a166`) |
 | Evaluation code | **`eval-int`** (pushed): `eval-d` + `eval-b` (`fd8f49c`, with its review's fixes) + `full-score` + main, and `eval/fulldata.py` (the guard of W2c.1). W2c ran as one workflow (Dec 4, 02:45 to 06:10: packages A, B, C each implemented, reviewed and fixed) and is merged into `eval-int` with its 13 cross-package follow-ups: **`0981408`**, pushed, 997 tests pass. W2 done. W3 passed on it (Dec 4, 08:10). W6's merges tried on a copy of main: no conflict **Dec 4, afternoon:** item 14 (A-1 closed) merged: **`22f96f5`**, pushed, 1008 tests pass. G1 run with Opus (Fable has no quota today): 6 reviewers by area, 68 findings, 19 checked by 6 verifiers (none refuted; 3 still important, none of which changes what run 0 records; 2 runner items, rare but cheap, are to be fixed before run 0, and the small-count identity before W5). Fixes on branches `g1-runner`, `g1-analysis`, `g1-refcheck`, `g1-fullscore` and `adaptivity` (when the adaptive graph helps), each reviewed before it is merged. Dec 4, 16:40: `g1-fullscore` done (`65fbe50`, 1060 passed from a neutral path); round 2 of the other four running. |
-| Auditor v2 | design "go" (Dec 4, 16:50); inclusion rule fixed before validation; benched Dec 4, 18:03-18:15: **I1-I5 hold**; tag `audit-v2-freeze` (`e59aa69`) pushed 18:24, before run 0; joins after the talk (W7a step 4); V5 not run yet | branch `audit-v2` (pushed), `$WT/audit-v2` |
+| Auditor v2 | design "go" (Dec 4, 16:50); inclusion rule fixed before validation; benched Dec 4, 18:03-18:15: **I1-I5 hold**; tag `audit-v2-freeze` (`e59aa69`) pushed 18:24, before run 0; joins; runs when its held-out runner exists, planned Dec 5 (Howie's choice A; W7a step 4); V5 done (PROGRESS) | branch `audit-v2` (pushed), `$WT/audit-v2` |
 | Full data | **built and accepted** (W1): MIMIC-IV 3.1 with ETL 0.5.0, 366 shards (292 train, 37 tuning, 37 held-out), 364,627 subjects, 884,254,435 events, 150,331 codes, 4.5 GB. The raw upload was deleted after W3 (Dec 4, 05:38; the source is on T7) | `$C/data/mimiciv_full`, `$C/status/summary-mimiciv_full.json` |
 | Demo app, deck, report skeleton, downstream scripts | as in PROGRESS (M9 to M11) | main |
 
@@ -243,6 +243,9 @@ check_frozen = check_after: yes. Checked with git (PROGRESS, M6). The steps belo
   references differ on the full data. Before the batch such a defect is corrected by the authoring session
   from aggregate numbers that Howie relays; the set is frozen again under a new tag; plan §16 records it
   (plan §13).
+- Dec 4: the first check (17:47-18:05) found one task whose two references differ, also under S1. The
+  authoring session corrected it (one hidden patient added, the reference kept) and froze the set again
+  under `heldout-freeze-2` (19:34). W5 again: the 15 references, 15 second references and 24 alternatives all ran, no reference has no rows or one label only, and only that task's two references still differ (also under S1), as expected: neither reference changed, and the difference is now settled for the reference and recorded.
 - **Done when** the counts show no defect; then go on (gates never block, §1 item 9). Howie reads the table
   when he can.
 
@@ -287,7 +290,8 @@ check_frozen = check_after: yes. Checked with git (PROGRESS, M6). The steps belo
 3. The bench and run 0 never run at once. When run 0 is otherwise ready, it starts; the agent gets
    "STOP: run 0" and v2 stays out of run 0, unless the bench is already running and needs at most about one
    more hour (then run 0 starts after it). Hard stop Dec 5, 12:00.
-4. If the rule holds: after the talk, merge `audit-v2` into `eval-int` (plan §16), run the arm paired with
+4. If the rule holds (it does): as soon as its held-out runner exists, planned Dec 5 (Howie's choice A, plan §16),
+   merge `audit-v2`, add the runner (`run.py --auditor v2`, an `evaluate.py` entry), run the arm paired with
    run 0's adaptive runs through run 0's cache, before the Dec 12 lock; score changed configs on the full data.
 - **Done when** the rule's verdict is logged, or v2 is out of run 0 and W3 is reported as a limitation. Steps 1-3 done Dec 4,
   18:25: I1-I5 hold, tag pushed, verdict in PROGRESS and plan §16. Step 4 after the talk.

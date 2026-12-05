@@ -717,6 +717,23 @@ departs from earlier project documents.
   against adaptive run 0 per (task, run index), with the discordant pairs and an exact two-sided sign test.
   Secondary, descriptive: regressions, rules declared, failures, verdicts, accepted and rejected repairs,
   tokens, and reference agreement on the wave's patients.
+- Dec 4, 19:35, before any held-out run: the task checks of §11 on the full data (ROADMAP W5) found one
+  task whose two references give different rows, also under S1, a defect of the task (§11). By §13 the
+  authoring session corrected the task set from aggregate numbers that Howie relayed (the task, the
+  reference's size, the three comparison counts, S1): it settled the difference against `hidden_spec.yaml`
+  and added one hidden patient; no reference, `hidden_spec.yaml`, must-ask decision or alternative changed,
+  and 2 second references are kept although they differ from their reference (settled for the reference and
+  recorded in the task's notes). The set was frozen again: commit `8f19e09`, tag `heldout-freeze-2`
+  (`heldout-freeze` stays), `MANIFEST.sha256` sha256 `f2241e5054fb…`, 177 lines, 15 task folders, kit
+  `d546941`. The development session saw counts only. W5 again on the refrozen set: the 15 references, 15 second references and 24 alternatives all ran, no reference has no rows or one label only, and only that task's two references still differ (also under S1), as expected: neither reference changed, and the difference is now settled for the reference and recorded. Also known by then:
+  2 of the 24 alternatives give the reference's rows on the full data, so their other answer changes rows only
+  on hidden patients; this is reported (§11), not corrected.
+- Dec 4, 19:45, before any held-out run (Howie): run 0 runs the systems as tagged, and its results are opened
+  when it is scored. The `adaptive-audit-v2` arm runs as soon as its held-out runner exists (planned Dec 5,
+  before the talk if ready, else after it), not only after the talk; the variant's source stays as tagged
+  `audit-v2-freeze`, and the runner (`run.py --auditor v2` and an `evaluate.py` entry, as the arm's design
+  says) adds no behaviour to it. A broader revision of the systems, if any, comes after run 0 is scored, is
+  developed on the development tasks only, and is reported as revised (above).
 
 ## 17. Limits known in advance
 
