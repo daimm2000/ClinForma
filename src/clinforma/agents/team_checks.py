@@ -37,6 +37,7 @@ from clinforma.agents import codesets
 
 DIED = "HOSPITAL_DISCHARGE//DIED"
 DISCHARGE = "HOSPITAL_DISCHARGE//"
+DEATH_CODES = frozenset({DIED, "MEDS_DEATH"})
 
 
 def _config(config_yaml: str) -> dict:
@@ -155,8 +156,11 @@ def history_at_trigger(config_yaml: str) -> list[str]:
             continue
         if not _at_trigger(bound(windows, name, "end")):
             continue
-        # an event that is the trigger itself (a discharge-triggered config's died discharge) is no history
-        history = [p for p in _forbidden(w) if "birth" not in p.lower() and not (groups.get(p, set()) & trigger_codes)]
+        # an event that is the trigger itself (a discharge-triggered config's died discharge) is no history, and
+        # neither is a death: "alive at the trigger" counts the trigger's minute (r3 review: L2's advice moved the
+        # in-hospital deaths recorded at the discharge minute into a post-discharge death label)
+        history = [p for p in _forbidden(w) if "birth" not in p.lower() and not (groups.get(p, set()) & trigger_codes)
+                   and not (groups.get(p) and groups[p] <= DEATH_CODES)]
         if history:
             out.append(f"window `{name}` looks for earlier {', '.join(f'`{p}`' for p in history)} up to and "
                        f"including the trigger's minute, while `{stay_from_trigger[0]}` counts that minute as part "
@@ -192,7 +196,7 @@ def died_discharge_label(config_yaml: str, words: list[str]) -> list[str]:
     # a death-only label: its codes are death records; a combined outcome (readmission or death) is left alone
     preds = sorted({str(w["label"]) for n, w in windows.items()
                     if w.get("label") and DIED in groups.get(str(w["label"]), ())
-                    and groups[str(w["label"])] <= {DIED, "MEDS_DEATH"}
+                    and groups[str(w["label"])] <= DEATH_CODES
                     and _after_discharge(cfg, windows, n, groups)})
     if not preds:
         return []
@@ -207,10 +211,17 @@ DISPOSITION = re.compile(
     r"(died|dead|expired|deceased) (at|on|as) (the |a )?discharge")
 
 
+# a disposition named only to set it aside ("not the discharge disposition", "regardless of discharge location")
+NEGATED_DISPOSITION = re.compile(
+    r"\b(not|regardless of|irrespective of|rather than|instead of|ignoring|ignore)\s+(by\s+|from\s+|on\s+)?"
+    r"(the\s+|a\s+|any\s+|its\s+)?(discharge\s+)?(disposition|location|status|type)s?\b")
+
+
 def names_disposition(words: list[str]) -> bool:
     """True when a text names the discharge disposition ('discharge disposition', 'discharged dead', 'died at
-    discharge', 'discharge status'); 'death within 30 days of discharge' does not."""
-    return any(DISPOSITION.search((text or "").lower()) for text in words)
+    discharge', 'discharge status'); 'death within 30 days of discharge' does not, and neither does a disposition
+    named only to set it aside ('not the discharge disposition')."""
+    return any(DISPOSITION.search(NEGATED_DISPOSITION.sub(" ", (text or "").lower())) for text in words)
 
 
 def strict_problems(config_yaml: str) -> list[str]:
@@ -218,6 +229,6 @@ def strict_problems(config_yaml: str) -> list[str]:
     return one_period_two_flags(config_yaml)
 
 
-def advice_problems(config_yaml: str, words: list[str]) -> list[str]:
-    """L2 and L3."""
-    return history_at_trigger(config_yaml) + died_discharge_label(config_yaml, words)
+def advice_problems(config_yaml: str, words: list[str], outcome_answered: bool = False) -> list[str]:
+    """L2 and L3; L3 is off when the user answered which records count (``outcome.event``)."""
+    return history_at_trigger(config_yaml) + ([] if outcome_answered else died_discharge_label(config_yaml, words))

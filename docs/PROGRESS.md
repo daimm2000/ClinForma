@@ -221,6 +221,40 @@ Answers to the M1 questions (sent Dec 3):
   on a correct run, and none on the 43 dev reference and alternative configs (a committed test). Dev first, one run
   per cell (`experiments/dev_r3.yaml`), then held-out run 0; the critics' point that one run per task cannot tell a
   one-task change from sampling noise stands, so more runs follow if time allows.
+- **r3 on dev, and the r3 review (2026-12-05, 18:27-20:30).** `results/eval/dev-r3` (15 dev tasks x 3 systems x
+  run 0; demo and hidden patients, not the full data): correct single 6/15, fixed 8/15, adaptive 8/15; must-ask
+  answers received 64%, 85%, 82%; clarification precision 49%, 43%, 42%; median tokens 234k, 153k, 109k; audit
+  agreement 92%, 93%, 96%. Only the multi-agent systems right: md_mort_hosp_48h, md_readm_ckd_30d,
+  md_readm_icu_same_stay, readmission_30d_plain; only single right: md_pdmort_32d_full, meds_dev_hyponatremia
+  (exact p = 0.69 for either pairing). The two losses: md_pdmort_32d_full differs in one demo subject, because the
+  team triggers a discharge-time prediction on the admission (aces_guide section 5, triage step 1) and MEDS-DEV's
+  reference on the discharge, which differ where stays overlap (a convention conflict, left as is);
+  meds_dev_hyponatremia: in fixed, triage named the concept `hyponatremia`, so the catalogue's key
+  `cohort.inclusion.hyponatremia_measured` matched no hidden key, the user had no preference and the keep rule kept
+  stays without a measurement; in adaptive, nobody drafted the earlier low sodium (the lab profile lists it). The
+  md_lab_* tasks are wrong for every system, for several causes (a measurement required in the input window instead
+  of the outcome window, an extra ICU-chart unit, stay-length details). Note (review finding 8): the catalogue's
+  `cohort.exclusion.transfer` matches the dev hidden key of the 24-hour readmission rule in md_readm_cad_30d and
+  md_readm_ckd_30d (both requests call such a readmission a transfer), so part of the ckd win may be that match.
+  One Opus reviewer (read-only, `systems-r2..r3-dev`, probes without LLM calls) reported 12 findings; all fixed on
+  `r3-fixes`: (1) team.md and team_conventions.md said code drops any cohort restriction on "no preference"; they
+  now name the whitelist, and any other restriction keeps the proposer's value; (2) L2 counted a death constraint
+  ("alive at the trigger") as earlier history, and following its advice adds the in-hospital deaths at the discharge
+  minute to a post-discharge label (reproduced: 264 rows to 275); death codes are no longer history; (3) the
+  measurement item applied to lab concepts that are triggers or criteria, where no valid question exists; now only
+  to the outcome; (4) a later proposal (a repair round) could overwrite code's keep decision; now kept like an
+  answer; (5) an extra draft filed under its item's key left the proposer's field under the old key; the field moves
+  with it, and a criterion (`cohort.*`) is never moved out of the criteria (an exclusion's answer would be lost under
+  `outcome.event`); (6) L3's disposition words matched negations ("not the discharge disposition"); negated mentions
+  are ignored, and L3 is off once `outcome.event` holds an answer; (7) words about a result that has a value justify
+  a value bound, like "numeric"; (8) triage names a lab concept after what is measured (`sodium`, not
+  `hyponatremia`), as the key list's `codes.creatinine.threshold`; (9) the keep rule's request guard holds only for a
+  key triage stated or a checklist item settled by a quote code accepted (`state.meta['catalogue_settled']`), not
+  for a proposer's own `source: request`; (10) `_justified` reads window names from L1's list only; (11) the
+  whitelist matches word stems (transfers, against_medical_advice, self_discharge, sodium_measurement), also for
+  tier 3; (12) "or greater" and similar words state a cut-off. Not done: a code-enforced item for an earlier
+  abnormal value (one adaptive run missed it; the profile lists it). Next: dev again on the fixed code (`dev-r3b`,
+  multi-agent systems; single replays from the cache), then held-out run 0 of r3.
 
 ## Gotchas
 
@@ -280,4 +314,4 @@ Answers to the M1 questions (sent Dec 3):
 | M10 (to the system freeze) | 16.16 (CLI, not billed) | dev-m8d (second half, about $4.8), dev-m8e, dev-m8f, dev-scope: 375 uncached calls after dev-m8d; all traces since M7: $24.06 |
 | W2c evaluation code (Dec 4) | 0 billed | 9 Opus agents in Claude Code (about 2.0M tokens, subscription), no model call of the systems |
 | Evaluation review (Dec 3–4) | 0.53 billed (Gemini) | second references for the four dev tasks and the tool's development; reviews ran in Claude Code (not billed). Billed total so far: 0.53 of `MAX_USD` 50 |
-| Reference check (Dec 4, to 17:14) | about 8.30 billed (Gemini) | the ledger `.cache/spend.json` reads 8.83 in all (gemini-3.8-flash, conservative prices); no Gemini call since. Google's budget alert (Dec 5, 04:34): 50% of the $15 budget of the education billing account. r3 and every batch since run on the Claude CLI (not billed). Suggested to Howie: `MAX_USD=14` in `.env`, so the ledger stops before that budget |
+| Reference check (Dec 4, to 17:14) | about 8.30 billed (Gemini) | the ledger `.cache/spend.json` reads 8.83 in all (gemini-3.8-flash, conservative prices); no Gemini call since. Google's budget alert (Dec 5, 04:34): 50% of the $15 budget of the education billing account. r3 and every batch since run on the Claude CLI (not billed). The $15 was an alert threshold, not the credit; Howie raised it to $100 (Dec 5 evening). `MAX_USD` stays 50 |

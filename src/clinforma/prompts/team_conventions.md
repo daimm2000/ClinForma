@@ -11,6 +11,7 @@ otherwise, and where a guide's usual default differs, these take precedence for 
 - A lab outcome: a sample with no measurement of the test in the outcome window stays in the cohort with a
   negative label, unless the request or an answer leaves such samples out. A measurement is the code alone, with
   no value bound, unless the request asks for numeric results.
-- A restriction of the cohort (`cohort.inclusion.*`, `cohort.exclusion.*`) that the user has no preference about
-  is not added, except the usual exclusions of the guide (a death in the hospital at a discharge-time
-  prediction, and stays that end before the prediction time): code records it in the spec as such.
+- A lab outcome's measurement requirement (`cohort.inclusion.<name>_measured`) or an exclusion of hospice,
+  transfer or against-advice discharges that the user has no preference about: code keeps the question's example
+  patient in the cohort and records that in the spec. Any other restriction keeps the value its proposer gave as
+  the usual definition.
