@@ -1,0 +1,20 @@
+compare_refs H13: reference.yaml vs reference_g.yaml: DIFFERENT
+  demo data: 79 rows (34 positive) vs 79 rows (37 positive); 3 patient(s) differ
+    patient 10001217:
+      reference.yaml: 2157-11-21 19:18 False
+      reference_g.yaml: 2157-11-21 19:18 True
+    patient 10021938:
+      reference.yaml: 2181-10-14 02:52 False
+      reference_g.yaml: 2181-10-14 02:52 True
+    patient 10031757:
+      reference.yaml: 2137-10-13 22:44 False
+      reference_g.yaml: 2137-10-13 22:44 True
+  hidden patients: 2 of 11 differ
+    patient 9113010:
+      reference.yaml: 2170-03-02 10:00 False
+      reference_g.yaml: 2170-03-02 10:00 True
+      expected: 2170-03-02 10:00 False
+    patient 9113011:
+      reference.yaml: 2170-03-02 10:00 True
+      reference_g.yaml: 2170-03-02 10:00 False
+      expected: 2170-03-02 10:00 True
