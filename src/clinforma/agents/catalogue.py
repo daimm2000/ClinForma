@@ -101,7 +101,8 @@ TABLE: tuple[Entry, ...] = (
     Entry("lab_threshold", "codes.{c}.threshold", CONCEPT, "lab",
           ("below", "above", "under", "over", "less than", "more than", "greater than", "lower than",
            "higher than", "at least", "at most", "or more", "or less", "or above", "or below", "or higher",
-           "or lower", "exceeds", "exceeding", "exactly", "inclusive", "exclusive", "<", ">", "<=", ">=", "≤", "≥"),
+           "or lower", "or greater", "or fewer", "or smaller", "or larger", "greater or equal", "less or equal",
+           "exceeds", "exceeding", "exactly", "inclusive", "exclusive", "<", ">", "<=", ">=", "≤", "≥"),
           False,
           "aces_guide.md section 5 ('whether the cut-off value itself is abnormal [codes.<concept>.threshold]'); "
           "profiles/lab.md notes (thresholds: value, unit, and whether the cut-off itself counts); specialist.md "
@@ -164,8 +165,8 @@ def applicable(triage: Any) -> list[Item]:
     - the readmission definition: a readmission, alone or with death, is the outcome;
     - hospice, transfer and against-advice discharges: the prediction is at a stay's discharge (transfers first,
       hospice first when the outcome is a death, against-advice last: the planner checklist's order);
-    - a measurement requirement and the cut-off, for each concept triage tagged as carrying a lab-value cut-off; the
-      concept's owner owns them (the planner if that specialist is not called).
+    - the cut-off, for each concept triage tagged as carrying a lab-value cut-off, and a measurement requirement when
+      that concept is the outcome; the concept's owner owns them (the planner if that specialist is not called).
     """
     t = _record(triage)
     kind = t.get("outcome_kind") or "other"
@@ -183,6 +184,10 @@ def applicable(triage: Any) -> list[Item]:
             out.append(Item(e.id, e.key, e.owner, e))
         elif e.applies == "lab":
             for c in labs:
+                # a measurement requirement is a question only about an outcome: for a trigger or a criterion such
+                # as "a lactate above 2", a patient with no measurement is out under both alternatives (r3 review)
+                if e.id == "lab_measured" and concepts[c].get("role") != "outcome":
+                    continue
                 owner = concepts[c]["owner"] if concepts[c]["owner"] in called else PLANNER
                 out.append(Item(f"{e.id}:{c}", e.key.format(c=c), owner, e, c))
     if kind != "death":
@@ -249,11 +254,14 @@ def settles(item: Item, quote: str, request: str) -> str | None:
 def normalize(p, items: list[Item], first: int = MAX_PROPOSER_QUESTIONS):
     """Code marks and files the proposer's drafts. A draft whose key is an item's key is marked with that item; a
     mark that is not on the proposer's checklist is cleared. An extra draft (beyond the first ``first``) marked with
-    an item goes under the item's key, except that a criterion question (`cohort.*`) is never moved to a code-set or
-    cut-off key (`codes.*`). A draft among the first keeps the proposer's key (r2)."""
+    an item goes under the item's key, except that a criterion question (`cohort.*`) is never moved out of the
+    criteria (to a code-set, cut-off or outcome key: r3 review, an exclusion's answer would be lost); the proposer's
+    field and not_asked entry under the draft's old key move with it (a field already under the item's key wins). A
+    draft among the first keeps the proposer's key (r2)."""
     by_id = {i.id: i for i in items}
     by_key = {i.key: i for i in items}
     out = []
+    moved: dict[str, str] = {}
     for n, q in enumerate(p.questions):
         it = by_id.get(q.item) if q.item else None
         it = it or by_key.get(q.key)
@@ -265,10 +273,31 @@ def normalize(p, items: list[Item], first: int = MAX_PROPOSER_QUESTIONS):
             if q.item != it.id:
                 upd["item"] = it.id
             if (n >= first and q.key != it.key
-                    and not (q.key.startswith("cohort.") and it.key.startswith("codes."))):
+                    and not (q.key.startswith("cohort.") and not it.key.startswith("cohort."))):
                 upd["key"] = it.key
+                moved[q.key] = it.key
         out.append(q.model_copy(update=upd) if upd else q)
-    return p.model_copy(update={"questions": out})
+    update: dict[str, Any] = {"questions": out}
+    if moved:
+        update["fields"] = _rekeyed(p.fields, moved)
+        update["not_asked"] = _rekeyed(p.not_asked, moved)
+    return p.model_copy(update=update)
+
+
+def _rekeyed(entries: list, moved: dict[str, str]) -> list:
+    """``entries`` (fields or not_asked) with each key in ``moved`` renamed; an entry whose new key is already taken
+    is dropped."""
+    taken = {e.key for e in entries}
+    out = []
+    for e in entries:
+        if e.key in moved:
+            new = moved[e.key]
+            if new in taken:
+                continue
+            taken.add(new)
+            e = e.model_copy(update={"key": new})
+        out.append(e)
+    return out
 
 
 def draft_problems(p, items: list[Item], first: int = MAX_PROPOSER_QUESTIONS) -> list[str]:

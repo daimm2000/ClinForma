@@ -159,8 +159,8 @@ def apply_proposal(ctx: Context, prop: ProposalOut, by: str) -> list[str]:
                 ignored.append(fv.key)
                 continue
             f = spec.get(fv.key)
-            if f is not None and f.source == FieldSource.USER:
-                continue  # never overwrite the user's answer
+            if f is not None and (f.source == FieldSource.USER or f.decided_by == "code"):
+                continue  # never overwrite the user's answer, nor code's keep decision on "no preference" (r3)
             source = FieldSource(fv.source)
             if source == FieldSource.USER:  # only answers carry the user's authority (see user_source_problems)
                 source = FieldSource.DEFAULT
@@ -178,12 +178,27 @@ def apply_proposal(ctx: Context, prop: ProposalOut, by: str) -> list[str]:
 # key's or question's words: every other key keeps r2's rule (the proposer's value stands).
 def keep_rule_applies(key: str) -> bool:
     family, _, name = key.rpartition(".")
-    words = set(name.split("_"))
     if family == "cohort.inclusion":
-        return "measured" in words
+        return any("measur" in w for w in name.split("_"))
     if family == "cohort.exclusion":
-        return bool(words & {"hospice", "transfer", "ama"}) or "against_advice" in name
+        return small_discharge_group(name)
     return False
+
+
+def small_discharge_group(name: str) -> bool:
+    """A cohort exclusion's name about hospice, transfer or against-advice discharges, matched on stems
+    (``transfers``, ``transferred``, ``against_medical_advice``, ``ama``, ``self_discharge``)."""
+    words = name.split("_")
+    return (any(w.startswith(("hospice", "transfer")) for w in words) or "ama" in words
+            or ("against" in words and any(w.startswith("advi") for w in words)) or "self_discharg" in name)
+
+
+def _request_settles(ctx: Context, key: str, before) -> bool:
+    """The field holds the request's words: triage stated it, or code accepted a quote of the request that settles
+    the key's checklist item (``state.meta['catalogue_settled']``). A proposer's own ``source: request`` is not
+    enough (r3 review: r2's H09 failure was such an unfounded label)."""
+    return (before is not None and before.source == FieldSource.REQUEST
+            and (before.decided_by == "triage" or key in ctx.state.meta.get("catalogue_settled", {})))
 
 
 def kept_alternative(draft: QuestionDraft | None) -> int | None:
@@ -203,7 +218,7 @@ def apply_answer(ctx: Context, key: str, question: str, answer: str, by: str,
         spec = ctx.state.spec
         before = spec.get(key)
         keep = (kept_alternative(draft) if answer.strip() == NO_PREFERENCE
-                and (before is None or before.source != FieldSource.REQUEST) else None)
+                and not _request_settles(ctx, key, before) else None)
         if keep is not None:
             spec.set(key, draft.alternatives[keep], status=FieldStatus.CONFIRMED, source=FieldSource.DEFAULT,
                      decided_by="code", rationale="asked; the user has no preference, so the usual default holds: "
@@ -243,8 +258,7 @@ def question_tier(key: str) -> int:
         return 2
     family, _, name = key.rpartition(".")
     words = set(name.split("_"))
-    if family == "cohort.exclusion" and (words & {"hospice", "transfer", "ama"} or "against_advice" in name
-                                         or name == "in_hospital_death"):
+    if family == "cohort.exclusion" and (small_discharge_group(name) or name == "in_hospital_death"):
         return 3
     if family == "cohort.inclusion" and words & {"adult", "adults", "age"}:
         return 3
@@ -380,6 +394,11 @@ def _trace_catalogue(ctx: Context, by: str, p: ProposalOut, items: list[catalogu
     if drafts:
         ctx.trace.event("catalogue_drafts", by=by, drafts=drafts)
     if settled:
+        keys = {i.id: i.key for i in items}
+        with ctx.lock:
+            rec = ctx.state.meta.setdefault("catalogue_settled", {})
+            for k, v in settled.items():
+                rec[keys[k]] = v
         ctx.trace.event("catalogue_settled", by=by, items=[{"item": k, "quote": v} for k, v in settled.items()])
     if uncovered:
         ctx.trace.event("catalogue_uncovered", by=by, items=[i.id for i in uncovered])
@@ -648,8 +667,12 @@ STRICT_NOTE = ("Code checked the windows of your config. Change a flagged constr
                "are about (code finds the words).")
 RESHOW_NOTE = ("You kept these without words of the request or of a user's answer that code found there. Change the "
                "config, or put those words in `kept`:")
-# r3: words that ask for numeric results, which justify a value bound that every recorded value passes
-NUMERIC_WORDS = re.compile(r"\b(numeric|numerical|non-?numeric|quantitative)\b")
+# r3: words that ask for numeric results, which justify a value bound that every recorded value passes: "numeric",
+# or a result that has (or lacks) a value, not "a value below 135" (a cut-off)
+NUMERIC_WORDS = re.compile(
+    r"\b(numeric|numerical|non-?numeric|quantitative)\b"
+    r"|\b(has|have|having|with|without|lacks?|lacking|no|missing)\s+(a\s+|any\s+)?(recorded\s+)?values?\b"
+    r"(?!\s*(of|below|above|under|over|less|greater|more|lower|higher|between|at|exactly|<|>|=|≤|≥|\d))")
 
 
 def _answers(ctx: Context) -> list[str]:
@@ -661,8 +684,9 @@ def _numeric(words: list[str]) -> bool:
 
 
 def _justified(problem: str, kept: list, words: list[str]) -> bool:
-    """A check kept with words that code finds in the request or an answer, about a window the check names."""
-    names = re.findall(r"`([^`]+)`", problem)
+    """A check kept with words that code finds in the request or an answer, about a window the check names (the
+    names of L1's window list, not other quoted words of the message such as `kept`)."""
+    names = re.findall(r"`([^`]+)` \(start_inclusive", problem) or re.findall(r"window `([^`]+)`", problem)
     for k in kept:
         if not grounding.quote_found(k.quote, words):
             continue
@@ -678,8 +702,11 @@ def config_checks(ctx: Context, config: str, kept: list) -> tuple[list[str], lis
     removed = set() if _numeric(words) else set(codesets.strippable_bounds(config))   # settle_bounds removes these
     vacuous = [] if _numeric(words) else [p for p in codesets.vacuous_bound_problems(config, aces_flag_default=True)
                                           if re.match(r"predicate `([^`]+)`", p).group(1) not in removed]
+    event = ctx.state.spec.get("outcome.event")
+    answered = event is not None and event.source == FieldSource.USER   # L3 is off once the user said which records
     advice = (codesets.conformance_problems(config, resolved_codes(ctx), resolved_left_out(ctx)) + vacuous
-              + codesets.never_matches_problems(config) + team_checks.advice_problems(config, words))
+              + codesets.never_matches_problems(config)
+              + team_checks.advice_problems(config, words, outcome_answered=answered))
     strict = team_checks.strict_problems(config)
     return advice, [p for p in strict if not _justified(p, kept, words)]
 

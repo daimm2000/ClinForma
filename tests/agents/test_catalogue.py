@@ -157,11 +157,12 @@ def test_code_files_only_extra_drafts_under_the_items_key():
         q("outcome.boundary"),
         q("cohort.exclusion.discharged_to_hospice", "hospice"),           # among the first 3: keeps its key
         q("outcome.window", "no_such_item"),                               # a mark not on the checklist: cleared
-        q("cohort.exclusion.planned_readmission", "readmission_definition"),   # extra: filed under outcome.event
+        q("cohort.exclusion.planned_readmission", "readmission_definition"),   # extra, a criterion: keeps its key
         q("cohort.exclusion.transfer")]})                                  # extra under the item's key: marked
     n = normalize(p, READM)
     assert [x.key for x in n.questions] == ["outcome.boundary", "cohort.exclusion.discharged_to_hospice",
-                                            "outcome.window", "outcome.event", "cohort.exclusion.transfer"]
+                                            "outcome.window", "cohort.exclusion.planned_readmission",
+                                            "cohort.exclusion.transfer"]
     assert [x.item for x in n.questions] == [None, "hospice", None, "readmission_definition", "transfer"]
     assert normalize(n, READM) == n                                        # idempotent
     # a range or criterion question is never moved to the cut-off key, also as an extra draft
@@ -171,6 +172,41 @@ def test_code_files_only_extra_drafts_under_the_items_key():
     n = normalize(lab, LAB)
     assert [x.key for x in n.questions][3:] == ["cohort.inclusion.sodium_range", "cohort.inclusion.sodium_measured"]
     assert [x.item for x in n.questions][3:] == ["lab_threshold:sodium", "lab_measured:sodium"]
+
+
+def test_a_moved_extra_draft_takes_the_proposers_field_along():
+    # r3 review: the field under the draft's old key moved with it (no open key left, no second value in the spec)
+    p = ProposalOut.model_validate({
+        "fields": [{"key": "cohort.exclusion.hospice_discharge", "value": "exclude", "source": "default",
+                    "rationale": "usual"}],
+        "questions": [q("outcome.boundary"), q("cohort.sampling"), q("outcome.censoring"),
+                      q("cohort.exclusion.hospice_discharge", "hospice")]})
+    n = normalize(p, READM)
+    assert n.questions[3].key == "cohort.exclusion.hospice"
+    assert [f.key for f in n.fields] == ["cohort.exclusion.hospice"]
+    # a field already under the item's key wins
+    both = ProposalOut.model_validate({**p.model_dump(), "fields": p.model_dump()["fields"] + [
+        {"key": "cohort.exclusion.hospice", "value": "keep", "source": "default", "rationale": "usual"}]})
+    assert [(f.key, f.value) for f in normalize(both, READM).fields] == [("cohort.exclusion.hospice", "keep")]
+    # a criterion is never moved to the outcome key
+    death = applicable(record("death", discharge=True))
+    d = ProposalOut.model_validate({"questions": [q("outcome.boundary"), q("cohort.sampling"), q("outcome.censoring"),
+                                                  q("cohort.exclusion.dead_at_discharge", "death_record")]})
+    assert normalize(d, death).questions[3].key == "cohort.exclusion.dead_at_discharge"
+
+
+def test_a_measurement_item_only_for_a_lab_outcome():
+    # r3 review: for a trigger or a criterion ("a lactate above 2"), no patient's label depends on the measurement
+    t = record("death", labs=["lactate", "sodium"], concepts=[("lactate", "inclusion", "lab"),
+                                                              ("sodium", "outcome", "lab")])
+    assert [i.id for i in applicable(t) if i.entry.applies == "lab"] == [
+        "lab_measured:sodium", "lab_threshold:lactate", "lab_threshold:sodium"]
+
+
+def test_or_greater_states_a_cut_off():
+    threshold = next(i for i in LAB if i.id == "lab_threshold:sodium")
+    request = "Predict a sodium of 145 mEq/L or greater in the next 24 hours."
+    assert settles(threshold, "a sodium of 145 mEq/L or greater", request) is None
 
 
 def test_a_quote_settles_an_item_only_with_the_requests_words_and_a_keyword():

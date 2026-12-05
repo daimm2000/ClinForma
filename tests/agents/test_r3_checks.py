@@ -159,9 +159,39 @@ def test_a_died_discharge_in_a_label_after_discharge_is_advice_unless_named():
     ("patients discharged dead are excluded", True),
     ("those who died at discharge", True),
     ("use the discharge status", True),
+    # r3 review: a disposition named only to set it aside
+    ("Go by the recorded time of death, not the discharge disposition", False),
+    ("any death counts, regardless of discharge location", False),
+    ("count the discharge disposition too, not only the death record", True),
 ])
 def test_names_disposition(text, named):
     assert team_checks.names_disposition([text]) is named
+
+
+def test_l3_is_off_once_the_user_answered_which_records_count():
+    words = ["Predict death within 30 days after discharge."]
+    assert len(team_checks.advice_problems(AFTER_DISCHARGE, words)) == 1
+    assert team_checks.advice_problems(AFTER_DISCHARGE, words, outcome_answered=True) == []
+
+
+def test_an_alive_at_the_trigger_constraint_is_no_history():
+    # r3 review: md_pdmort_32d's reference with a target from the trigger's minute gives the reference's rows; L2's
+    # advice (end the history before the trigger) moved the in-hospital deaths at the discharge minute into the label
+    cfg = """predicates:
+  hospital_discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  death: {code: {regex: "MEDS_DEATH.*"}}
+trigger: hospital_discharge
+windows:
+  input: {start: null, end: trigger, start_inclusive: True, end_inclusive: True, index_timestamp: end,
+          has: {death: '(None, 0)'}}
+  target: {start: trigger, end: start + 32d, start_inclusive: True, end_inclusive: True, label: death}
+"""
+    assert team_checks.history_at_trigger(cfg) == []
+    # an earlier admission is still history
+    admitted = cfg.replace("  death: {", "  admission: {code: {regex: \"^HOSPITAL_ADMISSION//\"}}\n  death: {").replace(
+        "has: {death: '(None, 0)'}", "has: {death: '(None, 0)', admission: '(None, 0)'}")
+    errs = team_checks.history_at_trigger(admitted)
+    assert len(errs) == 1 and "`admission`" in errs[0] and "`death`" not in errs[0]
 
 
 # --------------------------------------------------------------------------- the implementer's checks
@@ -234,6 +264,30 @@ def test_a_strict_check_needs_words_of_the_request_to_be_kept():
     assert node_implement(c) == TWO_FLAGS and len(seen) == 3          # words code does not find: shown again
 
 
+def test_a_kept_entry_must_name_a_flagged_window():
+    from clinforma.agents.schemas import KeptCheck
+    from clinforma.agents.workflow import _justified
+    problem = team_checks.strict_problems(TWO_FLAGS)[0]
+    words = ["Predict death in the first week, excluding deaths after the first day of the stay."]
+    quote = "excluding deaths after the first day"
+    assert _justified(problem, [KeptCheck(check="gap", quote=quote)], words)
+    # r3 review: the message's own word `kept` is not a window name
+    assert not _justified(problem, [KeptCheck(check="kept as asked", quote=quote)], words)
+
+
+@pytest.mark.parametrize("text,numeric", [
+    ("Count only sodium results that have a value.", True),
+    ("A result without a value does not count as measured.", True),
+    ("Use numeric results only.", True),
+    ("a sodium with a value below 135 mEq/L", False),
+    ("a creatinine with a value of 2 or more", False),
+    ("Predict a low sodium in the next 24 hours.", False),
+])
+def test_numeric_words(text, numeric):
+    from clinforma.agents.workflow import _numeric
+    assert _numeric([text]) is numeric
+
+
 # --------------------------------------------------------------------------- the no-preference keep rule
 
 def draft(key, question, alternatives, outcomes):
@@ -284,12 +338,50 @@ def test_the_keep_rule_is_a_whitelist():
 
 
 def test_the_keep_rule_never_overrides_the_request():
+    # the request's words: a quote code accepted for the key's checklist item, or a key triage stated
+    for decided_by, settled in (("lab", {MEASURED.key: "stays with no sodium measured are left out"}),
+                                ("triage", {})):
+        c, _ = ctx([{}])
+        c.state.meta["catalogue_settled"] = settled
+        c.state.spec.set(MEASURED.key, MEASURED.alternatives[0], status=FieldStatus.PROPOSED,
+                         source=FieldSource.REQUEST, decided_by=decided_by)
+        apply_answer(c, MEASURED.key, MEASURED.question, NO_PREFERENCE, "lab", draft=MEASURED)
+        assert c.state.spec.get(MEASURED.key).value == MEASURED.alternatives[0]
+        assert not [r for r in c.trace.records if r["kind"] == "no_preference_kept"]
+
+
+def test_a_proposers_own_request_label_does_not_stop_the_keep_rule():
+    # r3 review: a proposer's unverified "source: request" (r2's H09 failure was such a label) is not the request
     c, _ = ctx([{}])
     c.state.spec.set(MEASURED.key, MEASURED.alternatives[0], status=FieldStatus.PROPOSED, source=FieldSource.REQUEST,
                      decided_by="lab")
     apply_answer(c, MEASURED.key, MEASURED.question, NO_PREFERENCE, "lab", draft=MEASURED)
-    assert c.state.spec.get(MEASURED.key).value == MEASURED.alternatives[0]
-    assert not [r for r in c.trace.records if r["kind"] == "no_preference_kept"]
+    assert c.state.spec.get(MEASURED.key).value == MEASURED.alternatives[1]
+
+
+def test_a_later_proposal_does_not_overwrite_codes_keep_decision():
+    from clinforma.agents.schemas import ProposalOut
+    from clinforma.agents.workflow import apply_proposal
+    c, _ = ctx([{}])
+    c.desk = QuestionDesk(ScriptedUser({}), cap=4)
+    c.state.spec.set(MEASURED.key, MEASURED.alternatives[0], status=FieldStatus.PROPOSED, source=FieldSource.DEFAULT,
+                     decided_by="lab", owner="lab")
+    apply_answer(c, MEASURED.key, MEASURED.question, NO_PREFERENCE, "lab", draft=MEASURED)
+    again = ProposalOut.model_validate({"fields": [{"key": MEASURED.key, "value": MEASURED.alternatives[0],
+                                                    "source": "default", "rationale": "repair round"}]})
+    apply_proposal(c, again, "lab")
+    f = c.state.spec.get(MEASURED.key)
+    assert f.value == MEASURED.alternatives[1] and f.decided_by == "code"
+
+
+@pytest.mark.parametrize("key", ["cohort.exclusion.transfers", "cohort.exclusion.transferred_out",
+                                 "cohort.exclusion.against_medical_advice", "cohort.exclusion.self_discharge",
+                                 "cohort.inclusion.sodium_measurement", "cohort.exclusion.hospice_discharges"])
+def test_the_keep_rule_matches_word_stems(key):
+    from clinforma.agents.workflow import question_tier
+    assert keep_rule_applies(key)
+    if key.startswith("cohort.exclusion"):
+        assert question_tier(key) == 3
 
 
 def test_a_real_answer_beats_the_keep_rule():

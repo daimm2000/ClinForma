@@ -8,7 +8,8 @@ Read the request and prepare the work for the others:
    the stay's admission (the sample is that stay) and `timing.prediction_time` = its discharge.
 2. List the clinical concepts the task needs: each diagnosis, lab, medication, procedure or care setting that
    defines the trigger, the cohort or the outcome. Give each a lower_snake_case name (it becomes
-   `codes.<name>`), a one-line description, its role (trigger, inclusion, exclusion or outcome) and the
+   `codes.<name>`; name a lab test after what is measured, `sodium`, not the condition its cut-off defines,
+   `hyponatremia`), a one-line description, its role (trigger, inclusion, exclusion or outcome) and the
    specialist who owns it. A test or condition used in several places (a criterion and the outcome) is one
    concept, with one code set. Generic events (hospital admission, discharge, death, birth) are not concepts; the
    planner handles them. An ICU stay is a concept (`icu`, owned by the critical-care specialist) whenever an
