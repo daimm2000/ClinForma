@@ -1,0 +1,110 @@
+{
+ "preview": null,
+ "batch": "heldout-rev1-full",
+ "heldout": true,
+ "n_wrong": 24,
+ "counts": {
+  "0": {
+   "adaptive": {
+    "asked_unmatched": 1,
+    "answer_not_applied": 1,
+    "settled_wrong": 2,
+    "full_data_only": 4
+   },
+   "fixed": {
+    "failed": 1,
+    "missed_question": 2,
+    "asked_unmatched": 2,
+    "settled_wrong": 1,
+    "full_data_only": 3
+   },
+   "single": {
+    "missed_question": 6,
+    "other": 1
+   }
+  }
+ },
+ "decision_points": [
+  {
+   "key": "cohort.exclusion.early_exit",
+   "cause": "settled_wrong",
+   "runs": 3
+  },
+  {
+   "key": "cohort.exclusion.icu_in_first_24h",
+   "cause": "settled_wrong",
+   "runs": 3
+  },
+  {
+   "key": "codes.glucose",
+   "cause": "answer_not_applied",
+   "runs": 2
+  },
+  {
+   "key": "cohort.exclusion.hospice",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "outcome.event",
+   "cause": "asked_unmatched",
+   "runs": 2
+  },
+  {
+   "key": "outcome.event",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "codes.heart_failure",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "codes.icu_admission",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.acute_hospital_transfer",
+   "cause": "asked_unmatched",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.acute_hospital_transfer",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.limited_life_expectancy",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.inclusion.glucose_range",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "outcome.window",
+   "cause": "settled_wrong",
+   "runs": 1
+  }
+ ],
+ "notes": [],
+ "selection": {
+  "computed": true,
+  "reason": null,
+  "runs": 1,
+  "runs_rule": "largest R whose cells are all settled",
+  "runs_counted": 45,
+  "rows_read": 45,
+  "rows_beyond_r": 0,
+  "rows_dropped": 0,
+  "dropped_pairs": 0,
+  "left_out_tasks": 0,
+  "crash_from_state": 0,
+  "crash_without_state": 0,
+  "crash_dropped": 0
+ }
+}
