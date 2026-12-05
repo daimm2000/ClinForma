@@ -215,6 +215,7 @@ from clinforma.eval.report import (  # noqa: E402
 )
 from clinforma.eval.rows import CUT_SUFFIX, set_aside_cut_line, stamp_report, stamped  # noqa: E402
 from clinforma.eval.simulated_user import USER_MODES  # noqa: E402
+from clinforma.prompts import NOTES_MODES  # noqa: E402
 from clinforma.llm import LLMConfig, SpendCapReached  # noqa: E402
 from clinforma.state import SYSTEMS, RunState  # noqa: E402
 
@@ -247,6 +248,7 @@ class SystemEntry:
     llm: dict = field(default_factory=dict)
     caps: dict = field(default_factory=dict)
     user: str | None = None          # None: the run's default (hidden-spec); "no-answers" for the ablation
+    notes: str | None = None         # None; "specialist": the single agent also gets every specialist note (ablation)
 
 
 @dataclass
@@ -264,11 +266,13 @@ def parse_systems(items: list) -> list[SystemEntry]:
     for it in items:
         e = SystemEntry(label=it, system=it) if isinstance(it, str) else SystemEntry(
             label=it.get("label") or it["system"], system=it["system"], llm=it.get("llm") or {}, caps=it.get("caps") or {},
-            user=it.get("user"))
+            user=it.get("user"), notes=it.get("notes"))
         if e.system not in SYSTEMS:
             raise SystemExit(f"unknown system {e.system!r}; use one of {SYSTEMS}")
         if e.user is not None and e.user not in USER_MODES:
             raise SystemExit(f"unknown user mode {e.user!r}; use one of {USER_MODES}")
+        if e.notes is not None and (e.notes not in NOTES_MODES or e.system != "single"):
+            raise SystemExit(f"notes {e.notes!r}: only the single agent takes notes, one of {NOTES_MODES}")
         out.append(e)
     labels = [e.label for e in out]
     if len(labels) != len(set(labels)):
@@ -328,6 +332,8 @@ def command(job: Job, cfg: dict, score_out: Path) -> list[str]:
         cmd += ["--max-repair-rounds", str(caps["max_repair_rounds"])]
     if job.entry.user:
         cmd += ["--user", job.entry.user]
+    if job.entry.notes:
+        cmd += ["--notes", job.entry.notes]
     return cmd
 
 
@@ -702,6 +708,8 @@ class Runner:
                            attempt=job.attempt, failure_class=cls, **stamps)
                 if job.entry.user:
                     row["user"] = job.entry.user
+                if job.entry.notes:
+                    row["notes"] = job.entry.notes
                 _append(self.out / "scores.jsonl", row)
             _append(self.out / "attempts.jsonl", rec)
             self.attempts.append(rec)
@@ -1499,6 +1507,8 @@ def score_later(out: Path, rec: Mapping, entry: SystemEntry, task_dir: Path, tas
                failure_class=cls, scored_later=datetime.now().isoformat(), **marks)
     if entry.user:
         row["user"] = entry.user
+    if entry.notes:
+        row["notes"] = entry.notes
     _append(out / "scores.jsonl", row)
     return row, cls
 

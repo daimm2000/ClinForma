@@ -56,6 +56,39 @@ def keys_text() -> str:
 
 FULL_GUIDE = ("data_guide", "aces_guide")
 
+# The knowledge-matched ablation of the single agent ("single agent + every specialist note"): the notes that the
+# multi-agent systems' planner and specialists carry and the single agent's own prompt lacks.
+NOTES_MODES = ("specialist",)
+NOTES_SOURCES = ("planner", "specialist", "profiles/cardiology", "profiles/critical_care", "profiles/lab",
+                 "profiles/nephrology", "profiles/pharmacy")
+_CHECKLIST_START = "Decisions you own that requests often leave open"
+_CHECKLIST_END = "Then list your questions for the user"
+_CODE_SET_NOTE = (
+    "Code sets and criteria (the specialists' template): for each clinical concept, search by words and by code\n"
+    "prefix, cover ICD-9 and ICD-10 for diagnoses and check units for labs. A concept's code set is open in its\n"
+    "subtypes, combination codes, related conditions that are not the concept itself, and which stays' diagnoses\n"
+    "count (this stay, earlier stays only, or a look-back such as 365 days); ask whether borderline codes count when\n"
+    "they change labels. When the request names a group of conditions as one criterion, use one key named with the\n"
+    "request's words for the group.")
+
+
+def specialist_notes() -> str:
+    """Every note the planner and the specialists carry that the single agent's prompt lacks: the planner's checklist
+    of decisions requests often leave open, the specialist template's code-set decisions, and the notes of the five
+    specialist profiles, each under its title and domain."""
+    from clinforma.agents.profiles import load_profiles
+
+    planner = load("planner")
+    start, end = planner.index(_CHECKLIST_START), planner.index(_CHECKLIST_END)
+    checklist = planner[start:end].strip().replace("Decisions you own that requests", "Decisions that requests", 1)
+    parts = ["# Specialist notes",
+             "The planner and the clinical specialists of the multi-agent systems carry these notes; you carry them "
+             "too.",
+             checklist, _CODE_SET_NOTE]
+    for p in load_profiles().values():
+        parts.append(f"## Notes of the {p.title} ({p.domain})\n{p.notes}")
+    return "\n\n".join(parts)
+
 
 def system_prompt(role: str, *, guides: tuple[str, ...] = FULL_GUIDE, extra: str = "") -> str:
     """Role prompt (+ extra text) + the shared reference files + the decision-point keys."""

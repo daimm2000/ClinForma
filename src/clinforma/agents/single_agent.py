@@ -61,8 +61,9 @@ def run_single(ctx: Context) -> None:
             return f"the config does not run on the demo data: {demo.get('error')}"
         return None
 
-    res = ctx.llm.tool_loop(ROLE, prompts.system_prompt("single_agent"), task_prompt(ctx.state.request), tools,
-                            SingleAgentFinal, max_steps=ctx.caps.max_tool_steps, accept=accept)
+    extra = prompts.specialist_notes() if ctx.state.meta.get("notes") == "specialist" else ""
+    res = ctx.llm.tool_loop(ROLE, prompts.system_prompt("single_agent", extra=extra), task_prompt(ctx.state.request),
+                            tools, SingleAgentFinal, max_steps=ctx.caps.max_tool_steps, accept=accept)
     final = res.final
     if final.not_asked:
         ctx.trace.event("not_asked", by=ROLE, items=[n.model_dump() for n in final.not_asked])

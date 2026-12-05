@@ -66,12 +66,19 @@ def _tool_record(rec: dict) -> dict:
 def run_system(system: str, request: str, *, user: UserChannel, llm_cfg: LLMConfig | None = None,
                caps: Caps | None = None, task_id: str | None = None, run_index: int = 0, use_cache: bool = True,
                tools_backend: str = "mcp", run_dir: str | Path | None = None, backend=None,
-               listeners: list[Callable[[dict], None]] | None = None) -> RunState:
-    """Run one system on one request and return the final state (also saved in ``run_dir``)."""
+               listeners: list[Callable[[dict], None]] | None = None, notes: str | None = None) -> RunState:
+    """Run one system on one request and return the final state (also saved in ``run_dir``).
+
+    ``notes="specialist"`` (single agent only) is the knowledge-matched ablation: the single agent's prompt also
+    carries every note of the planner and the specialists (``prompts.specialist_notes``)."""
     policies = _policies()
     if system not in policies:
         raise ValueError(f"unknown or unavailable system {system!r}; choose from {sorted(policies)} (all: {SYSTEMS})")
+    if notes is not None and (notes not in prompts.NOTES_MODES or system != "single"):
+        raise ValueError(f"notes={notes!r}: only the single agent takes notes, one of {prompts.NOTES_MODES}")
     policy, prompt_names = policies[system]
+    if notes:
+        prompt_names = [*prompt_names, *(n for n in prompts.NOTES_SOURCES if n not in prompt_names)]
     caps = caps or Caps()
     llm_cfg = llm_cfg or LLMConfig.from_env()
     run_id = new_run_id(system, task_id, run_index)
@@ -85,6 +92,8 @@ def run_system(system: str, request: str, *, user: UserChannel, llm_cfg: LLMConf
     meta = {"llm": llm.describe(), "caps": caps.model_dump(), "tools_backend": tools_backend,
             "prompts": prompts.hashes(prompt_names), "git_commit": git_commit(),
             "started": datetime.now().isoformat(timespec="seconds"), "run_dir": str(run_dir)}
+    if notes:
+        meta["notes"] = notes
     state = RunState(run_id=run_id, system=system, request=request, task_id=task_id, run_index=run_index,
                      spec=TaskSpec(request=request), meta=meta)
     tools = ToolClient(tools_backend, on_call=lambda rec: trace.event("tool_call", **_tool_record(rec)))

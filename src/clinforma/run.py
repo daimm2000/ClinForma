@@ -71,11 +71,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--user", choices=USER_MODES, default="hidden-spec",
                     help="with --task: the simulated user answers from the hidden spec (default), or answers every "
                          "question with 'no preference' (the no-answers ablation)")
+    ap.add_argument("--notes", choices=["specialist"], default=None,
+                    help="single agent only: also give it every note of the planner and the specialists (the "
+                         "knowledge-matched ablation)")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--json", action="store_true", help="print the score as JSON")
     ap.add_argument("--score-out", help="also write the score (without per-patient details) to this JSON file")
     a = ap.parse_args(argv)
+    if a.notes and a.system != "single":
+        ap.error("--notes: only the single agent takes notes")
 
     import os
 
@@ -96,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         user = SimulatedUser(task.hidden_spec, informative=a.user == "hidden-spec")
         state = run_system(a.system, task.request, user=user, llm_cfg=cfg, caps=caps, task_id=task.task_id,
                            run_index=a.run_index, use_cache=not a.no_cache, tools_backend=tools_backend,
-                           listeners=listeners)
+                           listeners=listeners, **({"notes": a.notes} if a.notes else {}))
         score = score_run(task, state)
         out_dir = Path(state.meta["run_dir"])
         (out_dir / "score.json").write_text(score.model_dump_json(indent=1))
@@ -121,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"run folder: {out_dir}")
         return 0 if state.status == "done" else 1
     state = run_system(a.system, a.request, user=ConsoleUser(), llm_cfg=cfg, caps=caps, run_index=a.run_index,
-                       use_cache=not a.no_cache, tools_backend=tools_backend, listeners=listeners)
+                       use_cache=not a.no_cache, tools_backend=tools_backend, listeners=listeners,
+                       **({"notes": a.notes} if a.notes else {}))
     print("\nFinal config:\n" + (state.final_config or "(none)"))
     return 0 if state.status == "done" else 1
 

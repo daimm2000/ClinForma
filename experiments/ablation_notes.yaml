@@ -1,0 +1,30 @@
+# Knowledge-matched ablation of the single agent: "single agent + every specialist note" (Decisions, 12-05, r1).
+#   python experiments/evaluate.py --config experiments/ablation_notes.yaml                      # held-out, r1
+#   python experiments/evaluate.py --config experiments/ablation_notes.yaml --name dev-<x>-notes --task-set dev
+#
+# The multi-agent systems carry notes the single agent's prompt lacks: the planner's checklist of decisions requests
+# often leave open (discharge groups, which admissions or death records count), the specialist template's code-set
+# decisions and the five specialist profiles. This arm is the single agent with all of them appended to its prompt
+# (prompts.specialist_notes), so that "single + notes" against "single" measures what the notes are worth, and
+# fixed or adaptive against "single + notes" measures the architecture at equal knowledge.
+#
+# No pairing through the cache: the notes change the single agent's first prompt, so nothing replays the main batch.
+# Same model, tools and caps as experiments/config.yaml.
+
+name: heldout-rev1-notes
+task_set: heldout
+runs: 1
+workers: 3
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - {label: single-notes, system: single, notes: specialist}
