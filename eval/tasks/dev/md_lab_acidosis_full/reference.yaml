@@ -1,0 +1,93 @@
+# Copied from MEDS-DEV src/MEDS_DEV/tasks/abnormal_lab/blood_chemistry/metabolic_acidosis/first_24h.yaml (origin/main 7ea9503, 2026-12-04)
+# with the MIMIC-IV predicates (datasets/MIMIC-IV/predicates.yaml) inlined: abnormally_low_bicarbonate, abnormally_low_bicarbonate_1, abnormally_low_bicarbonate_2, bicarbonate, bicarbonate_1, bicarbonate_2, hospital_admission, hospital_discharge, icu_admission, icu_discharge
+metadata:
+  description: This task predicts whether the patient will have low _bicarbonate_ values (metabolic acidosis) within
+    the next 24 hours, given the first 24 hours of their admission to the hospital. To be included, 1) patients
+    must have at least one measurement for _bicarbonate_ within the next 24 hours after their admission to the hospital,
+    2) patients must not have shown low _bicarbonate_ values previously, and 3) their length of stay in the hospital
+    must be at least 48 hours.
+  links: []
+  contacts:
+  - name: Jungwoo Oh
+    github_username: jwoo5
+  supported_datasets:
+  - ALOTT
+  - CDSL
+  - HIRID
+  - INSPECT-OMOP
+  - MIMIC-IV
+  - SICdb
+  - Zigong
+  - eICU
+predicates:
+  birth:
+    code:
+      regex: MEDS_BIRTH.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+  icu_admission:
+    code:
+      regex: ^ICU_ADMISSION//.*
+  icu_discharge:
+    code:
+      regex: ^ICU_DISCHARGE//.*
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  discharge_or_death:
+    expr: or(icu_discharge, death, hospital_discharge)
+  bicarbonate:
+    expr: or(bicarbonate_1, bicarbonate_2)
+  abnormally_low_bicarbonate:
+    expr: or(abnormally_low_bicarbonate_1, abnormally_low_bicarbonate_2)
+  abnormally_low_bicarbonate_2:
+    code: LAB//RESULT//50882//mEq/L
+    value_min: null
+    value_max: 22
+    value_max_inclusive: false
+  abnormally_low_bicarbonate_1:
+    code: ICU_CHART//227443//mEq/L
+    value_min: null
+    value_max: 22
+    value_max_inclusive: false
+  bicarbonate_2:
+    code: LAB//RESULT//50882//mEq/L
+  bicarbonate_1:
+    code: ICU_CHART//227443//mEq/L
+  hospital_admission:
+    code:
+      regex: ^HOSPITAL_ADMISSION//.*
+trigger: hospital_admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      abnormally_low_bicarbonate: (None, 0)
+  no_discharge:
+    start: trigger
+    end: start + 48h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_admission: (None, 0)
+      discharge_or_death: (None, 0)
+  no_children:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    has:
+      birth: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      bicarbonate: (1, None)
+    label: abnormally_low_bicarbonate

@@ -1,0 +1,299 @@
+# Hidden boundary patients for md_lab_acidosis, written from hidden_spec.yaml. Admission at 2170-05-01 08:00 unless
+# noted: prediction time 2170-05-02 08:00 (+24 h), end of the outcome window 2170-05-03 08:00 (+48 h).
+# Serum bicarbonate is LAB//RESULT//50882//mEq/L; the ICU chart's serum HCO3 is ICU_CHART//227443//mEq/L.
+patients:
+- subject_id: 9207001
+  probes: [outcome.event, codes.bicarbonate]
+  note: 'serum bicarbonate 18 at 30 h: metabolic acidosis in the outcome window'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207002
+  probes: [codes.bicarbonate.threshold]
+  note: 'serum bicarbonate exactly 22 at 30 h: the cut-off itself is normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 26.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 22.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9207003
+  probes: [codes.bicarbonate.threshold, cohort.exclusion.prior_low_bicarbonate]
+  note: 'bicarbonate exactly 22 four hours after admission is normal, so the stay is kept; 20 at 30 h is low'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 12:00', code: LAB//RESULT//50882//mEq/L, value: 22.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 20.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207004
+  probes: [codes.bicarbonate]
+  note: 'ICU chart serum HCO3 19 at 32 h counts; the ICU stay lasts past 48 h'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//227443//mEq/L, value: 25.0}
+  - {time: '2170-05-02 16:00', code: ICU_CHART//227443//mEq/L, value: 19.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207005
+  probes: [codes.bicarbonate.threshold]
+  note: 'ICU chart serum HCO3 exactly 22 at 32 h: normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//227443//mEq/L, value: 24.0}
+  - {time: '2170-05-02 16:00', code: ICU_CHART//227443//mEq/L, value: 22.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9207006
+  probes: [codes.bicarbonate]
+  note: 'blood-gas bicarbonate 20 and calculated total CO2 21 at 30 h do not count; serum bicarbonate 23 at 34 h is normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 11:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50803//mEq/L, value: 20.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50804//mEq/L, value: 21.0}
+  - {time: '2170-05-02 18:00', code: LAB//RESULT//50882//mEq/L, value: 23.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9207007
+  probes: [cohort.inclusion.bicarbonate_measured]
+  note: 'no bicarbonate measured in the outcome window (the next one is at 52 h): excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-03 12:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207008
+  probes: [cohort.exclusion.prior_low_bicarbonate]
+  note: 'low bicarbonate 19 four hours after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 12:00', code: LAB//RESULT//50882//mEq/L, value: 19.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207009
+  probes: [cohort.exclusion.prior_low_bicarbonate, cohort.sampling]
+  note: 'low bicarbonate on an admission six months earlier: both admissions are excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-11-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-11-01 12:00', code: LAB//RESULT//50882//mEq/L, value: 20.0}
+  - {time: '2169-11-05 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207010
+  probes: [outcome.boundary, outcome.window]
+  note: low bicarbonate exactly 48 h after admission counts
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-03 08:00', code: LAB//RESULT//50882//mEq/L, value: 20.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207011
+  probes: [outcome.window]
+  note: low bicarbonate one minute after the outcome window closes does not count
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-03 08:01', code: LAB//RESULT//50882//mEq/L, value: 19.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9207012
+  probes: [timing.input_window, cohort.exclusion.prior_low_bicarbonate]
+  note: 'low bicarbonate exactly at the prediction time is in the input window: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-02 08:00', code: LAB//RESULT//50882//mEq/L, value: 20.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207013
+  probes: [outcome.window, cohort.inclusion.bicarbonate_measured]
+  note: 'the only bicarbonate after the first hours is exactly at the prediction time, so none is in the outcome window: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 08:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-03 12:00', code: LAB//RESULT//50882//mEq/L, value: 23.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207014
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged home 36 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-02 20:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207015
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged exactly 48 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-03 08:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207016
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged 48 h 30 min after admission: the stay lasted long enough'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-03 08:30', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207017
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'dies in the hospital 36 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-02 20:00', code: MEDS_DEATH}
+  - {time: '2170-05-02 20:00', code: HOSPITAL_DISCHARGE//DIED}
+  expected: []
+- subject_id: 9207018
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'moved out of the ICU to a ward 30 h after admission: excluded, although the hospital stay goes on for days'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//227443//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-02 20:00', code: LAB//RESULT//50882//mEq/L, value: 18.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207019
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'moved out of the ICU exactly 48 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//227443//mEq/L, value: 25.0}
+  - {time: '2170-05-02 16:00', code: ICU_CHART//227443//mEq/L, value: 19.0}
+  - {time: '2170-05-03 08:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207020
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'moved into the ICU 30 h after admission and still there at 48 h: kept; ICU chart HCO3 19 at 34 h'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 14:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-02 18:00', code: ICU_CHART//227443//mEq/L, value: 19.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207021
+  probes: [cohort.inclusion.adult]
+  note: 'born exactly 6570 days (18 x 365) before the admission: not older than 18'
+  events:
+  - {time: '2152-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-12-27 00:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-12-27 02:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2169-12-28 06:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2169-12-31 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207022
+  probes: [cohort.inclusion.adult]
+  note: >-
+    born 6570 days and 8 hours before the admission: older than 18 when a year counts as 365 days, as the request
+    says, though five days short of the 18th birthday by the calendar
+  events:
+  - {time: '2152-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-12-27 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-12-27 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2169-12-28 14:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2169-12-31 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2169-12-28 08:00', label: false}
+- subject_id: 9207023
+  probes: [cohort.inclusion.adult]
+  note: 'a newborn admitted at the minute of birth: excluded'
+  events:
+  - {time: '2170-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-01-01 00:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-01-01 02:00', code: LAB//RESULT//50882//mEq/L, value: 23.0}
+  - {time: '2170-01-02 06:00', code: LAB//RESULT//50882//mEq/L, value: 22.0}
+  - {time: '2170-01-04 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9207024
+  probes: [cohort.sampling]
+  note: 'two admissions: a normal bicarbonate on the first, a low one on the second'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-06-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-06-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2169-06-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2169-06-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//50882//mEq/L, value: 26.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//50882//mEq/L, value: 19.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2169-06-02 08:00', label: false}
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9207025
+  probes: [codes.bicarbonate, cohort.inclusion.bicarbonate_measured]
+  note: >-
+    [added-after-check] the only bicarbonate in the outcome window is a blood-gas value (19 at 31 h); it does not
+    count, so no serum bicarbonate is measured there: excluded
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 11:00', code: LAB//RESULT//50882//mEq/L, value: 25.0}
+  - {time: '2170-05-02 15:00', code: LAB//RESULT//50803//mEq/L, value: 19.0}
+  - {time: '2170-05-03 12:00', code: LAB//RESULT//50882//mEq/L, value: 24.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []

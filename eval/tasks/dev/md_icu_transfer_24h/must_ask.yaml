@@ -1,0 +1,6 @@
+- key: outcome.censoring
+  answer: >-
+    Keep admissions in which the patient leaves the hospital or dies between hour 24 and hour 48 without going to the
+    ICU, and count them as no ICU admission.
+- key: codes.icu
+  answer: Every unit recorded as an ICU stay counts, including the neuro step-down and neuro intermediate units.

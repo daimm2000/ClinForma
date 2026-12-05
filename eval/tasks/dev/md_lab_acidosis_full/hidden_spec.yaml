@@ -1,0 +1,112 @@
+task_id: md_lab_acidosis_full
+fields:
+  cohort.trigger:
+    value: each hospital admission (any HOSPITAL_ADMISSION//* code, of any admission type)
+    note: Every hospital admission starts a sample.
+  cohort.sampling:
+    value: every qualifying admission, not only the first per patient
+    note: Use every hospital admission, not just the patient's first one.
+  timing.prediction_time:
+    value: 24 hours after the hospital admission time
+    note: The prediction is made 24 hours after the patient is admitted.
+  timing.input_window:
+    value: everything from the start of the record up to and including admission + 24 h, earlier admissions included
+    note: The model may use the whole record up to and including 24 hours after admission.
+  timing.gap:
+    value: >-
+      none; the outcome window starts right after the prediction time. Same decision as cohort.inclusion.minimum_stay
+      for who is left out: a stay with a hospital discharge, an ICU discharge, a death or a new hospital admission in
+      (admission, admission + 48 h] is excluded
+    note: >-
+      There is no gap; the outcome window starts at the prediction time. Leave out the stay if, within 48 hours of
+      admission (48 hours included), the patient leaves the hospital, leaves the ICU, or dies.
+  outcome.event:
+    value: >-
+      a bicarbonate result (codes.bicarbonate) below 22 mEq/L (codes.bicarbonate.threshold) in the outcome window; no
+      blood pH, anion gap or diagnosis code is involved
+    note: >-
+      The outcome is a low serum bicarbonate; a low blood pH is not needed. Low bicarbonate means below 22 mEq/L; a
+      value of exactly 22 is normal.
+  outcome.window:
+    value: from admission + 24 h (exclusive) to admission + 48 h (inclusive)
+    note: The low bicarbonate has to be measured in the 24 hours after the prediction time.
+  outcome.boundary:
+    value: inclusive; a low bicarbonate measured exactly 48 hours after admission counts
+    note: A low bicarbonate measured exactly 48 hours after admission still counts.
+  outcome.censoring:
+    value: >-
+      Same decision as cohort.inclusion.minimum_stay: a stay with a hospital discharge, an ICU discharge, a death or a
+      new hospital admission in (admission, admission + 48 h] is excluded. A stay with no bicarbonate result in the
+      outcome window is excluded (cohort.inclusion.bicarbonate_measured). No other censoring.
+    note: >-
+      Stays with no bicarbonate measured in the 24 hours after the prediction time are left out. Leave out the stay
+      if, within 48 hours of admission (48 hours included), the patient leaves the hospital, leaves the ICU, or dies.
+  cohort.inclusion.adult:
+    value: >-
+      older than 18 at admission, counting a year as 365 days: no MEDS_BIRTH in [admission - 6570 days, admission],
+      both ends included. A patient born exactly 6570 days before the admission is excluded; one born 6570 days and
+      some hours before it is included (MEDS_BIRTH is Jan 1 00:00 of the birth year)
+    note: Only patients older than 18 at the admission are included, counting a year as 365 days.
+    aliases: [age, adults, age_18, over_18, age_at_admission, no_children]
+  cohort.inclusion.minimum_stay:
+    value: >-
+      exclude the sample if any hospital discharge (HOSPITAL_DISCHARGE//*, DIED included), ICU discharge
+      (ICU_DISCHARGE//*, any unit), death (MEDS_DEATH) or new hospital admission occurs in (admission, admission + 48 h],
+      end included. Entering an ICU does not matter, and neither does an ICU discharge after admission + 48 h
+    note: >-
+      Leave out the stay if, within 48 hours of admission (48 hours included), the patient leaves the hospital,
+      leaves the ICU, or dies.
+    aliases: [length_of_stay, los, min_stay, stay_48, stay_at_least, in_hospital, hospitalized, alive]
+  cohort.exclusion.early_discharge:
+    value: >-
+      Same decision as cohort.inclusion.minimum_stay: exclude the sample if any hospital discharge, ICU discharge,
+      death or new hospital admission occurs in (admission, admission + 48 h], end included
+    note: >-
+      Leave out the stay if, within 48 hours of admission (48 hours included), the patient leaves the hospital,
+      leaves the ICU, or dies.
+    aliases: [discharge, short_stay, stay_shorter, los, left_within, left_hospital, follow_up, censor]
+  cohort.exclusion.early_death:
+    value: >-
+      Same decision as cohort.inclusion.minimum_stay: exclude the sample if any hospital discharge, ICU discharge,
+      death or new hospital admission occurs in (admission, admission + 48 h], end included
+    note: >-
+      Leave out the stay if, within 48 hours of admission (48 hours included), the patient leaves the hospital,
+      leaves the ICU, or dies.
+    aliases: [death, died, dies, mortality, deceased, expired]
+  cohort.exclusion.early_icu_discharge:
+    value: >-
+      Same decision as cohort.inclusion.minimum_stay: exclude the sample if any hospital discharge, ICU discharge,
+      death or new hospital admission occurs in (admission, admission + 48 h], end included
+    note: >-
+      Leave out the stay if, within 48 hours of admission (48 hours included), the patient leaves the hospital,
+      leaves the ICU, or dies.
+    aliases: [icu_discharge, out_of_icu, left_icu, leave_icu, icu_transfer, icu_step, step_down, stepdown]
+  cohort.inclusion.bicarbonate_measured:
+    value: >-
+      at least one bicarbonate result (codes.bicarbonate, any value) in (admission + 24 h, admission + 48 h];
+      otherwise the sample is excluded
+    note: Leave out stays with no bicarbonate measured in the 24 hours after the prediction time; do not count them as normal.
+    aliases: [bicarbonate_measurement, measured_bicarbonate, bicarbonate_available, has_bicarbonate, lab_measured,
+              outcome_measured, measurement_required, bicarbonate_test]
+  cohort.exclusion.prior_low_bicarbonate:
+    value: >-
+      exclude the sample if any bicarbonate result (codes.bicarbonate) below the threshold (codes.bicarbonate.threshold)
+      occurs from the start of the record up to and including admission + 24 h, earlier admissions included
+    note: Leave out patients who had a low bicarbonate at any time up to the prediction time, including on earlier admissions.
+    aliases: [prior_acidosis, previous_acidosis, baseline_acidosis, existing_acidosis, acidosis_at_baseline,
+              prior_low_hco3, low_bicarbonate_before, acidosis]
+  codes.bicarbonate:
+    value: >-
+      serum or plasma bicarbonate LAB//RESULT//50882//mEq/L and the serum HCO3 charted in the ICU
+      ICU_CHART//227443//mEq/L. Blood-gas values (LAB//RESULT//50803//mEq/L bicarbonate in blood,
+      LAB//RESULT//50804//mEq/L calculated total CO2, and the ICU chart's calculated TCO2 ICU_CHART//225698//mEq/L
+      arterial and ICU_CHART//223679//mEq/L venous), urine bicarbonate (LAB//RESULT//51076//mEq/L) and chart values
+      without a unit (ICU_CHART//227443//UNK) do NOT count
+    note: Serum bicarbonate from the lab and the serum HCO3 charted in the ICU count; blood-gas values do not.
+    aliases: [co2, serum_bicarbonate, hco3, bicarb, total_co2, metabolic_acidosis, acidosis, low_bicarbonate]
+  codes.bicarbonate.threshold:
+    value: >-
+      below 22 mEq/L; exactly 22 is normal (value_max 22, value_max_inclusive False), for the outcome and for the
+      exclusion of earlier low values alike
+    note: Low bicarbonate means below 22 mEq/L; a value of exactly 22 is normal.
+    aliases: [acidosis, metabolic_acidosis, low_bicarbonate, hco3, bicarb, serum_bicarbonate, co2, carbon_dioxide]

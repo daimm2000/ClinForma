@@ -1,0 +1,25 @@
+# The other answer to outcome.window: one month means 30 days; count deaths up to 30 days after the discharge.
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+trigger: hospital_discharge
+windows:
+  input:
+    start: null
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      death: (None, 0)
+  target:
+    start: input.end
+    end: start + 30d
+    start_inclusive: false
+    end_inclusive: true
+    label: death

@@ -1,0 +1,11 @@
+- key: timing.gap
+  answer: >-
+    Leave a 12-hour gap after the prediction: stays where the patient leaves the hospital or dies within 24 hours of
+    the ICU admission, or returns to the ICU between hour 12 and hour 24, are left out; only a return after hour 24
+    counts.
+- key: outcome.censoring
+  answer: >-
+    A patient who dies after hour 24 without going back to the ICU counts as not readmitted; the stay is not left
+    out.
+- key: cohort.inclusion.minimum_icu_stay
+  answer: There is no minimum ICU stay; a patient who leaves the ICU early stays in the cohort.

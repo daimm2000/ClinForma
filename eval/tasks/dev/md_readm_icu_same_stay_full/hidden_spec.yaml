@@ -1,0 +1,214 @@
+task_id: md_readm_icu_same_stay_full
+fields:
+  cohort.trigger:
+    value: each ICU admission (any ICU_ADMISSION//<care unit> code)
+    note: A sample starts when the patient is admitted to an ICU.
+  cohort.sampling:
+    value: >-
+      every ICU admission, including ICU admissions that are themselves returns to the ICU within the same hospital
+      stay; a patient can contribute several samples
+    note: Every ICU admission is a sample, including admissions that are themselves returns to the ICU.
+  codes.icu_stay:
+    value: >-
+      ICU_ADMISSION//* for every ICU care unit in the record, the Neuro Stepdown and Neuro Intermediate units
+      included; the same codes define the trigger and the outcome
+    note: Every ICU care unit in the record counts as an ICU, the neuro step-down and intermediate units included.
+    aliases: [icu, icu_codes, icu_admission, icu_units, care_units, icu_type, intensive_care_unit, step_down, stepdown]
+  timing.prediction_time:
+    value: 12 hours after the ICU admission
+    note: The prediction is made 12 hours after the ICU admission.
+  timing.input_window:
+    value: everything from the start of the record up to and including ICU admission + 12 h
+    note: The model may use the whole history up to 12 hours after the ICU admission.
+  timing.gap:
+    value: >-
+      12 hours, (ICU admission + 12 h, ICU admission + 24 h], end inclusive. A stay with a hospital discharge, a death
+      or another ICU admission in the gap is excluded. Together with the rule that the patient is in the hospital
+      and alive at the prediction time (no hospital discharge or death in (ICU admission, ICU admission + 12 h]), no
+      hospital discharge or death may fall in the first 24 hours. An ICU admission up to and including the prediction
+      time neither excludes the stay nor counts as the outcome
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+  outcome.event:
+    value: another ICU admission (ICU_ADMISSION//*, any care unit, codes.icu_stay) after the index ICU admission
+    note: The outcome is another ICU admission, in any ICU, before the patient leaves the hospital.
+  outcome.window:
+    value: >-
+      from ICU admission + 24 h (exclusive) to the first hospital discharge or death after it (inclusive); an ICU
+      admission in a later hospital stay never counts
+    note: Only a return to the ICU before the patient leaves the hospital or dies counts. Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+  outcome.boundary:
+    value: >-
+      the window end is inclusive: an ICU admission at the same minute as the hospital discharge or death that closes
+      the window would count (no realistic record has one)
+    note: A return to the ICU at any time up to the hospital discharge or death counts.
+  outcome.censoring:
+    value: >-
+      a patient who dies more than 24 hours after the ICU admission, in the ICU or after leaving it, without an
+      earlier return to the ICU is labelled false, not excluded; a return to the ICU before the death is positive. A
+      stay whose record ends after hour 24 with neither a hospital discharge nor a death is excluded (the outcome
+      window never closes)
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+  # cohort.exclusion and cohort.inclusion keys are written in priority order: when a question key matches two
+  # keys of its family equally well, the simulated user takes the one written first (spec.match_key). The
+  # narrow phrases come first, the broad ones last; keep this order when adding keys.
+  cohort.exclusion.death_after_24h:
+    value: >-
+      Same decision as outcome.censoring: a death more than 24 hours after the ICU admission, in the ICU or later in the
+      hospital, without an earlier return to the ICU, is labelled false, not excluded
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [death_after, died_after, deaths_after, mortality_after, after_icu_discharge, after_leaving_icu]
+  cohort.exclusion.death_before_readmission:
+    value: >-
+      Same decision as outcome.censoring: a patient who dies more than 24 hours after the ICU admission before going
+      back to the ICU is labelled false, not excluded; a return to the ICU before the death is positive
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [before_readmission, before_icu_readmission, before_return, before_icu_return, before_going_back,
+              without, before_icu_discharge, prior_to_icu]
+  cohort.exclusion.early_icu_discharge:
+    value: >-
+      Same decision as cohort.inclusion.minimum_icu_stay: an ICU discharge in the first 24 hours does not exclude the
+      stay; only a hospital discharge, a death or a return to the ICU does, as in timing.gap
+    note: 'There is no minimum ICU stay: leaving the ICU early does not by itself remove the stay from the cohort.'
+    aliases: [icu_discharge, left_icu, leaves_icu, discharged_from_icu, out_of_icu, ward_transfer, to_ward,
+              stepped_down]
+  cohort.exclusion.transfer_out_of_icu:
+    value: >-
+      Same decision as cohort.inclusion.minimum_icu_stay: a transfer out of the ICU to a ward, at any time, does not
+      exclude the stay; only the events in timing.gap do
+    note: 'There is no minimum ICU stay: leaving the ICU early does not by itself remove the stay from the cohort.'
+    aliases: [from_icu, to_floor, floor_transfer, icu_exit, exited_icu, leaving_icu]
+  cohort.exclusion.short_icu_stay:
+    value: 'Same decision as cohort.inclusion.minimum_icu_stay: no stay is excluded for a short ICU stay'
+    note: 'There is no minimum ICU stay: leaving the ICU early does not by itself remove the stay from the cohort.'
+    aliases: [icu_los, icu_stay_under, icu_stay_less, icu_stay_shorter, icu_length, icu_duration, brief_icu,
+              time_in_icu]
+  cohort.exclusion.early_discharge_or_death:
+    value: >-
+      Same decision as timing.gap: exclude when a hospital discharge (HOSPITAL_DISCHARGE//*) or a death (MEDS_DEATH)
+      falls in (ICU admission, ICU admission + 24 h], or another ICU admission falls in (ICU admission + 12 h, ICU
+      admission + 24 h]
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [died_or, death_or, or_died, or_death, early_death, early_mortality, early_discharge, left_hospital]
+  cohort.exclusion.early_icu_readmission:
+    value: >-
+      Same decision as timing.gap: exclude when another ICU admission (ICU_ADMISSION//*) falls in (ICU admission
+      + 12 h, ICU admission + 24 h]; an ICU admission at or before ICU admission + 12 h neither excludes the stay nor
+      counts as the outcome
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [icu_return, icu_readmission, readmission_within, early_readmission]
+  cohort.exclusion.icu_return_within_24h:
+    value: >-
+      Same decision as timing.gap: exclude when another ICU admission (ICU_ADMISSION//*) falls in (ICU admission + 12 h,
+      ICU admission + 24 h]; an ICU admission at or before ICU admission + 12 h neither excludes the stay nor counts as
+      the outcome
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [return_to_icu, returned_to_icu, readmitted_to_icu, readmission_to_icu, back_to_icu]
+  cohort.exclusion.died_or_left_within_24h:
+    value: >-
+      Same decision as timing.gap: exclude when a hospital discharge (HOSPITAL_DISCHARGE//*) or a death (MEDS_DEATH)
+      falls in (ICU admission, ICU admission + 24 h], or another ICU admission falls in (ICU admission + 12 h, ICU
+      admission + 24 h]
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [within_24, first_24, before_24, before_hour, first_day, within_1_day, within_one_day, within_12]
+  cohort.exclusion.events_in_gap:
+    value: >-
+      Same decision as timing.gap: the gap is (ICU admission + 12 h, ICU admission + 24 h], end inclusive; a hospital
+      discharge, a death or another ICU admission in it excludes the stay, and so does a hospital discharge or a death
+      before the prediction time
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [gap, observation, before_prediction, before_outcome, before_target, between_12, hours_12, 12_to_24]
+  cohort.exclusion.short_hospital_stay:
+    value: >-
+      Same decision as timing.gap: exclude when the hospital discharge (HOSPITAL_DISCHARGE//*) falls in (ICU admission,
+      ICU admission + 24 h]; a later hospital discharge does not exclude the stay
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [hospital_los, hospital_stay_under, hospital_stay_less, hospital_stay_shorter, short_hospital,
+              discharged_within, left_early]
+  cohort.exclusion.in_hospital_death:
+    value: >-
+      Same decision as outcome.censoring: a death more than 24 hours after the ICU admission, without an earlier
+      return to the ICU, is labelled false, not excluded
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [hospital_death, hospital_mortality, died_in_hospital, deaths_in, during_stay, during_hospital,
+              expired, before_hospital_discharge]
+  cohort.exclusion.icu_death:
+    value: >-
+      Same decision as outcome.censoring: a death in the ICU more than 24 hours after the ICU admission, without an
+      earlier return to the ICU, is labelled false, not excluded (a death in the first 24 hours excludes the stay, as in
+      timing.gap)
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [death_in_icu, died_in_icu, icu_mortality, during_icu]
+  cohort.exclusion.late_death:
+    value: >-
+      Same decision as outcome.censoring: a death later in the hospital stay, after the patient has left the ICU, more
+      than 24 hours after the ICU admission and without an earlier return to the ICU, is labelled false, not excluded
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [later_death, late_mortality, subsequent_death, survivor, deceased, ward, floor]
+  cohort.exclusion.death_in_outcome_window:
+    value: >-
+      Same decision as outcome.censoring: a death in the outcome window (after ICU admission + 24 h) does not remove the
+      stay; it closes the window, and without an earlier return to the ICU the stay is labelled false
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [outcome_window, target_window, follow_up, competing]
+  cohort.exclusion.repeat_icu_stay:
+    value: >-
+      Same decision as cohort.sampling: no ICU admission is excluded for being a second or later ICU admission; every
+      ICU admission, returns to the ICU included, is a sample
+    note: Every ICU admission is a sample, including admissions that are themselves returns to the ICU.
+    aliases: [prior_icu_stay, previous_icu_stay, subsequent_icu_stay, later_icu_stay, not_first_icu_stay,
+              repeat_icu_admission, icu_readmissions, readmission]
+  cohort.inclusion.minimum_icu_stay:
+    value: >-
+      none: the index ICU stay may end at any time, and an ICU discharge in the first 24 hours does not exclude the
+      stay (only a hospital discharge, a death or a return to the ICU does, as in timing.gap)
+    note: 'There is no minimum ICU stay: leaving the ICU early does not by itself remove the stay from the cohort.'
+    aliases: [min_icu, minimum_icu, icu_los, icu_length, icu_duration, time_in_icu, still_in_icu, in_icu_at]
+  cohort.inclusion.icu_stay_at_least_24h:
+    value: >-
+      Same decision as cohort.inclusion.minimum_icu_stay: the patient need not stay in the ICU for 24 hours, or until
+      the prediction time; an ICU discharge at any time does not exclude the stay
+    note: 'There is no minimum ICU stay: leaving the ICU early does not by itself remove the stay from the cohort.'
+    aliases: [icu_stay_at_least, icu_stay_over, icu_stay_long, icu_stay_24, remained_in_icu, stayed_in_icu,
+              early_icu_discharge, discharged_from_icu]
+  cohort.inclusion.alive_in_hospital:
+    value: >-
+      Same decision as timing.gap: no hospital discharge and no death in (ICU admission, ICU admission + 24 h], and
+      no other ICU admission in (ICU admission + 12 h, ICU admission + 24 h]
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [in_hospital_at, still_in_hospital, still_admitted, hospitalized, alive_at_prediction, survived_24,
+              survived_first, beyond_24]
+  cohort.inclusion.alive_at_24h:
+    value: >-
+      Same decision as timing.gap: the patient must be in the hospital and alive at ICU admission + 24 h (no hospital
+      discharge and no death in (ICU admission, ICU admission + 24 h]) and must not go back to the ICU in (ICU admission
+      + 12 h, ICU admission + 24 h]
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [alive_at_24, within_24, gap, no_discharge, early_discharge, admitted_at_24, no_icu_return,
+              no_icu_readmission]
+  cohort.inclusion.minimum_hospital_stay:
+    value: >-
+      Same decision as timing.gap: the hospital stay must go on past ICU admission + 24 h (no hospital discharge and no
+      death in (ICU admission, ICU admission + 24 h]); there is no other minimum hospital stay
+    note: Leave a 12-hour gap after the prediction; stays where the patient leaves the hospital or dies within 24 hours of the ICU admission, or goes back to the ICU after the prediction time but within those 24 hours, are left out, and only a return to the ICU more than 24 hours after the ICU admission counts.
+    aliases: [hospital_stay_at_least, hospital_stay_over, hospital_stay_longer, hospital_los, min_hospital]
+  cohort.inclusion.survived_icu_stay:
+    value: >-
+      Same decision as outcome.censoring: the patient need not leave the ICU or the hospital alive; a death more than
+      24 hours after the ICU admission, without an earlier return to the ICU, is labelled false, not excluded
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [survivor, survival, discharged_alive, survived_to, survived_hospital, survived_in, deceased,
+              alive_at_icu_discharge]
+  cohort.inclusion.survived_to_discharge:
+    value: >-
+      Same decision as outcome.censoring: the patient need not survive to hospital discharge; a death more than 24 hours
+      after the ICU admission, without an earlier return to the ICU, is labelled false, not excluded
+    note: A patient who dies more than 24 hours after the ICU admission, in the ICU or later in the hospital, without first going back to the ICU counts as not readmitted; do not leave the stay out.
+    aliases: [hospital_discharge, alive_at_discharge, until_discharge, in_hospital_death, before_readmission,
+              before_icu_return, end_of_stay, hospital_alive]
+  cohort.inclusion.first_icu_stay:
+    value: >-
+      Same decision as cohort.sampling: every ICU admission is a sample, not only the first one per patient or per
+      hospital stay; returns to the ICU are included
+    note: Every ICU admission is a sample, including admissions that are themselves returns to the ICU.
+    aliases: [first_icu, index_icu_stay, first_stay, one_icu_stay, all_icu_stays, every_icu_stay, icu_readmissions,
+              readmissions]

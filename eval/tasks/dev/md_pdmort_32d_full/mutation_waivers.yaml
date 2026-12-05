@@ -1,0 +1,6 @@
+# Mutants that no realistic hidden patient can separate from the reference (docs/task_authoring.md, §5 check 6).
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: >-
+    The target window starts at the discharge time. A death recorded at that minute already leaves the discharge out
+    through the input window (end-inclusive, death (None, 0)), so no death can sit at the target's start. The mutant
+    leaves all 264 demo rows unchanged.

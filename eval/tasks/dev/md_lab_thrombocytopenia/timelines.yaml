@@ -1,0 +1,244 @@
+# Hidden boundary patients for md_lab_thrombocytopenia, written from hidden_spec.yaml. Admission at 2170-05-01 08:00
+# unless noted: prediction time 2170-05-02 08:00 (+24 h), end of the outcome window 2170-05-03 08:00 (+48 h).
+# Platelet counts: LAB//RESULT//51265//K/uL (lab) and ICU_CHART//227457//K/uL (charted in the ICU).
+patients:
+- subject_id: 9209001
+  probes: [outcome.event, codes.platelets, codes.platelets.threshold]
+  note: 'platelet count 135 at 30 h: thrombocytopenia (it would not be under a cut-off of 100)'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 135.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9209002
+  probes: [codes.platelets.threshold]
+  note: 'platelet count exactly 150 at 30 h: the cut-off itself is normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 190.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 150.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9209003
+  probes: [codes.platelets.threshold]
+  note: 'ICU chart platelet count exactly 150 at 32 h: normal'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//227457//K/uL, value: 180.0}
+  - {time: '2170-05-02 16:00', code: ICU_CHART//227457//K/uL, value: 150.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9209004
+  probes: [codes.platelets]
+  note: 'ICU chart platelet count 140 at 32 h counts: thrombocytopenia'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 09:00', code: ICU_ADMISSION//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-01 12:00', code: ICU_CHART//227457//K/uL, value: 175.0}
+  - {time: '2170-05-02 16:00', code: ICU_CHART//227457//K/uL, value: 140.0}
+  - {time: '2170-05-04 10:00', code: ICU_DISCHARGE//Medical Intensive Care Unit (MICU)}
+  - {time: '2170-05-07 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9209005
+  probes: [codes.platelets.threshold, cohort.exclusion.prior_thrombocytopenia]
+  note: >-
+    platelet count 130 four hours after admission is already low: excluded (under a cut-off of 100 it would be
+    normal, and 90 at 30 h would be the outcome)
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 12:00', code: LAB//RESULT//51265//K/uL, value: 130.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 90.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209006
+  probes: [cohort.exclusion.prior_thrombocytopenia]
+  note: >-
+    a low platelet count on an admission a year earlier and normal counts on this one: excluded; the earlier
+    admission is excluded too (its low count is in its own first 24 h)
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-05-01 12:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2169-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 140.0}
+  - {time: '2169-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 220.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 200.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209007
+  probes: [cohort.exclusion.prior_thrombocytopenia, cohort.sampling]
+  note: >-
+    first admission normal through its outcome window (a sample, negative), then a low count on its day 3; the second
+    admission, half a year later, is excluded because of that earlier low count
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-11-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-11-01 10:00', code: LAB//RESULT//51265//K/uL, value: 200.0}
+  - {time: '2169-11-02 14:00', code: LAB//RESULT//51265//K/uL, value: 190.0}
+  - {time: '2169-11-03 20:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2169-11-05 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 130.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2169-11-02 08:00', label: false}
+- subject_id: 9209008
+  probes: [cohort.inclusion.platelets_measured]
+  note: 'no platelet count in the outcome window (the next one is at 52 h): excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 200.0}
+  - {time: '2170-05-03 12:00', code: LAB//RESULT//51265//K/uL, value: 190.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209009
+  probes: [outcome.boundary, outcome.window]
+  note: low platelet count exactly 48 h after admission counts
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 180.0}
+  - {time: '2170-05-03 08:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9209010
+  probes: [outcome.window]
+  note: low platelet count one minute after the outcome window closes does not count
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 180.0}
+  - {time: '2170-05-03 08:01', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: false}
+- subject_id: 9209011
+  probes: [timing.input_window, cohort.exclusion.prior_thrombocytopenia]
+  note: 'low platelet count exactly at the prediction time is in the input window: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-02 08:00', code: LAB//RESULT//51265//K/uL, value: 130.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 180.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209012
+  probes: [outcome.window, cohort.inclusion.platelets_measured]
+  note: 'the only platelet count after the first hours is exactly at the prediction time, so none is in the outcome window: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 08:00', code: LAB//RESULT//51265//K/uL, value: 200.0}
+  - {time: '2170-05-03 12:00', code: LAB//RESULT//51265//K/uL, value: 190.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209013
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged home 36 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-02 20:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209014
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged exactly 48 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-03 08:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209015
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'discharged 48 h 30 min after admission: the stay lasted long enough'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-03 08:30', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2170-05-02 08:00', label: true}
+- subject_id: 9209016
+  probes: [cohort.inclusion.minimum_stay]
+  note: 'dies in the hospital 36 h after admission: excluded'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-02 20:00', code: MEDS_DEATH}
+  - {time: '2170-05-02 20:00', code: HOSPITAL_DISCHARGE//DIED}
+  expected: []
+- subject_id: 9209017
+  probes: [cohort.inclusion.adult]
+  note: 'born exactly 6570 days (18 x 365) before the admission: not older than 18'
+  events:
+  - {time: '2152-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-12-27 00:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-12-27 02:00', code: LAB//RESULT//51265//K/uL, value: 230.0}
+  - {time: '2169-12-28 06:00', code: LAB//RESULT//51265//K/uL, value: 220.0}
+  - {time: '2169-12-31 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209018
+  probes: [cohort.inclusion.adult]
+  note: >-
+    born 6570 days and 8 hours before the admission: older than 18 when a year counts as 365 days, as the request
+    says, though five days short of the 18th birthday by the calendar
+  events:
+  - {time: '2152-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-12-27 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-12-27 10:00', code: LAB//RESULT//51265//K/uL, value: 230.0}
+  - {time: '2169-12-28 14:00', code: LAB//RESULT//51265//K/uL, value: 220.0}
+  - {time: '2169-12-31 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2169-12-28 08:00', label: false}
+- subject_id: 9209019
+  probes: [cohort.inclusion.adult]
+  note: 'a newborn admitted at the minute of birth: excluded'
+  events:
+  - {time: '2170-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2170-01-01 00:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-01-01 02:00', code: LAB//RESULT//51265//K/uL, value: 250.0}
+  - {time: '2170-01-02 06:00', code: LAB//RESULT//51265//K/uL, value: 240.0}
+  - {time: '2170-01-04 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected: []
+- subject_id: 9209020
+  probes: [cohort.sampling]
+  note: 'two admissions: a normal platelet count on the first, a low one on the second'
+  events:
+  - {time: '2100-01-01 00:00', code: MEDS_BIRTH}
+  - {time: '2169-06-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2169-06-01 10:00', code: LAB//RESULT//51265//K/uL, value: 220.0}
+  - {time: '2169-06-02 14:00', code: LAB//RESULT//51265//K/uL, value: 200.0}
+  - {time: '2169-06-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  - {time: '2170-05-01 08:00', code: HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM}
+  - {time: '2170-05-01 10:00', code: LAB//RESULT//51265//K/uL, value: 210.0}
+  - {time: '2170-05-02 14:00', code: LAB//RESULT//51265//K/uL, value: 120.0}
+  - {time: '2170-05-06 12:00', code: HOSPITAL_DISCHARGE//HOME}
+  expected:
+  - {prediction_time: '2169-06-02 08:00', label: false}
+  - {prediction_time: '2170-05-02 08:00', label: true}

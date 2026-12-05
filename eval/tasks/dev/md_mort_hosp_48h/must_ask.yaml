@@ -1,0 +1,6 @@
+- key: outcome.event
+  answer: >-
+    Go by the recorded time of death, not the discharge disposition: the stay is a death when a death is recorded no
+    later than the discharge that ends it, so a 'died' discharge whose death is recorded after it does not count.
+- key: cohort.sampling
+  answer: Use every hospital admission, not only the patient's first one.

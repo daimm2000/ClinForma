@@ -1,0 +1,87 @@
+task_id: md_lab_thrombocytopenia
+fields:
+  cohort.trigger:
+    value: each hospital admission (any HOSPITAL_ADMISSION//* code, of any admission type)
+    note: Every hospital admission starts a sample.
+  cohort.sampling:
+    value: every qualifying admission, not only the first per patient
+    note: Use every hospital admission, not just the patient's first one.
+  timing.prediction_time:
+    value: 24 hours after the hospital admission time
+    note: The prediction is made 24 hours after the patient is admitted.
+  timing.input_window:
+    value: everything from the start of the record up to and including admission + 24 h, earlier admissions included
+    note: The model may use the whole record up to and including 24 hours after admission.
+  timing.gap:
+    value: none; the outcome window starts right after the prediction time
+    note: There is no gap; the outcome window starts at the prediction time.
+  outcome.event:
+    value: >-
+      a platelet count (codes.platelets) below 150 K/uL (codes.platelets.threshold) in the outcome window; no
+      diagnosis code is involved
+    note: >-
+      The outcome is thrombocytopenia, a low platelet count. Thrombocytopenia means a platelet count below 150 K/uL; a
+      count of exactly 150 is normal.
+  outcome.window:
+    value: from admission + 24 h (exclusive) to admission + 48 h (inclusive)
+    note: The low platelet count has to be measured in the 24 hours after the prediction time.
+  outcome.boundary:
+    value: inclusive; a low platelet count measured exactly 48 hours after admission counts
+    note: A low platelet count measured exactly 48 hours after admission still counts.
+  outcome.censoring:
+    value: >-
+      a stay with a hospital discharge, a death or a new hospital admission in (admission, admission + 48 h] is
+      excluded (cohort.inclusion.minimum_stay), and so is a stay with no platelet count in the outcome window
+      (cohort.inclusion.platelets_measured). No other censoring
+    note: >-
+      Stays in which the patient leaves the hospital or dies within 48 hours of admission (48 hours included) are left
+      out, and so are stays with no platelet count in the 24 hours after the prediction time.
+  cohort.inclusion.adult:
+    value: >-
+      older than 18 at admission, counting a year as 365 days: no MEDS_BIRTH in [admission - 6570 days, admission],
+      both ends included. A patient born exactly 6570 days before the admission is excluded; one born 6570 days and
+      some hours before it is included (MEDS_BIRTH is Jan 1 00:00 of the birth year)
+    note: Only patients older than 18 at the admission are included, counting a year as 365 days.
+    aliases: [age, adults, age_18, over_18, age_at_admission, no_children]
+  cohort.inclusion.minimum_stay:
+    value: >-
+      exclude the sample if any hospital discharge (HOSPITAL_DISCHARGE//*, DIED included), death (MEDS_DEATH) or new
+      hospital admission occurs in (admission, admission + 48 h], end included; ICU admissions and discharges do not
+      matter
+    note: Stays in which the patient leaves the hospital or dies within 48 hours of admission (48 hours included) are left out.
+    aliases: [length_of_stay, los, min_stay, stay_48, stay_at_least, in_hospital, hospitalized, alive]
+  cohort.inclusion.platelets_measured:
+    value: >-
+      at least one platelet count (codes.platelets, any value) in (admission + 24 h, admission + 48 h]; otherwise the
+      sample is excluded
+    note: Leave out stays with no platelet count in the 24 hours after the prediction time; do not count them as normal.
+    aliases: [platelet_measurement, measured_platelets, platelets_available, has_platelet_count, platelet_count_measured,
+              lab_measured, outcome_measured, measurement_required]
+  cohort.exclusion.prior_thrombocytopenia:
+    value: >-
+      exclude the sample if any platelet count (codes.platelets) below the threshold (codes.platelets.threshold) occurs
+      at any time from the start of the record up to and including admission + 24 h: on earlier admissions (even years
+      before, and also after the earlier stay's own outcome window), in ED or outpatient results outside any
+      admission (also those drawn just before this admission's time), or in the first 24 h of this one
+    note: Leave out patients who had a low platelet count at any time up to the prediction time, including on earlier admissions.
+    aliases: [thrombocytopenia, low_platelet, low_plt, platelets_low, prior_platelet, platelet_abnormal, abnormal_platelet,
+              prior_low]
+  cohort.inclusion.no_prior_thrombocytopenia:
+    value: >-
+      Same decision as cohort.exclusion.prior_thrombocytopenia: no platelet count below the threshold from the start of
+      the record up to and including admission + 24 h, earlier admissions included
+    note: Leave out patients who had a low platelet count at any time up to the prediction time, including on earlier admissions.
+    aliases: [no_thrombocytopenia, thrombocytopenia_free, new_onset, incident, normal_platelet, platelets_normal,
+              low_platelet, normal_baseline]
+  codes.platelets:
+    value: >-
+      the platelet count LAB//RESULT//51265//K/uL and the platelet count charted in the ICU ICU_CHART//227457//K/uL;
+      chart values without a unit (ICU_CHART//227457//UNK) and platelet adequacy (LAB//RESULT//51266) do NOT count
+    note: The lab platelet count and the platelet count charted in the ICU both count.
+    aliases: [platelet, platelet_count, plt, thrombocytes, thrombocytopenia, low_platelets, platelet_codes]
+  codes.platelets.threshold:
+    value: >-
+      below 150 K/uL; exactly 150 is normal (value_max 150, value_max_inclusive False), for the outcome and for the
+      exclusion of earlier low counts alike
+    note: Thrombocytopenia means a platelet count below 150 K/uL; a count of exactly 150 is normal.
+    aliases: [thrombocytopenia, low_platelets, platelet_count, platelet, plt, thrombocyte, thrombopenia]

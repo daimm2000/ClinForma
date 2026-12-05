@@ -1,0 +1,1 @@
+Twelve hours after a patient is admitted to the ICU, predict whether they will be admitted to an ICU again later in the same hospital stay. Make a prediction for every ICU admission, including admissions that are themselves returns to the ICU.

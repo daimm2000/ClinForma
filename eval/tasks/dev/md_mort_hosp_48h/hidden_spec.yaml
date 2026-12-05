@@ -1,0 +1,80 @@
+task_id: md_mort_hosp_48h
+fields:
+  cohort.trigger:
+    value: >-
+      each hospital admission (any HOSPITAL_ADMISSION//* code, of any admission type and location, observation and
+      same-day surgical admissions included)
+    note: Every hospital admission starts a sample, whatever its type.
+  cohort.sampling:
+    value: every qualifying admission; a patient with several admissions contributes one sample per admission
+    note: Use every hospital admission, not just the patient's first one.
+  cohort.inclusion.first_admission:
+    value: >-
+      Same decision as cohort.sampling: there is no first-admission restriction; every qualifying admission is a
+      sample
+    note: Use every hospital admission, not just the patient's first one.
+    aliases: [first_stay, first_visit, first_encounter, first_hospital, index_admission, per_patient, all_admissions,
+              every_admission, multiple_admission, repeat_admission]
+  cohort.exclusion.readmission:
+    value: >-
+      Same decision as cohort.sampling: a patient's later admissions are not excluded; every qualifying admission is a
+      sample
+    note: Use every hospital admission, not just the patient's first one.
+    aliases: [readmitted, repeat, subsequent, recurrent, later_admission, non_first, previous_admission,
+              prior_admission, second_admission, multiple_admission]
+  timing.prediction_time:
+    value: 48 hours after the hospital admission time
+    note: The prediction is made 48 hours after the patient is admitted.
+  timing.input_window:
+    value: everything from the start of the record up to and including admission + 48 h, earlier admissions included
+    note: The model may use everything recorded up to 48 hours after admission, including earlier hospital stays.
+  timing.gap:
+    value: none; the outcome window starts right after the prediction time
+    note: There is no gap; the outcome window starts at the prediction time.
+  cohort.exclusion.ended_within_48h:
+    value: >-
+      exclude the admission when a hospital discharge (any HOSPITAL_DISCHARGE//* code, DIED included) or a death
+      record (MEDS_DEATH) falls after the admission time and up to and including admission + 48 h; a discharge or
+      death exactly 48 h after admission excludes it. A discharge at the admission's own minute (the end of a
+      previous stay from which the patient is moved into this admission) is not part of this admission and does not
+      exclude it
+    note: Leave out admissions that end, by discharge or death, within the first 48 hours.
+    aliases: [early_discharge, early_death, short_stay, length_of_stay, 48h, 48_hour, hour_48, 2_day, before_prediction]
+  cohort.inclusion.in_hospital_at_48h:
+    value: >-
+      Same decision as cohort.exclusion.ended_within_48h: the admission is kept only when no hospital discharge and no
+      death record falls after the admission time and up to and including admission + 48 h
+    note: Leave out admissions that end, by discharge or death, within the first 48 hours.
+    aliases: [48h, 48_hour, hour_48, 2_day, minimum_stay, length_of_stay, prediction, still_in_hospital]
+  outcome.event:
+    value: >-
+      death, identified only by the death record (MEDS_DEATH): the sample is positive when a MEDS_DEATH falls after
+      admission + 48 h and at or before the first hospital discharge after admission + 48 h (the discharge that ends
+      this stay). The discharge disposition is not used. In MIMIC-IV this means (a) a stay whose discharge is
+      HOSPITAL_DISCHARGE//DIED but whose death record comes after that discharge is negative (4 of the 15 in-hospital
+      deaths in the demo are discharged at 00:00 with the death recorded 21-23 h later); (b) a death recorded
+      date-only at 00:00 of the day of a later live discharge (a death on the discharge day, after leaving) is positive
+    note: >-
+      Go by the recorded time of death, not the discharge disposition: the stay counts as a death when a death is
+      recorded no later than the discharge that ends it.
+  codes.death:
+    value: >-
+      Same decision as outcome.event: death is MEDS_DEATH only; HOSPITAL_DISCHARGE//DIED is not a death code here (it
+      ends the stay like any other discharge)
+    note: >-
+      Go by the recorded time of death, not the discharge disposition: the stay counts as a death when a death is
+      recorded no later than the discharge that ends it.
+    aliases: [in_hospital_death, mortality, died, dead, deceased, expire, outcome, target]
+  outcome.window:
+    value: >-
+      from admission + 48 h (exclusive) to the first hospital discharge or death record after it (inclusive); a death
+      recorded after that discharge does not count, also when it happens on a later admission
+    note: Only a death during this hospital stay counts, up to the discharge that ends it.
+  outcome.boundary:
+    value: inclusive; a death recorded at the same minute as the discharge that ends the stay counts
+    note: A death recorded at the same time as the discharge still counts as a death during the stay.
+  outcome.censoring:
+    value: >-
+      a stay with neither a hospital discharge nor a death record after admission + 48 h (the record ends during the
+      stay) is excluded; MIMIC-IV gives every admission a discharge time, so this does not arise there
+    note: If the record ends before the patient is discharged or dies, leave the stay out.

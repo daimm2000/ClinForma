@@ -1,0 +1,6 @@
+- key: timing.gap
+  answer: >-
+    Leave out discharges followed by a new hospital admission within 24 hours (transfers); readmissions count from
+    24 hours to 30 days after discharge.
+- key: cohort.inclusion.ckd
+  answer: Chronic kidney disease must be coded on the index stay itself; a diagnosis only on an earlier stay does not count.

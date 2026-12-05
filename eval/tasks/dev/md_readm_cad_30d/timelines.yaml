@@ -1,0 +1,209 @@
+# Hidden boundary patients for md_readm_cad_30d, written from hidden_spec.yaml (not from running the reference).
+# Diagnoses carry their stay's discharge time, as in MIMIC_IV_MEDS. The gap is (discharge, discharge + 24 h] and the
+# outcome window (discharge + 24 h, discharge + 30 days].
+patients:
+  - subject_id: 9205001
+    probes: [outcome.event]
+    note: coronary atherosclerosis (I25.10) on the index stay; readmitted on day 8 for pneumonia, which counts although it is not for heart disease
+    events:
+      - {time: "2088-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-04 10:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-03-04 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-03-12 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-16 10:00", code: "DIAGNOSIS//ICD//10CM//J189"}
+      - {time: "2160-03-16 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-03-04 10:00", label: true}
+
+  - subject_id: 9205002
+    probes: [outcome.event, cohort.sampling, codes.coronary_artery_disease]
+    note: ICD-9 coronary atherosclerosis (414.01); readmitted on day 15 with a myocardial infarction on top of it; the readmission stay (414.01 again) is a sample of its own
+    events:
+      - {time: "2086-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-04-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-04-03 12:00", code: "DIAGNOSIS//ICD//9CM//41401"}
+      - {time: "2160-04-03 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-04-18 12:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-04-22 12:00", code: "DIAGNOSIS//ICD//9CM//41071"}
+      - {time: "2160-04-22 12:00", code: "DIAGNOSIS//ICD//9CM//41401"}
+      - {time: "2160-04-22 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-04-03 12:00", label: true}
+      - {prediction_time: "2160-04-22 12:00", label: false}
+
+  - subject_id: 9205003
+    probes: [codes.coronary_artery_disease]
+    note: an NSTEMI (I21.4) with no chronic ischemic heart disease code, so not coronary artery disease under the task's code set; readmitted on day 10 for heart failure
+    events:
+      - {time: "2084-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-05-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-05-05 10:00", code: "DIAGNOSIS//ICD//10CM//I214"}
+      - {time: "2160-05-05 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-05-15 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-05-19 10:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2160-05-19 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+
+  - subject_id: 9205004
+    probes: [codes.coronary_artery_disease]
+    note: an observation stay coded only with angina (ICD-9 413.9), which does not count; readmitted on day 20 for pneumonia
+    events:
+      - {time: "2087-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-06-01 08:00", code: "HOSPITAL_ADMISSION//OBSERVATION ADMIT//EMERGENCY ROOM"}
+      - {time: "2160-06-02 18:00", code: "DIAGNOSIS//ICD//9CM//4139"}
+      - {time: "2160-06-02 18:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-06-22 18:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-06-26 12:00", code: "DIAGNOSIS//ICD//9CM//486"}
+      - {time: "2160-06-26 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+
+  - subject_id: 9205005
+    probes: [codes.coronary_artery_disease, outcome.boundary, outcome.event]
+    note: old myocardial infarction (I25.2) alone counts as coronary artery disease; readmitted for pneumonia exactly 30 days (to the minute) after discharge, which counts
+    events:
+      - {time: "2085-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-07-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-07-03 09:00", code: "DIAGNOSIS//ICD//10CM//I252"}
+      - {time: "2160-07-03 09:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-08-02 09:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-08-05 09:00", code: "DIAGNOSIS//ICD//10CM//J189"}
+      - {time: "2160-08-05 09:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-07-03 09:00", label: true}
+
+  - subject_id: 9205006
+    probes: [outcome.window]
+    note: readmitted 30 days and 12 hours after discharge, too late; the readmission stay is a sample with no later admission
+    events:
+      - {time: "2083-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-08-10 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-08-12 14:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-08-12 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-09-12 02:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-09-15 10:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-09-15 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-08-12 14:00", label: false}
+      - {prediction_time: "2160-09-15 10:00", label: false}
+
+  - subject_id: 9205007
+    probes: [cohort.inclusion.cad]
+    note: coronary atherosclerosis coded on the first stay only; the second stay (pneumonia) is followed by a readmission on day 5 but carries no coronary code, so neither later stay is a sample
+    events:
+      - {time: "2082-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-01-03 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-01-06 10:00", code: "DIAGNOSIS//ICD//9CM//41401"}
+      - {time: "2160-01-06 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-06-10 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-06-14 10:00", code: "DIAGNOSIS//ICD//9CM//486"}
+      - {time: "2160-06-14 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-06-19 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-06-23 10:00", code: "DIAGNOSIS//ICD//9CM//486"}
+      - {time: "2160-06-23 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-01-06 10:00", label: false}
+
+  - subject_id: 9205008
+    probes: [timing.gap, cohort.exclusion.early_readmission]
+    note: sent to another hospital for a procedure and back 4 hours later (a transfer), so that discharge is left out; the return stay is a sample
+    events:
+      - {time: "2089-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-10-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-10-03 11:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-10-03 11:00", code: "HOSPITAL_DISCHARGE//ACUTE HOSPITAL"}
+      - {time: "2160-10-03 15:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM HOSPITAL"}
+      - {time: "2160-10-07 11:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-10-07 11:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-10-07 11:00", label: false}
+
+  - subject_id: 9205009
+    probes: [timing.gap, cohort.exclusion.early_readmission]
+    note: readmitted exactly 24 hours after discharge, still within the 24 hours, so that discharge is left out; the second stay is a sample
+    events:
+      - {time: "2081-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-11-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-11-04 16:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-11-04 16:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-11-05 16:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-11-08 12:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2160-11-08 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-11-08 12:00", label: false}
+
+  - subject_id: 9205010
+    probes: [timing.gap, outcome.window]
+    note: readmitted 26 hours after discharge, after the first 24 hours, so it is a readmission
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-12-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-12-03 10:00", code: "DIAGNOSIS//ICD//9CM//41401"}
+      - {time: "2160-12-03 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-12-04 12:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-12-08 10:00", code: "DIAGNOSIS//ICD//9CM//41401"}
+      - {time: "2160-12-08 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-12-03 10:00", label: true}
+      - {prediction_time: "2160-12-08 10:00", label: false}
+
+  - subject_id: 9205011
+    probes: [cohort.exclusion.in_hospital_death]
+    note: dies in the hospital; the death is recorded at the discharge minute, so the stay is left out
+    events:
+      - {time: "2079-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-01-05 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-01-09 06:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2161-01-09 06:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2161-01-09 06:00", code: MEDS_DEATH}
+    expected: []
+
+  - subject_id: 9205012
+    probes: [cohort.exclusion.in_hospital_death]
+    note: discharge location is DIED but the death is recorded 21 hours after the discharge time, as for 2 demo stays; by the recorded time of death the stay stays in, as not readmitted
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-02-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-02-06 02:10", code: "DIAGNOSIS//ICD//10CM//I255"}
+      - {time: "2161-02-06 02:10", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2161-02-06 23:10", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2161-02-06 02:10", label: false}
+
+  - subject_id: 9205013
+    probes: [outcome.censoring]
+    note: discharged to a nursing facility and dies 9 days later without a readmission, which counts as not readmitted
+    events:
+      - {time: "2078-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-03-05 13:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2161-03-05 13:00", code: "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY"}
+      - {time: "2161-03-14 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2161-03-05 13:00", label: false}
+
+  - subject_id: 9205014
+    probes: [outcome.event, outcome.window]
+    note: readmitted on day 27 with unstable angina and discharged on day 33; the admission falls within 30 days, so it is a readmission; the second stay (I25.110) is a sample of its own
+    events:
+      - {time: "2084-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-04-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-04-03 12:00", code: "DIAGNOSIS//ICD//10CM//I2510"}
+      - {time: "2161-04-03 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2161-04-30 12:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-05-06 12:00", code: "DIAGNOSIS//ICD//10CM//I25110"}
+      - {time: "2161-05-06 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2161-04-03 12:00", label: true}
+      - {prediction_time: "2161-05-06 12:00", label: false}
+
+  - subject_id: 9205015
+    probes: [cohort.exclusion.in_hospital_death]
+    note: '[convention] [added-after-check] admitted at 00:00 (as 5 demo admissions are) with ischemic cardiomyopathy, discharged to hospice that evening and dies the same day; the date-only death is recorded at 00:00, the admission minute, which is within the stay, so the stay is left out'
+    events:
+      - {time: "2075-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-05-01 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-05-01 00:00", code: MEDS_DEATH}
+      - {time: "2161-05-01 18:00", code: "DIAGNOSIS//ICD//10CM//I255"}
+      - {time: "2161-05-01 18:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+    expected: []

@@ -1,0 +1,279 @@
+# Hidden boundary patients for md_readm_icu_same_stay, written from hidden_spec.yaml (not from running the reference).
+# ICU admission at 10:00 unless noted: prediction 22:00 (+12 h), end of the gap 10:00 the next day (+24 h).
+# In-hospital deaths as in the demo: MEDS_DEATH at the minute of HOSPITAL_DISCHARGE//DIED, ICU discharge recorded later.
+patients:
+  - subject_id: 9206001
+    probes: [outcome.event, outcome.window, cohort.sampling]
+    note: MICU for 2 days, then the ward, back in the MICU on day 5, home on day 10; the first ICU stay is a readmission and the return is a sample of its own
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-05 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-07 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-03-10 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-03-01 22:00", label: true}
+      - {prediction_time: "2160-03-05 20:00", label: false}
+
+  - subject_id: 9206002
+    probes: [outcome.window]
+    note: SICU for 3 days after surgery, then the ward, then home without going back to the ICU
+    events:
+      - {time: "2085-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-04-01 07:00", code: "HOSPITAL_ADMISSION//SURGICAL SAME DAY ADMISSION//PHYSICIAN REFERRAL"}
+      - {time: "2160-04-01 14:00", code: "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2160-04-04 11:00", code: "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2160-04-08 13:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-04-02 02:00", label: false}
+
+  - subject_id: 9206003
+    probes: [timing.gap, cohort.exclusion.early_discharge_or_death]
+    note: leaves the CVICU after 14 hours and is back 18 hours after the first ICU admission, after the prediction time but within 24 hours, so the first ICU stay is left out; the return is a sample of its own
+    events:
+      - {time: "2086-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-05-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-05-01 10:00", code: "ICU_ADMISSION//Cardiac Vascular Intensive Care Unit (CVICU)"}
+      - {time: "2160-05-02 00:00", code: "ICU_DISCHARGE//Cardiac Vascular Intensive Care Unit (CVICU)"}
+      - {time: "2160-05-02 04:00", code: "ICU_ADMISSION//Cardiac Vascular Intensive Care Unit (CVICU)"}
+      - {time: "2160-05-04 10:00", code: "ICU_DISCHARGE//Cardiac Vascular Intensive Care Unit (CVICU)"}
+      - {time: "2160-05-07 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-05-02 16:00", label: false}
+
+  - subject_id: 9206004
+    probes: [timing.gap, cohort.exclusion.early_discharge_or_death]
+    note: ICU admission at 02:00; leaves the hospital against advice 18 hours later (after the prediction time, within 24 hours), so the stay is left out; dies at home 3 days later
+    events:
+      - {time: "2087-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-06-01 00:30", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-06-01 02:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-06-01 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-06-01 20:00", code: "HOSPITAL_DISCHARGE//AGAINST ADVICE"}
+      - {time: "2160-06-05 00:00", code: MEDS_DEATH}
+    expected: []
+
+  - subject_id: 9206005
+    probes: [timing.gap, cohort.exclusion.early_discharge_or_death]
+    note: dies in the MICU 20 hours after the ICU admission, after the prediction time but within 24 hours, so the stay is left out
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-07-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-07-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-07-02 06:00", code: MEDS_DEATH}
+      - {time: "2160-07-02 06:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2160-07-02 08:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected: []
+
+  - subject_id: 9206006
+    probes: [timing.gap, outcome.window, cohort.inclusion.minimum_icu_stay]
+    note: leaves the TSICU after 16 hours and is back 30 hours after the first ICU admission, so the first ICU stay is a readmission; the return is a sample of its own
+    events:
+      - {time: "2088-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-08-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-08-01 10:00", code: "ICU_ADMISSION//Trauma SICU (TSICU)"}
+      - {time: "2160-08-02 02:00", code: "ICU_DISCHARGE//Trauma SICU (TSICU)"}
+      - {time: "2160-08-02 16:00", code: "ICU_ADMISSION//Trauma SICU (TSICU)"}
+      - {time: "2160-08-05 10:00", code: "ICU_DISCHARGE//Trauma SICU (TSICU)"}
+      - {time: "2160-08-09 12:00", code: "HOSPITAL_DISCHARGE//REHAB"}
+    expected:
+      - {prediction_time: "2160-08-01 22:00", label: true}
+      - {prediction_time: "2160-08-03 04:00", label: false}
+
+  - subject_id: 9206007
+    probes: [timing.gap, cohort.exclusion.early_discharge_or_death]
+    note: back in the CCU exactly 24 hours after the first ICU admission, the last minute of the gap, so the first ICU stay is left out; the return is a sample of its own
+    events:
+      - {time: "2083-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-09-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-09-01 10:00", code: "ICU_ADMISSION//Coronary Care Unit (CCU)"}
+      - {time: "2160-09-01 20:00", code: "ICU_DISCHARGE//Coronary Care Unit (CCU)"}
+      - {time: "2160-09-02 10:00", code: "ICU_ADMISSION//Coronary Care Unit (CCU)"}
+      - {time: "2160-09-04 10:00", code: "ICU_DISCHARGE//Coronary Care Unit (CCU)"}
+      - {time: "2160-09-07 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-09-02 22:00", label: false}
+
+  - subject_id: 9206008
+    probes: [timing.gap, outcome.window]
+    note: back in the ICU 24 hours 30 minutes after the first ICU admission, just after the gap, so the first ICU stay is a readmission; the return is a sample of its own
+    events:
+      - {time: "2084-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-10-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-10-01 10:00", code: "ICU_ADMISSION//Medical/Surgical Intensive Care Unit (MICU/SICU)"}
+      - {time: "2160-10-01 21:00", code: "ICU_DISCHARGE//Medical/Surgical Intensive Care Unit (MICU/SICU)"}
+      - {time: "2160-10-02 10:30", code: "ICU_ADMISSION//Medical/Surgical Intensive Care Unit (MICU/SICU)"}
+      - {time: "2160-10-05 10:00", code: "ICU_DISCHARGE//Medical/Surgical Intensive Care Unit (MICU/SICU)"}
+      - {time: "2160-10-08 12:00", code: "HOSPITAL_DISCHARGE//HOME HEALTH CARE"}
+    expected:
+      - {prediction_time: "2160-10-01 22:00", label: true}
+      - {prediction_time: "2160-10-02 22:30", label: false}
+
+  - subject_id: 9206009
+    probes: [outcome.censoring, cohort.exclusion.in_hospital_death]
+    note: dies in the MICU on day 4 without ever leaving it, so not readmitted (the stay stays in)
+    events:
+      - {time: "2079-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-11-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-11-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-11-05 03:00", code: MEDS_DEATH}
+      - {time: "2160-11-05 03:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2160-11-05 05:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected:
+      - {prediction_time: "2160-11-01 22:00", label: false}
+
+  - subject_id: 9206010
+    probes: [outcome.censoring]
+    note: leaves the MICU on day 3 and dies on the ward on day 6 without going back to the ICU, so not readmitted
+    events:
+      - {time: "2078-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-12-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-12-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-12-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2160-12-06 08:00", code: MEDS_DEATH}
+      - {time: "2160-12-06 08:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2160-12-01 22:00", label: false}
+
+  - subject_id: 9206011
+    probes: [outcome.censoring, outcome.event, cohort.sampling]
+    note: leaves the MICU on day 3, is back on day 5 and dies there on day 8; the first ICU stay is a readmission, and the return stay, ended by death in the ICU, is not
+    events:
+      - {time: "2081-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-01-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-01-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-01-03 12:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-01-05 09:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-01-08 04:00", code: MEDS_DEATH}
+      - {time: "2161-01-08 04:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2161-01-08 06:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+    expected:
+      - {prediction_time: "2161-01-01 22:00", label: true}
+      - {prediction_time: "2161-01-05 21:00", label: false}
+
+  - subject_id: 9206012
+    probes: [cohort.inclusion.minimum_icu_stay, cohort.exclusion.short_icu_stay]
+    note: an 8-hour SICU stay after surgery, then the ward; back in the SICU on day 3, so the short first ICU stay stays in and is a readmission
+    events:
+      - {time: "2082-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-02-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-02-01 10:00", code: "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-02-01 18:00", code: "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-02-03 14:00", code: "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-02-05 10:00", code: "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-02-09 12:00", code: "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY"}
+    expected:
+      - {prediction_time: "2161-02-01 22:00", label: true}
+      - {prediction_time: "2161-02-04 02:00", label: false}
+
+  - subject_id: 9206013
+    probes: [cohort.inclusion.alive_in_hospital, cohort.exclusion.early_discharge_or_death]
+    note: ICU admission at 02:00; leaves the MICU after 7 hours and goes home exactly at the prediction time, 12 hours after the ICU admission, so the stay is left out; a hospital stay a week later has no ICU
+    events:
+      - {time: "2089-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-03-01 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-03-01 02:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-03-01 09:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-03-01 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2161-03-08 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-03-11 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+
+  - subject_id: 9206014
+    probes: [codes.icu_stay, outcome.event]
+    note: Neuro SICU for 2 days, then the ward, then the neuro step-down unit on day 4; the step-down unit counts as an ICU, so the first ICU stay is a readmission; the step-down stay is a sample of its own
+    events:
+      - {time: "2077-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-04-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-04-01 10:00", code: "ICU_ADMISSION//Neuro Surgical Intensive Care Unit (Neuro SICU)"}
+      - {time: "2161-04-03 10:00", code: "ICU_DISCHARGE//Neuro Surgical Intensive Care Unit (Neuro SICU)"}
+      - {time: "2161-04-04 14:00", code: "ICU_ADMISSION//Neuro Stepdown"}
+      - {time: "2161-04-07 10:00", code: "ICU_DISCHARGE//Neuro Stepdown"}
+      - {time: "2161-04-10 12:00", code: "HOSPITAL_DISCHARGE//REHAB"}
+    expected:
+      - {prediction_time: "2161-04-01 22:00", label: true}
+      - {prediction_time: "2161-04-05 02:00", label: false}
+
+  - subject_id: 9206015
+    probes: [outcome.censoring]
+    note: '[convention] the record ends on day 3 of the hospital stay, after the first 24 hours, with no hospital discharge and no death, so the outcome window never closes and the stay is left out'
+    events:
+      - {time: "2087-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-05-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-05-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-05-02 15:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-05-03 09:00", code: "LAB//RESULT//50912//mg/dL", value: 1.2}
+    expected: []
+
+  - subject_id: 9206016
+    probes: [timing.gap, cohort.sampling]
+    note: leaves the MICU after 4 hours and is back 6 hours after the first ICU admission, before the prediction time, so the first ICU stay stays in and that early return does not count; both ICU admissions are samples
+    events:
+      - {time: "2086-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-06-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-06-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-06-01 14:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-06-01 16:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-06-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-06-06 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2161-06-01 22:00", label: false}
+      - {prediction_time: "2161-06-02 04:00", label: false}
+
+  - subject_id: 9206017
+    probes: [timing.gap]
+    note: leaves the SICU after 8 hours and is back exactly at the prediction time, 12 hours after the first ICU admission; that is not after the prediction time, so the first ICU stay stays in and the return does not count; both ICU admissions are samples
+    events:
+      - {time: "2085-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-07-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-07-01 10:00", code: "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-07-01 18:00", code: "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-07-01 22:00", code: "ICU_ADMISSION//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-07-04 10:00", code: "ICU_DISCHARGE//Surgical Intensive Care Unit (SICU)"}
+      - {time: "2161-07-07 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2161-07-01 22:00", label: false}
+      - {prediction_time: "2161-07-02 10:00", label: false}
+
+  - subject_id: 9206018
+    probes: [cohort.exclusion.early_discharge_or_death, cohort.inclusion.alive_in_hospital]
+    note: '[convention] [added-after-check] comfort care in the MICU, discharged to hospice 25 hours after the ICU admission and dies there that day; the date-only death is recorded at 00:00 of that day, 10 hours after the ICU admission, so by the recorded time of death the patient died within the first 24 hours and the stay is left out'
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-08-01 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-08-01 14:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-08-02 00:00", code: MEDS_DEATH}
+      - {time: "2161-08-02 14:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-08-02 15:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+    expected: []
+
+  - subject_id: 9206019
+    probes: [timing.gap, cohort.exclusion.early_discharge_or_death]
+    note: '[convention] [added-after-check] discharged from the MICU to hospice 26 hours after the ICU admission and dies there that day; the date-only death is recorded at 00:00 of that day, 16 hours after the ICU admission (after the prediction time, within 24 hours), so the stay is left out'
+    events:
+      - {time: "2079-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-09-01 04:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-09-01 08:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-09-02 00:00", code: MEDS_DEATH}
+      - {time: "2161-09-02 09:30", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-09-02 10:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+    expected: []
+
+  - subject_id: 9206020
+    probes: [outcome.window, outcome.event]
+    note: '[added-after-check] goes home after a MICU stay and is admitted to the MICU again 8 days later, in a new hospital stay; an ICU admission in a later hospital stay is not a readmission, so both ICU admissions are samples labelled false'
+    events:
+      - {time: "2084-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-10-01 06:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-10-01 10:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-10-03 10:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-10-06 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2161-10-14 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-10-14 11:00", code: "ICU_ADMISSION//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-10-16 11:00", code: "ICU_DISCHARGE//Medical Intensive Care Unit (MICU)"}
+      - {time: "2161-10-20 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2161-10-01 22:00", label: false}
+      - {prediction_time: "2161-10-14 23:00", label: false}
