@@ -1,0 +1,82 @@
+{
+ "task_id": "H07",
+ "system": "single",
+ "run_id": "20261205-150954-single-H07-r0-87bc",
+ "run_index": 0,
+ "status": "correct",
+ "correct": true,
+ "runs": true,
+ "demo_equal": true,
+ "hidden_equal": true,
+ "jaccard": 1.0,
+ "demo_rows": 160,
+ "demo_positive": 1,
+ "ref_rows": 160,
+ "ref_positive": 1,
+ "hidden_failed": 0,
+ "hidden_runs": true,
+ "hidden_pass": true,
+ "error": null,
+ "run_error": null,
+ "demo_spans_excluded": 0,
+ "ref_rows_excluded": 0,
+ "demo_rows_excluded": 0,
+ "must_ask": [
+  "codes.potassium.threshold",
+  "outcome.censoring"
+ ],
+ "asked": [
+  "codes.potassium.threshold",
+  "outcome.censoring"
+ ],
+ "asked_matched": {
+  "codes.potassium.threshold": "codes.potassium.threshold",
+  "outcome.censoring": "outcome.censoring"
+ },
+ "n_questions": 2,
+ "n_rejected": 0,
+ "recall": 1.0,
+ "precision": 1.0,
+ "n_unmatched": 0,
+ "asked_received": [
+  "codes.potassium.threshold",
+  "outcome.censoring"
+ ],
+ "recall_one_key": 1.0,
+ "n_carrier_credits": 0,
+ "audit_n": 7,
+ "audit_agree": 1.0,
+ "pre_audit_correct": true,
+ "repaired": false,
+ "regressed": false,
+ "repair_rounds": 0,
+ "audited": true,
+ "pre_audit_status": "correct",
+ "pre_audit_hidden_runs": true,
+ "pre_audit_hidden_pass": true,
+ "tokens_in": 335763,
+ "tokens_out": 18388,
+ "tokens": 354151,
+ "calls": 9,
+ "usd_list": 0.534144,
+ "usd_billed": 0.0,
+ "seconds": 0.63,
+ "llm_seconds": 106.84,
+ "stopped": "finish",
+ "tokens_by_role": {
+  "single": 354151
+ },
+ "n_specialists": 0,
+ "calls_cached": 9,
+ "calls_cached_within_run": 0,
+ "calls_cached_cross_run": 9,
+ "tokens_replayed_within_run": 0,
+ "tokens_spent": 354151,
+ "tokens_spent_by_role": {
+  "single": 354151
+ },
+ "calls_spent": 9,
+ "usd_list_spent": 0.534144,
+ "llm_seconds_spent": 106.84,
+ "llm_retries": 0
+}
