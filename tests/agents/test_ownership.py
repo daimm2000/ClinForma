@@ -108,8 +108,10 @@ def test_planner_must_ask_or_explain_every_open_key():
 
     c.llm = LLMClient(LLMConfig(provider="fake", model="fake"), budget=Budget(None), trace=c.trace, use_cache=False,
                       backend=FakeBackend(respond))
-    with pytest.raises(LLMValidationError, match="open keys outcome.boundary"):
-        node_planner(c)
+    kept = node_planner(c)                     # rejected on every attempt: kept by code, not a failed run
+    assert len(seen) == 3 and "open keys outcome.boundary" in seen[1]
+    assert kept.not_asked == [] and kept.fields[0].value == "day 30 counts"
+    assert [r["role"] for r in c.trace.records if r["kind"] == "check_fallback"] == ["planner"]
     assert "# Open keys you own" in seen[0] and "- outcome.boundary" in seen[0]
     assert node_planner(c).not_asked[0].key == "outcome.boundary"
 
@@ -149,24 +151,39 @@ def test_planner_budget_claim_counts_what_the_shared_cap_has_left():
     c.state.triage = {"keys": [{"key": "timing.gap", "settled": False}]}
     claim = {"fields": [fv("timing.gap", "no gap", "default")], "questions": [],
              "not_asked": [{"key": "timing.gap", "reason": "question budget"}]}
-    _fake_llm(c, [claim])
-    with pytest.raises(LLMValidationError, match="only 0 of 3 questions are used"):
-        node_planner(c)
+    seen = _fake_llm(c, [claim])
+    assert node_planner(c).not_asked[0].reason == "question budget"     # kept by code after the retries
+    assert len(seen) == 3 and "only 0 of 3 questions are used" in seen[1]
     c.desk.cap = 0                                    # the shared cap is used up: the claim holds
-    assert node_planner(c).not_asked[0].reason == "question budget"
+    seen.clear()
+    assert node_planner(c).not_asked[0].reason == "question budget" and len(seen) == 1
+
+
+def test_proposal_fallback_drops_only_the_invalid_questions():
+    from clinforma.agents.workflow import node_planner
+
+    c = ctx(cap=4)
+    c.state.triage = {"keys": [{"key": "timing.gap", "settled": False}]}
+    same = q("outcome.boundary").model_dump()
+    same["outcomes"] = ["negative", "negative"]
+    reply = {"fields": [fv("timing.gap", "no gap", "default")],
+             "questions": [same, q("outcome.censoring").model_dump()], "not_asked": []}
+    seen = _fake_llm(c, [reply])
+    out = node_planner(c)
+    assert len(seen) == 3 and [x.key for x in out.questions] == ["outcome.censoring"]
+    assert [r["n"] for r in c.trace.records if r["kind"] == "questions_dropped"] == [1]
 
 
 def test_specialist_must_ask_or_explain_its_defaults():
     from clinforma.agents.profiles import load_profiles
     from clinforma.agents.workflow import node_specialist
-    from clinforma.llm import LLMValidationError
 
     c = ctx()
     measured = fv("cohort.inclusion.sodium_measured", "not required", "default")
     silent = {"fields": [measured], "questions": []}
-    _fake_llm(c, [silent])
-    with pytest.raises(LLMValidationError, match="open keys cohort.inclusion.sodium_measured"):
-        node_specialist(c, load_profiles()["lab"], [])
+    seen = _fake_llm(c, [silent])
+    assert node_specialist(c, load_profiles()["lab"], []).questions == []    # kept by code after the retries
+    assert len(seen) == 3 and "open keys cohort.inclusion.sodium_measured" in seen[1]
     asked = {"fields": [measured], "questions": [q("cohort.inclusion.sodium_measured").model_dump()]}
     _fake_llm(c, [asked])
     assert node_specialist(c, load_profiles()["lab"], []).questions[0].key == "cohort.inclusion.sodium_measured"
@@ -197,7 +214,6 @@ def test_only_answers_carry_the_users_authority():
     from clinforma.agents.questions import user_source_problems
     from clinforma.agents.schemas import FieldValue
     from clinforma.agents.workflow import node_planner
-    from clinforma.llm import LLMValidationError
 
     fields = [FieldValue(key="cohort.sampling", value="every stay", source="user"),
               FieldValue(key="outcome.boundary", value="day 30 counts", source="user")]
@@ -208,11 +224,11 @@ def test_only_answers_carry_the_users_authority():
 
     c = ctx()
     claimed = {"fields": [fv("cohort.sampling", "every stay", "user")], "questions": [q("cohort.sampling").model_dump()]}
-    _fake_llm(c, [claimed])
-    with pytest.raises(LLMValidationError, match="source 'user' on cohort.sampling"):
-        node_planner(c)
-    # a forced final that still claims it is written as a default, so the question is still asked
-    apply_proposal(c, ProposalOut.model_validate(claimed), PLANNER)
+    seen = _fake_llm(c, [claimed])
+    kept = node_planner(c)
+    assert len(seen) == 3 and "source 'user' on cohort.sampling" in seen[1]
+    # a reply kept by code that still claims it is written as a default, so the question is still asked
+    apply_proposal(c, kept, PLANNER)
     assert c.state.spec.get("cohort.sampling").source == FieldSource.DEFAULT
     asked = []
     c.desk = QuestionDesk(ScriptedUser({}), cap=4)

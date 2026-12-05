@@ -72,6 +72,27 @@ def test_check_callback_rejects(tmp_path):
     assert "code must be GOOD" in backend.calls[1]["prompt"]
 
 
+def test_check_fallback_repairs_the_last_reply_that_parsed(tmp_path):
+    tr = Trace(tmp_path / "run")
+    backend = FakeBackend([{"code": "BAD", "n": 1}, {"code": "WORSE", "n": 2}, "not json"])
+    c = LLMClient(fake_cfg(), backend=backend, use_cache=False, retry_delays=(0,), trace=tr)
+
+    def check(a: Answer):
+        raise ValueError(f"code {a.code} must be GOOD")
+
+    out = c.structured("r", "s", "p", Answer, check=check,
+                       fallback=lambda a, err: a.model_copy(update={"code": f"FIXED {a.code} ({err})"}))
+    assert out == Answer(code="FIXED WORSE (code WORSE must be GOOD)", n=2) and len(backend.calls) == 3
+    ev = [r for r in read_trace(tmp_path / "run") if r["kind"] == "check_fallback"]
+    assert len(ev) == 1 and ev[0]["role"] == "r" and ev[0]["error"] == "code WORSE must be GOOD"
+
+
+def test_check_fallback_needs_a_reply_that_parsed(tmp_path):
+    c = client(["{}", "{}", "{}"], tmp_path)
+    with pytest.raises(LLMValidationError):
+        c.structured("r", "s", "p", Answer, check=lambda a: None, fallback=lambda a, err: a)
+
+
 def test_cache_hit_keeps_usage_and_respects_run_index(tmp_path):
     backend = FakeBackend(lambda s, p, sch: {"code": "A", "n": 1})
     c1 = LLMClient(fake_cfg(), backend=backend, cache_root=tmp_path / "c")

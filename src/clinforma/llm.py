@@ -626,13 +626,20 @@ class LLMClient:
         return reply
 
     def structured(self, role: str, system: str, prompt: str, schema: type[T], *,
-                   check: Callable[[T], None] | None = None, max_output_tokens: int | None = None) -> T:
-        """One validated reply. ``check`` may raise ValueError to reject a reply that the schema allows."""
+                   check: Callable[[T], None] | None = None, max_output_tokens: int | None = None,
+                   fallback: Callable[[T, str], T] | None = None) -> T:
+        """One validated reply. ``check`` may raise ValueError to reject a reply that the schema allows.
+
+        ``fallback(reply, error)``: when every attempt is rejected, the latest reply that the schema accepted
+        (only ``check`` rejected it) is repaired by code instead of failing the run; the trace records it.
+        """
         js = schema.model_json_schema()
         p = prompt
         last = ""
+        parsed: tuple[T, str] | None = None
         for attempt in range(self.cfg.max_validation_retries + 1):
             reply = self.call_raw(role, system, p, js, max_output_tokens)
+            obj = None
             try:
                 obj = schema.model_validate(reply.data) if reply.data is not None else schema.model_validate_json(reply.text)
                 if check is not None:
@@ -640,10 +647,16 @@ class LLMClient:
                 return obj
             except ValueError as e:  # pydantic ValidationError is a ValueError
                 last = brief_error(e)
+                if obj is not None:
+                    parsed = (obj, last)
                 shown = json.dumps(reply.data, default=json_default) if reply.data is not None else reply.text
                 p = prompt + RETRY_TEMPLATE.format(reply=clip(shown or "(empty)", 3000), error=last)
                 if self.trace:
                     self.trace.event("validation_error", role=role, attempt=attempt + 1, error=last)
+        if fallback is not None and parsed is not None:
+            if self.trace:
+                self.trace.event("check_fallback", role=role, error=parsed[1])
+            return fallback(*parsed)
         raise LLMValidationError(f"{role}: no valid reply after {self.cfg.max_validation_retries + 1} attempts: {last}")
 
     # -- tool loop -----------------------------------------------------------

@@ -254,6 +254,20 @@ def _raise(errs: list[str]) -> None:
         raise ValueError("; ".join(errs))
 
 
+def _proposal_fallback(ctx: Context, by: str, max_questions: int):
+    """After the retries, a proposal that only the checks reject is kept rather than failing the run: code drops
+    the questions that are invalid in themselves and keeps the fields and not_asked as written. A key the proposer
+    neither asked about nor explained keeps its proposed value (a 'user' source it was not given is written as a
+    default by apply_proposal)."""
+    def fallback(p: ProposalOut, error: str) -> ProposalOut:
+        kc = known_codes()
+        keep = [q for q in p.questions if not question_problems(q, kc)][:max_questions]
+        if len(keep) < len(p.questions):
+            ctx.trace.event("questions_dropped", by=by, n=len(p.questions) - len(keep))
+        return p.model_copy(update={"questions": keep})
+    return fallback
+
+
 # ---------------------------------------------------------------------------
 # Nodes
 # ---------------------------------------------------------------------------
@@ -331,7 +345,8 @@ def node_planner(ctx: Context, feedback: str = "") -> ProposalOut:
     prompt = _proposal_prompt(ctx, None, feedback)
     if open_keys:
         prompt += "\n\n# Open keys you own (the request does not settle them)\n" + "\n".join(f"- {k}" for k in open_keys)
-    out = ctx.llm.structured(PLANNER, sys_prompt("planner"), prompt, ProposalOut, check=check)
+    out = ctx.llm.structured(PLANNER, sys_prompt("planner"), prompt, ProposalOut, check=check,
+                             fallback=_proposal_fallback(ctx, PLANNER, MAX_PROPOSER_QUESTIONS))
     _trace_not_asked(ctx, PLANNER, out)
     return out
 
@@ -345,7 +360,8 @@ def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedba
         return proposal_problems(p, MAX_PROPOSER_QUESTIONS) + proposal_coverage(ctx, p, [], MAX_PROPOSER_QUESTIONS)
 
     if not concepts and not feedback:
-        out = ctx.llm.structured(prof.role, system, task, ProposalOut, check=lambda p: _raise(problems(p)))
+        out = ctx.llm.structured(prof.role, system, task, ProposalOut, check=lambda p: _raise(problems(p)),
+                                 fallback=_proposal_fallback(ctx, prof.role, MAX_PROPOSER_QUESTIONS))
         _trace_not_asked(ctx, prof.role, out)
         return out
 
