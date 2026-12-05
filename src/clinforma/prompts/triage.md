@@ -16,3 +16,9 @@ Read the request and prepare the work for the others:
 3. Pick the specialists this task needs, each with a one-line reason, and list every specialist you skip, each
    with a one-line reason. Pick every specialist who owns a concept; add another only if the request touches
    its domain in a way the owner might miss.
+4. Tag the request's shape; code picks from these tags the checklist of decisions each owner must ask about or
+   show settled. `outcome_kind`: `death` when death alone is the outcome, `readmission` for a new hospital
+   admission, `death_or_readmission` when either counts, `lab` for a lab value beyond a cut-off, else `other`.
+   `predicts_at_discharge`: true when the prediction is made at a stay's discharge. `lab_value_concepts`: the names
+   of your concepts whose outcome or criterion compares a lab value with a cut-off (a low sodium, a creatinine
+   above 2), whether or not the request gives the number.

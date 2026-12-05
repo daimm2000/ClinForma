@@ -28,4 +28,9 @@ must appear either in `questions` or in `not_asked`, with the reason no patient'
 "question budget", once your 3 questions are used). If you have no concepts, propose nothing unless the
 request needs something in your domain that the spec lacks.
 
+Which to ask from your checklist: the message may list a checklist of decisions that code found open for this
+kind of task. Draft a question for each checklist item that the request's words do not settle, and mark it with
+the item (`item`); after your 3 questions you may add up to 3 such questions, and code asks one only if a slot
+remains. For an item that the request's words settle, quote them in `settled`.
+
 {profile}

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from clinforma.spec import FIXED_KEYS, parse_dt, parse_key
 
@@ -160,21 +160,62 @@ class SpecialistChoice(BaseModel):
     reason: str = Field(description="One line")
 
 
+SHAPE_FIELDS = ("outcome_kind", "predicts_at_discharge", "lab_value_concepts")
+
+
+def _require_shape(schema: dict) -> None:
+    """The shape tags have defaults, so that triage records written before r3 still validate; the reply schema
+    still requires them."""
+    schema["required"] = list(dict.fromkeys([*schema.get("required", []), *SHAPE_FIELDS]))
+
+
 class TriageOut(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_shape)
     keys: list[KeyStatus] = Field(description="Exactly one entry per fixed decision-point key (nine)")
     concepts: list[Concept] = Field(default_factory=list)
     selected: list[SpecialistChoice] = Field(description="Specialists to call, each with a reason")
     skipped: list[SpecialistChoice] = Field(description="Every other specialist, each with a reason")
+    # r3: the request's shape; code picks the decision catalogue's items from it (agents/catalogue.py)
+    outcome_kind: Literal["death", "readmission", "death_or_readmission", "lab", "other"] = Field(
+        default="other", description="death: death alone is the outcome; readmission: a new hospital admission; "
+                                     "death_or_readmission: either one; lab: a lab value beyond a cut-off; other")
+    predicts_at_discharge: bool = Field(
+        default=False, description="True if the prediction is made at the discharge of a stay, with the outcome "
+                                   "after it")
+    lab_value_concepts: list[str] = Field(
+        default_factory=list, description="Names of your concepts whose outcome or criterion compares a lab value "
+                                          "with a cut-off")
+
+
+class TeamQuestionDraft(QuestionDraft):
+    """A proposer's question (multi-agent systems only): a QuestionDraft that may answer an item of the proposer's
+    checklist (r3, agents/catalogue.py). The user is asked the plain QuestionDraft."""
+    item: str | None = Field(default=None, description="The id of the checklist item this question answers, if any")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _plain(cls, v):
+        if isinstance(v, QuestionDraft) and not isinstance(v, cls):  # a plain draft (tests, older callers)
+            return v.model_dump()
+        return v
+
+
+class SettledItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item: str = Field(description="The id of a checklist item")
+    quote: str = Field(description="The request's own words that settle it, copied exactly")
 
 
 class ProposalOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fields: list[FieldValue] = Field(default_factory=list, description="Your proposed value for each key you own")
-    questions: list[QuestionDraft] = Field(default_factory=list,
-                                           description="Questions for the user, most label-changing first")
+    questions: list[TeamQuestionDraft] = Field(default_factory=list,
+                                               description="Questions for the user, most label-changing first")
     not_asked: list[NotAsked] = Field(default_factory=list,
                                       description="Every open key you own that you do not ask about, with the reason")
+    settled: list[SettledItem] = Field(default_factory=list,
+                                       description="Checklist items that the request's own words settle, each with "
+                                                   "those words")
 
 
 class ResolvedCodeSet(BaseModel):

@@ -34,15 +34,16 @@ from clinforma.agents.schemas import (
     ReviewOut,
     TriageOut,
 )
-from clinforma.agents import codesets, grounding, team_checks
+from clinforma.agents import catalogue, codesets, grounding, team_checks
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
 from clinforma.audit import AuditReport, run_audit
 from clinforma.llm import LLMValidationError
-from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus
+from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus, match_key
 from clinforma.tools.lookup_codes import known_codes
 
 PLANNER = "planner"
 MAX_PROPOSER_QUESTIONS = 3  # per proposer (planner or specialist); code asks round-robin up to the shared cap
+MAX_EXTRA_ASKED = 2         # r3: extra drafts (beyond a proposer's first 3, catalogue.py) asked per run, at most
 SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
 RESOLVE_STEPS = 6
@@ -236,32 +237,73 @@ STRUCTURE_KEYS = frozenset({"cohort.trigger", "cohort.sampling", "timing.predict
 def question_tier(key: str) -> int:
     """1: the outcome's definition, code sets, thresholds and criteria (and `timing.gap`); 2: the structure keys
     (every trigger or the first, the window's end, censoring); 3: exclusions of small groups of stays (hospice,
-    transfer, against-advice discharges) and the age bound, which the request's words settle."""
+    transfer, against-advice discharges, and from r3 the in-hospital death exclusion) and the age bound, which the
+    request's words settle."""
     if key in STRUCTURE_KEYS:
         return 2
     family, _, name = key.rpartition(".")
     words = set(name.split("_"))
-    if family == "cohort.exclusion" and (words & {"hospice", "transfer", "ama"} or "against_advice" in name):
+    if family == "cohort.exclusion" and (words & {"hospice", "transfer", "ama"} or "against_advice" in name
+                                         or name == "in_hospital_death"):
         return 3
     if family == "cohort.inclusion" and words & {"adult", "adults", "age"}:
         return 3
     return 1
 
 
-def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
-    """Ask the proposers' questions by tier (``question_tier``), round-robin by each proposer's ranking within a tier,
-    until the shared cap is used up."""
-    queue = []
+def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, QuestionDraft, dict | None]]:
+    """The proposers' questions in asking order. Each comes as the plain QuestionDraft the user sees, with its mark
+    (``item``, ``key``, ``tier``, ``extra``; None for an unmarked draft among a proposer's first drafts).
+
+    Every proposer's first MAX_PROPOSER_QUESTIONS drafts come first, in the r2 order (also when marked): by tier
+    (``question_tier``), round-robin by each proposer's ranking within a tier. The extra drafts (r3: beyond a
+    proposer's first drafts, only for catalogue items) all come after them, so that no extra draft can displace a
+    proposer's first draft, whatever its key's tier: position decides, not key. The extras keep the same order among
+    themselves, except that the death record goes ahead of the readmission definition (``catalogue.reserve_rank``)."""
+    first, extra = [], []
     depth = max((len(p.questions) for _, p in proposals), default=0)
     for rank in range(depth):
         for by, p in proposals:
             if rank < len(p.questions):
-                queue.append((by, p.questions[rank]))
-    queue.sort(key=lambda item: question_tier(item[1].key))      # stable: the round-robin order within a tier
+                d = p.questions[rank]
+                item = getattr(d, "item", None)
+                beyond = rank >= MAX_PROPOSER_QUESTIONS
+                plain = d if type(d) is QuestionDraft else QuestionDraft.model_validate(d.model_dump(exclude={"item"}))
+                mark = {"item": item, "key": d.key, "tier": question_tier(d.key), "extra": beyond} \
+                    if item or beyond else None
+                (extra if beyond else first).append((by, plain, mark))
+    first.sort(key=lambda r: question_tier(r[1].key))      # stable: the round-robin order within a tier (r2)
+    extra.sort(key=lambda r: r[2]["tier"])                 # the same among the extras
+    # the reserve items' drafts trade places among themselves only (code files each under outcome.event, tier 1)
+    at = [i for i, r in enumerate(extra) if catalogue.reserve_rank(r[2]["item"]) is not None]
+    for i, r in zip(at, sorted((extra[i] for i in at), key=lambda r: catalogue.reserve_rank(r[2]["item"]))):
+        extra[i] = r
+    return first + extra
+
+
+def _extras_full(ctx: Context, mark: dict | None) -> bool:
+    return bool(mark) and mark["extra"] and ctx.state.meta.get("catalogue_extra_asked", 0) >= MAX_EXTRA_ASKED
+
+
+def _catalogue_asked(ctx: Context, by: str, mark: dict) -> None:
+    """Count an extra draft that was asked (``state.meta``, for MAX_EXTRA_ASKED) and trace a catalogue draft that was
+    asked (the report counts the answers won through the catalogue)."""
+    if mark["extra"]:
+        with ctx.lock:
+            ctx.state.meta["catalogue_extra_asked"] = ctx.state.meta.get("catalogue_extra_asked", 0) + 1
+    if mark["item"]:
+        ctx.trace.event("catalogue_asked", by=by, **mark)
+
+
+def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
+    """Ask the proposers' questions in ``question_queue`` order until the shared cap is used up; at most
+    MAX_EXTRA_ASKED extra drafts per run, reserve items or not (counted in ``state.meta``)."""
     n = 0
-    for by, q in queue:
+    for by, q, mark in question_queue(proposals):
         if ctx.desk.remaining <= 0:
             break
+        if _extras_full(ctx, mark):
+            continue
         f = ctx.state.spec.get(q.key)
         if f is not None and f.source == FieldSource.USER:
             continue
@@ -270,6 +312,8 @@ def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
             continue
         apply_answer(ctx, q.key, q.question, answer, by, draft=q)
         n += 1
+        if mark:
+            _catalogue_asked(ctx, by, mark)
         ctx.sync()  # checkpoint after every answer (the demo UI reads it)
     ctx.sync()
     return n
@@ -293,9 +337,52 @@ def proposal_coverage(ctx: Context, p: ProposalOut, open_keys: list[str], max_qu
                                 min(max_questions, ctx.desk.remaining)))
 
 
+def catalogue_items(ctx: Context, by: str) -> list[catalogue.Item]:
+    """The decision catalogue's items (r3) that apply to this task and that ``by`` owns, without those whose key the
+    user was already asked about."""
+    asked = ctx.desk.asked_keys()
+    return [i for i in catalogue.applicable(ctx.state.triage)
+            if i.owner == by and not (i.key in asked or match_key(i.key, asked))]
+
+
+def catalogue_allowance(ctx: Context, items: list[catalogue.Item]) -> int:
+    """Drafts after which 'question budget' covers a checklist item: the proposer's whole allowance (its first
+    questions and one extra per item, at most catalogue.MAX_EXTRA); none once the shared cap is used up."""
+    if ctx.desk.remaining <= 0:
+        return 0
+    return MAX_PROPOSER_QUESTIONS + min(catalogue.MAX_EXTRA, len(items))
+
+
+def _max_drafts(items: list[catalogue.Item]) -> int:
+    return MAX_PROPOSER_QUESTIONS + (catalogue.MAX_EXTRA if items else 0)
+
+
+def catalogue_coverage(ctx: Context, p: ProposalOut, items: list[catalogue.Item]) -> list[str]:
+    """(r3, next to ``proposal_coverage``) each checklist item of the proposer needs a draft marked with it, a quote of
+    the request that settles it, or 'question budget' once the whole allowance is drafted; a reason that no label
+    depends on it is never accepted. ``p`` is normalized (catalogue.normalize)."""
+    return catalogue.cover(items, p, ctx.state.request, catalogue_allowance(ctx, items))[0]
+
+
 def _trace_not_asked(ctx: Context, by: str, p: ProposalOut) -> None:
     if p.not_asked:
         ctx.trace.event("not_asked", by=by, items=[n.model_dump() for n in p.not_asked])
+
+
+def _trace_catalogue(ctx: Context, by: str, p: ProposalOut, items: list[catalogue.Item]) -> None:
+    """The proposal's catalogue drafts, the items the request settles, and the items a final kept after the retries
+    leaves uncovered (accepted rather than retried again)."""
+    if not items:
+        return
+    drafts = [{"item": q.item, "key": q.key, "extra": n >= MAX_PROPOSER_QUESTIONS}
+              for n, q in enumerate(p.questions) if q.item]
+    _, uncovered, settled = catalogue.cover(items, p, ctx.state.request, catalogue_allowance(ctx, items))
+    if drafts:
+        ctx.trace.event("catalogue_drafts", by=by, drafts=drafts)
+    if settled:
+        ctx.trace.event("catalogue_settled", by=by, items=[{"item": k, "quote": v} for k, v in settled.items()])
+    if uncovered:
+        ctx.trace.event("catalogue_uncovered", by=by, items=[i.id for i in uncovered])
 
 
 def _raise(errs: list[str]) -> None:
@@ -303,14 +390,16 @@ def _raise(errs: list[str]) -> None:
         raise ValueError("; ".join(errs))
 
 
-def _proposal_fallback(ctx: Context, by: str, max_questions: int):
+def _proposal_fallback(ctx: Context, by: str, max_questions: int, items: list[catalogue.Item] = ()):
     """After the retries, a proposal that only the checks reject is kept rather than failing the run: code drops
     the questions that are invalid in themselves and keeps the fields and not_asked as written. A key the proposer
     neither asked about nor explained keeps its proposed value (a 'user' source it was not given is written as a
-    default by apply_proposal)."""
+    default by apply_proposal). With a checklist (r3), code also keeps at most catalogue.MAX_EXTRA extra drafts of
+    checklist items after the first ``max_questions``; an item still uncovered is traced (``_trace_catalogue``)."""
     def fallback(p: ProposalOut, error: str) -> ProposalOut:
         kc = known_codes()
-        keep = [q for q in p.questions if not question_problems(q, kc)][:max_questions]
+        valid = p.model_copy(update={"questions": [q for q in p.questions if not question_problems(q, kc)]})
+        keep = catalogue.allowed(catalogue.normalize(valid, items, max_questions).questions, max_questions)
         if len(keep) < len(p.questions):
             ctx.trace.event("questions_dropped", by=by, n=len(p.questions) - len(keep))
         return p.model_copy(update={"questions": keep})
@@ -324,7 +413,23 @@ def _proposal_fallback(ctx: Context, by: str, max_questions: int):
 def node_triage(ctx: Context, profiles: dict[str, Profile]) -> TriageOut:
     system = sys_prompt("triage", guides=("data_guide",)) + "\n\n# Specialists\n" + roster_text(profiles)
 
-    def check(o: TriageOut) -> None:
+    def shape_problems(o: TriageOut) -> list[str]:  # r3: the catalogue's lab items are per concept
+        names = {c.name for c in o.concepts}
+        bad = [n for n in o.lab_value_concepts if n not in names]
+        return [f"lab_value_concepts must name concepts listed in concepts, not {', '.join(bad)}"] if bad else []
+
+    def fallback(o: TriageOut, error: str) -> TriageOut:
+        """After the retries, only a lab_value_concepts entry that is not a concept is repaired by code (dropped);
+        any other problem fails the run as before."""
+        try:
+            check(o, shape=False)
+        except ValueError:
+            raise LLMValidationError(f"triage: no valid reply after the retries: {error}") from None
+        names = {c.name for c in o.concepts}
+        ctx.trace.event("triage_shape_repaired", dropped=[n for n in o.lab_value_concepts if n not in names])
+        return o.model_copy(update={"lab_value_concepts": [n for n in o.lab_value_concepts if n in names]})
+
+    def check(o: TriageOut, shape: bool = True) -> None:
         errs = []
         keys = [k.key for k in o.keys]
         missing = [k for k in FIXED_KEYS if k not in keys]
@@ -347,9 +452,12 @@ def node_triage(ctx: Context, profiles: dict[str, Profile]) -> TriageOut:
             errs.append(f"list every specialist in selected or skipped; missing {', '.join(absent)}")
         if len(listed) != len(set(listed)):
             errs.append("each specialist once, in selected or skipped")
+        if shape:
+            errs += shape_problems(o)
         _raise(errs)
 
-    out = ctx.llm.structured("triage", system, f"# Request\n{ctx.state.request.strip()}", TriageOut, check=check)
+    out = ctx.llm.structured("triage", system, f"# Request\n{ctx.state.request.strip()}", TriageOut, check=check,
+                             fallback=fallback)
     with ctx.lock:
         spec = ctx.state.spec
         for ks in out.keys:
@@ -384,34 +492,51 @@ def open_planner_keys(ctx: Context) -> list[str]:
     return out
 
 
+def _team_problems(ctx: Context, p: ProposalOut, open_keys: list[str], items: list[catalogue.Item]) -> list[str]:
+    """r2's checks of a proposal, and from r3 the checklist's draft allowance and coverage (``p`` normalized)."""
+    return (proposal_problems(p, _max_drafts(items)) + catalogue.draft_problems(p, items)
+            + proposal_coverage(ctx, p, open_keys, MAX_PROPOSER_QUESTIONS) + catalogue_coverage(ctx, p, items))
+
+
+def _checklist_text(ctx: Context, items: list[catalogue.Item]) -> str:
+    return "\n\n" + catalogue.render(items, catalogue_allowance(ctx, items)) if items else ""
+
+
 def node_planner(ctx: Context, feedback: str = "") -> ProposalOut:
     open_keys = open_planner_keys(ctx)
+    items = catalogue_items(ctx, PLANNER)
 
     def check(p: ProposalOut) -> None:
-        _raise(proposal_problems(p, MAX_PROPOSER_QUESTIONS)
-               + proposal_coverage(ctx, p, open_keys, MAX_PROPOSER_QUESTIONS))
+        _raise(_team_problems(ctx, catalogue.normalize(p, items), open_keys, items))
 
     prompt = _proposal_prompt(ctx, None, feedback)
     if open_keys:
         prompt += "\n\n# Open keys you own (the request does not settle them)\n" + "\n".join(f"- {k}" for k in open_keys)
+    prompt += _checklist_text(ctx, items)
     out = ctx.llm.structured(PLANNER, sys_prompt("planner"), prompt, ProposalOut, check=check,
-                             fallback=_proposal_fallback(ctx, PLANNER, MAX_PROPOSER_QUESTIONS))
+                             fallback=_proposal_fallback(ctx, PLANNER, MAX_PROPOSER_QUESTIONS, items))
+    out = catalogue.normalize(out, items)
     _trace_not_asked(ctx, PLANNER, out)
+    _trace_catalogue(ctx, PLANNER, out, items)
     return out
 
 
 def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedback: str = "") -> ProposalOut:
     system = sys_prompt("specialist", guides=("data_guide",),
                         repl={"{title}": prof.title, "{domain}": prof.domain, "{profile}": prof.notes})
-    task = _proposal_prompt(ctx, concepts, feedback)
+    items = catalogue_items(ctx, prof.name)
+    task = _proposal_prompt(ctx, concepts, feedback) + _checklist_text(ctx, items)
+    fallback = _proposal_fallback(ctx, prof.role, MAX_PROPOSER_QUESTIONS, items)
 
     def problems(p: ProposalOut) -> list[str]:
-        return proposal_problems(p, MAX_PROPOSER_QUESTIONS) + proposal_coverage(ctx, p, [], MAX_PROPOSER_QUESTIONS)
+        return _team_problems(ctx, catalogue.normalize(p, items), [], items)
 
     if not concepts and not feedback:
         out = ctx.llm.structured(prof.role, system, task, ProposalOut, check=lambda p: _raise(problems(p)),
-                                 fallback=_proposal_fallback(ctx, prof.role, MAX_PROPOSER_QUESTIONS))
+                                 fallback=fallback)
+        out = catalogue.normalize(out, items)
         _trace_not_asked(ctx, prof.role, out)
+        _trace_catalogue(ctx, prof.role, out, items)
         return out
 
     def accept(p: ProposalOut) -> str | None:
@@ -420,12 +545,14 @@ def node_specialist(ctx: Context, prof: Profile, concepts: list[Concept], feedba
 
     res = ctx.llm.tool_loop(prof.role, system, task, [lookup_tool(ctx)], ProposalOut, max_steps=SPECIALIST_STEPS,
                             accept=accept)
-    final = res.final
-    if proposal_problems(final, MAX_PROPOSER_QUESTIONS):  # a forced final after the step cap may carry a bad question:
-        final = _proposal_fallback(ctx, prof.role, MAX_PROPOSER_QUESTIONS)(final, "")  # drop the invalid ones
-        if proposal_problems(final, MAX_PROPOSER_QUESTIONS):
+    final = catalogue.normalize(res.final, items)
+    # a forced final after the step cap may carry a bad question, or extra drafts the checklist does not allow:
+    if proposal_problems(final, _max_drafts(items)) or catalogue.draft_problems(final, items):
+        final = fallback(res.final, "")  # drop the invalid ones
+        if proposal_problems(final, _max_drafts(items)):
             final = final.model_copy(update={"questions": []})
     _trace_not_asked(ctx, prof.role, final)
+    _trace_catalogue(ctx, prof.role, final, items)
     return final
 
 
@@ -761,7 +888,12 @@ def _initial(ctx: Context, adaptive: bool) -> tuple[dict, dict, list[str]]:
         "selected": [s.model_dump() for s in tri.selected], "skipped": [s.model_dump() for s in tri.skipped],
         "concepts": [c.model_dump() for c in tri.concepts], "keys": [k.model_dump() for k in tri.keys],
         "called": chosen, "policy": "adaptive" if adaptive else "fixed",
+        "outcome_kind": tri.outcome_kind, "predicts_at_discharge": tri.predicts_at_discharge,
+        "lab_value_concepts": list(tri.lab_value_concepts),
     }
+    items = catalogue.applicable(ctx.state.triage)
+    if items:
+        ctx.trace.event("catalogue_items", items=[i.trace() for i in items])
     open_keys = [k.key for k in tri.keys if not k.settled]
     ctx.node("triage", f"open: {', '.join(open_keys) or 'none'}; specialists called: {', '.join(chosen) or 'none'}",
              seconds=time.perf_counter() - t0)
