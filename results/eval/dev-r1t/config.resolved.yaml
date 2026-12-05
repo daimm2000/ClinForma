@@ -1,0 +1,53 @@
+name: dev-r1t
+task_set: dev
+runs: 2
+workers: 3
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- single
+- fixed
+- adaptive
+started: '2026-12-05T02:08:43.683084'
+sessions:
+- started: '2026-12-05T02:08:43.683084'
+  ended: '2026-12-05T02:10:09.508084'
+  runs: 2
+  workers: 3
+  queued_first: 4
+  queued_reruns: 0
+  llm:
+    fixed:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    adaptive:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 6125025af1b1ae38f481c3c2e84044fe84f3e34d
+  git_dirty: false
+  cache_dir: .cache/llm
+  cache_dir_from_env: false
+  cache_entries_start: 1606
+  heldout: false
+  only_systems:
+  - fixed
+  - adaptive
+  only_tasks:
+  - meds_dev_hyponatremia
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 4
+  first_attempts: 4
+  first_attempts_replaying_cache: 4
