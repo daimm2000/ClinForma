@@ -177,3 +177,66 @@ def test_adaptive_sends_a_spec_ambiguity_back_to_the_owner(task, tmp_path):
     assert state.stopped == "repair_cap" and state.final_config == task.reference_yaml
     sent = [r["verdicts"][0]["sent_to"] for r in read_trace(tmp_path) if r["kind"] == "review"]
     assert sent == ["planner (owner of the field)"] * Caps().max_repair_rounds
+
+
+class Recording(Scripted):
+    """Scripted, keeping the prompt of every auditor call."""
+
+    def __init__(self, task, wrong, right):
+        super().__init__(task, wrong, right)
+        self.auditor_prompts = []
+
+    def __call__(self, system, prompt, schema):
+        if schema.get("title") == "AuditorOut":
+            self.auditor_prompts.append(prompt)
+        return super().__call__(system, prompt, schema)
+
+
+@pytest.mark.demo_data
+@pytest.mark.parametrize("system", ["adaptive", "fixed"])
+def test_the_auditor_gets_the_example_patient_of_each_answered_question(task, wrong, tmp_path, system):
+    """Revision r1 (after run 0): each answered question's example patient goes to the auditor, who makes it a
+    test patient with the rows the answer implies (an answer that the config ignores then fails the audit)."""
+    script = Recording(task, wrong, task.reference_yaml)
+    state = run_system(system, task.request, user=SimulatedUser(task.hidden_spec),
+                       llm_cfg=LLMConfig(provider="fake", model="fake"), caps=Caps(), task_id=task.task_id,
+                       use_cache=False, tools_backend="local", run_dir=tmp_path / system, backend=FakeBackend(script))
+    assert [q.draft.key for q in state.questions] == ["outcome.boundary"]
+    assert len(script.auditor_prompts) == 1
+    p = script.auditor_prompts[0]
+    assert "# Answered questions and their example patients" in p
+    assert "## Question 1 [outcome.boundary]: Does a readmission exactly 30 days after discharge count?" in p
+    assert "2170-04-03 08:00" in p and "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM" in p
+    assert "alternative 1: day 30 counts (the patient: positive)" in p
+    assert f"the user's answer: {state.questions[0].answer}" in p
+
+
+def test_no_preference_answers_carry_no_example_patient():
+    from types import SimpleNamespace
+
+    from clinforma.agents.questions import NO_PREFERENCE, AskedQuestion
+    from clinforma.agents.schemas import QuestionDraft
+    from clinforma.agents.workflow import answered_examples_text
+    from tests.test_orchestrator import QUESTION
+
+    q = QuestionDraft.model_validate(QUESTION)
+    desk = SimpleNamespace(asked=[AskedQuestion(draft=q, asked_by="planner", answer=NO_PREFERENCE),
+                                  AskedQuestion(draft=q, asked_by="planner", answer="Day 30 counts.")])
+    text = answered_examples_text(SimpleNamespace(desk=desk))
+    assert text.count("## Question") == 1 and text.startswith("## Question 2 [outcome.boundary]")
+    assert answered_examples_text(SimpleNamespace(desk=SimpleNamespace(asked=desk.asked[:1]))) == ""
+
+
+def test_shared_reference_reads_age_bounds_and_key_names_from_the_request():
+    """Revision r1: the age pattern follows the request's year rule, and parametric keys use the short core word."""
+    from clinforma import prompts
+
+    guide = prompts.load("aces_guide")
+    assert "Age at a boundary" in guide and "(trigger - N x 365d, trigger]" in guide
+    assert "both inclusive, `has: birth: (None, 0)`" not in guide
+    keys = prompts.keys_text()
+    assert "`cohort.exclusion.hospice`" in keys and "under `outcome.event`" in keys
+    planner = prompts.load("planner")
+    assert "(admission - 6570 days, admission]" in planner
+    single = prompts.system_prompt("single_agent")
+    assert "Age at a boundary" in single and "`cohort.exclusion.transfer`" in single

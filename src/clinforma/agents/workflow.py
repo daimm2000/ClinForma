@@ -84,9 +84,29 @@ def base_prompt(ctx: Context, spec_title: str = "Spec so far") -> str:
     return f"# Request\n{ctx.state.request.strip()}\n\n# {spec_title}\n{render_spec(ctx)}"
 
 
+def events_text(events: list) -> str:
+    return "\n".join(f"    {e.time or '(static)':16} {e.code}" + (f" = {e.value}" if e.value is not None else "")
+                     for e in events)
+
+
+def answered_examples_text(ctx: Context) -> str:
+    """The example patient of every question the user answered (an answer other than 'no preference'), for the
+    auditor, who turns each into a test patient with the rows the answer implies."""
+    parts = []
+    for i, q in enumerate(ctx.desk.asked, 1):
+        if q.answer.strip() == NO_PREFERENCE:
+            continue
+        d = q.draft
+        parts.append(f"## Question {i} [{d.key}]: {d.question}\n"
+                     f"  alternative 1: {d.alternatives[0]} (the patient: {d.outcomes[0]})\n"
+                     f"  alternative 2: {d.alternatives[1]} (the patient: {d.outcomes[1]})\n"
+                     f"  example patient: {d.patient.note}\n  events:\n{events_text(d.patient.events)}\n"
+                     f"  the user's answer: {q.answer}")
+    return "\n\n".join(parts)
+
+
 def patient_text(i: int, p: AuditPatient, produced: list | None = None) -> str:
-    ev = "\n".join(f"    {e.time or '(static)':16} {e.code}" + (f" = {e.value}" if e.value is not None else "")
-                   for e in p.events)
+    ev = events_text(p.events)
     exp = ", ".join(f"{e.prediction_time} {'positive' if e.label else 'negative'}" for e in p.expected) or "excluded (no rows)"
     s = f"## Patient #{i} (tests: {', '.join(p.probes) or '-'}): {p.note}\n  events:\n{ev}\n  expected: {exp}"
     if produced is not None:
@@ -360,6 +380,10 @@ def node_audit_write(ctx: Context) -> list[AuditPatient]:
             raise ValueError("; ".join(errs) + ". Use exact codes from the spec's evidence or the data reference.")
 
     system, prompt = sys_prompt("auditor"), base_prompt(ctx, "Spec")
+    examples = answered_examples_text(ctx)
+    if examples:
+        prompt += ("\n\n# Answered questions and their example patients (make each a test patient with the rows "
+                   "its answer implies)\n" + examples)
     try:
         out = ctx.llm.structured("auditor", system, prompt, AuditorOut, check=check)
         patients = out.patients

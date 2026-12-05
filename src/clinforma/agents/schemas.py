@@ -59,7 +59,7 @@ class AuditPatient(BaseModel):
     """A synthetic test patient with the rows the config must produce for it."""
     model_config = ConfigDict(extra="forbid")
     probes: list[str] = Field(default_factory=list, description="Decision-point keys this patient tests")
-    note: str = Field(description="One sentence: the situation, and why the expected rows follow from the spec")
+    note: str = Field(description="One sentence: the situation, and why the expected rows follow from the request, the user's answers or the spec")
     events: list[TimelineEvent] = Field(min_length=1)
     expected: list[ExpectedLabel] = Field(
         description="One row per prediction time the config must produce for this patient; [] = excluded from the cohort")

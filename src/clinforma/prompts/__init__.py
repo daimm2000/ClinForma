@@ -37,6 +37,13 @@ def keys_text() -> str:
         "or died during the index stay) is `cohort.exclusion.<name>`; a death or record end inside the outcome window",
         "is `outcome.censoring`. A criterion usually needs two or three keys: the criterion itself",
         "(`cohort.inclusion.ckd`), its code set (`codes.ckd`) and, for labs, its threshold (`codes.creatinine.threshold`).",
+        "",
+        "Naming: give a parametric key the concept's short core word or words, in plain English",
+        "(`cohort.exclusion.hospice`, `cohort.exclusion.transfer`, `codes.heart_failure`, `codes.glucose`, `codes.icu`),",
+        "and when the request names a criterion, its own words (`cohort.exclusion.limited_life_expectancy`). File a",
+        "question under the key of the decision it settles: which events count as the outcome under `outcome.event`",
+        "(even when the answer is a code set), a criterion's code set under `codes.<concept>`, whether a group of",
+        "stays is left out under `cohort.exclusion.<name>`.",
     ]
     return "\n".join(lines)
 

@@ -6,9 +6,13 @@ and the inclusion and exclusion criteria that are not tied to a clinical concept
 death or discharge during the stay (`cohort.exclusion.in_hospital_death`), length of stay, and the like.
 Specialists own the clinical concepts and their codes; when the outcome is a clinical concept, describe
 `outcome.event` in terms of that concept (for example "creatinine above the threshold in codes.creatinine").
-Every criterion the request states needs its own key in the spec, with its anchor: for example "18 or older
-at admission" is `cohort.inclusion.adult` = no `MEDS_BIRTH` in the 6570 days up to and including the admission
-time. An age measured at admission must stay anchored at the admission even when the prediction is at discharge.
+Every criterion the request states needs its own key in the spec, with its anchor and both bounds: for example
+"18 or older at admission, a year counted as 365 days" is `cohort.inclusion.adult` = no `MEDS_BIRTH` in
+(admission - 6570 days, admission]: the start is exclusive, because a patient born exactly 6570 days before is 18
+(the reference's "Age at a boundary" says when the start is inclusive instead). An age measured at admission
+must stay anchored at the admission even when the prediction is at discharge. Take every bound from the
+request's own words ("exactly 24 hours included", "a death at the discharge time itself counts"), not from a
+pattern's default.
 
 For every key you own, propose a value precise enough to implement in ACES: the anchor, the duration, and
 whether each bound is inclusive; and its source: `request` if the request states it, `default` if you chose

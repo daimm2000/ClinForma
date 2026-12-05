@@ -9,7 +9,8 @@ Read the request and prepare the work for the others:
    defines the trigger, the cohort or the outcome. Give each a lower_snake_case name (it becomes
    `codes.<name>`), a one-line description, its role (trigger, inclusion, exclusion or outcome) and the
    specialist who owns it. Generic events (hospital admission, discharge, death, birth) are not concepts; the
-   planner handles them.
+   planner handles them. An ICU stay is a concept (`icu`, owned by the critical-care specialist) whenever an
+   ICU admission is the trigger, a criterion or the outcome, because which care units count is a decision.
 3. Pick the specialists this task needs, each with a one-line reason, and list every specialist you skip, each
    with a one-line reason. Pick every specialist who owns a concept; add another only if the request touches
    its domain in a way the owner might miss.

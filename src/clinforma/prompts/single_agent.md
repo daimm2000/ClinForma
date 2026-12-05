@@ -25,9 +25,12 @@ Work in this order:
    has no preference, use the usual definition.
 4. Write the config and run it on the demo data with `run_config`. Fix every error.
 5. Write 6-10 test patients at the decision boundaries (one or two per open or tricky decision), each with
-   the rows the spec implies, and run them with `test_config`. When a patient fails, decide from the spec
-   whether the config or your expectation is wrong, and fix that. You must call `test_config` at least once
-   and at most 4 times.
+   the rows that the request's own words and the user's answers imply (your spec where they are silent):
+   include the example patient of each question the user answered, and one patient with a later stay of the
+   same kind, to check that the outcome and the criteria look only at the stay they belong to. Run them with
+   `test_config`. When a patient fails, decide from the request, the answers and your spec whether the config,
+   the spec or your expectation is wrong, and fix that. You must call `test_config` at least once and at most
+   4 times.
 6. Finish: the spec (every decision point that matters for this task, with its source; `user` only for keys
    you asked the user about), `not_asked`, the config and a short summary. Your config must run on the demo
    data.

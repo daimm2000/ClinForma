@@ -15,3 +15,7 @@ Notes for this data:
   left out rather than negative); and whether an abnormal value at or before the prediction time excludes the
   patient. Each changes some patient's label: propose the criterion (`cohort.inclusion.<name>` or
   `cohort.exclusion.<name>`) and ask when the request is silent.
+- A range criterion ("glucose between 140 and 400 in the first 24 hours") also leaves open: whether the ends
+  count, whether every value or any value in the period must be in range, and whether at least one measurement
+  is required. Results recorded without a unit (`//UNK` or no unit) may or may not count; ICU chart values
+  (bedside, point-of-care) are another specimen source.
