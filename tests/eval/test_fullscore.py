@@ -538,7 +538,7 @@ def test_export_of_a_task_root_takes_each_task_s_references_and_alternatives(tmp
     root = dev_root(tmp_path, "tasks")
     out = tmp_path / "export"
     m = fs.export_references(root, out)
-    assert sorted(m["tasks"]) == DEV_TASKS and len(DEV_TASKS) == 4
+    assert sorted(m["tasks"]) == DEV_TASKS and len(DEV_TASKS) == 15
     assert m["runs"] == [] and m["references_only"] is True and m["batch"] is None and m["run_limit"] is None
     assert m["heldout"] is False and m["task_root"] == str(root.resolve())
     assert m["tasks"][PLAIN.name] == {"folder": str((root / PLAIN.name).resolve()), "reference": fs.config_sha(REF),
@@ -559,14 +559,14 @@ def test_export_of_a_task_root_takes_each_task_s_references_and_alternatives(tmp
     assert manifest == m and set(configs) == set(texts)
     fs.print_export(m, out)
     shown = capsys.readouterr().out
-    assert "exported 4 tasks, 0 runs" in shown and "1 second reference" in shown and PLAIN.name in shown
+    assert "exported 15 tasks, 0 runs" in shown and "1 second reference" in shown and PLAIN.name in shown
 
 
 def test_export_of_a_heldout_task_root_shows_counts_only(tmp_path, capsys):
     root = dev_root(tmp_path, "heldout", "tasks")                     # a path part named heldout
     assert fs.main(["export", "--tasks", str(root), "--out", str(tmp_path / "export")]) == 0
     shown = capsys.readouterr().out
-    assert "4 tasks" in shown and "1 second reference" in shown
+    assert "15 tasks" in shown and "1 second reference" in shown
     for name in [*DEV_TASKS, *ALTS, "drafts", "reference_g"]:
         assert name not in shown, name
     assert json.loads((tmp_path / "export" / "manifest.json").read_text())["heldout"] is True
@@ -2393,11 +2393,12 @@ def test_references_only_on_the_demo_from_export_to_refs(tmp_path):
     fs.compare(meds_dataset_dir(), export, work, scores, log=quiet)
     report = fs.write_references(scores, tmp_path / "refs")
     assert report["counts"] == {
-        "tasks": 4, "references_ran": 4, "references_not_run": 0, "references_pending": 0, "references_no_rows": 0,
+        "tasks": 15, "references_ran": 15, "references_not_run": 0, "references_pending": 0, "references_no_rows": 0,
         "references_one_label": 0, "second_references": 2, "second_references_not_run": 0,
-        "second_references_pending": 0, "references_differ": 1, "references_differ_s1": 1, "alternatives": 10,
+        "second_references_pending": 0, "references_differ": 1, "references_differ_s1": 1, "alternatives": 28,
         "alternatives_not_run": 0, "alternatives_pending": 0,
-        "alternatives_equal_reference": 3}      # on the demo: two of the heart-failure task's, one of the plain task's
+        "alternatives_equal_reference": 5}      # on the demo: two of the heart-failure task's, one of the plain
+                                                # task's, two of the MEDS-DEV tasks of Dec 5
     plain, hf_r = report["tasks"][PLAIN.name], report["tasks"]["hf_readmission_30d"]
     # 15 positives, 12 of them in train (3 in held_out): the total is the range above the exact train count
     assert (plain["reference"]["n_rows"], plain["reference"]["n_positive"]) == (95, "13-21")

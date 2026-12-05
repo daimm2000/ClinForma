@@ -99,8 +99,10 @@ def test_check_task_reports_the_other_keys(tmp_path):
 
 
 def test_dev_tasks_have_one_key_per_must_ask_decision():
-    """So the dev scores are the same under the brief's key-based definition and under this one."""
-    for folder in sorted(p for p in DEV.iterdir() if p.is_dir()):
+    """So the dev scores of the four tasks of Dec 3-4 are the same under the brief's key-based definition and under
+    this one. The MEDS-DEV tasks of Dec 5 may file one decision under several keys, as held-out tasks may."""
+    original = ("hf_readmission_30d", "meds_dev_hyponatremia", "meds_dev_mortality_in_icu", "readmission_30d_plain")
+    for folder in sorted(p for p in DEV.iterdir() if p.is_dir() and p.name in original):
         task = load_task(folder)
         for m in task.must_ask:
             assert carriers(task.hidden_spec, m.key) == [m.key], (folder.name, m.key)

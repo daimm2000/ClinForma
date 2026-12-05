@@ -575,12 +575,14 @@ def test_dev_tasks_yaml_is_valid(capsys):
 
     rep = check_task_set(DEV / "tasks.yaml", [DEV / t for t in DEV_TASKS])
     assert rep.ok, rep.to_text()
-    assert rep.n_tasks == 4 and rep.by_type == {"abnormal_lab": 1, "mortality": 1, "readmission": 2}
-    assert (rep.n_underspecified, rep.n_must_ask, rep.n_non_default) == (4, 10, 8)
-    assert rep.by_change == {"unchanged": 4}
+    # the four tasks of Dec 3-4 and the eleven MEDS-DEV tasks of Dec 5 (four of them with a rewritten request)
+    assert rep.n_tasks == 15 and rep.by_type == {"abnormal_lab": 4, "icu_stay": 1, "mortality": 2,
+                                                 "post_discharge_mortality": 2, "readmission": 6}
+    assert (rep.n_underspecified, rep.n_must_ask, rep.n_non_default) == (12, 28, 17)
+    assert rep.by_change == {"request": 4, "unchanged": 11}
     text = rep.to_text()
-    assert "PASS" in text and "4 tasks" in text and "10 must-ask decisions, 8 with a non-default answer" in text
-    assert text.splitlines()[-1] == "  changed after the first pass: 4 unchanged"
+    assert "PASS" in text and "15 tasks" in text and "28 must-ask decisions, 17 with a non-default answer" in text
+    assert text.splitlines()[-1] == "  changed after the first pass: 4 request, 11 unchanged"
 
 
 def test_tasks_yaml_counts_what_changed_after_the_first_pass(tmp_path):
@@ -593,8 +595,8 @@ def test_tasks_yaml_counts_what_changed_after_the_first_pass(tmp_path):
     path, folders = _task_set(tmp_path, edit)
     rep = check_task_set(path, folders)
     assert rep.ok, rep.errors
-    assert rep.by_change == {"definition": 2, "request": 1, "unchanged": 1}
-    assert rep.to_text().splitlines()[-1] == "  changed after the first pass: 2 definition, 1 request, 1 unchanged"
+    assert rep.by_change == {"definition": 2, "request": 5, "unchanged": 8}      # 15 dev tasks, 4 already "request"
+    assert rep.to_text().splitlines()[-1] == "  changed after the first pass: 2 definition, 5 request, 8 unchanged"
 
 
 def _drop(key):
