@@ -1,0 +1,92 @@
+task_id: md_readm_ckd_30d
+fields:
+  cohort.trigger:
+    value: >-
+      each hospital discharge (any HOSPITAL_DISCHARGE//* code, HOSPITAL_DISCHARGE//DIED included); the sample is the
+      stay that the discharge ends, which starts at the latest hospital admission at or before the discharge
+    note: Every qualifying hospital stay is a sample, and the prediction is made when the patient is discharged.
+  cohort.sampling:
+    value: >-
+      every qualifying stay, not only the first per patient; a readmission stay is a sample of its own when it
+      qualifies
+    note: Use every qualifying hospital stay, not just the first one per patient.
+  cohort.inclusion.ckd:
+    value: >-
+      at least one chronic kidney disease code (codes.chronic_kidney_disease) on the index stay itself, i.e. in
+      [the stay's admission, its discharge], both inclusive (diagnoses carry the discharge time). A code that is
+      only on an earlier stay does not qualify the stay
+    note: The chronic kidney disease diagnosis must be coded on the index stay itself; a diagnosis coded only on an earlier stay does not count.
+    aliases: [chronic_kidney, kidney_disease, chronic_renal, renal_disease, ckd_diagnosis, ckd_history, prior_ckd,
+              ckd_on_index_stay]
+  cohort.inclusion.no_transfer:
+    value: >-
+      Same decision as timing.gap: keep the discharge only when no new hospital admission (HOSPITAL_ADMISSION//*) falls
+      in (discharge, discharge + 24 h], end inclusive; a discharge followed by one is treated as a transfer
+    note: Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+    aliases: [not_transferred, no_readmission_within, not_readmitted, no_rehospitalization, no_new_admission,
+              within_24, first_24, gap]
+  codes.chronic_kidney_disease:
+    value: >-
+      '^(DIAGNOSIS//ICD//10CM//N18|DIAGNOSIS//ICD//9CM//585)': ICD-10 N18.x and ICD-9 585.x, any stage, end-stage
+      renal disease (N18.6, 585.6) included. Hypertensive or diabetic kidney disease codes (I12, I13, 403, 404,
+      E11.22, 250.4x), dialysis-status codes and acute kidney injury codes do not count on their own
+    note: Chronic kidney disease means ICD-10 N18 or ICD-9 585 codes of any stage, end-stage renal disease included; other kidney codes do not count.
+    aliases: [ckd, kidney_disease, kidney, renal_disease, ckd_stage, esrd, end_stage_renal_disease, dialysis]
+  # Keys of one family are in priority order: when a question key matches two keys of its family equally well,
+  # the simulated user takes the one written first (spec.match_key). Keep this order when adding keys.
+  cohort.exclusion.in_hospital_death:
+    value: >-
+      exclude the stay when a MEDS_DEATH event falls in [the stay's admission, its discharge], both inclusive. The
+      discharge location is not used: a HOSPITAL_DISCHARGE//DIED stay whose MEDS_DEATH is recorded after the
+      discharge time stays in and is labelled false (4 such stays in the demo cohort), and a live discharge whose
+      death is recorded at 00:00 of the discharge day, before the discharge time, is left out
+    note: Leave out stays in which the patient's recorded time of death falls during the stay (at or before discharge); go by the time of death, not by the discharge location.
+    aliases: [death, died_in_hospital, inhospital_death, hospital_death, death_in_hospital, death_during_stay,
+              died_during_stay, in_hospital_mortality, dead_at_discharge]
+  cohort.exclusion.early_readmission:
+    value: >-
+      Same decision as timing.gap: exclude the discharge when a new hospital admission (HOSPITAL_ADMISSION//*) falls
+      in (discharge, discharge + 24 h], end inclusive
+    note: Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+    aliases: [within_24, first_24, before_24, less_than_24, under_24, within_1_day, within_one_day, first_day]
+  cohort.exclusion.transfer:
+    value: >-
+      Same decision as timing.gap: exclude the discharge when a new hospital admission (HOSPITAL_ADMISSION//*) falls in
+      (discharge, discharge + 24 h], end inclusive; such a discharge is treated as a transfer, not a readmission
+    note: Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+    aliases: [gap, same_day_readmission, next_day_readmission, immediate_readmission, rapid_readmission,
+              quick_readmission, within_a_day, discharge_day]
+  cohort.exclusion.ckd_not_on_index_stay:
+    value: >-
+      Same decision as cohort.inclusion.ckd: a stay with no chronic kidney disease code (codes.chronic_kidney_disease)
+      in [its admission, its discharge] is not in the cohort, even when an earlier stay has one
+    note: The chronic kidney disease diagnosis must be coded on the index stay itself; a diagnosis coded only on an earlier stay does not count.
+    aliases: [ckd_only_on, ckd_not_on, no_ckd, ckd_on_earlier, ckd_on_prior, ckd_on_previous]
+  timing.prediction_time:
+    value: the hospital discharge time of the index stay
+    note: The prediction is made at hospital discharge.
+  timing.input_window:
+    value: all data from the start of the record up to and including the discharge time
+    note: The model may use everything recorded up to and including discharge.
+  timing.gap:
+    value: >-
+      24 hours after discharge, (discharge, discharge + 24 h], end inclusive. A discharge followed by a new hospital
+      admission in the gap is excluded (treated as a transfer); a death in the gap does not exclude. The outcome
+      window starts when the gap ends
+    note: Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+  outcome.event:
+    value: >-
+      any new hospital admission (HOSPITAL_ADMISSION//*), of any type and for any reason (all-cause), elective and
+      observation admissions included; it does not need a kidney diagnosis
+    note: Any new hospital admission of any type (elective and observation admissions included) counts as a readmission, whatever the reason.
+  outcome.window:
+    value: (discharge + 24 h, discharge + 30 days], i.e. from the end of the gap to 720 hours after discharge
+    note: The readmission has to come within 30 days of discharge. Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+  outcome.boundary:
+    value: inclusive; an admission exactly 30 days (720 hours, to the minute) after discharge is a readmission
+    note: A readmission exactly 30 days after discharge still counts.
+  outcome.censoring:
+    value: >-
+      none; a patient who dies after discharge, or whose record ends, within 30 days without a new admission is
+      labelled false, not excluded
+    note: If the patient dies or the record ends within 30 days of discharge without a new admission, count it as not readmitted.

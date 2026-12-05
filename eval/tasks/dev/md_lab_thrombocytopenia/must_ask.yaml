@@ -1,0 +1,6 @@
+- key: codes.platelets.threshold
+  answer: Thrombocytopenia means a platelet count below 150 K/uL; a count of exactly 150 is normal.
+- key: cohort.exclusion.prior_thrombocytopenia
+  answer: >-
+    Leave out patients who had a low platelet count at any time up to the prediction time, including on earlier
+    admissions.

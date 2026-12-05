@@ -1,0 +1,146 @@
+# Hidden boundary patients for md_pdmort_32d, written from hidden_spec.yaml and the MEDS-DEV definition.
+# Admission at 2170-03-01 08:00 and discharge (the prediction time) at 2170-03-06 14:00 unless noted; the outcome
+# window ends 32 days later, at 2170-04-07 14:00. Deaths outside the hospital are date-only (00:00), as in MIMIC-IV.
+patients:
+  - subject_id: 9202001
+    probes: [outcome.event]
+    note: goes home and dies at home 12 days after the discharge
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.4}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-18 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+
+  - subject_id: 9202002
+    probes: [outcome.window, outcome.boundary]
+    note: dies at home on the 32nd day after the discharge date (recorded 2170-04-07 00:00, inside the window)
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.2}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY"}
+      - {time: "2170-04-07 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+
+  - subject_id: 9202003
+    probes: [outcome.window]
+    note: dies at home on the 33rd day after the discharge date (recorded 2170-04-08 00:00), one day too late
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.1}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY"}
+      - {time: "2170-04-08 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: false}
+
+  - subject_id: 9202004
+    probes: [outcome.window]
+    note: dies at home on the 31st day after the discharge date, which is within one month of 32 days
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.6}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME HEALTH CARE"}
+      - {time: "2170-04-06 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+
+  - subject_id: 9202005
+    probes: [outcome.boundary, outcome.event, cohort.exclusion.dead_at_discharge]
+    note: >-
+      readmitted on day 24 and dies in hospital exactly 32 days, to the minute, after the first discharge, which
+      counts; the readmission's own 'died' discharge has its death recorded at the same minute and is left out
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.9}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-03-30 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-30 12:00", code: "LAB//RESULT//50912//mg/dL", value: 2.7}
+      - {time: "2170-04-07 14:00", code: MEDS_DEATH}
+      - {time: "2170-04-07 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+
+  - subject_id: 9202006
+    probes: [cohort.exclusion.dead_at_discharge]
+    note: dies in hospital; the death and the 'died' discharge are recorded at the same minute, so it is left out
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 3.0}
+      - {time: "2170-03-06 14:00", code: MEDS_DEATH}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//DIED"}
+    expected: []
+
+  - subject_id: 9202007
+    probes: [cohort.exclusion.dead_at_discharge, outcome.event]
+    note: >-
+      dies in hospital, but the 'died' discharge is recorded at 00:00 and the death record 22 hours later (as for 4
+      in-hospital deaths in the demo); no death is recorded at or before the discharge, so it stays in, and the death
+      record inside the window makes it positive
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 2.2}
+      - {time: "2170-03-06 00:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2170-03-06 22:20", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-03-06 00:00", label: true}
+
+  - subject_id: 9202008
+    probes: [cohort.exclusion.dead_at_discharge]
+    note: >-
+      discharged to hospice at 15:00 and dies the same day; the death is recorded date-only at 00:00 of that day,
+      before the discharge time, so the discharge is left out
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 2.5}
+      - {time: "2170-03-06 00:00", code: MEDS_DEATH}
+      - {time: "2170-03-06 15:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+    expected: []
+
+  - subject_id: 9202009
+    probes: [cohort.exclusion.hospice_discharge]
+    note: discharged to hospice and dies 4 days later; hospice discharges stay in, so it is positive
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 2.0}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2170-03-10 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: true}
+
+  - subject_id: 9202010
+    probes: [cohort.sampling, outcome.window]
+    note: two stays; dies at home 15 days after the second discharge, which is 41 days after the first
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-01-05 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-01-05 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.3}
+      - {time: "2170-01-10 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-02-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-02-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 1.7}
+      - {time: "2170-02-05 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2170-02-20 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2170-01-10 14:00", label: false}
+      - {prediction_time: "2170-02-05 14:00", label: true}
+
+  - subject_id: 9202011
+    probes: [outcome.censoring]
+    note: goes home and the record ends there with no death recorded, so the patient counts as alive
+    events:
+      - {time: "2100-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2170-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2170-03-01 10:00", code: "LAB//RESULT//50912//mg/dL", value: 0.9}
+      - {time: "2170-03-06 14:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2170-03-06 14:00", label: false}

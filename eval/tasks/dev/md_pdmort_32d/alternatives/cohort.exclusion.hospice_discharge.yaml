@@ -1,0 +1,25 @@
+# The other answer to cohort.exclusion.hospice_discharge: leave out discharges to hospice (HOSPITAL_DISCHARGE//HOSPICE); the trigger matches every other discharge code (no other discharge location starts with HOS).
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//(?:[^H]|H[^O]|HO[^S])
+  death:
+    code:
+      regex: MEDS_DEATH.*
+trigger: hospital_discharge
+windows:
+  input:
+    start: null
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      death: (None, 0)
+  target:
+    start: input.end
+    end: start + 32d
+    start_inclusive: false
+    end_inclusive: true
+    label: death

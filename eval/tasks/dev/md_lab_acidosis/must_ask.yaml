@@ -1,0 +1,6 @@
+- key: codes.bicarbonate.threshold
+  answer: Low bicarbonate means below 22 mEq/L; a value of exactly 22 is normal.
+- key: cohort.inclusion.minimum_stay
+  answer: >-
+    Leave out the stay if, within 48 hours of admission (48 hours included), the patient leaves the hospital,
+    leaves the ICU, or dies.

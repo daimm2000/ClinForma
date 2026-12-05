@@ -1,0 +1,8 @@
+- key: outcome.window
+  answer: One month means 32 days; a death up to 32 days after the discharge counts.
+- key: cohort.exclusion.dead_at_discharge
+  answer: >-
+    Go by the recorded time of death, not the discharge disposition: leave out a discharge only when a death is
+    already recorded at or before it, so a 'died' discharge whose death is recorded later stays in and is positive.
+- key: cohort.exclusion.hospice_discharge
+  answer: Keep discharges to hospice.

@@ -1,0 +1,50 @@
+# The other answer to cohort.inclusion.minimum_icu_stay: The index ICU stay must last at least 24 hours (as in GenHPF): stays with an ICU discharge within 24 hours of the ICU admission (at or before + 24 h) are left out.
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  icu_admission:
+    code:
+      regex: ^ICU_ADMISSION//.*
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  icu_discharge:
+    code:
+      regex: ^ICU_DISCHARGE//.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+  discharge_or_death:
+    expr: or(hospital_discharge, death)
+trigger: icu_admission
+windows:
+  input:
+    start: null
+    end: trigger + 12h
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+  in_stay:
+    start: trigger
+    end: start + 12h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_discharge: (None, 0)
+      death: (None, 0)
+      icu_discharge: (None, 0)
+  gap:
+    start: input.end
+    end: start + 12h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_discharge: (None, 0)
+      death: (None, 0)
+      icu_admission: (None, 0)
+      icu_discharge: (None, 0)
+  target:
+    start: gap.end
+    end: start -> discharge_or_death
+    start_inclusive: false
+    end_inclusive: true
+    label: icu_admission

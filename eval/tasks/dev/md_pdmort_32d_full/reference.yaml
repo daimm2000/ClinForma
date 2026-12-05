@@ -1,0 +1,42 @@
+# Copied from MEDS-DEV src/MEDS_DEV/tasks/mortality/post_discharge/32d.yaml (origin/main 7ea9503, 2026-12-04)
+# with the MIMIC-IV predicates (datasets/MIMIC-IV/predicates.yaml) inlined: hospital_discharge
+metadata:
+  description: 'Death within 32 days of a hospital discharge, predicted at discharge. Discharges at which the patient
+    is already dead are excluded. A record that ends before the 32 days are over is labelled negative. Source literature:
+    Fallahpour et al. (2025). EHRMamba: Towards Generalizable and Scalable Foundation Models for Electronic Health
+    Records.'
+  links:
+  - https://github.com/VectorInstitute/odyssey/blob/a45fc62693ab011be119f7830c03196447204752/odyssey/data/processor.py#L233-L255
+  contacts:
+  - name: Robin van de Water
+    github_username: rvandewater
+  supported_datasets:
+  - AUMCdb
+  - INSPIRE
+  - MIMIC-IV
+  - NWICU
+  - SICdb
+  - Zigong
+predicates:
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+trigger: hospital_discharge
+windows:
+  input:
+    start: null
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      death: (None, 0)
+  target:
+    start: input.end
+    end: start + 32d
+    start_inclusive: false
+    end_inclusive: true
+    label: death

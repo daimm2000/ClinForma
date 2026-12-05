@@ -1,0 +1,74 @@
+# The other answer to codes.bicarbonate.threshold: A bicarbonate of 22 mEq/L or below counts as low (the cut-off is inclusive).
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  birth:
+    code:
+      regex: MEDS_BIRTH.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+  icu_admission:
+    code:
+      regex: ^ICU_ADMISSION//.*
+  icu_discharge:
+    code:
+      regex: ^ICU_DISCHARGE//.*
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  discharge_or_death:
+    expr: or(icu_discharge, death, hospital_discharge)
+  bicarbonate:
+    expr: or(bicarbonate_1, bicarbonate_2)
+  abnormally_low_bicarbonate:
+    expr: or(abnormally_low_bicarbonate_1, abnormally_low_bicarbonate_2)
+  abnormally_low_bicarbonate_2:
+    code: LAB//RESULT//50882//mEq/L
+    value_min: null
+    value_max: 22
+    value_max_inclusive: true
+  abnormally_low_bicarbonate_1:
+    code: ICU_CHART//227443//mEq/L
+    value_min: null
+    value_max: 22
+    value_max_inclusive: true
+  bicarbonate_2:
+    code: LAB//RESULT//50882//mEq/L
+  bicarbonate_1:
+    code: ICU_CHART//227443//mEq/L
+  hospital_admission:
+    code:
+      regex: ^HOSPITAL_ADMISSION//.*
+trigger: hospital_admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      abnormally_low_bicarbonate: (None, 0)
+  no_discharge:
+    start: trigger
+    end: start + 48h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_admission: (None, 0)
+      discharge_or_death: (None, 0)
+  no_children:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    has:
+      birth: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      bicarbonate: (1, None)
+    label: abnormally_low_bicarbonate

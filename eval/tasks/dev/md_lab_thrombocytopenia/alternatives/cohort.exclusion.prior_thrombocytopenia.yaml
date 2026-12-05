@@ -1,0 +1,73 @@
+# The other answer to cohort.exclusion.prior_thrombocytopenia: Only a low platelet count during the current admission, from admission up to the prediction time, leaves the stay out; low counts on earlier admissions do not.
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  hospital_admission:
+    code:
+      regex: ^HOSPITAL_ADMISSION//.*
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  birth:
+    code:
+      regex: MEDS_BIRTH.*
+  death:
+    code:
+      regex: MEDS_DEATH.*
+  discharge_or_death:
+    expr: or(death, hospital_discharge)
+  platelets:
+    expr: or(platelets_1, platelets_2)
+  abnormally_low_platelets:
+    expr: or(abnormally_low_platelets_1, abnormally_low_platelets_2)
+  abnormally_low_platelets_2:
+    code: LAB//RESULT//51265//K/uL
+    value_min: null
+    value_max: 150
+    value_max_inclusive: false
+  abnormally_low_platelets_1:
+    code: ICU_CHART//227457//K/uL
+    value_min: null
+    value_max: 150
+    value_max_inclusive: false
+  platelets_2:
+    code: LAB//RESULT//51265//K/uL
+  platelets_1:
+    code: ICU_CHART//227457//K/uL
+trigger: hospital_admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+  current_stay_baseline:
+    start: trigger
+    end: start + 24h
+    start_inclusive: true
+    end_inclusive: true
+    has:
+      abnormally_low_platelets: (None, 0)
+  no_discharge:
+    start: trigger
+    end: start + 48h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_admission: (None, 0)
+      discharge_or_death: (None, 0)
+  no_children:
+    start: end - 6570d
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    has:
+      birth: (None, 0)
+  target:
+    start: input.end
+    end: start + 24h
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      platelets: (1, None)
+    label: abnormally_low_platelets

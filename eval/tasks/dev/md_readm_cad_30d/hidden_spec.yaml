@@ -1,0 +1,97 @@
+task_id: md_readm_cad_30d
+fields:
+  cohort.trigger:
+    value: >-
+      each hospital discharge (any HOSPITAL_DISCHARGE//* code, HOSPITAL_DISCHARGE//DIED included); the sample is the
+      stay that the discharge ends, which starts at the latest hospital admission at or before the discharge
+    note: Every qualifying hospital stay is a sample, and the prediction is made when the patient is discharged.
+  cohort.sampling:
+    value: >-
+      every qualifying stay, not only the first per patient; a readmission stay is a sample of its own when it
+      qualifies
+    note: Use every qualifying hospital stay, not just the first one per patient.
+  cohort.inclusion.cad:
+    value: >-
+      at least one coronary artery disease code (codes.coronary_artery_disease) on the index stay itself, i.e. in
+      [the stay's admission, its discharge], both inclusive (diagnoses carry the discharge time). A code that is
+      only on an earlier stay does not qualify the stay
+    note: Coronary artery disease must be coded on the index stay itself; a diagnosis coded only on an earlier stay does not count.
+    aliases: [coronary_artery_disease, coronary_disease, coronary, cad_diagnosis, cad_history, prior_cad,
+              ischemic_heart_disease, cad_on_index_stay]
+  # Keys of one family are in priority order: when a question key matches two keys of its family equally well,
+  # the simulated user takes the one written first (spec.match_key). codes.readmission comes before the
+  # coronary code keys so that a name such as codes.cad_readmission reaches the outcome decision. Keep this order.
+  codes.readmission:
+    value: >-
+      Same decision as outcome.event: any new hospital admission (HOSPITAL_ADMISSION//*), of any type and for any
+      reason; the readmission needs no coronary or other cardiac diagnosis code
+    note: Any new hospital admission of any type (elective and observation admissions included) counts as a readmission, whatever the reason; it does not have to be for heart disease.
+    aliases: [readmit, rehospitalization, outcome, hospital_admission, admission_type, new_admission]
+  codes.coronary_artery_disease:
+    value: >-
+      '^(DIAGNOSIS//ICD//10CM//I25|DIAGNOSIS//ICD//9CM//(412|414|4292))': chronic ischemic heart disease only, i.e.
+      ICD-10 I25.x (atherosclerotic heart disease, old myocardial infarction, ischemic cardiomyopathy, ...), ICD-9 412
+      (old myocardial infarction), 414.x (coronary atherosclerosis and other chronic ischemic heart disease) and 429.2
+      (cardiovascular disease, unspecified; absent from the demo). Angina, acute myocardial infarction and other acute
+      ischemic heart disease (ICD-10 I20-I24, ICD-9 410, 411, 413) do not count on their own
+    note: Coronary artery disease means chronic ischemic heart disease codes only (ICD-10 I25, or ICD-9 412, 414 or 429.2); a stay coded only with angina or an acute heart attack does not count.
+    aliases: [cad, chd, ihd, ashd, coronary, ischem, ischaem, atherosclero]
+  codes.acute_coronary_syndrome:
+    value: >-
+      Same decision as codes.coronary_artery_disease: angina, acute myocardial infarction and other acute ischemic heart
+      disease codes (ICD-10 I20-I24, ICD-9 410, 411, 413) do not count on their own; only the chronic ischemic heart
+      disease codes (ICD-10 I25, ICD-9 412, 414, 429.2) qualify a stay
+    note: Coronary artery disease means chronic ischemic heart disease codes only (ICD-10 I25, or ICD-9 412, 414 or 429.2); a stay coded only with angina or an acute heart attack does not count.
+    aliases: [acs, infarction, mi, ami, stemi, angina, heart_attack]
+  cohort.exclusion.in_hospital_death:
+    value: >-
+      exclude the stay when a MEDS_DEATH event falls in [the stay's admission, its discharge], both inclusive. The
+      discharge location is not used: a HOSPITAL_DISCHARGE//DIED stay whose MEDS_DEATH is recorded after the
+      discharge time stays in and is labelled false (2 such stays in the demo cohort), and a live discharge whose
+      death is recorded at 00:00 of the discharge day, before the discharge time, is left out
+    note: Leave out stays in which the patient's recorded time of death falls during the stay (at or before discharge); go by the time of death, not by the discharge location.
+    aliases: [death, died_in_hospital, inhospital_death, hospital_death, death_in_hospital, death_during_stay,
+              died_during_stay, in_hospital_mortality, dead_at_discharge]
+  cohort.exclusion.early_readmission:
+    value: >-
+      Same decision as timing.gap: exclude the discharge when a new hospital admission (HOSPITAL_ADMISSION//*) falls
+      in (discharge, discharge + 24 h], end inclusive
+    note: Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+    aliases: [transfer, transfers, transfer_readmission, readmission_within_24h, readmitted_within_24h,
+              same_day_readmission, quick_readmission, readmission_within_1_day]
+  cohort.exclusion.planned_readmission:
+    value: >-
+      Same decision as outcome.event: no readmission is left out of the outcome; planned, elective and observation
+      admissions, and admissions for any reason, count
+    note: Any new hospital admission of any type (elective and observation admissions included) counts as a readmission, whatever the reason; it does not have to be for heart disease.
+    aliases: [elective_readmission, scheduled_readmission, observation_readmission, non_cardiac, non_cad, unrelated,
+              other_cause, readmission_for]
+  timing.prediction_time:
+    value: the hospital discharge time of the index stay
+    note: The prediction is made at hospital discharge.
+  timing.input_window:
+    value: all data from the start of the record up to and including the discharge time
+    note: The model may use everything recorded up to and including discharge.
+  timing.gap:
+    value: >-
+      24 hours after discharge, (discharge, discharge + 24 h], end inclusive. A discharge followed by a new hospital
+      admission in the gap is excluded (treated as a transfer); a death in the gap does not exclude. The outcome
+      window starts when the gap ends
+    note: Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+  outcome.event:
+    value: >-
+      any new hospital admission (HOSPITAL_ADMISSION//*), of any type and for any reason (all-cause); the readmission
+      needs no coronary or other cardiac diagnosis. (The source pipeline of Gupta et al. counts only readmissions
+      that carry the same diagnosis; the MEDS-DEV definition, and this task, count all causes)
+    note: Any new hospital admission of any type (elective and observation admissions included) counts as a readmission, whatever the reason; it does not have to be for heart disease.
+  outcome.window:
+    value: (discharge + 24 h, discharge + 30 days], i.e. from the end of the gap to 720 hours after discharge
+    note: The readmission has to come within 30 days of discharge. Leave out discharges followed by a new hospital admission within 24 hours (treat them as transfers); only a readmission more than 24 hours after discharge counts.
+  outcome.boundary:
+    value: inclusive; an admission exactly 30 days (720 hours, to the minute) after discharge is a readmission
+    note: A readmission exactly 30 days after discharge still counts.
+  outcome.censoring:
+    value: >-
+      none; a patient who dies after discharge, or whose record ends, within 30 days without a new admission is
+      labelled false, not excluded
+    note: If the patient dies or the record ends within 30 days of discharge without a new admission, count it as not readmitted.

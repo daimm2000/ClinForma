@@ -1,0 +1,8 @@
+- key: codes.coronary_artery_disease
+  answer: >-
+    Only chronic ischemic heart disease codes count (ICD-10 I25, ICD-9 412, 414, 429.2); angina or acute myocardial
+    infarction codes alone do not.
+- key: outcome.event
+  answer: >-
+    Any new hospital admission of any type (elective and observation admissions included) counts as a readmission,
+    for any reason; it does not have to be for heart disease.

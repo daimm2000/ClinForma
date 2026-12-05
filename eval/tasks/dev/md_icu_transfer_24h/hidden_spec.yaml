@@ -1,0 +1,89 @@
+task_id: md_icu_transfer_24h
+fields:
+  cohort.trigger:
+    value: each hospital admission (any HOSPITAL_ADMISSION//* code, of any admission type and location)
+    note: Every hospital admission starts a sample, whatever its type.
+  cohort.sampling:
+    value: every qualifying admission; a patient with several admissions contributes one sample per admission
+    note: Use every hospital admission, not just the patient's first one.
+  timing.prediction_time:
+    value: 24 hours after the hospital admission time
+    note: The prediction is made 24 hours after the patient is admitted.
+  timing.input_window:
+    value: everything from the start of the record up to and including admission + 24 h, earlier admissions included
+    note: The model may use everything recorded up to 24 hours after admission, including earlier hospital stays.
+  timing.gap:
+    value: none; the outcome window starts right after the prediction time
+    note: There is no gap; the outcome window starts at the prediction time.
+  outcome.event:
+    value: >-
+      an ICU admission event (codes.icu) in the outcome window, on any unit recorded as an ICU stay, the neuro
+      step-down and neuro intermediate units included; a death or a discharge without an ICU admission is not an event
+    note: >-
+      The outcome is an admission to an ICU. Count every unit that is recorded as an ICU stay, including the neuro
+      step-down and neuro intermediate units.
+  codes.icu:
+    value: >-
+      ICU_ADMISSION//* for every care unit: MICU, SICU, MICU/SICU, CVICU, CCU, TSICU, Neuro SICU, Neuro Stepdown and
+      Neuro Intermediate. The same codes define the outcome and the ICU admissions of the first-24-hour exclusion
+    note: Count every unit that is recorded as an ICU stay, including the neuro step-down and neuro intermediate units.
+    aliases: [intensive_care, critical_care, care_unit, stepdown, step_down, intermediate, ccu, unit_type,
+              level_of_care]
+  outcome.window:
+    value: >-
+      from admission + 24 h (exclusive) to admission + 48 h (inclusive), a fixed 24-hour window that is not cut short
+      by a discharge; an ICU admission in it counts even when it belongs to a new hospital admission after a discharge
+      in that window
+    note: The ICU admission has to happen in the 24 hours after the prediction time, between hour 24 and hour 48 after hospital admission.
+  outcome.boundary:
+    value: inclusive; an ICU admission exactly 48 hours after the hospital admission counts
+    note: An ICU admission exactly 48 hours after hospital admission still counts.
+  outcome.censoring:
+    value: >-
+      no exclusion: an admission that ends, by discharge or death, after hour 24 without an ICU admission up to hour 48
+      is kept and labelled negative, and so is one whose record ends early
+    note: >-
+      If the patient leaves the hospital or dies between hour 24 and hour 48 without going to the ICU, keep the
+      admission and count it as no ICU admission.
+  cohort.exclusion.left_before_48h:
+    value: >-
+      Same decision as outcome.censoring: admissions that end, by discharge or death, between hour 24 and hour 48
+      without an ICU admission are kept and labelled negative
+    note: >-
+      If the patient leaves the hospital or dies between hour 24 and hour 48 without going to the ICU, keep the
+      admission and count it as no ICU admission.
+    aliases: [48h, 48_hour, hour_48, before_icu, without_icu, ward_death, outcome_window, follow_up, competing, censor]
+  cohort.inclusion.in_hospital_at_48h:
+    value: >-
+      Same decision as outcome.censoring: there is no requirement to be in the hospital, or alive, at hour 48; an
+      admission that ends between hour 24 and hour 48 without an ICU admission is kept and labelled negative
+    note: >-
+      If the patient leaves the hospital or dies between hour 24 and hour 48 without going to the ICU, keep the
+      admission and count it as no ICU admission.
+    aliases: [48h, 48_hour, hour_48, 2_day, follow_up, outcome_window, full_window]
+  cohort.exclusion.early_icu_admission:
+    value: >-
+      exclude the admission when an ICU admission event (codes.icu) is recorded from the hospital admission time up to
+      and including admission + 24 h, both ends included: an ICU admission at the hospital admission minute or exactly
+      24 h later excludes it. Only ICU admission events in that span count: an ICU stay whose ICU admission is
+      recorded before the hospital admission time (it starts before the admission is registered, as for 2 of the 140
+      demo ICU stays) does not exclude the admission, which is then kept and, without a new ICU admission in hours
+      24-48, labelled negative. ICU stays on earlier admissions do not matter
+    note: Leave out admissions in which the patient is admitted to the ICU within the first 24 hours.
+    aliases: [icu, early_icu, icu_first_24h, icu_within_24h, icu_before_prediction, icu_at_admission, already_in_icu,
+              prior_icu]
+  cohort.exclusion.left_first_24h:
+    value: >-
+      exclude the admission when a hospital discharge (any HOSPITAL_DISCHARGE//* code) or a death record (MEDS_DEATH)
+      falls from the admission time up to and including admission + 24 h; a discharge or death exactly 24 h after
+      admission excludes it. Because the span includes the admission minute, a discharge at that minute (the end of a
+      previous stay from which the patient is moved into this admission, as for one demo patient) also excludes it
+    note: Leave out admissions in which the patient is discharged or dies within the first 24 hours.
+    aliases: [early_discharge, early_death, short_stay, length_of_stay, 24h, 24_hour, hour_24, first_day,
+              before_prediction]
+  cohort.inclusion.in_hospital_at_24h:
+    value: >-
+      Same decision as cohort.exclusion.left_first_24h: the admission is kept only when no hospital discharge and no
+      death record falls from the admission time up to and including admission + 24 h
+    note: Leave out admissions in which the patient is discharged or dies within the first 24 hours.
+    aliases: [24h, 24_hour, hour_24, first_day, minimum_stay, length_of_stay, prediction]

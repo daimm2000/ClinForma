@@ -1,0 +1,106 @@
+task_id: md_pdmort_32d
+fields:
+  cohort.trigger:
+    value: >-
+      each hospital discharge (any HOSPITAL_DISCHARGE//* code: home, home health care, care facilities, rehab, hospice,
+      against advice, transfer to another hospital, unknown, and DIED); a discharge is left out only under
+      cohort.exclusion.dead_at_discharge
+    note: >-
+      Every hospital discharge starts a sample. Keep discharges to hospice; do not leave them out. Go by the recorded
+      time of death, not the discharge disposition: leave out a discharge only when a death is already recorded at or
+      before the discharge time.
+  cohort.sampling:
+    value: every qualifying discharge; a patient with several discharges contributes one sample per discharge
+    note: Use every hospital discharge, not just one per patient.
+  timing.prediction_time:
+    value: the hospital discharge time
+    note: The prediction is made at hospital discharge.
+  timing.input_window:
+    value: everything from the start of the record up to and including the discharge time
+    note: The model may use everything recorded up to and including the discharge.
+  timing.gap:
+    value: >-
+      none; the outcome window starts right after the discharge. Also carries cohort.exclusion.dead_at_discharge (who
+      is left out before the window starts): a discharge is kept unless a death record (MEDS_DEATH) falls at or before
+      the discharge time; the discharge disposition is not used
+    note: >-
+      There is no gap; the outcome window starts right after discharge. Go by the recorded time of death, not the
+      discharge disposition: leave out a discharge only when a death is already recorded at or before the discharge
+      time.
+  outcome.event:
+    value: >-
+      any death record (MEDS_DEATH) in the outcome window, in or out of hospital: an in-hospital death on a
+      readmission counts, and so does the death record of a discharge recorded as DIED when that record comes after
+      the discharge time (such discharges are kept, see cohort.exclusion.dead_at_discharge). Deaths outside the
+      hospital are recorded date-only, at 00:00 of the date of death
+    note: Any recorded death counts, whether at home, in a care facility or in a hospital.
+  outcome.window:
+    value: >-
+      from the discharge time (exclusive) to discharge + 32 days (inclusive), i.e. 768 hours. Because deaths outside the
+      hospital are recorded at 00:00 of the date of death, a death dated up to 32 days after the discharge date counts
+      and one dated 33 days after it does not (for a discharge after 00:00)
+    note: "One month means 32 days: count deaths up to 32 days after the discharge."
+  outcome.boundary:
+    value: >-
+      inclusive; a death exactly 32 days (to the minute) after the discharge counts. The key also carries the
+      outcome.window decision (how long one month is), since a question about whether the last day counts settles it
+    note: >-
+      A death exactly at the end of the window still counts. One month means 32 days: count deaths up to 32 days after
+      the discharge.
+  outcome.censoring:
+    value: >-
+      no censoring: a discharge with no death record in the outcome window is labelled negative, also when the record
+      ends earlier (MIMIC-IV death records include deaths up to one year after the last discharge, from state records)
+    note: If no death is recorded in the window, the patient counts as alive, even if the record ends earlier.
+  cohort.exclusion.lost_to_follow_up:
+    value: >-
+      Same decision as outcome.censoring: no discharge is left out for lack of follow-up; with no death record in the
+      outcome window the label is negative, also when the record ends earlier
+    note: If no death is recorded in the window, the patient counts as alive, even if the record ends earlier.
+    aliases: [follow_up, censor, record_end, vital_status, short_record, observation_period]
+  cohort.inclusion.complete_follow_up:
+    value: >-
+      Same decision as outcome.censoring: no follow-up is required after the discharge; with no death record in the
+      outcome window the label is negative, also when the record ends earlier
+    note: If no death is recorded in the window, the patient counts as alive, even if the record ends earlier.
+    aliases: [follow_up, vital_status, observed, observation_period, record_length]
+  cohort.exclusion.dead_at_discharge:
+    value: >-
+      exclude the discharge when a death record (MEDS_DEATH) falls at or before the discharge time (from the start of
+      the record up to and including the discharge minute); the discharge disposition is not used. In MIMIC-IV this
+      means (a) an in-hospital death whose death is recorded at the discharge minute is excluded; (b) a discharge
+      recorded as HOSPITAL_DISCHARGE//DIED whose death record comes after it is kept and, through that death record,
+      labelled positive (4 of the 15 in-hospital deaths in the demo are discharged at 00:00 with the death recorded
+      21-23 h later); (c) a death recorded date-only at 00:00 of the discharge day (a death on the day of a live
+      discharge, after leaving) excludes the discharge
+    note: >-
+      Go by the recorded time of death, not the discharge disposition: leave out a discharge only when a death is
+      already recorded at or before the discharge time.
+    aliases: [died, dead, deceased, expire, mortality, hospital_death, inpatient_death, death_during, at_discharge,
+              before_discharge, prior_death]
+  cohort.inclusion.alive_at_discharge:
+    value: >-
+      Same decision as cohort.exclusion.dead_at_discharge: a discharge is kept unless a death record (MEDS_DEATH)
+      falls at or before the discharge time; the discharge disposition is not used
+    note: >-
+      Go by the recorded time of death, not the discharge disposition: leave out a discharge only when a death is
+      already recorded at or before the discharge time.
+    aliases: [alive, survived, survivor, living, live_discharge, discharged_alive]
+  codes.death:
+    value: >-
+      Same decision as cohort.exclusion.dead_at_discharge: death is MEDS_DEATH only, for the exclusion and for the
+      outcome; HOSPITAL_DISCHARGE//DIED is not used as a death code
+    note: >-
+      Go by the recorded time of death, not the discharge disposition: leave out a discharge only when a death is
+      already recorded at or before the discharge time.
+    aliases: [in_hospital_death, mortality, died, dead, deceased, expire]
+  cohort.exclusion.hospice_discharge:
+    value: >-
+      no exclusion: discharges to hospice (HOSPITAL_DISCHARGE//HOSPICE) are kept, like every other discharge
+      (against advice, to care facilities, transfers to another hospital)
+    note: Keep discharges to hospice; do not leave them out.
+    aliases: [hospice, comfort, palliative, end_of_life, terminal, cmo, expected_death]
+  cohort.inclusion.hospice_discharge:
+    value: "Same decision as cohort.exclusion.hospice_discharge: discharges to hospice are kept"
+    note: Keep discharges to hospice; do not leave them out.
+    aliases: [hospice, comfort, palliative, end_of_life, terminal, cmo, expected_death]

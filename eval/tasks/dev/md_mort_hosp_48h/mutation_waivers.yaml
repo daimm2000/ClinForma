@@ -1,0 +1,10 @@
+# Mutants that no realistic hidden patient can separate from the reference (docs/task_authoring.md, §5 check 6).
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: >-
+    The input window has no has constraints and its end is the prediction time under both settings, so the flag
+    cannot change any row. The mutant leaves all 220 demo rows unchanged.
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: >-
+    The target window starts at in_stay.end (admission + 48 h). A discharge or death exactly at that minute already
+    excludes the admission through in_stay, whose end is inclusive, so no event at the target's start can reach the
+    target window. The mutant leaves all 220 demo rows unchanged.

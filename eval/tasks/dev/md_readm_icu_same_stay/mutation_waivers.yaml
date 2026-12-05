@@ -1,0 +1,32 @@
+# Mutants that no realistic hidden patient can separate from the reference (guide §5, check 6).
+# drop_has:windows.in_stay.has.death and drop_has:windows.gap.has.death are no longer waived: a date-only death
+# recorded at 00:00 of a hospice-discharge day can fall in the first 24 hours while the discharge comes later, and
+# patients 9206018 and 9206019 catch both mutants (notes.md).
+- mutant: flip_inclusive:windows.input.end_inclusive
+  reason: >-
+    The input window has no has constraints and its end is the prediction time under both settings, so the flag
+    cannot change any row. The mutant leaves all 135 demo rows unchanged.
+- mutant: flip_inclusive:windows.in_stay.start_inclusive
+  reason: >-
+    It only matters for a hospital discharge or a death at the very minute of the ICU admission. The patient is in
+    the hospital when admitted to the ICU, so no discharge or exact-time death sits there; a date-only death
+    (recorded at 00:00) can sit there only for an ICU admission at 00:00 of a day on which the patient also leaves the
+    hospital and dies, and that discharge falls within 24 hours of the ICU admission, which in_stay or the gap
+    excludes under both settings. The mutant leaves all 135 demo rows unchanged.
+- mutant: shift_duration:windows.in_stay.end#0+1
+  reason: >-
+    Moving the end of in_stay from +12 h to +13 h only adds (+12 h, +13 h], which the gap window already covers with
+    the same hospital_discharge and death constraints, so no row can change. The mutant leaves all 135 demo rows
+    unchanged.
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: >-
+    The target starts at the end of the gap, and the gap is end-inclusive and excludes any hospital discharge, death
+    or ICU admission at that minute, so an event exactly at the target start never reaches the target window. The
+    mutant leaves all 135 demo rows unchanged.
+- mutant: flip_inclusive:windows.target.end_inclusive
+  reason: >-
+    The target ends at the first hospital discharge or death after the gap; the flag only matters for an ICU
+    admission at that very minute. No realistic record has one: a patient is not admitted to an ICU at the minute
+    they leave the hospital or die, and a date-only death (00:00) ends the window only on a day on which the patient
+    is discharged to die outside the hospital, not admitted to an ICU at midnight. The mutant leaves all 135 demo
+    rows unchanged.

@@ -1,0 +1,39 @@
+# The other answer to codes.coronary_artery_disease: Any ischemic heart disease code counts as coronary artery disease: angina and acute coronary syndrome codes (ICD-10 I20-I24, ICD-9 410, 411, 413) are added to the chronic ischemic heart disease codes.
+# reference.yaml with only that decision changed (docs/task_authoring.md, "alternatives/").
+predicates:
+  hospital_admission:
+    code:
+      regex: ^HOSPITAL_ADMISSION//.*
+  hospital_discharge:
+    code:
+      regex: ^HOSPITAL_DISCHARGE//.*
+  coronary_artery_disease:
+    code:
+      regex: ^(DIAGNOSIS//ICD//10CM//I2[0-5]|DIAGNOSIS//ICD//9CM//(41[0-4]|4292))
+  death:
+    code:
+      regex: MEDS_DEATH.*
+trigger: hospital_discharge
+windows:
+  stay:
+    start: end <- hospital_admission
+    end: trigger
+    start_inclusive: true
+    end_inclusive: true
+    index_timestamp: end
+    has:
+      coronary_artery_disease: (1, None)
+      death: (None, 0)
+  gap:
+    start: trigger
+    end: start + 1d
+    start_inclusive: false
+    end_inclusive: true
+    has:
+      hospital_admission: (None, 0)
+  target:
+    start: gap.end
+    end: start + 29d
+    start_inclusive: false
+    end_inclusive: true
+    label: hospital_admission

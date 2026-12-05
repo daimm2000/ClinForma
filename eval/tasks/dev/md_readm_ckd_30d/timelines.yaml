@@ -1,0 +1,220 @@
+# Hidden boundary patients for md_readm_ckd_30d, written from hidden_spec.yaml (not from running the reference).
+# Diagnoses carry their stay's discharge time, as in MIMIC_IV_MEDS. The gap is (discharge, discharge + 24 h] and the
+# outcome window (discharge + 24 h, discharge + 30 days].
+patients:
+  - subject_id: 9204001
+    probes: [outcome.event, cohort.sampling, cohort.inclusion.ckd]
+    note: CKD stage 3 coded on the index stay; an elective readmission on day 10 counts; that second stay is also coded with CKD and is a sample of its own
+    events:
+      - {time: "2090-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-03-02 06:00", code: "LAB//RESULT//50912//mg/dL", value: 2.1}
+      - {time: "2160-03-05 12:00", code: "DIAGNOSIS//ICD//10CM//N183"}
+      - {time: "2160-03-05 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-03-15 09:00", code: "HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL"}
+      - {time: "2160-03-18 11:00", code: "DIAGNOSIS//ICD//10CM//N183"}
+      - {time: "2160-03-18 11:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-03-05 12:00", label: true}
+      - {prediction_time: "2160-03-18 11:00", label: false}
+
+  - subject_id: 9204002
+    probes: [outcome.boundary, outcome.window, codes.chronic_kidney_disease]
+    note: ICD-9 CKD stage III; readmitted exactly 30 days (to the minute) after discharge, which counts; the pneumonia readmission stay has no CKD code and is not a sample
+    events:
+      - {time: "2088-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-04-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-04-04 10:00", code: "DIAGNOSIS//ICD//9CM//5853"}
+      - {time: "2160-04-04 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-05-04 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-05-07 10:00", code: "DIAGNOSIS//ICD//9CM//486"}
+      - {time: "2160-05-07 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-04-04 10:00", label: true}
+
+  - subject_id: 9204003
+    probes: [outcome.window]
+    note: readmitted 30 days and 12 hours after discharge, too late; the readmission stay (CKD again) is a sample with no later admission
+    events:
+      - {time: "2085-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-06-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-06-03 14:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2160-06-03 14:00", code: "HOSPITAL_DISCHARGE//HOME HEALTH CARE"}
+      - {time: "2160-07-04 02:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-07-08 10:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2160-07-08 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-06-03 14:00", label: false}
+      - {prediction_time: "2160-07-08 10:00", label: false}
+
+  - subject_id: 9204004
+    probes: [timing.gap, cohort.exclusion.early_readmission]
+    note: discharged to a nursing facility and sent back 6 hours later (a transfer), so that discharge is left out; the second stay is a sample
+    events:
+      - {time: "2087-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-08-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-08-04 10:00", code: "DIAGNOSIS//ICD//10CM//N189"}
+      - {time: "2160-08-04 10:00", code: "HOSPITAL_DISCHARGE//SKILLED NURSING FACILITY"}
+      - {time: "2160-08-04 16:00", code: "HOSPITAL_ADMISSION//URGENT//TRANSFER FROM SKILLED NURSING FACILITY"}
+      - {time: "2160-08-09 12:00", code: "DIAGNOSIS//ICD//10CM//N189"}
+      - {time: "2160-08-09 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-08-09 12:00", label: false}
+
+  - subject_id: 9204005
+    probes: [timing.gap, cohort.exclusion.early_readmission]
+    note: readmitted exactly 24 hours after discharge, still within the 24 hours, so that discharge is left out; the second stay is a sample
+    events:
+      - {time: "2086-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-09-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-09-03 15:00", code: "DIAGNOSIS//ICD//9CM//5859"}
+      - {time: "2160-09-03 15:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-09-04 15:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-09-07 11:00", code: "DIAGNOSIS//ICD//9CM//5859"}
+      - {time: "2160-09-07 11:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-09-07 11:00", label: false}
+
+  - subject_id: 9204006
+    probes: [timing.gap, outcome.window]
+    note: readmitted 30 hours after discharge, after the first 24 hours, so it is a readmission
+    events:
+      - {time: "2089-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-10-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-10-04 09:00", code: "DIAGNOSIS//ICD//10CM//N183"}
+      - {time: "2160-10-04 09:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-10-05 15:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-10-08 13:00", code: "DIAGNOSIS//ICD//10CM//N183"}
+      - {time: "2160-10-08 13:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-10-04 09:00", label: true}
+      - {prediction_time: "2160-10-08 13:00", label: false}
+
+  - subject_id: 9204007
+    probes: [cohort.inclusion.ckd]
+    note: CKD coded on the first stay only; the second stay (pneumonia) is followed by a readmission on day 12 but has no CKD code, so neither later stay is a sample
+    events:
+      - {time: "2084-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-01-05 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-01-09 10:00", code: "DIAGNOSIS//ICD//10CM//N183"}
+      - {time: "2160-01-09 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-05-10 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-05-13 12:00", code: "DIAGNOSIS//ICD//10CM//J189"}
+      - {time: "2160-05-13 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-05-25 12:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-05-29 10:00", code: "DIAGNOSIS//ICD//10CM//I5023"}
+      - {time: "2160-05-29 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2160-01-09 10:00", label: false}
+
+  - subject_id: 9204008
+    probes: [codes.chronic_kidney_disease]
+    note: hypertensive kidney disease (I12.9) and acute kidney injury codes without any N18 code, so not chronic kidney disease under the task's code set; readmitted on day 8
+    events:
+      - {time: "2083-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2160-02-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-02-05 10:00", code: "DIAGNOSIS//ICD//10CM//I129"}
+      - {time: "2160-02-05 10:00", code: "DIAGNOSIS//ICD//10CM//N179"}
+      - {time: "2160-02-05 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2160-02-13 10:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2160-02-16 10:00", code: "DIAGNOSIS//ICD//10CM//N179"}
+      - {time: "2160-02-16 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected: []
+
+  - subject_id: 9204009
+    probes: [codes.chronic_kidney_disease]
+    note: end-stage renal disease on dialysis (N18.6, Z99.2) counts as chronic kidney disease; readmitted on day 20
+    events:
+      - {time: "2082-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-03-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-03-04 09:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2161-03-04 09:00", code: "DIAGNOSIS//ICD//10CM//Z992"}
+      - {time: "2161-03-04 09:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2161-03-24 09:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-03-27 09:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2161-03-27 09:00", code: "DIAGNOSIS//ICD//10CM//Z992"}
+      - {time: "2161-03-27 09:00", code: "HOSPITAL_DISCHARGE//HOME"}
+    expected:
+      - {prediction_time: "2161-03-04 09:00", label: true}
+      - {prediction_time: "2161-03-27 09:00", label: false}
+
+  - subject_id: 9204010
+    probes: [cohort.exclusion.in_hospital_death]
+    note: dies in the hospital; the death is recorded at the discharge minute, so the stay is left out
+    events:
+      - {time: "2080-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-04-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-04-06 17:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2161-04-06 17:00", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2161-04-06 17:00", code: MEDS_DEATH}
+    expected: []
+
+  - subject_id: 9204011
+    probes: [cohort.exclusion.in_hospital_death]
+    note: discharge location is DIED but the death is recorded 22 hours after the discharge time, as for 4 demo stays; by the recorded time of death the stay stays in, as not readmitted
+    events:
+      - {time: "2081-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-05-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-05-07 01:30", code: "DIAGNOSIS//ICD//10CM//N183"}
+      - {time: "2161-05-07 01:30", code: "HOSPITAL_DISCHARGE//DIED"}
+      - {time: "2161-05-07 23:30", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2161-05-07 01:30", label: false}
+
+  - subject_id: 9204012
+    probes: [outcome.censoring]
+    note: discharged home and dies 12 days later without a readmission, which counts as not readmitted
+    events:
+      - {time: "2082-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-06-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-06-04 12:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2161-06-04 12:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2161-06-16 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2161-06-04 12:00", label: false}
+
+  - subject_id: 9204013
+    probes: [outcome.censoring]
+    note: the record ends with an outpatient creatinine 5 days after discharge, with no readmission and no death; not readmitted
+    events:
+      - {time: "2091-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-07-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-07-03 10:00", code: "DIAGNOSIS//ICD//9CM//5853"}
+      - {time: "2161-07-03 10:00", code: "HOSPITAL_DISCHARGE//HOME"}
+      - {time: "2161-07-08 09:00", code: "LAB//RESULT//50912//mg/dL", value: 2.4}
+    expected:
+      - {prediction_time: "2161-07-03 10:00", label: false}
+
+  - subject_id: 9204014
+    probes: [cohort.exclusion.in_hospital_death]
+    note: discharged to hospice at 15:00 and dies the same day; the date-only death is recorded at 00:00 of that day, before the discharge time, so the stay is left out
+    events:
+      - {time: "2079-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-08-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-08-05 00:00", code: MEDS_DEATH}
+      - {time: "2161-08-05 15:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2161-08-05 15:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+    expected: []
+
+  - subject_id: 9204015
+    probes: [timing.gap, outcome.censoring]
+    note: discharged to hospice and dies 13 hours later without a readmission; a death in the first 24 hours does not exclude the stay, so it is not readmitted
+    events:
+      - {time: "2078-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-09-01 08:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-09-04 11:00", code: "DIAGNOSIS//ICD//10CM//N184"}
+      - {time: "2161-09-04 11:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+      - {time: "2161-09-05 00:00", code: MEDS_DEATH}
+    expected:
+      - {prediction_time: "2161-09-04 11:00", label: false}
+
+  - subject_id: 9204016
+    probes: [cohort.exclusion.in_hospital_death]
+    note: '[convention] [added-after-check] admitted at 00:00 (as 5 demo admissions are) with end-stage renal disease, discharged to hospice that afternoon and dies the same day; the date-only death is recorded at 00:00, the admission minute, which is within the stay, so the stay is left out'
+    events:
+      - {time: "2076-01-01 00:00", code: MEDS_BIRTH}
+      - {time: "2161-10-01 00:00", code: "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM"}
+      - {time: "2161-10-01 00:00", code: MEDS_DEATH}
+      - {time: "2161-10-01 17:00", code: "DIAGNOSIS//ICD//10CM//N186"}
+      - {time: "2161-10-01 17:00", code: "HOSPITAL_DISCHARGE//HOSPICE"}
+    expected: []

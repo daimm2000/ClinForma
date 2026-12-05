@@ -1,0 +1,17 @@
+# Mutants that no hidden patient should separate from the reference (guide §5, check 6), with the reason.
+# flip_inclusive:windows.stay.start_inclusive is no longer waived: patient 9205015 (a date-only death recorded at the
+# minute of an admission at 00:00) catches it, as the request's death rule says.
+- mutant: flip_inclusive:windows.gap.start_inclusive
+  reason: >-
+    It only matters for a new hospital admission at the very minute of the discharge, a same-minute transfer (the
+    demo has one, an internal transfer to psychiatry, outside this cohort). On such a record the reference keeps the
+    discharge and counts the same-minute admission neither as a transfer nor as a readmission, while its own
+    description and the request (a discharge followed by a new admission within 24 hours is a transfer and is left
+    out) would leave it out, as the mutant does. A hidden patient there would test that defect of the reference, not
+    the stated rule, so none is written; the defect is described in notes.md. The mutant leaves all 70 demo rows
+    unchanged.
+- mutant: flip_inclusive:windows.target.start_inclusive
+  reason: >-
+    The target window starts where the gap ends. The gap is end-inclusive and excludes any admission at that minute,
+    so an admission exactly 24 hours after discharge removes the sample under both settings and never reaches the
+    target window. The mutant leaves all 70 demo rows unchanged.

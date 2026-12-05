@@ -1,0 +1,8 @@
+# Mutants that no realistic hidden patient can separate from the reference (guide §5, check 6).
+- mutant: drop_has:windows.no_discharge.has.hospital_admission
+  reason: >-
+    A new hospital admission within 48 h of an admission always follows a discharge of the first stay, and that
+    discharge is already excluded by discharge_or_death in the same window (stays do not overlap: none of the 275
+    demo admissions starts before the previous stay's discharge, checked in review; a transfer at the very minute
+    of the discharge also puts the discharge in the window). Kept from MEDS-DEV as written. check_task confirms
+    that the mutant leaves every demo row unchanged.

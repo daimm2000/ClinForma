@@ -33,3 +33,86 @@ meds_dev_hyponatremia:
     cohort.exclusion.prior_hyponatremia: non-default
     cohort.inclusion.sodium_measured: non-default
     codes.sodium: non-default
+
+# Added Dec 5 from MEDS-DEV (seed 20261205; families split from the held-out ones, docs/PROGRESS.md Decisions):
+md_readm_ckd_30d:
+  type: readmission
+  clinical_areas: [nephrology]
+  resembles_guide_example: false    # predicts at discharge, but the cohort concept is CKD, not heart failure
+  changed_after_first_pass: request   # review: request.md reworded (sampling and admission types), no definition change
+  defaults:
+    timing.gap: non-default
+    cohort.inclusion.ckd: non-default
+md_readm_cad_30d:
+  type: readmission
+  clinical_areas: [cardiology]
+  resembles_guide_example: false    # predicts at discharge, but the cohort concept is coronary artery disease
+  changed_after_first_pass: unchanged
+  defaults:
+    codes.coronary_artery_disease: non-default
+    outcome.event: default
+md_readm_icu_same_stay:
+  type: readmission
+  clinical_areas: [critical care]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    timing.gap: non-default
+    outcome.censoring: default
+    cohort.inclusion.minimum_icu_stay: default
+md_readm_icu_same_stay_full:
+  type: readmission
+  clinical_areas: [critical care]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+md_mort_hosp_48h:
+  type: mortality
+  clinical_areas: [general medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    outcome.event: non-default
+    cohort.sampling: default
+md_pdmort_32d:
+  type: post_discharge_mortality
+  clinical_areas: [general medicine, palliative care]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    outcome.window: non-default
+    cohort.exclusion.dead_at_discharge: non-default
+    cohort.exclusion.hospice_discharge: default
+md_pdmort_32d_full:
+  type: post_discharge_mortality
+  clinical_areas: [general medicine, palliative care]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+md_icu_transfer_24h:
+  type: icu_stay
+  clinical_areas: [critical care, general medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: unchanged
+  defaults:
+    outcome.censoring: default
+    codes.icu: default
+md_lab_acidosis:
+  type: abnormal_lab
+  clinical_areas: [nephrology, critical care, laboratory medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: request
+  defaults:
+    codes.bicarbonate.threshold: default
+    cohort.inclusion.minimum_stay: non-default
+md_lab_acidosis_full:
+  type: abnormal_lab
+  clinical_areas: [nephrology, critical care, laboratory medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: request
+md_lab_thrombocytopenia:
+  type: abnormal_lab
+  clinical_areas: [hematology, critical care, laboratory medicine]
+  resembles_guide_example: false
+  changed_after_first_pass: request
+  defaults:
+    codes.platelets.threshold: default
+    cohort.exclusion.prior_thrombocytopenia: non-default
