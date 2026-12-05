@@ -180,12 +180,18 @@ Answers to the M1 questions (sent Dec 3):
   designed from the r2 held-out failures (nine per-run diagnoses, a synthesis, four critics: overfitting,
   regressions, proposal commitments, impact), so its held-out numbers are labelled "r3 (post-hoc)", like rev1 and
   r2. What went in, with the critics' revisions:
-  - P1 decision catalogue (fixed, adaptive): triage tags the request's shape; code lists a few label-changing
-    decisions (the death record, the readmission definition, discharge dispositions at a discharge-time
-    prediction, a lab's measurement requirement and cut-off), each with a source outside H01-H15; a proposer
-    covers each by a question under the code-assigned key or by request words code finds; extra drafts go to a
-    reserve tier that uses only slots the r2 questions leave. Knowledge plus mechanism. The "range" item was
-    dropped (its only evidence was one held-out task).
+  - P1 decision catalogue (fixed, adaptive; `agents/catalogue.py`): triage tags the request's shape
+    (`outcome_kind`: death, readmission, death_or_readmission, lab, other; `predicts_at_discharge`;
+    `lab_value_concepts`); code lists the label-changing decisions that apply: the death record (`outcome.event`,
+    death-only outcomes), the readmission definition (`outcome.event`), hospice, transfer and against-advice
+    discharges at a discharge-time prediction, and a lab concept's measurement requirement and cut-off. Each item
+    names its source outside H01-H15 (planner checklist, aces_guide section 5, profile notes, dev tasks
+    md_mort_hosp_48h, md_readm_cad_30d, md_pdmort_32d, meds_dev_hyponatremia, md_lab_acidosis,
+    md_lab_thrombocytopenia). The owner covers each item by a question or by request words that code finds and that
+    contain one of the item's words; "no label depends on it" is refused. A proposer may draft up to 3 extra
+    questions, for catalogue items only; extras are asked after every proposer's first 3 (position decides, not
+    key, so no r2 question is displaced), at most 2 per run. `cohort.exclusion.in_hospital_death` moved to tier 3.
+    Knowledge plus mechanism. The "range" item was dropped (its only evidence was one held-out task).
   - P2 no-preference keep rule: a "No preference" answer to a whitelisted restriction (`cohort.inclusion.*_measured`;
     hospice, transfer and against-advice exclusions) takes the usual default under which the question's patient
     stays in, unless the request stated the field. A whitelist rather than a reading of words: the regression critic
@@ -274,3 +280,4 @@ Answers to the M1 questions (sent Dec 3):
 | M10 (to the system freeze) | 16.16 (CLI, not billed) | dev-m8d (second half, about $4.8), dev-m8e, dev-m8f, dev-scope: 375 uncached calls after dev-m8d; all traces since M7: $24.06 |
 | W2c evaluation code (Dec 4) | 0 billed | 9 Opus agents in Claude Code (about 2.0M tokens, subscription), no model call of the systems |
 | Evaluation review (Dec 3–4) | 0.53 billed (Gemini) | second references for the four dev tasks and the tool's development; reviews ran in Claude Code (not billed). Billed total so far: 0.53 of `MAX_USD` 50 |
+| Reference check (Dec 4, to 17:14) | about 8.30 billed (Gemini) | the ledger `.cache/spend.json` reads 8.83 in all (gemini-3.8-flash, conservative prices); no Gemini call since. Google's budget alert (Dec 5, 04:34): 50% of the $15 budget of the education billing account. r3 and every batch since run on the Claude CLI (not billed). Suggested to Howie: `MAX_USD=14` in `.env`, so the ledger stops before that budget |
