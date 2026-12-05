@@ -194,12 +194,14 @@ STRUCTURE_KEYS = frozenset({"cohort.trigger", "cohort.sampling", "timing.predict
 def question_tier(key: str) -> int:
     """1: the outcome's definition, code sets, thresholds and criteria (and `timing.gap`); 2: the structure keys
     (every trigger or the first, the window's end, censoring); 3: exclusions of small groups of stays (hospice,
-    transfer, against-advice discharges) and the age bound, which the request's words settle."""
+    transfer, against-advice discharges, and from r3 the in-hospital death exclusion) and the age bound, which the
+    request's words settle."""
     if key in STRUCTURE_KEYS:
         return 2
     family, _, name = key.rpartition(".")
     words = set(name.split("_"))
-    if family == "cohort.exclusion" and (words & {"hospice", "transfer", "ama"} or "against_advice" in name):
+    if family == "cohort.exclusion" and (words & {"hospice", "transfer", "ama"} or "against_advice" in name
+                                         or name == "in_hospital_death"):
         return 3
     if family == "cohort.inclusion" and words & {"adult", "adults", "age"}:
         return 3

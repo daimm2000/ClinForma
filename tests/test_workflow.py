@@ -310,7 +310,7 @@ def test_shared_reference_reads_age_bounds_and_key_names_from_the_request():
 @pytest.mark.parametrize("key, tier", [
     ("outcome.event", 1), ("outcome.window", 1), ("timing.gap", 1), ("codes.sodium", 1), ("codes.sodium.threshold", 1),
     ("cohort.inclusion.sodium_measured", 1), ("cohort.exclusion.prior_hyponatremia", 1), ("cohort.exclusion.dialysis", 1),
-    ("cohort.inclusion.ckd_stage", 1), ("cohort.inclusion.icu_transfer", 1), ("cohort.exclusion.in_hospital_death", 1),
+    ("cohort.inclusion.ckd_stage", 1), ("cohort.inclusion.icu_transfer", 1), ("cohort.exclusion.in_hospital_death", 3),
     ("cohort.sampling", 2), ("outcome.boundary", 2), ("outcome.censoring", 2), ("cohort.trigger", 2),
     ("cohort.exclusion.hospice", 3), ("cohort.exclusion.transfer", 3), ("cohort.exclusion.acute_hospital_transfer", 3),
     ("cohort.exclusion.against_advice", 3), ("cohort.inclusion.adult", 3), ("cohort.inclusion.age", 3)])
