@@ -1,0 +1,661 @@
+{
+ "batch": "heldout-full",
+ "heldout": true,
+ "coverage": true,
+ "s1": "heldout-full-s1",
+ "s3": null,
+ "interim": true,
+ "labels": {
+  "single": "single",
+  "fixed": "fixed",
+  "adaptive": "adaptive"
+ },
+ "runs": 1,
+ "runs_rule": "interim: run 0 only",
+ "n_tasks": 15,
+ "n_underspecified": 10,
+ "n_cells": 45,
+ "n_dropped": 0,
+ "n_left_out": 0,
+ "system_failures": {
+  "single": 0,
+  "fixed": 0,
+  "adaptive": 0
+ },
+ "crashed_without_row": {
+  "single": 0,
+  "fixed": 0,
+  "adaptive": 0
+ },
+ "crashed_from_state": {
+  "single": 0,
+  "fixed": 0,
+  "adaptive": 0
+ },
+ "crashed_before_unknown": {
+  "single": 0,
+  "fixed": 0,
+  "adaptive": 0
+ },
+ "crashed_dropped": {
+  "single": 0,
+  "fixed": 0,
+  "adaptive": 0
+ },
+ "crash_states_not_scored": 0,
+ "unresolved": {
+  "single": 0,
+  "fixed": 0,
+  "adaptive": 0
+ },
+ "unscored": 0,
+ "dropped_cells": {
+  "single": {
+   "cells": 0,
+   "with_row": 0,
+   "tokens_of_rows": 0
+  },
+  "fixed": {
+   "cells": 0,
+   "with_row": 0,
+   "tokens_of_rows": 0
+  },
+  "adaptive": {
+   "cells": 0,
+   "with_row": 0,
+   "tokens_of_rows": 0
+  }
+ },
+ "hypotheses": {
+  "P": {
+   "computed": true,
+   "n_tasks": 15,
+   "p": 0.25,
+   "p_exact": "1/4",
+   "k": 3,
+   "estimate": -0.2,
+   "estimate_exact": "-1/5",
+   "majority_difference": -0.2,
+   "majority_difference_exact": "-1/5",
+   "low": -0.4342466332287292,
+   "high": 0.04965075271775296,
+   "split": [
+    0,
+    3
+   ],
+   "table": [
+    2,
+    0,
+    3,
+    10
+   ],
+   "claim": "adaptive correct more often than single",
+   "verdict": "not testable",
+   "rejected": false,
+   "level": null,
+   "robust": null,
+   "robust_over": null,
+   "changed_by": null,
+   "sentence": "interim, run 1 of 3: the two systems differed on 3 tasks; fewer than 6 cannot be tested (difference -20.0 points (95% interval -43.4 to +5.0 points; tasks solved in most runs -20.0 points), split 0-3)"
+  },
+  "H1": {
+   "computed": true,
+   "n_tasks": 15,
+   "n_runs": 30,
+   "p": 1.0,
+   "p_exact": "1",
+   "k": 0,
+   "estimate": 0.0,
+   "estimate_exact": "0",
+   "low": null,
+   "high": null,
+   "split": [
+    0,
+    0
+   ],
+   "before": {
+    "correct": 5,
+    "runs_but_wrong": 25,
+    "failed": 0
+   },
+   "after": {
+    "correct": 5,
+    "runs_but_wrong": 25,
+    "failed": 0
+   },
+   "condition": true,
+   "claim": "the auditor lowers the runs-but-wrong rate",
+   "verdict": "not testable",
+   "rejected": false,
+   "level": null,
+   "robust": null,
+   "robust_over": null,
+   "changed_by": null,
+   "sentence": "interim, run 1 of 3: not testable with this design: 0 tasks with a non-zero value; fewer than 6 cannot be tested; runs but wrong 25 before the audit and 25 after, failed 0 before and 0 after, of 30 fixed and adaptive runs"
+  },
+  "H2": {
+   "computed": true,
+   "n_tasks": 10,
+   "comparisons": {
+    "fixed": {
+     "p": 0.5,
+     "p_exact": "1/2",
+     "k": 2,
+     "estimate": 0.06666666666666667,
+     "estimate_exact": "1/15",
+     "low": -0.03387365167992011,
+     "high": 0.16720698501325343,
+     "split": [
+      2,
+      0
+     ],
+     "n_tasks": 10
+    },
+    "adaptive": {
+     "p": 1.0,
+     "p_exact": "1",
+     "k": 3,
+     "estimate": 0.016666666666666666,
+     "estimate_exact": "1/60",
+     "low": -0.14671135064653684,
+     "high": 0.18004468397987017,
+     "split": [
+      2,
+      1
+     ],
+     "n_tasks": 10
+    }
+   },
+   "p": 1.0,
+   "p_exact": "1",
+   "k": 2,
+   "estimate": 0.016666666666666666,
+   "estimate_exact": "1/60",
+   "condition": {
+    "computed": true,
+    "holds": false,
+    "fixed": -0.08333333333333333,
+    "fixed_exact": "-1/12",
+    "adaptive": -0.15,
+    "adaptive_exact": "-3/20",
+    "n_tasks": 10,
+    "runs_without_value": 0
+   },
+   "claim": "fixed and adaptive receive more must-ask answers (key-matched) than single",
+   "verdict": "not testable",
+   "rejected": false,
+   "level": null,
+   "robust": null,
+   "robust_over": null,
+   "changed_by": null,
+   "sentence": "interim, run 1 of 3: not testable with this design: 2 and 3 tasks with a non-zero difference; fewer than 6 cannot be tested; fixed vs single +6.7 points (95% interval -3.4 to +16.7 points, p = 0.5000 (1/2), split 2-0); adaptive vs single +1.7 points (95% interval -14.7 to +18.0 points, p = 1, split 2-1)",
+   "n_left_out": 0
+  },
+  "H3": {
+   "computed": true,
+   "n_tasks": 15,
+   "p": 0.000244140625,
+   "p_exact": "1/4096",
+   "k": 15,
+   "estimate": -0.41589863823112777,
+   "split": [
+    13,
+    2
+   ],
+   "ratio": 0.6597471402324562,
+   "low": 0.550512729116302,
+   "high": 0.7906561756412163,
+   "list_price": {
+    "ratio": 0.6861675639674228,
+    "low": 0.5498624638014052,
+    "high": 0.8562612595629664,
+    "n_tasks": 15
+   },
+   "difference": {
+    "estimate": -0.06666666666666667,
+    "estimate_exact": "-1/15",
+    "majority_difference": -0.06666666666666667,
+    "majority_difference_exact": "-1/15",
+    "low": -0.28246645194174685,
+    "high": 0.14007776915759013,
+    "split": [
+     0,
+     1
+    ],
+    "table": [
+     2,
+     0,
+     1,
+     12
+    ]
+   },
+   "non_inferior": null,
+   "system_failures": {
+    "single": 0,
+    "fixed": 0,
+    "adaptive": 0
+   },
+   "at_cap": {
+    "single": 0,
+    "fixed": 0,
+    "adaptive": 0
+   },
+   "claim": "adaptive uses fewer tokens than fixed and is not worse in correctness by 20 points or more",
+   "verdict": "rejected in the claimed direction",
+   "rejected": true,
+   "level": 0.05,
+   "robust": null,
+   "robust_over": null,
+   "changed_by": null,
+   "sentence": "interim, run 1 of 3: 0.66 of the tokens (95% interval 0.55 to 0.79); correctness difference -6.7 points (95% interval -28.2 to +14.0 points); the non-inferiority check is made on the confirmatory data",
+   "n_left_out": 0
+  }
+ },
+ "secondary": {
+  "accuracy": {
+   "single": {
+    "mean": 0.3333333333333333,
+    "mean_exact": "1/3",
+    "low": 0.1517632443971473,
+    "high": 0.5828645226148023,
+    "n_tasks": 15,
+    "solved": 5,
+    "runs": 15,
+    "correct": 5,
+    "runs_but_wrong": 10,
+    "failed": 0,
+    "system_failures": 0
+   },
+   "fixed": {
+    "mean": 0.2,
+    "mean_exact": "1/5",
+    "low": 0.07047549346981563,
+    "high": 0.45185448715169363,
+    "n_tasks": 15,
+    "solved": 3,
+    "runs": 15,
+    "correct": 3,
+    "runs_but_wrong": 12,
+    "failed": 0,
+    "system_failures": 0
+   },
+   "adaptive": {
+    "mean": 0.13333333333333333,
+    "mean_exact": "2/15",
+    "low": 0.03736125910306537,
+    "high": 0.37881982832322364,
+    "n_tasks": 15,
+    "solved": 2,
+    "runs": 15,
+    "correct": 2,
+    "runs_but_wrong": 13,
+    "failed": 0,
+    "system_failures": 0
+   }
+  },
+  "differences": {
+   "adaptive vs single": {
+    "estimate": -0.2,
+    "estimate_exact": "-1/5",
+    "majority_difference": -0.2,
+    "majority_difference_exact": "-1/5",
+    "low": -0.4342466332287292,
+    "high": 0.04965075271775296,
+    "split": [
+     0,
+     3
+    ],
+    "table": [
+     2,
+     0,
+     3,
+     10
+    ],
+    "opposite_signs": false
+   },
+   "fixed vs single": {
+    "estimate": -0.13333333333333333,
+    "estimate_exact": "-2/15",
+    "majority_difference": -0.13333333333333333,
+    "majority_difference_exact": "-2/15",
+    "low": -0.3449023452241806,
+    "high": 0.08551637448215013,
+    "split": [
+     0,
+     2
+    ],
+    "table": [
+     3,
+     0,
+     2,
+     10
+    ],
+    "opposite_signs": false
+   },
+   "adaptive vs fixed": {
+    "estimate": -0.06666666666666667,
+    "estimate_exact": "-1/15",
+    "majority_difference": -0.06666666666666667,
+    "majority_difference_exact": "-1/15",
+    "low": -0.28246645194174685,
+    "high": 0.14007776915759013,
+    "split": [
+     0,
+     1
+    ],
+    "table": [
+     2,
+     0,
+     1,
+     12
+    ],
+    "opposite_signs": false
+   }
+  },
+  "recall": {
+   "n_tasks": 10,
+   "rule": "the mean over underspecified tasks of the per-task mean (plan \u00a76), over the runs that have a key-matched recall, on the tasks where every system has one: the tasks and runs of H2 (\u00a74, \u00a75)",
+   "systems": {
+    "single": {
+     "mean": 0.6666666666666666,
+     "mean_exact": "2/3",
+     "low": 0.3677978121758822,
+     "high": 0.8730245878698215,
+     "unmatched_questions": 0,
+     "runs_without_unmatched_count": 0,
+     "runs": 10,
+     "must_ask_key": {
+      "mean": 0.5833333333333334,
+      "mean_exact": "7/12",
+      "n_tasks": 10
+     },
+     "patient_grounded": {
+      "mean": 0.4,
+      "mean_exact": "2/5",
+      "low": 0.16818032970623614,
+      "high": 0.6873262302663417,
+      "n_tasks": 10
+     },
+     "unscorable_questions": 4
+    },
+    "fixed": {
+     "mean": 0.7333333333333333,
+     "mean_exact": "11/15",
+     "low": 0.42677693205514144,
+     "high": 0.9103744280088436,
+     "unmatched_questions": 5,
+     "runs_without_unmatched_count": 0,
+     "runs": 10,
+     "must_ask_key": {
+      "mean": 0.7333333333333333,
+      "mean_exact": "11/15",
+      "n_tasks": 10
+     },
+     "patient_grounded": {
+      "mean": 0.45,
+      "mean_exact": "9/20",
+      "low": 0.20142296959860717,
+      "high": 0.7263303103876817,
+      "n_tasks": 10
+     },
+     "unscorable_questions": 8
+    },
+    "adaptive": {
+     "mean": 0.6833333333333333,
+     "mean_exact": "41/60",
+     "low": 0.3821647020576837,
+     "high": 0.8827399379925902,
+     "unmatched_questions": 3,
+     "runs_without_unmatched_count": 0,
+     "runs": 10,
+     "must_ask_key": {
+      "mean": 0.6833333333333333,
+      "mean_exact": "41/60",
+      "n_tasks": 10
+     },
+     "patient_grounded": {
+      "mean": 0.38333333333333336,
+      "mean_exact": "23/60",
+      "low": 0.1575376867975849,
+      "high": 0.6738866331704225,
+      "n_tasks": 10
+     },
+     "unscorable_questions": 9
+    }
+   },
+   "differences": {
+    "fixed vs single": {
+     "estimate": 0.06666666666666667,
+     "estimate_exact": "1/15",
+     "low": -0.03387365167992011,
+     "high": 0.16720698501325343,
+     "split": [
+      2,
+      0
+     ],
+     "n_tasks": 10
+    },
+    "adaptive vs single": {
+     "estimate": 0.016666666666666666,
+     "estimate_exact": "1/60",
+     "low": -0.14671135064653684,
+     "high": 0.18004468397987017,
+     "split": [
+      2,
+      1
+     ],
+     "n_tasks": 10
+    },
+    "adaptive vs fixed": {
+     "estimate": -0.05,
+     "estimate_exact": "-1/20",
+     "low": -0.16310785813991013,
+     "high": 0.06310785813991013,
+     "split": [
+      0,
+      1
+     ],
+     "n_tasks": 10
+    }
+   }
+  },
+  "tokens": {
+   "ratio": 0.6597471402324562,
+   "low": 0.550512729116302,
+   "high": 0.7906561756412163,
+   "n_tasks": 15,
+   "n_left_out": 0,
+   "list_price": {
+    "ratio": 0.6861675639674228,
+    "low": 0.5498624638014052,
+    "high": 0.8562612595629664,
+    "n_tasks": 15
+   },
+   "systems": {
+    "single": {
+     "runs": 15,
+     "median": 118631.0,
+     "q1": 103154.5,
+     "q3": 183974.5,
+     "system_failures": 0,
+     "at_cap": 0
+    },
+    "fixed": {
+     "runs": 15,
+     "median": 128858.0,
+     "q1": 100559.0,
+     "q3": 180627.0,
+     "system_failures": 0,
+     "at_cap": 0
+    },
+    "adaptive": {
+     "runs": 15,
+     "median": 95688.0,
+     "q1": 73427.0,
+     "q3": 114494.5,
+     "system_failures": 0,
+     "at_cap": 0
+    }
+   }
+  }
+ },
+ "sensitivity": {
+  "frozen": {
+   "run": true,
+   "n_tasks": 15,
+   "accuracy": {
+    "single": 0.3333333333333333,
+    "single_exact": "1/3",
+    "fixed": 0.2,
+    "fixed_exact": "1/5",
+    "adaptive": 0.13333333333333333,
+    "adaptive_exact": "2/15"
+   },
+   "P": {
+    "estimate": -0.2,
+    "estimate_exact": "-1/5",
+    "low": -0.4342466332287292,
+    "high": 0.04965075271775296,
+    "split": [
+     0,
+     3
+    ]
+   },
+   "H3_non_inferior": false
+  },
+  "S1": {
+   "run": true,
+   "n_tasks": 15,
+   "accuracy": {
+    "single": 0.4,
+    "single_exact": "2/5",
+    "fixed": 0.2,
+    "fixed_exact": "1/5",
+    "adaptive": 0.13333333333333333,
+    "adaptive_exact": "2/15"
+   },
+   "P": {
+    "estimate": -0.26666666666666666,
+    "estimate_exact": "-4/15",
+    "low": -0.5011599764664578,
+    "high": 0.003908170817134127,
+    "split": [
+     0,
+     4
+    ]
+   },
+   "H3_non_inferior": false,
+   "changed": {
+    "single": 1,
+    "fixed": 0,
+    "adaptive": 0
+   },
+   "n_dropped": 0
+  },
+  "S3": {
+   "run": false,
+   "reason": "not run (no --s3 batch)"
+  },
+  "S2a": {
+   "run": true,
+   "n_tasks": 15,
+   "accuracy": {
+    "single": 0.3333333333333333,
+    "single_exact": "1/3",
+    "fixed": 0.2,
+    "fixed_exact": "1/5",
+    "adaptive": 0.13333333333333333,
+    "adaptive_exact": "2/15"
+   },
+   "P": {
+    "estimate": -0.2,
+    "estimate_exact": "-1/5",
+    "low": -0.4342466332287292,
+    "high": 0.04965075271775296,
+    "split": [
+     0,
+     3
+    ]
+   },
+   "H3_non_inferior": false,
+   "changed": {
+    "single": 0,
+    "fixed": 0,
+    "adaptive": 0
+   }
+  },
+  "S2b": {
+   "run": true,
+   "n_tasks": 15,
+   "accuracy": {
+    "single": 0.3333333333333333,
+    "single_exact": "1/3",
+    "fixed": 0.2,
+    "fixed_exact": "1/5",
+    "adaptive": 0.13333333333333333,
+    "adaptive_exact": "2/15"
+   },
+   "P": {
+    "estimate": -0.2,
+    "estimate_exact": "-1/5",
+    "low": -0.4342466332287292,
+    "high": 0.04965075271775296,
+    "split": [
+     0,
+     3
+    ]
+   },
+   "H3_non_inferior": false,
+   "changed": {
+    "single": 0,
+    "fixed": 0,
+    "adaptive": 0
+   }
+  },
+  "S2a+S2b": {
+   "run": true,
+   "n_tasks": 15,
+   "accuracy": {
+    "single": 0.3333333333333333,
+    "single_exact": "1/3",
+    "fixed": 0.2,
+    "fixed_exact": "1/5",
+    "adaptive": 0.13333333333333333,
+    "adaptive_exact": "2/15"
+   },
+   "P": {
+    "estimate": -0.2,
+    "estimate_exact": "-1/5",
+    "low": -0.4342466332287292,
+    "high": 0.04965075271775296,
+    "split": [
+     0,
+     3
+    ]
+   },
+   "H3_non_inferior": false,
+   "changed": {
+    "single": 0,
+    "fixed": 0,
+    "adaptive": 0
+   }
+  },
+  "S4": {
+   "run": false,
+   "reason": "not run (no unresolved cell)"
+  }
+ },
+ "attempt_log": [
+  {
+   "session": "1",
+   "first": "2026-12-04T22:52:18.639446",
+   "last": "2026-12-04T23:22:55.727027",
+   "attempts": 45,
+   "classes": {
+    "complete": 45
+   }
+  }
+ ],
+ "attempt_log_lines_skipped": 0,
+ "lock": null
+}
