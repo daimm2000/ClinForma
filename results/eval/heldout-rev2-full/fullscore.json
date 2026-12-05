@@ -1,0 +1,168 @@
+{
+ "source": "results/eval/heldout-rev2-r",
+ "applied_at": "2026-12-05T15:19:25",
+ "git_commit": "6deba13-dirty",
+ "heldout": true,
+ "variant": "strict",
+ "source_same_minute_free": false,
+ "scores": {
+  "file": "results/fullscore/heldout-rev2-r/full_scores.json",
+  "sha256": "21485dbd4de45fe58629000adb956479a57a9026cf020e1148e4dd935aa5b1d7",
+  "format": "clinforma-fullscore/1",
+  "created": "2026-12-05T15:18:36",
+  "code_commit": "3556accf57",
+  "attempt": 1,
+  "partial": false,
+  "n_pending": 0,
+  "labels": {
+   "version": "999bfcf52d275ff1",
+   "packages": {
+    "bigtree": "0.31.2",
+    "es-aces": "0.8.2",
+    "hydra-core": "1.3.8",
+    "meds": "0.4.1",
+    "networkx": "3.7",
+    "numpy": "2.5.5",
+    "omegaconf": "2.3.1",
+    "polars": "1.44.2",
+    "pyarrow": "26.0.1",
+    "pytimeparse": "1.1.10",
+    "ruamel.yaml": "0.19.1"
+   },
+   "python": "3.13",
+   "created": "2026-12-04T17:48:11"
+  },
+  "dataset": {
+   "dataset_name": "MIMIC-IV",
+   "dataset_version": "3.1:0.5.0",
+   "etl_name": "MEDS_transforms",
+   "etl_version": "0.7.4",
+   "meds_version": "0.4.1",
+   "n_shards": 366,
+   "n_subjects": 364627
+  },
+  "export": {
+   "batch": "heldout-rev2-r",
+   "batch_path": "results/eval/heldout-rev2-r",
+   "git_commit": "6deba13",
+   "exported_at": "2026-12-05T15:13:07",
+   "run_limit": null,
+   "heldout": true,
+   "task_root": null,
+   "references_only": false,
+   "manifest_sha256": "e404d79cf332ef51f1acaee55863feacc43a91088690ffd55c54af07463cea8c"
+  },
+  "s1": {
+   "n_spans": 2307,
+   "n_spans_hospital": 2088,
+   "n_spans_icu": 219
+  },
+  "full_data": true
+ },
+ "export_batch": "heldout-rev2-r",
+ "run_limit": null,
+ "run_limit_rule": null,
+ "source_rows": 60,
+ "duplicate_rows_dropped": 0,
+ "left_out": 0,
+ "left_out_after_lock": 0,
+ "reference_did_not_run": {
+  "tasks": 0,
+  "rows": 0,
+  "task_ids": []
+ },
+ "rows": 60,
+ "crosstab": {
+  "single": {
+   "runs_but_wrong": {
+    "runs_but_wrong": 7
+   },
+   "correct": {
+    "correct": 8
+   }
+  },
+  "single-notes": {
+   "runs_but_wrong": {
+    "runs_but_wrong": 3
+   },
+   "correct": {
+    "runs_but_wrong": 1,
+    "correct": 11
+   }
+  },
+  "adaptive": {
+   "correct": {
+    "runs_but_wrong": 4,
+    "correct": 7
+   },
+   "runs_but_wrong": {
+    "runs_but_wrong": 4
+   }
+  },
+  "fixed": {
+   "runs_but_wrong": {
+    "runs_but_wrong": 6
+   },
+   "correct": {
+    "correct": 7,
+    "runs_but_wrong": 2
+   }
+  }
+ },
+ "crosstab_pre_audit": {
+  "single": {
+   "runs_but_wrong": {
+    "runs_but_wrong": 8
+   },
+   "correct": {
+    "correct": 7
+   }
+  },
+  "single-notes": {
+   "runs_but_wrong": {
+    "runs_but_wrong": 7
+   },
+   "correct": {
+    "correct": 8
+   }
+  },
+  "adaptive": {
+   "correct": {
+    "runs_but_wrong": 4,
+    "correct": 7
+   },
+   "runs_but_wrong": {
+    "runs_but_wrong": 4
+   }
+  },
+  "fixed": {
+   "runs_but_wrong": {
+    "runs_but_wrong": 6
+   },
+   "correct": {
+    "correct": 7,
+    "runs_but_wrong": 2
+   }
+  }
+ },
+ "changed": {
+  "correct": 7,
+  "status": 7,
+  "jaccard": 27,
+  "pre_audit_status": 6,
+  "pre_audit_correct": 6,
+  "repaired": 1
+ },
+ "status_changes": [],
+ "status_changes_count": 7,
+ "alternatives_not_run": 0,
+ "not_copied": [],
+ "beyond_plan": [],
+ "partial": false,
+ "pending": {
+  "rows": 0,
+  "alternatives": 0,
+  "runs": []
+ },
+ "report": "summary.json and table.md"
+}

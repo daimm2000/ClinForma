@@ -1,0 +1,28 @@
+# r2 on the 15 held-out tasks (revised after run 0 and after the r1 results: post-hoc, labelled so; Decisions 12-05).
+#   python experiments/evaluate.py --config experiments/rev2.yaml
+#
+# Four arms under the same model, tools and caps: the three systems and the knowledge-matched single agent
+# ("single + every specialist note"). The response cache pairs this batch with heldout-rev1 and heldout-rev1-notes:
+# a call whose prompt r2 does not change replays its r1 reply, so a difference from r1 comes from r2's changes
+# (the owner's codes for an answered code set, the code-set lints, the proposal fallback).
+
+name: heldout-rev2
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - {label: single-notes, system: single, notes: specialist}
+  - fixed
+  - adaptive
