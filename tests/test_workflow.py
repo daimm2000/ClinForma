@@ -247,3 +247,47 @@ def test_shared_reference_reads_age_bounds_and_key_names_from_the_request():
     assert "Age at a boundary" in single and "the reference's \"Which to ask\"" in single
     assert "`cohort.exclusion.transfer`" not in single and "HOSPITAL_DISCHARGE//HOSPICE" not in single
     assert "hospice,\ntransfer and against-advice discharges stay in" in single
+
+
+@pytest.mark.parametrize("key, tier", [
+    ("outcome.event", 1), ("outcome.window", 1), ("timing.gap", 1), ("codes.sodium", 1), ("codes.sodium.threshold", 1),
+    ("cohort.inclusion.sodium_measured", 1), ("cohort.exclusion.prior_hyponatremia", 1), ("cohort.exclusion.dialysis", 1),
+    ("cohort.inclusion.ckd_stage", 1), ("cohort.inclusion.icu_transfer", 1), ("cohort.exclusion.in_hospital_death", 1),
+    ("cohort.sampling", 2), ("outcome.boundary", 2), ("outcome.censoring", 2), ("cohort.trigger", 2),
+    ("cohort.exclusion.hospice", 3), ("cohort.exclusion.transfer", 3), ("cohort.exclusion.acute_hospital_transfer", 3),
+    ("cohort.exclusion.against_advice", 3), ("cohort.inclusion.adult", 3), ("cohort.inclusion.age", 3)])
+def test_question_tiers_follow_the_reference_order(key, tier):
+    from clinforma.agents.workflow import question_tier
+    assert question_tier(key) == tier
+
+
+def test_the_question_round_asks_by_tier_then_round_robin(monkeypatch):
+    """dev-r1f, meds_dev_hyponatremia: the round-robin gave the planner's day-48 question a place and the lab's third
+    question (an earlier low sodium) none; by tier, the lab's three come first."""
+    from types import SimpleNamespace
+
+    from clinforma.agents import workflow
+    from clinforma.agents.schemas import ProposalOut, QuestionDraft
+
+    def q(key):
+        return QuestionDraft.model_validate({**QUESTION, "key": key})
+
+    planner = ProposalOut(questions=[q("outcome.boundary"), q("cohort.sampling"), q("cohort.exclusion.hospice")])
+    lab = ProposalOut(questions=[q("codes.sodium"), q("cohort.inclusion.sodium_measured"),
+                                 q("cohort.exclusion.prior_hyponatremia")])
+    asked = []
+
+    class Desk:
+        remaining = 4
+
+        def ask(self, draft, by):
+            asked.append((by, draft.key))
+            self.remaining -= 1
+            return "an answer", None
+
+    ctx = SimpleNamespace(desk=Desk(), state=SimpleNamespace(spec=SimpleNamespace(get=lambda key: None)),
+                          sync=lambda: None)
+    monkeypatch.setattr(workflow, "apply_answer", lambda *a, **k: None)
+    assert workflow.ask_round(ctx, [("planner", planner), ("lab", lab)]) == 4
+    assert asked == [("lab", "codes.sodium"), ("lab", "cohort.inclusion.sodium_measured"),
+                     ("lab", "cohort.exclusion.prior_hyponatremia"), ("planner", "outcome.boundary")]

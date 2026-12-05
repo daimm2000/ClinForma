@@ -1,0 +1,82 @@
+{
+ "task_id": "meds_dev_mortality_in_icu",
+ "system": "single",
+ "run_id": "20261205-020113-single-meds_dev_mortality_in_icu-r1-fac4",
+ "run_index": 1,
+ "status": "correct",
+ "correct": true,
+ "runs": true,
+ "demo_equal": true,
+ "hidden_equal": true,
+ "jaccard": 1.0,
+ "demo_rows": 74,
+ "demo_positive": 9,
+ "ref_rows": 74,
+ "ref_positive": 9,
+ "hidden_failed": 0,
+ "hidden_runs": true,
+ "hidden_pass": true,
+ "error": null,
+ "run_error": null,
+ "demo_spans_excluded": 0,
+ "ref_rows_excluded": 0,
+ "demo_rows_excluded": 0,
+ "must_ask": [
+  "timing.gap",
+  "cohort.sampling"
+ ],
+ "asked": [
+  "timing.gap",
+  "cohort.sampling"
+ ],
+ "asked_matched": {
+  "timing.gap": "timing.gap",
+  "cohort.sampling": "cohort.sampling"
+ },
+ "n_questions": 2,
+ "n_rejected": 0,
+ "recall": 1.0,
+ "precision": 1.0,
+ "n_unmatched": 0,
+ "asked_received": [
+  "timing.gap",
+  "cohort.sampling"
+ ],
+ "recall_one_key": 1.0,
+ "n_carrier_credits": 0,
+ "audit_n": 6,
+ "audit_agree": 1.0,
+ "pre_audit_correct": true,
+ "repaired": false,
+ "regressed": false,
+ "repair_rounds": 0,
+ "audited": true,
+ "pre_audit_status": "correct",
+ "pre_audit_hidden_runs": true,
+ "pre_audit_hidden_pass": true,
+ "tokens_in": 252745,
+ "tokens_out": 16722,
+ "tokens": 269467,
+ "calls": 9,
+ "usd_list": 0.468114,
+ "usd_billed": 0.0,
+ "seconds": 101.51,
+ "llm_seconds": 100.66,
+ "stopped": "finish",
+ "tokens_by_role": {
+  "single": 269467
+ },
+ "n_specialists": 0,
+ "calls_cached": 0,
+ "calls_cached_within_run": 0,
+ "calls_cached_cross_run": 0,
+ "tokens_replayed_within_run": 0,
+ "tokens_spent": 269467,
+ "tokens_spent_by_role": {
+  "single": 269467
+ },
+ "calls_spent": 9,
+ "usd_list_spent": 0.468114,
+ "llm_seconds_spent": 100.66,
+ "llm_retries": 0
+}

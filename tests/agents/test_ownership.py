@@ -68,7 +68,7 @@ def test_no_preference_confirms_the_proposed_value():
     assert f.value == "label 0" and f.status == FieldStatus.CONFIRMED and f.source == FieldSource.DEFAULT
 
 
-def test_ask_round_is_round_robin_skips_answered_keys_and_stops_at_the_cap():
+def test_ask_round_asks_by_tier_skips_answered_keys_and_stops_at_the_cap():
     asked = []
 
     class User:
@@ -77,11 +77,12 @@ def test_ask_round_is_round_robin_skips_answered_keys_and_stops_at_the_cap():
             return "a"
 
     c = ctx(User(), cap=3)
-    apply_answer(c, "outcome.censoring", "?", "label 0", PLANNER)       # already answered: skipped
-    props = [(PLANNER, ProposalOut(questions=[q("outcome.boundary"), q("outcome.censoring"), q("timing.gap")])),
+    apply_answer(c, "timing.gap", "?", "no gap", PLANNER)               # already answered: skipped
+    props = [(PLANNER, ProposalOut(questions=[q("outcome.boundary"), q("timing.gap"), q("outcome.censoring")])),
              ("cardiology", ProposalOut(questions=[q("codes.heart_failure"), q("cohort.inclusion.heart_failure")]))]
     n = ask_round(c, props)
-    assert asked == ["outcome.boundary", "codes.heart_failure", "cohort.inclusion.heart_failure"] and n == 3
+    # tier 1 (code sets and criteria) round-robin, then tier 2 (the structure keys), until the cap
+    assert asked == ["codes.heart_failure", "cohort.inclusion.heart_failure", "outcome.boundary"] and n == 3
     assert c.desk.remaining == 0 and len(c.state.questions) == 3
     confirm_all(c)
     assert all(f.status == FieldStatus.CONFIRMED for f in c.state.spec.fields.values())

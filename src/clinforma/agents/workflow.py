@@ -176,14 +176,39 @@ def confirm_all(ctx: Context) -> None:
                 f.status = FieldStatus.CONFIRMED
 
 
+# Tiers of the reference's "Which to ask" (aces_guide section 5), read from a question's key. Code orders the merged
+# questions of all proposers by tier, so that one proposer's structural question cannot take the place of another's
+# question about the outcome's definition (under the round-robin it did: dev-r1f, meds_dev_hyponatremia, 4 of 4
+# multi-agent runs; offline replay of the 24 r1 dev runs, must-ask coverage 54/60 round-robin, 60/60 by tier).
+STRUCTURE_KEYS = frozenset({"cohort.trigger", "cohort.sampling", "timing.prediction_time", "timing.input_window",
+                            "outcome.boundary", "outcome.censoring"})
+
+
+def question_tier(key: str) -> int:
+    """1: the outcome's definition, code sets, thresholds and criteria (and `timing.gap`); 2: the structure keys
+    (every trigger or the first, the window's end, censoring); 3: exclusions of small groups of stays (hospice,
+    transfer, against-advice discharges) and the age bound, which the request's words settle."""
+    if key in STRUCTURE_KEYS:
+        return 2
+    family, _, name = key.rpartition(".")
+    words = set(name.split("_"))
+    if family == "cohort.exclusion" and (words & {"hospice", "transfer", "ama"} or "against_advice" in name):
+        return 3
+    if family == "cohort.inclusion" and words & {"adult", "adults", "age"}:
+        return 3
+    return 1
+
+
 def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
-    """Ask queued questions round-robin by each proposer's ranking, until the shared cap is used up."""
+    """Ask the proposers' questions by tier (``question_tier``), round-robin by each proposer's ranking within a tier,
+    until the shared cap is used up."""
     queue = []
     depth = max((len(p.questions) for _, p in proposals), default=0)
     for rank in range(depth):
         for by, p in proposals:
             if rank < len(p.questions):
                 queue.append((by, p.questions[rank]))
+    queue.sort(key=lambda item: question_tier(item[1].key))      # stable: the round-robin order within a tier
     n = 0
     for by, q in queue:
         if ctx.desk.remaining <= 0:
