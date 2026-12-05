@@ -1,0 +1,82 @@
+{
+ "task_id": "H02",
+ "system": "single",
+ "run_id": "20261205-023812-single-H02-r0-8908",
+ "run_index": 0,
+ "status": "correct",
+ "correct": true,
+ "runs": true,
+ "demo_equal": true,
+ "hidden_equal": true,
+ "jaccard": 1.0,
+ "demo_rows": 104,
+ "demo_positive": 8,
+ "ref_rows": 104,
+ "ref_positive": 8,
+ "hidden_failed": 0,
+ "hidden_runs": true,
+ "hidden_pass": true,
+ "error": null,
+ "run_error": null,
+ "demo_spans_excluded": 0,
+ "ref_rows_excluded": 0,
+ "demo_rows_excluded": 0,
+ "must_ask": [
+  "cohort.exclusion.limited_life_expectancy",
+  "codes.end_stage_liver_disease"
+ ],
+ "asked": [
+  "codes.end_stage_liver_disease",
+  "cohort.exclusion.limited_life_expectancy"
+ ],
+ "asked_matched": {
+  "codes.end_stage_liver_disease": "codes.end_stage_liver_disease",
+  "cohort.exclusion.limited_life_expectancy": "cohort.exclusion.limited_life_expectancy"
+ },
+ "n_questions": 2,
+ "n_rejected": 0,
+ "recall": 1.0,
+ "precision": 1.0,
+ "n_unmatched": 0,
+ "asked_received": [
+  "cohort.exclusion.limited_life_expectancy",
+  "codes.end_stage_liver_disease"
+ ],
+ "recall_one_key": 1.0,
+ "n_carrier_credits": 0,
+ "audit_n": 2,
+ "audit_agree": 1.0,
+ "pre_audit_correct": false,
+ "repaired": true,
+ "regressed": false,
+ "repair_rounds": 1,
+ "audited": true,
+ "pre_audit_status": "runs_but_wrong",
+ "pre_audit_hidden_runs": true,
+ "pre_audit_hidden_pass": false,
+ "tokens_in": 344080,
+ "tokens_out": 16666,
+ "tokens": 360746,
+ "calls": 8,
+ "usd_list": 0.545049,
+ "usd_billed": 0.0,
+ "seconds": 102.59,
+ "llm_seconds": 101.88,
+ "stopped": "finish",
+ "tokens_by_role": {
+  "single": 360746
+ },
+ "n_specialists": 0,
+ "calls_cached": 0,
+ "calls_cached_within_run": 0,
+ "calls_cached_cross_run": 0,
+ "tokens_replayed_within_run": 0,
+ "tokens_spent": 360746,
+ "tokens_spent_by_role": {
+  "single": 360746
+ },
+ "calls_spent": 8,
+ "usd_list_spent": 0.545049,
+ "llm_seconds_spent": 101.88,
+ "llm_retries": 0
+}

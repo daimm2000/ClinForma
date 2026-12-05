@@ -1,0 +1,437 @@
+{
+ "process_warnings": [],
+ "produced_by": {
+  "tool": "python -m clinforma.eval.adaptivity",
+  "format": "clinforma-adaptivity/1",
+  "commit": "3556accf57ae998f2f6f63a473b9359bb4e6a459",
+  "dirty": false
+ },
+ "batch": "heldout-rev1-full",
+ "heldout": true,
+ "full_data": true,
+ "labels": [
+  "single",
+  "fixed",
+  "adaptive"
+ ],
+ "systems": {
+  "single": "single",
+  "fixed": "fixed",
+  "adaptive": "adaptive"
+ },
+ "n_rows": 45,
+ "lock_r": null,
+ "rows_beyond_lock": 0,
+ "runs_limit": null,
+ "rows_beyond_runs": 0,
+ "n_tasks": 15,
+ "n_without_state": 0,
+ "n_without_trace": 0,
+ "coverage": "coverage.jsonl",
+ "token_measure": "spent",
+ "token_measure_labels": [
+  "fixed",
+  "adaptive"
+ ],
+ "token_measure_rows": 30,
+ "rows_without_spent": 0,
+ "other_rows_without_spent": 0,
+ "selection": {
+  "totals": {
+   "adaptive": {
+    "runs": 15,
+    "runs_recorded": 15,
+    "runs_scored": 15,
+    "tasks": 15,
+    "tasks_without_relevance": 0,
+    "relevant": 16,
+    "relevant_called": 16,
+    "missed": 0,
+    "not_relevant": 4,
+    "runs_all_relevant_called": 15,
+    "n_called": {
+     "0": 0,
+     "1": 10,
+     "2 or more": 5
+    },
+    "n_unmapped_codes": 5
+   }
+  }
+ },
+ "exchange": {
+  "single": {
+   "system": "single",
+   "runs": 15,
+   "runs_with_state": 15,
+   "token_runs": 15,
+   "left_out_of_tokens": {
+    "system_failure": 0,
+    "no_reply": 0,
+    "not_recorded": 0
+   },
+   "roles": {
+    "single": {
+     "fields": 165,
+     "questions": 19,
+     "received": 15,
+     "unmatched": 1,
+     "unscored": 0,
+     "tokens": 3129189,
+     "tokens_per_run": 208612.6,
+     "runs_with_calls": 15
+    },
+    "user": {
+     "fields": 19,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 0,
+     "tokens_per_run": 0.0,
+     "runs_with_calls": 0
+    }
+   }
+  },
+  "fixed": {
+   "system": "fixed",
+   "runs": 15,
+   "runs_with_state": 15,
+   "token_runs": 14,
+   "left_out_of_tokens": {
+    "system_failure": 1,
+    "no_reply": 0,
+    "not_recorded": 0
+   },
+   "roles": {
+    "triage": {
+     "fields": 79,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 176758,
+     "tokens_per_run": 12625.57142857143,
+     "runs_with_calls": 14
+    },
+    "planner": {
+     "fields": 65,
+     "questions": 10,
+     "received": 8,
+     "unmatched": 1,
+     "unscored": 0,
+     "tokens": 246443,
+     "tokens_per_run": 17603.071428571428,
+     "runs_with_calls": 14
+    },
+    "specialist:cardiology": {
+     "fields": 4,
+     "questions": 3,
+     "received": 2,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 229458,
+     "tokens_per_run": 16389.85714285714,
+     "runs_with_calls": 14
+    },
+    "specialist:critical_care": {
+     "fields": 12,
+     "questions": 7,
+     "received": 2,
+     "unmatched": 5,
+     "unscored": 0,
+     "tokens": 403247,
+     "tokens_per_run": 28803.35714285714,
+     "runs_with_calls": 14
+    },
+    "specialist:lab": {
+     "fields": 7,
+     "questions": 5,
+     "received": 4,
+     "unmatched": 1,
+     "unscored": 0,
+     "tokens": 305881,
+     "tokens_per_run": 21848.64285714286,
+     "runs_with_calls": 14
+    },
+    "specialist:nephrology": {
+     "fields": 5,
+     "questions": 6,
+     "received": 2,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 311673,
+     "tokens_per_run": 22262.35714285714,
+     "runs_with_calls": 14
+    },
+    "specialist:pharmacy": {
+     "fields": 0,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 153261,
+     "tokens_per_run": 10947.214285714286,
+     "runs_with_calls": 14
+    },
+    "implementer": {
+     "fields": 0,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 242535,
+     "tokens_per_run": 17323.928571428572,
+     "runs_with_calls": 14
+    },
+    "auditor": {
+     "fields": 0,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 287638,
+     "tokens_per_run": 20545.571428571428,
+     "runs_with_calls": 14
+    },
+    "user": {
+     "fields": 24,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 0,
+     "tokens_per_run": 0.0,
+     "runs_with_calls": 0
+    }
+   }
+  },
+  "adaptive": {
+   "system": "adaptive",
+   "runs": 15,
+   "runs_with_state": 15,
+   "token_runs": 15,
+   "left_out_of_tokens": {
+    "system_failure": 0,
+    "no_reply": 0,
+    "not_recorded": 0
+   },
+   "roles": {
+    "triage": {
+     "fields": 64,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 192096,
+     "tokens_per_run": 12806.4,
+     "runs_with_calls": 15
+    },
+    "planner": {
+     "fields": 79,
+     "questions": 16,
+     "received": 14,
+     "unmatched": 1,
+     "unscored": 0,
+     "tokens": 263959,
+     "tokens_per_run": 17597.266666666666,
+     "runs_with_calls": 15
+    },
+    "specialist:cardiology": {
+     "fields": 5,
+     "questions": 1,
+     "received": 1,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 47853,
+     "tokens_per_run": 3190.2,
+     "runs_with_calls": 2
+    },
+    "specialist:critical_care": {
+     "fields": 14,
+     "questions": 8,
+     "received": 3,
+     "unmatched": 5,
+     "unscored": 0,
+     "tokens": 363594,
+     "tokens_per_run": 24239.6,
+     "runs_with_calls": 9
+    },
+    "specialist:lab": {
+     "fields": 7,
+     "questions": 4,
+     "received": 3,
+     "unmatched": 1,
+     "unscored": 0,
+     "tokens": 121514,
+     "tokens_per_run": 8100.933333333333,
+     "runs_with_calls": 3
+    },
+    "specialist:nephrology": {
+     "fields": 5,
+     "questions": 6,
+     "received": 3,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 216653,
+     "tokens_per_run": 14443.533333333333,
+     "runs_with_calls": 6
+    },
+    "implementer": {
+     "fields": 0,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 266409,
+     "tokens_per_run": 17760.6,
+     "runs_with_calls": 15
+    },
+    "auditor": {
+     "fields": 0,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 320674,
+     "tokens_per_run": 21378.266666666666,
+     "runs_with_calls": 15
+    },
+    "user": {
+     "fields": 28,
+     "questions": 0,
+     "received": 0,
+     "unmatched": 0,
+     "unscored": 0,
+     "tokens": 0,
+     "tokens_per_run": 0.0,
+     "runs_with_calls": 0
+    }
+   }
+  }
+ },
+ "audit": {
+  "totals": {
+   "fixed": {
+    "runs": 15,
+    "runs_with_state": 15,
+    "runs_without_state": 0,
+    "audited": 14,
+    "rounds": 23,
+    "rounds_not_run": 0,
+    "failing": 28,
+    "runs_with_repair": 3,
+    "reviews_not_recorded": 0,
+    "verdicts": {
+     "config_bug": 0,
+     "spec_ambiguity": 0,
+     "expectation_error": 0,
+     "other": 0
+    },
+    "routes": {
+     "implementer": 0,
+     "auditor": 0,
+     "planner": 0,
+     "specialist": 0,
+     "not recorded": 0
+    },
+    "consultations": 0,
+    "consultations_planner": 0,
+    "consultations_specialist": 0,
+    "consultations_asked": 0,
+    "consultations_asked_unknown": 0,
+    "verdicts_led_to_question": 0,
+    "repair_questions": 0,
+    "repair_received": 0,
+    "runs_repair_questions_unknown": 0,
+    "review_issues": 18,
+    "review_issues_by_role": {
+     "specialist:cardiology": 6,
+     "specialist:lab": 6,
+     "specialist:nephrology": 3,
+     "specialist:pharmacy": 3
+    },
+    "repaired": 0,
+    "regressed": 0,
+    "change_not_recorded": 0
+   },
+   "adaptive": {
+    "runs": 15,
+    "runs_with_state": 15,
+    "runs_without_state": 0,
+    "audited": 15,
+    "rounds": 16,
+    "rounds_not_run": 0,
+    "failing": 1,
+    "runs_with_repair": 1,
+    "reviews_not_recorded": 0,
+    "verdicts": {
+     "config_bug": 0,
+     "spec_ambiguity": 0,
+     "expectation_error": 1,
+     "other": 0
+    },
+    "routes": {
+     "implementer": 0,
+     "auditor": 1,
+     "planner": 0,
+     "specialist": 0,
+     "not recorded": 0
+    },
+    "consultations": 0,
+    "consultations_planner": 0,
+    "consultations_specialist": 0,
+    "consultations_asked": 0,
+    "consultations_asked_unknown": 0,
+    "verdicts_led_to_question": 0,
+    "repair_questions": 0,
+    "repair_received": 0,
+    "runs_repair_questions_unknown": 0,
+    "review_issues": 0,
+    "review_issues_by_role": {},
+    "repaired": 0,
+    "regressed": 0,
+    "change_not_recorded": 0
+   }
+  }
+ },
+ "skipping": {
+  "fixed_label": "fixed",
+  "totals": {
+   "adaptive": {
+    "pairs": 15,
+    "unpaired": 0,
+    "pairs_not_recorded": 0,
+    "fixed_tokens_on_skipped": 605231,
+    "token_pairs": 14,
+    "fixed_tokens_on_skipped_per_pair": 43230.78571428572,
+    "pairs_field_lacking": 0,
+    "pairs_question_lacking": 1,
+    "pairs_decision_lacking": 0,
+    "pairs_decision_unknown": 0
+   }
+  }
+ },
+ "paired": {
+  "fixed_label": "fixed",
+  "totals": {
+   "adaptive": {
+    "pairs": 15,
+    "unpaired": 0,
+    "adaptive_correct": 7,
+    "fixed_correct": 6,
+    "token_pairs": 14,
+    "adaptive_tokens_per_run": 121030.07142857143,
+    "fixed_tokens_per_run": 168349.57142857142,
+    "adaptive_only_correct": 2,
+    "fixed_only_correct": 1,
+    "differ_in_received": 4,
+    "differ_in_covered": 4,
+    "candidate_tasks": 7
+   }
+  }
+ },
+ "figure": "fig_adaptivity.png",
+ "figure_per_task": false,
+ "counts_only": true,
+ "n_tasks_not_found": 0
+}

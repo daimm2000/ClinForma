@@ -1,0 +1,1629 @@
+{
+ "batch": "heldout-rev1-full",
+ "heldout": true,
+ "labels": [
+  "single",
+  "fixed",
+  "adaptive"
+ ],
+ "n_rows": 45,
+ "n_counted": 45,
+ "selection": {
+  "computed": true,
+  "reason": null,
+  "runs": 1,
+  "runs_rule": "largest R whose cells are all settled",
+  "runs_counted": 45,
+  "rows_read": 45,
+  "rows_beyond_r": 0,
+  "rows_dropped": 0,
+  "dropped_pairs": 0,
+  "left_out_tasks": 0,
+  "crash_from_state": 0,
+  "crash_without_state": 0,
+  "crash_dropped": 0
+ },
+ "lock_r": null,
+ "rows_beyond_lock": 0,
+ "n_without_state": 0,
+ "tasks_yaml": true,
+ "coverage": "coverage.jsonl",
+ "rows_missing_fields": {},
+ "outcome": {
+  "single": {
+   "system": "single",
+   "runs": 15,
+   "correct": 8,
+   "runs_but_wrong": 7,
+   "failed": 0,
+   "system_failures": 0,
+   "stopped": {
+    "finish": 15
+   },
+   "silent": 6,
+   "no_state": 0,
+   "untested": 1,
+   "untested_wrong": 1,
+   "tested_earlier": 0
+  },
+  "fixed": {
+   "system": "fixed",
+   "runs": 15,
+   "correct": 6,
+   "runs_but_wrong": 8,
+   "failed": 1,
+   "system_failures": 1,
+   "stopped": {
+    "audit_pass": 11,
+    "error": 1,
+    "repair_cap": 3
+   },
+   "silent": 7,
+   "no_state": 0
+  },
+  "adaptive": {
+   "system": "adaptive",
+   "runs": 15,
+   "correct": 7,
+   "runs_but_wrong": 8,
+   "failed": 0,
+   "system_failures": 0,
+   "stopped": {
+    "audit_pass": 15
+   },
+   "silent": 8,
+   "no_state": 0
+  }
+ },
+ "gate": {
+  "single": {
+   "system": "single",
+   "kind": "self-test",
+   "runs": 15,
+   "checked": 15,
+   "not_checked": 0,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 7,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 1,
+     "runs_but_wrong": 7,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 1,
+   "regressed": 0,
+   "wrong_final": 7,
+   "wrong_final_passed": 6,
+   "wrong_final_unknown": 0,
+   "correct_final": 8,
+   "correct_final_repair_cap": 0,
+   "correct_final_unknown": 0
+  },
+  "fixed": {
+   "system": "fixed",
+   "kind": "audit",
+   "runs": 15,
+   "checked": 14,
+   "not_checked": 1,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 6,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 8,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 0,
+   "regressed": 0,
+   "wrong_final": 8,
+   "wrong_final_passed": 7,
+   "wrong_final_unknown": 0,
+   "correct_final": 6,
+   "correct_final_repair_cap": 2,
+   "correct_final_unknown": 0
+  },
+  "adaptive": {
+   "system": "adaptive",
+   "kind": "audit",
+   "runs": 15,
+   "checked": 15,
+   "not_checked": 0,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 7,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 8,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 0,
+   "regressed": 0,
+   "wrong_final": 8,
+   "wrong_final_passed": 8,
+   "wrong_final_unknown": 0,
+   "correct_final": 7,
+   "correct_final_repair_cap": 0,
+   "correct_final_unknown": 0
+  }
+ },
+ "clarification": {
+  "single": {
+   "runs_underspecified": 10,
+   "runs_fully_specified": 5,
+   "questions_per_run_underspecified": {
+    "mean": 1.9,
+    "n": 10,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 0.0,
+    "n": 5,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.6166666666666667,
+    "n": 10,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.6166666666666667,
+    "n": 10,
+    "missing": 0
+   },
+   "questions": 19,
+   "unmatched": {
+    "sum": 1,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 0,
+    "n": 10,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.7666666666666667,
+    "n": 10,
+    "missing": 0
+   },
+   "rejected": 1,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.5,
+     "n": 10,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.55,
+     "n": 10,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 3,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 4,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 2,
+     "n": 8,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 1,
+    "missing": 0
+   }
+  },
+  "fixed": {
+   "runs_underspecified": 10,
+   "runs_fully_specified": 5,
+   "questions_per_run_underspecified": {
+    "mean": 3.0,
+    "n": 10,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 0.2,
+    "n": 5,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.75,
+    "n": 10,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.6666666666666667,
+    "n": 10,
+    "missing": 0
+   },
+   "questions": 31,
+   "unmatched": {
+    "sum": 7,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 2,
+    "n": 10,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.553030303030303,
+    "n": 11,
+    "missing": 0
+   },
+   "rejected": 0,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.4333333333333333,
+     "n": 10,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.4333333333333333,
+     "n": 10,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 7,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 6,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 1,
+     "n": 6,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 1,
+    "missing": 0
+   }
+  },
+  "adaptive": {
+   "runs_underspecified": 10,
+   "runs_fully_specified": 5,
+   "questions_per_run_underspecified": {
+    "mean": 3.4,
+    "n": 10,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 0.2,
+    "n": 5,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.9666666666666666,
+    "n": 10,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.9166666666666666,
+    "n": 10,
+    "missing": 0
+   },
+   "questions": 35,
+   "unmatched": {
+    "sum": 7,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 1,
+    "n": 10,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.6590909090909091,
+    "n": 11,
+    "missing": 0
+   },
+   "rejected": 0,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.55,
+     "n": 10,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.55,
+     "n": 10,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 8,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 6,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 2,
+     "n": 7,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 2,
+    "missing": 0
+   }
+  }
+ },
+ "clarification_per_task": {
+  "computed": true,
+  "runs": 1,
+  "runs_rule": "largest R whose cells are all settled",
+  "rule": "the mean over underspecified tasks of the per-task mean (plan \u00a76), over the runs that have a key-matched recall, on the tasks where every system has one: the tasks and runs of H2 (\u00a74, \u00a75)",
+  "n_tasks": 10,
+  "systems": {
+   "single": {
+    "runs": 10,
+    "recall_any_key": {
+     "mean": 0.6166666666666667,
+     "mean_exact": "37/60",
+     "n_tasks": 10
+    },
+    "recall_must_ask_key": {
+     "mean": 0.6166666666666667,
+     "mean_exact": "37/60",
+     "n_tasks": 10
+    },
+    "patient_recall": {
+     "mean": 0.5,
+     "mean_exact": "1/2",
+     "n_tasks": 10
+    },
+    "unscorable_questions": 3,
+    "unmatched_questions": 1,
+    "runs_without_unmatched_count": 0
+   },
+   "fixed": {
+    "runs": 10,
+    "recall_any_key": {
+     "mean": 0.75,
+     "mean_exact": "3/4",
+     "n_tasks": 10
+    },
+    "recall_must_ask_key": {
+     "mean": 0.6666666666666666,
+     "mean_exact": "2/3",
+     "n_tasks": 10
+    },
+    "patient_recall": {
+     "mean": 0.43333333333333335,
+     "mean_exact": "13/30",
+     "n_tasks": 10
+    },
+    "unscorable_questions": 7,
+    "unmatched_questions": 6,
+    "runs_without_unmatched_count": 0
+   },
+   "adaptive": {
+    "runs": 10,
+    "recall_any_key": {
+     "mean": 0.9666666666666667,
+     "mean_exact": "29/30",
+     "n_tasks": 10
+    },
+    "recall_must_ask_key": {
+     "mean": 0.9166666666666666,
+     "mean_exact": "11/12",
+     "n_tasks": 10
+    },
+    "patient_recall": {
+     "mean": 0.55,
+     "mean_exact": "11/20",
+     "n_tasks": 10
+    },
+    "unscorable_questions": 8,
+    "unmatched_questions": 6,
+    "runs_without_unmatched_count": 0
+   }
+  }
+ },
+ "cost": {
+  "single": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 212223.0,
+    "p90": 312341.0,
+    "mean": 208612.6,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 0.0,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 208612.6,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.0,
+   "specialists_per_task": {
+    "mean": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 80.86,
+    "p90": 118.024,
+    "mean": 83.06666666666666,
+    "n": 15
+   },
+   "seconds": {
+    "median": 81.56,
+    "p90": 118.89199999999998,
+    "mean": 83.876,
+    "n": 15
+   },
+   "calls": {
+    "median": 7.0,
+    "p90": 10.0,
+    "mean": 7.2,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.324739,
+    "p90": 0.5515462,
+    "mean": 0.36841233333333334,
+    "n": 15,
+    "total": 5.526185
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 0,
+   "runs_without_a_call": 0
+  },
+  "fixed": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 156657.0,
+    "p90": 235291.19999999998,
+    "mean": 161294.93333333332,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 93568.0,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 67726.93333333333,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.580105016731255,
+   "specialists_per_task": {
+    "mean": 4.666666666666667,
+    "min": 0.0,
+    "max": 5.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 96.53,
+    "p90": 155.79,
+    "mean": 107.53333333333333,
+    "n": 15
+   },
+   "seconds": {
+    "median": 88.08,
+    "p90": 144.01600000000002,
+    "mean": 97.944,
+    "n": 15
+   },
+   "calls": {
+    "median": 12.0,
+    "p90": 16.2,
+    "mean": 12.533333333333333,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.30245,
+    "p90": 0.4955402,
+    "mean": 0.3158902,
+    "n": 15,
+    "total": 4.738353
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 0,
+   "runs_without_a_call": 0
+  },
+  "adaptive": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 117298.0,
+    "p90": 142264.4,
+    "mean": 119516.8,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 49974.26666666667,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 69542.53333333334,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.4181359161780324,
+   "specialists_per_task": {
+    "mean": 1.3333333333333333,
+    "min": 1.0,
+    "max": 2.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 101.21,
+    "p90": 120.826,
+    "mean": 98.58999999999999,
+    "n": 15
+   },
+   "seconds": {
+    "median": 69.16,
+    "p90": 84.888,
+    "mean": 66.412,
+    "n": 15
+   },
+   "calls": {
+    "median": 8.0,
+    "p90": 10.0,
+    "mean": 8.266666666666667,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.262863,
+    "p90": 0.3104636,
+    "mean": 0.25538526666666667,
+    "n": 15,
+    "total": 3.830779
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 0,
+   "runs_without_a_call": 0
+  }
+ },
+ "routing": {
+  "labels": [
+   "adaptive"
+  ],
+  "totals": {
+   "adaptive": {
+    "runs": 15,
+    "both": 15,
+    "selected_only": 5,
+    "mapped_only": 0,
+    "runs_without_triage": 0
+   }
+  },
+  "n_tasks": 15,
+  "tasks_disagreeing": 0,
+  "tasks_without_areas": 0,
+  "n_unmapped_areas": 10
+ },
+ "groups": [
+  {
+   "grouping": "specification",
+   "group": "fully specified",
+   "per_label": {
+    "single": {
+     "tasks": 5,
+     "mean_share": 1.0,
+     "correct_runs": 5,
+     "runs": 5,
+     "solved": 5
+    },
+    "fixed": {
+     "tasks": 5,
+     "mean_share": 0.8,
+     "correct_runs": 4,
+     "runs": 5,
+     "solved": 4
+    },
+    "adaptive": {
+     "tasks": 5,
+     "mean_share": 0.8,
+     "correct_runs": 4,
+     "runs": 5,
+     "solved": 4
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 5,
+     "a_higher": 1,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 5,
+     "a_higher": 1,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 5,
+     "a_higher": 1,
+     "a_lower": 1
+    }
+   ],
+   "n_tasks": 5
+  },
+  {
+   "grouping": "specification",
+   "group": "underspecified",
+   "per_label": {
+    "single": {
+     "tasks": 10,
+     "mean_share": 0.3,
+     "correct_runs": 3,
+     "runs": 10,
+     "solved": 3
+    },
+    "fixed": {
+     "tasks": 10,
+     "mean_share": 0.2,
+     "correct_runs": 2,
+     "runs": 10,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 10,
+     "mean_share": 0.3,
+     "correct_runs": 3,
+     "runs": 10,
+     "solved": 3
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 10,
+     "a_higher": 2,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 10,
+     "a_higher": 2,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 10,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ],
+   "n_tasks": 10
+  },
+  {
+   "grouping": "task type",
+   "group": "abnormal_lab",
+   "per_label": {
+    "single": {
+     "tasks": 3,
+     "mean_share": 1.0,
+     "correct_runs": 3,
+     "runs": 3,
+     "solved": 3
+    },
+    "fixed": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "adaptive": {
+     "tasks": 3,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 3,
+     "solved": 0
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 3,
+     "a_higher": 2,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 3,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 1,
+     "a_lower": 0
+    }
+   ],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "icu_stay",
+   "per_label": {
+    "single": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "adaptive": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    }
+   ],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "mortality",
+   "per_label": {
+    "single": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "adaptive": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    }
+   ],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "post_discharge_mortality",
+   "per_label": {
+    "single": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "adaptive": {
+     "tasks": 3,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 2,
+     "runs": 3,
+     "solved": 2
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 1
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "readmission",
+   "per_label": {
+    "single": {
+     "tasks": 3,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 2,
+     "runs": 3,
+     "solved": 2
+    },
+    "fixed": {
+     "tasks": 3,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 2,
+     "runs": 3,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 3,
+     "mean_share": 1.0,
+     "correct_runs": 3,
+     "runs": 3,
+     "solved": 3
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 3,
+     "a_higher": 1,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 1
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "the guide's worked example",
+   "group": "does not",
+   "per_label": {
+    "single": {
+     "tasks": 15,
+     "mean_share": 0.5333333333333333,
+     "correct_runs": 8,
+     "runs": 15,
+     "solved": 8
+    },
+    "fixed": {
+     "tasks": 15,
+     "mean_share": 0.4,
+     "correct_runs": 6,
+     "runs": 15,
+     "solved": 6
+    },
+    "adaptive": {
+     "tasks": 15,
+     "mean_share": 0.4666666666666667,
+     "correct_runs": 7,
+     "runs": 15,
+     "solved": 7
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 15,
+     "a_higher": 3,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 15,
+     "a_higher": 3,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 15,
+     "a_higher": 1,
+     "a_lower": 2
+    }
+   ],
+   "n_tasks": 15
+  },
+  {
+   "grouping": "changed after the first pass",
+   "group": "definition changed",
+   "per_label": {
+    "single": {
+     "tasks": 6,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 2,
+     "runs": 6,
+     "solved": 2
+    },
+    "fixed": {
+     "tasks": 6,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 2,
+     "runs": 6,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 6,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 4,
+     "runs": 6,
+     "solved": 4
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 6,
+     "a_higher": 1,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 6,
+     "a_higher": 0,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 6,
+     "a_higher": 0,
+     "a_lower": 2
+    }
+   ],
+   "n_tasks": 6
+  },
+  {
+   "grouping": "changed after the first pass",
+   "group": "definition not changed",
+   "per_label": {
+    "single": {
+     "tasks": 9,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 6,
+     "runs": 9,
+     "solved": 6
+    },
+    "fixed": {
+     "tasks": 9,
+     "mean_share": 0.4444444444444444,
+     "correct_runs": 4,
+     "runs": 9,
+     "solved": 4
+    },
+    "adaptive": {
+     "tasks": 9,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 3,
+     "runs": 9,
+     "solved": 3
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 9,
+     "a_higher": 2,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 9,
+     "a_higher": 3,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 9,
+     "a_higher": 1,
+     "a_lower": 0
+    }
+   ],
+   "n_tasks": 9
+  },
+  {
+   "grouping": "reference on the demo data",
+   "group": "at least 20 rows, at least 3 of each label",
+   "per_label": {
+    "single": {
+     "tasks": 9,
+     "mean_share": 0.4444444444444444,
+     "correct_runs": 4,
+     "runs": 9,
+     "solved": 4
+    },
+    "fixed": {
+     "tasks": 9,
+     "mean_share": 0.4444444444444444,
+     "correct_runs": 4,
+     "runs": 9,
+     "solved": 4
+    },
+    "adaptive": {
+     "tasks": 9,
+     "mean_share": 0.5555555555555556,
+     "correct_runs": 5,
+     "runs": 9,
+     "solved": 5
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 9,
+     "a_higher": 1,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 9,
+     "a_higher": 0,
+     "a_lower": 1
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 9,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ],
+   "n_tasks": 9
+  },
+  {
+   "grouping": "reference on the demo data",
+   "group": "smaller",
+   "per_label": {
+    "single": {
+     "tasks": 6,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 4,
+     "runs": 6,
+     "solved": 4
+    },
+    "fixed": {
+     "tasks": 6,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 2,
+     "runs": 6,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 6,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 2,
+     "runs": 6,
+     "solved": 2
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 6,
+     "a_higher": 2,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 6,
+     "a_higher": 3,
+     "a_lower": 1
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 6,
+     "a_higher": 1,
+     "a_lower": 1
+    }
+   ],
+   "n_tasks": 6
+  }
+ ],
+ "decisions": {
+  "by_answer": {
+   "default": {
+    "single": {
+     "run_decisions": 11,
+     "received": 9,
+     "received_unknown": 0,
+     "correct": 11,
+     "correct_unknown": 0,
+     "received_correct": 9,
+     "received_wrong": 0,
+     "missed_correct": 2,
+     "missed_wrong": 0
+    },
+    "fixed": {
+     "run_decisions": 11,
+     "received": 9,
+     "received_unknown": 0,
+     "correct": 11,
+     "correct_unknown": 0,
+     "received_correct": 9,
+     "received_wrong": 0,
+     "missed_correct": 2,
+     "missed_wrong": 0
+    },
+    "adaptive": {
+     "run_decisions": 11,
+     "received": 11,
+     "received_unknown": 0,
+     "correct": 11,
+     "correct_unknown": 0,
+     "received_correct": 11,
+     "received_wrong": 0,
+     "missed_correct": 0,
+     "missed_wrong": 0
+    }
+   },
+   "non-default": {
+    "single": {
+     "run_decisions": 13,
+     "received": 6,
+     "received_unknown": 0,
+     "correct": 5,
+     "correct_unknown": 0,
+     "received_correct": 5,
+     "received_wrong": 1,
+     "missed_correct": 0,
+     "missed_wrong": 7
+    },
+    "fixed": {
+     "run_decisions": 13,
+     "received": 9,
+     "received_unknown": 0,
+     "correct": 7,
+     "correct_unknown": 0,
+     "received_correct": 7,
+     "received_wrong": 2,
+     "missed_correct": 0,
+     "missed_wrong": 4
+    },
+    "adaptive": {
+     "run_decisions": 13,
+     "received": 12,
+     "received_unknown": 0,
+     "correct": 11,
+     "correct_unknown": 0,
+     "received_correct": 11,
+     "received_wrong": 1,
+     "missed_correct": 0,
+     "missed_wrong": 1
+    }
+   }
+  },
+  "n_decisions": 24,
+  "n_left_out": 0
+ },
+ "other": {
+  "single": {
+   "audit_agree": {
+    "mean": 0.9559533333333333,
+    "n": 15,
+    "missing": 0
+   },
+   "repaired": 1,
+   "wrong_before": 8,
+   "regressed": 0,
+   "right_before": 7,
+   "jaccard": {
+    "mean": 0.9517333333333333,
+    "n": 15,
+    "missing": 0
+   },
+   "jaccard_withheld": 0,
+   "seconds": {
+    "median": 81.56,
+    "p90": 118.89199999999998,
+    "mean": 83.876,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.324739,
+    "p90": 0.5515462,
+    "mean": 0.36841233333333334,
+    "n": 15,
+    "total": 5.526185
+   },
+   "usd_billed_total": 0.0
+  },
+  "fixed": {
+   "audit_agree": {
+    "mean": 0.9317428571428571,
+    "n": 14,
+    "missing": 1
+   },
+   "repaired": 0,
+   "wrong_before": 8,
+   "regressed": 0,
+   "right_before": 6,
+   "jaccard": {
+    "mean": 0.9945833333333334,
+    "n": 12,
+    "missing": 0
+   },
+   "jaccard_withheld": 2,
+   "seconds": {
+    "median": 88.08,
+    "p90": 144.01600000000002,
+    "mean": 97.944,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.30245,
+    "p90": 0.4955402,
+    "mean": 0.3158902,
+    "n": 15,
+    "total": 4.738353
+   },
+   "usd_billed_total": 0.0
+  },
+  "adaptive": {
+   "audit_agree": {
+    "mean": 0.9878800000000001,
+    "n": 15,
+    "missing": 0
+   },
+   "repaired": 0,
+   "wrong_before": 8,
+   "regressed": 0,
+   "right_before": 7,
+   "jaccard": {
+    "mean": 0.9593571428571429,
+    "n": 14,
+    "missing": 0
+   },
+   "jaccard_withheld": 1,
+   "seconds": {
+    "median": 69.16,
+    "p90": 84.888,
+    "mean": 66.412,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.262863,
+    "p90": 0.3104636,
+    "mean": 0.25538526666666667,
+    "n": 15,
+    "total": 3.830779
+   },
+   "usd_billed_total": 0.0
+  }
+ },
+ "full_data": true,
+ "demo_preview": {
+  "single": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 8,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 7,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "demo_correct": 8,
+   "demo_correct_full_correct": 8
+  },
+  "fixed": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 6,
+     "runs_but_wrong": 3,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 5,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 1
+    }
+   },
+   "demo_correct": 9,
+   "demo_correct_full_correct": 6
+  },
+  "adaptive": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 7,
+     "runs_but_wrong": 4,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 4,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "demo_correct": 11,
+   "demo_correct_full_correct": 7
+  }
+ },
+ "full_overlap": {
+  "single": {
+   "runs": 7,
+   "withheld": 0,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.969,
+    "n": 7,
+    "missing": 0,
+    "at_least_0_99": 0
+   },
+   "jaccard_keys": {
+    "median": 0.977,
+    "n": 7,
+    "missing": 0,
+    "at_least_0_99": 2
+   },
+   "label_agreement": {
+    "median": 0.998,
+    "n": 7,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "only_reference": {
+    "0": 3,
+    "10-99": 1,
+    "100-999": 0,
+    "1000 or more": 3,
+    "withheld": 0
+   },
+   "only_config": {
+    "0": 2,
+    "10-99": 2,
+    "100-999": 3,
+    "1000 or more": 0,
+    "withheld": 0
+   }
+  },
+  "fixed": {
+   "runs": 8,
+   "withheld": 2,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.995,
+    "n": 6,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "jaccard_keys": {
+    "median": 0.995,
+    "n": 6,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "label_agreement": {
+    "median": 1.0,
+    "n": 6,
+    "missing": 0,
+    "at_least_0_99": 6
+   },
+   "only_reference": {
+    "0": 5,
+    "10-99": 0,
+    "100-999": 0,
+    "1000 or more": 1,
+    "withheld": 2
+   },
+   "only_config": {
+    "0": 1,
+    "10-99": 1,
+    "100-999": 4,
+    "1000 or more": 0,
+    "withheld": 2
+   }
+  },
+  "adaptive": {
+   "runs": 8,
+   "withheld": 1,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.931,
+    "n": 7,
+    "missing": 0,
+    "at_least_0_99": 3
+   },
+   "jaccard_keys": {
+    "median": 0.999,
+    "n": 7,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "label_agreement": {
+    "median": 0.999,
+    "n": 7,
+    "missing": 0,
+    "at_least_0_99": 6
+   },
+   "only_reference": {
+    "0": 2,
+    "10-99": 2,
+    "100-999": 1,
+    "1000 or more": 2,
+    "withheld": 1
+   },
+   "only_config": {
+    "0": 3,
+    "10-99": 2,
+    "100-999": 1,
+    "1000 or more": 1,
+    "withheld": 1
+   }
+  }
+ },
+ "s2_not_computed": null,
+ "n_tasks_not_found": 0
+}

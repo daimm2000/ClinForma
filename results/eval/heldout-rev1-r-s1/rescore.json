@@ -1,0 +1,65 @@
+{
+ "source": "results/eval/heldout-rev1",
+ "rescored_at": "2026-12-05T02:48:25",
+ "git_commit": "3556acc",
+ "heldout": true,
+ "task_root": null,
+ "only_labels": null,
+ "variant": {
+  "same_minute_free": true,
+  "excluded_demo_spans": [
+   {
+    "subject_id": 10002930,
+    "start": "2197-04-07 06:56:00",
+    "end": "2197-04-15 12:01:00",
+    "kind": "hospital"
+   }
+  ]
+ },
+ "source_rows": 45,
+ "left_out": 0,
+ "duplicate_rows": 0,
+ "runs": null,
+ "runs_from": null,
+ "left_out_runs": null,
+ "left_out_after_lock": 0,
+ "rows": 45,
+ "rescored": 45,
+ "missing_run": 0,
+ "changed": {
+  "jaccard": 3,
+  "demo_rows": 2,
+  "ref_rows": 3,
+  "demo_spans_excluded": 45,
+  "ref_rows_excluded": 3,
+  "demo_rows_excluded": 2
+ },
+ "changed_by_label": {
+  "adaptive": {
+   "jaccard": 1,
+   "ref_rows": 1,
+   "demo_spans_excluded": 15,
+   "ref_rows_excluded": 1
+  },
+  "fixed": {
+   "jaccard": 1,
+   "demo_rows": 1,
+   "ref_rows": 1,
+   "demo_spans_excluded": 15,
+   "ref_rows_excluded": 1,
+   "demo_rows_excluded": 1
+  },
+  "single": {
+   "jaccard": 1,
+   "demo_rows": 1,
+   "ref_rows": 1,
+   "demo_spans_excluded": 15,
+   "ref_rows_excluded": 1,
+   "demo_rows_excluded": 1
+  }
+ },
+ "verdict_changes_count": 0,
+ "runs_without_row": 0,
+ "report": false,
+ "report_waits_for_lock": false
+}
