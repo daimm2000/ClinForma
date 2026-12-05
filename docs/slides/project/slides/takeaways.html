@@ -4,12 +4,12 @@
 <h2>Takeaways, limits and next steps</h2>
 </div>
 <div class="take" style="gap:8px">
-<div class="take-row" style="padding-top:10px"><p class="take-id">P</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.P">[adaptive minus single, interval, split, verdict]</span>.</p></div>
-<div class="take-row" style="padding-top:10px"><p class="take-id">H1</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.H1">[runs but wrong before and after the audit, verdict]</span>.</p></div>
-<div class="take-row" style="padding-top:10px"><p class="take-id">H2</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.H2">[must-ask answers received (key-matched), verdict]</span>.</p></div>
-<div class="take-row" style="padding-top:10px"><p class="take-id">H3</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span class="ph-dark" data-fill="say.H3">[ratio of the tokens; correctness difference]</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">P</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span data-fill="say.P">adaptive minus single −20 points (95% interval −43 to +5), split 0–3; the two systems differed on 3 tasks; fewer than 6 cannot be tested</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">H1</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span data-fill="say.H1">runs but wrong 25 before the audit and 25 after it, of 30 fixed and adaptive runs; 0 points on every task, split 0–0; 0 tasks with a difference, fewer than 6 cannot be tested</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">H2</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span data-fill="say.H2">fixed minus single +7 points (95% interval −3 to +17), split 2–0; adaptive minus single +2 points (95% interval −15 to +18), split 2–1; 2 and 3 tasks with a difference, fewer than 6 cannot be tested; questions under an unmatched key in the runs H2 compares: single 0, fixed 5, adaptive 3</span>.</p></div>
+<div class="take-row" style="padding-top:10px"><p class="take-id">H3</p><p class="take-text" style="font-size:24px">Interim, run 1 of 3: <span data-fill="say.H3">0.66 of the tokens (95% interval 0.55 to 0.79); correctness difference −7 points (95% interval −28 to +14), split 0–1; the non-inferiority check is made on the confirmatory data</span>.</p></div>
 </div>
-<p class="lim-dark"><b>Limits:</b> <span class="ph-dark" data-fill="tasks.counting">[N tasks count]</span>, one run each today · strict equality on full MIMIC-IV 3.1 · the systems saw only the demo’s codes · a simulated user · one model · more prompt iterations for the multi-agent systems · 4 questions can be too few</p>
+<p class="lim-dark"><b>Limits:</b> <span data-fill="tasks.counting">15 tasks count</span>, one run each today · strict equality on full MIMIC-IV 3.1 · the systems saw only the demo’s codes · a simulated user · one model · more prompt iterations for the multi-agent systems · 4 questions can be too few</p>
 <p class="lim-dark"><b>Next, for the report:</b> three runs per task and the confirmatory analysis, the no-answers ablation, XGBoost and RETAIN on full MIMIC-IV.</p>
 <div class="spacer"></div>
 <p class="thanks">Thank you. Questions?</p>

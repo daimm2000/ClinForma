@@ -477,6 +477,10 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
 # -- what the talk says about each claim ----------------------------------------------------------------------
 
 def _est(h: dict, what: str = "") -> str:
+    """A claim's estimate with its 95% interval; plan §6: when every task has the same difference, that value and no
+    interval (``confirm`` then gives no limits)."""
+    if _num(h.get("low")) is None or _num(h.get("high")) is None:
+        return f"{what}{pts(h['estimate'])} points on every task, split {_split(h['split'])}"
     return f"{what}{pts(h['estimate'])} points (95% interval {_span(h['low'], h['high'])}), split {_split(h['split'])}"
 
 

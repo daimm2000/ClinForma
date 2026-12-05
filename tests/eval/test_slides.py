@@ -210,6 +210,15 @@ def _h(inp, name, **kw):
     return dict(inp.conf["hypotheses"][name], **kw)
 
 
+def test_a_claim_with_the_same_value_on_every_task_has_no_interval(inp):
+    # plan §6: when every task has the same difference, that value and no interval (run 0: H1 was 0 on every task)
+    h1 = _h(inp, "H1", verdict="not testable", estimate=0.0, low=None, high=None, split=[0, 0], k=0)
+    text = say_h1(h1)
+    assert "0 points on every task, split 0–0" in text and "n/a" not in text and "interval" not in text
+    p = _h(inp, "P", verdict="not testable", estimate=-0.2, low=None, high=None, split=[0, 3], k=3)
+    assert "adaptive minus single −20 points on every task, split 0–3" in say_p(p) and "n/a" not in say_p(p)
+
+
 def test_each_verdict_is_worded_as_plan_14_says(inp):
     p = _h(inp, "P", verdict="not rejected", p=0.29)
     assert say_p(p).startswith("we could not distinguish them: adaptive minus single +50 points (95% interval +2 to "

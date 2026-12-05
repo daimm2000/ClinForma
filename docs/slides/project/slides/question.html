@@ -22,7 +22,7 @@
 <div class="hyp-row"><p class="hyp-id">H3</p><p class="hyp-text" style="font-size:24px">The adaptive graph uses fewer tokens than the fixed workflow and is not worse in correctness by 20 points or more.</p></div>
 </div>
 </div>
-<p class="scope"><b>Users:</b> researchers who build labelled cohorts · <b>Scope:</b> the systems see the 100-patient MIMIC-IV demo; runs are scored on full MIMIC-IV 3.1; ACES configs, one model, no fine-tuning · <b>Fair test:</b> same model, tools and caps; <span class="ph" data-fill="tasks.total">[N]</span> held-out tasks frozen in advance</p>
+<p class="scope"><b>Users:</b> researchers who build labelled cohorts · <b>Scope:</b> the systems see the 100-patient MIMIC-IV demo; runs are scored on full MIMIC-IV 3.1; ACES configs, one model, no fine-tuning · <b>Fair test:</b> same model, tools and caps; <span data-fill="tasks.total">15</span> held-out tasks frozen in advance</p>
 <div class="foot"><p class="foot-text">ClinForma · Problem</p><p class="foot-text pn"></p></div>
 <aside>Execution is not the missing piece. ACES already runs a task config, but someone has to write it. ClinQueryAgent turns population-health questions into database queries. SCARE shows that spotting ambiguous EHR questions is still hard for current models. Language models fit this job, because they read clinical language and know the coding systems, but they guess silently. So ClinForma pairs them with code that checks, and with questions to the user.
 

@@ -8,16 +8,16 @@
 <p class="label">SUCCESS</p>
 <h3><span class="ph">[held-out task]</span></h3>
 <p class="body"><span class="ph">[The first correct adaptive or fixed run by the rule of plan §13 (task id, then adaptive before fixed): what the request left open, which questions were asked, and why its rows equal the reference’s.]</span></p>
-<p class="small" style="margin-top:auto">Base rate: correct in <span class="ph" data-fill="ma.correct">[k]</span> of <span class="ph" data-fill="ma.runs">[n]</span> adaptive and fixed runs; interim, run 1 of 3.</p>
+<p class="small" style="margin-top:auto">Base rate: correct in <span data-fill="ma.correct">5</span> of <span data-fill="ma.runs">30</span> adaptive and fixed runs; interim, run 1 of 3.</p>
 </div>
 <div class="card col">
 <p class="label">FAILURE</p>
 <h3><span class="ph">[held-out task]</span></h3>
 <p class="body"><span class="ph">[The first wrong adaptive or fixed run by the same rule: what went wrong, and which decision was guessed.]</span></p>
-<p class="small" style="margin-top:auto">Base rate: wrong in <span class="ph" data-fill="ma.wrong">[k]</span> of <span class="ph" data-fill="ma.runs">[n]</span> adaptive and fixed runs; interim, run 1 of 3.</p>
+<p class="small" style="margin-top:auto">Base rate: wrong in <span data-fill="ma.wrong">25</span> of <span data-fill="ma.runs">30</span> adaptive and fixed runs; interim, run 1 of 3.</p>
 </div>
 </div>
-<p class="small-ink">Why the wrong runs of all three systems are wrong: <span class="ph" data-fill="errors.line">[the error categories]</span>.</p>
+<p class="small-ink">Why the wrong runs of all three systems are wrong: <span data-fill="errors.line">35 wrong runs: run failed 0 · no must-ask answer received (key-matched) 17, 4 of them after a question under an unmatched key · answer received but not applied 1 · settled decision wrong 9 · wrong only beyond the hidden patients 8 · other hidden rows differ 0</span>.</p>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
 <aside>One success and one failure, each the first in its category by the rule we fixed in advance: tasks by id, the adaptive graph before the fixed workflow. Each comes with its base rate. Fill both from python -m clinforma.eval.case_study with the full-data folder as --batch.
 
