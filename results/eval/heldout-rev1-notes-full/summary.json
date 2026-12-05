@@ -1,0 +1,48 @@
+{
+ "preview": null,
+ "labels": [
+  "single-notes"
+ ],
+ "systems": {
+  "single-notes": {
+   "n_runs": 15,
+   "n_tasks": 15,
+   "correct": 11,
+   "accuracy": 0.7333333333333333,
+   "ci_low": 0.48049565748447975,
+   "ci_high": 0.8910254675038264,
+   "runs_but_wrong": 0.26666666666666666,
+   "failed": 0.0,
+   "recall": 0.9166666666666666,
+   "precision": 0.7833333333333333,
+   "questions": 2.0,
+   "questions_total": 30,
+   "unmatched": 6,
+   "rejected": 0,
+   "audit_agree": 0.9082533333333332,
+   "pre_audit_wrong": 7,
+   "repaired": 3,
+   "pre_audit_right": 8,
+   "regressed": 0,
+   "repair_rounds": 0.26666666666666666,
+   "tokens_median": 311083.0,
+   "tokens_q1": 191680.0,
+   "tokens_q3": 357579.5,
+   "calls_median": 9.0,
+   "seconds_p50": 97.2,
+   "seconds_p90": 118.202,
+   "usd_list_mean": 0.45374606666666667,
+   "usd_list_total": 6.806191,
+   "usd_billed_total": 0.0,
+   "stopped": {
+    "budget": 1,
+    "finish": 14
+   },
+   "system_error_rows": 0,
+   "crash_system_cells": 0,
+   "time_rows": 15,
+   "rows_from_reruns": 0
+  }
+ },
+ "paired": []
+}

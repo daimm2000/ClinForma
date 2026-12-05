@@ -1,0 +1,114 @@
+{
+ "source": "results/eval/heldout-rev1-notes-r",
+ "applied_at": "2026-12-05T02:55:02",
+ "git_commit": "e8b8647",
+ "heldout": true,
+ "variant": "strict",
+ "source_same_minute_free": false,
+ "scores": {
+  "file": "results/fullscore/heldout-rev1-notes-r/full_scores.json",
+  "sha256": "a2d51190c33da89afa4937f6563e3caa361b85857b061f3f9fc330ad614fcc5b",
+  "format": "clinforma-fullscore/1",
+  "created": "2026-12-05T02:54:00",
+  "code_commit": "3556accf57",
+  "attempt": 1,
+  "partial": false,
+  "n_pending": 0,
+  "labels": {
+   "version": "999bfcf52d275ff1",
+   "packages": {
+    "bigtree": "0.31.2",
+    "es-aces": "0.8.2",
+    "hydra-core": "1.3.8",
+    "meds": "0.4.1",
+    "networkx": "3.7",
+    "numpy": "2.5.5",
+    "omegaconf": "2.3.1",
+    "polars": "1.44.2",
+    "pyarrow": "26.0.1",
+    "pytimeparse": "1.1.10",
+    "ruamel.yaml": "0.19.1"
+   },
+   "python": "3.13",
+   "created": "2026-12-04T17:48:11"
+  },
+  "dataset": {
+   "dataset_name": "MIMIC-IV",
+   "dataset_version": "3.1:0.5.0",
+   "etl_name": "MEDS_transforms",
+   "etl_version": "0.7.4",
+   "meds_version": "0.4.1",
+   "n_shards": 366,
+   "n_subjects": 364627
+  },
+  "export": {
+   "batch": "heldout-rev1-notes-r",
+   "batch_path": "results/eval/heldout-rev1-notes-r",
+   "git_commit": "3556acc",
+   "exported_at": "2026-12-05T02:49:49",
+   "run_limit": null,
+   "heldout": true,
+   "task_root": null,
+   "references_only": false,
+   "manifest_sha256": "fc9e54c051a4af475179b0c2aa324ca690c2359e94461c6e3d3ada34b9cca93a"
+  },
+  "s1": {
+   "n_spans": 2307,
+   "n_spans_hospital": 2088,
+   "n_spans_icu": 219
+  },
+  "full_data": true
+ },
+ "export_batch": "heldout-rev1-notes-r",
+ "run_limit": null,
+ "run_limit_rule": null,
+ "source_rows": 15,
+ "duplicate_rows_dropped": 0,
+ "left_out": 0,
+ "left_out_after_lock": 0,
+ "reference_did_not_run": {
+  "tasks": 0,
+  "rows": 0,
+  "task_ids": []
+ },
+ "rows": 15,
+ "crosstab": {
+  "single-notes": {
+   "correct": {
+    "correct": 11,
+    "runs_but_wrong": 1
+   },
+   "runs_but_wrong": {
+    "runs_but_wrong": 3
+   }
+  }
+ },
+ "crosstab_pre_audit": {
+  "single-notes": {
+   "correct": {
+    "correct": 8
+   },
+   "runs_but_wrong": {
+    "runs_but_wrong": 7
+   }
+  }
+ },
+ "changed": {
+  "correct": 1,
+  "status": 1,
+  "jaccard": 4,
+  "repaired": 1
+ },
+ "status_changes": [],
+ "status_changes_count": 1,
+ "alternatives_not_run": 0,
+ "not_copied": [],
+ "beyond_plan": [],
+ "partial": false,
+ "pending": {
+  "rows": 0,
+  "alternatives": 0,
+  "runs": []
+ },
+ "report": "summary.json and table.md"
+}

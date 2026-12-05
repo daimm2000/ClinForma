@@ -1,0 +1,28 @@
+{
+ "source": "results/eval/heldout-rev1-notes",
+ "rescored_at": "2026-12-05T02:49:45",
+ "git_commit": "3556acc",
+ "heldout": true,
+ "task_root": null,
+ "only_labels": null,
+ "variant": {
+  "same_minute_free": false,
+  "excluded_demo_spans": []
+ },
+ "source_rows": 15,
+ "left_out": 0,
+ "duplicate_rows": 0,
+ "runs": null,
+ "runs_from": null,
+ "left_out_runs": null,
+ "left_out_after_lock": 0,
+ "rows": 15,
+ "rescored": 15,
+ "missing_run": 0,
+ "changed": {},
+ "changed_by_label": {},
+ "verdict_changes_count": 0,
+ "runs_without_row": 0,
+ "report": false,
+ "report_waits_for_lock": false
+}

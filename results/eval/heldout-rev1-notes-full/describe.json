@@ -1,0 +1,542 @@
+{
+ "batch": "heldout-rev1-notes-full",
+ "heldout": true,
+ "labels": [
+  "single-notes"
+ ],
+ "n_rows": 15,
+ "n_counted": 15,
+ "selection": {
+  "computed": false,
+  "reason": "the batch does not have one label per system single, fixed and adaptive",
+  "runs": null,
+  "runs_rule": null,
+  "runs_counted": 15,
+  "rows_read": 15,
+  "rows_beyond_r": 0,
+  "rows_dropped": 0,
+  "dropped_pairs": 0,
+  "left_out_tasks": 0,
+  "crash_from_state": 0,
+  "crash_without_state": 0,
+  "crash_dropped": 0
+ },
+ "lock_r": null,
+ "rows_beyond_lock": 0,
+ "n_without_state": 0,
+ "tasks_yaml": true,
+ "coverage": "coverage.jsonl",
+ "rows_missing_fields": {},
+ "outcome": {
+  "single-notes": {
+   "system": "single",
+   "runs": 15,
+   "correct": 11,
+   "runs_but_wrong": 4,
+   "failed": 0,
+   "system_failures": 0,
+   "stopped": {
+    "budget": 1,
+    "finish": 14
+   },
+   "silent": 3,
+   "no_state": 0,
+   "untested": 3,
+   "untested_wrong": 1,
+   "tested_earlier": 0
+  }
+ },
+ "gate": {
+  "single-notes": {
+   "system": "single",
+   "kind": "self-test",
+   "runs": 15,
+   "checked": 15,
+   "not_checked": 0,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 8,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 3,
+     "runs_but_wrong": 4,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 3,
+   "regressed": 0,
+   "wrong_final": 4,
+   "wrong_final_passed": 3,
+   "wrong_final_unknown": 0,
+   "correct_final": 11,
+   "correct_final_repair_cap": 0,
+   "correct_final_unknown": 0
+  }
+ },
+ "clarification": {
+  "single-notes": {
+   "runs_underspecified": 10,
+   "runs_fully_specified": 5,
+   "questions_per_run_underspecified": {
+    "mean": 3.0,
+    "n": 10,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 0.0,
+    "n": 5,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.9166666666666666,
+    "n": 10,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.8833333333333334,
+    "n": 10,
+    "missing": 0
+   },
+   "questions": 30,
+   "unmatched": {
+    "sum": 6,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 1,
+    "n": 10,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.7833333333333333,
+    "n": 10,
+    "missing": 0
+   },
+   "rejected": 0,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.65,
+     "n": 10,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.8166666666666667,
+     "n": 10,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 5,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 4,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 2,
+     "n": 11,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 2,
+    "missing": 0
+   }
+  }
+ },
+ "clarification_per_task": {
+  "computed": false,
+  "reason": "the batch does not have one label per system single, fixed and adaptive"
+ },
+ "cost": {
+  "single-notes": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 311083.0,
+    "p90": 416967.6,
+    "mean": 300015.6,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 0.0,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 300015.6,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.0,
+   "specialists_per_task": {
+    "mean": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 96.34,
+    "p90": 117.43599999999999,
+    "mean": 94.11200000000001,
+    "n": 15
+   },
+   "seconds": {
+    "median": 97.2,
+    "p90": 118.202,
+    "mean": 94.86466666666666,
+    "n": 15
+   },
+   "calls": {
+    "median": 9.0,
+    "p90": 11.6,
+    "mean": 8.4,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.464074,
+    "p90": 0.7009824,
+    "mean": 0.45374606666666667,
+    "n": 15,
+    "total": 6.806191
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 1,
+   "runs_without_a_call": 0
+  }
+ },
+ "routing": {
+  "labels": [],
+  "totals": {},
+  "n_tasks": 0,
+  "tasks_disagreeing": 0,
+  "tasks_without_areas": 0,
+  "n_unmapped_areas": 0
+ },
+ "groups": [
+  {
+   "grouping": "specification",
+   "group": "fully specified",
+   "per_label": {
+    "single-notes": {
+     "tasks": 5,
+     "mean_share": 1.0,
+     "correct_runs": 5,
+     "runs": 5,
+     "solved": 5
+    }
+   },
+   "pairs": [],
+   "n_tasks": 5
+  },
+  {
+   "grouping": "specification",
+   "group": "underspecified",
+   "per_label": {
+    "single-notes": {
+     "tasks": 10,
+     "mean_share": 0.6,
+     "correct_runs": 6,
+     "runs": 10,
+     "solved": 6
+    }
+   },
+   "pairs": [],
+   "n_tasks": 10
+  },
+  {
+   "grouping": "task type",
+   "group": "abnormal_lab",
+   "per_label": {
+    "single-notes": {
+     "tasks": 3,
+     "mean_share": 1.0,
+     "correct_runs": 3,
+     "runs": 3,
+     "solved": 3
+    }
+   },
+   "pairs": [],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "icu_stay",
+   "per_label": {
+    "single-notes": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    }
+   },
+   "pairs": [],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "mortality",
+   "per_label": {
+    "single-notes": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    }
+   },
+   "pairs": [],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "post_discharge_mortality",
+   "per_label": {
+    "single-notes": {
+     "tasks": 3,
+     "mean_share": 1.0,
+     "correct_runs": 3,
+     "runs": 3,
+     "solved": 3
+    }
+   },
+   "pairs": [],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "task type",
+   "group": "readmission",
+   "per_label": {
+    "single-notes": {
+     "tasks": 3,
+     "mean_share": 1.0,
+     "correct_runs": 3,
+     "runs": 3,
+     "solved": 3
+    }
+   },
+   "pairs": [],
+   "n_tasks": 3
+  },
+  {
+   "grouping": "the guide's worked example",
+   "group": "does not",
+   "per_label": {
+    "single-notes": {
+     "tasks": 15,
+     "mean_share": 0.7333333333333333,
+     "correct_runs": 11,
+     "runs": 15,
+     "solved": 11
+    }
+   },
+   "pairs": [],
+   "n_tasks": 15
+  },
+  {
+   "grouping": "changed after the first pass",
+   "group": "definition changed",
+   "per_label": {
+    "single-notes": {
+     "tasks": 6,
+     "mean_share": 0.8333333333333334,
+     "correct_runs": 5,
+     "runs": 6,
+     "solved": 5
+    }
+   },
+   "pairs": [],
+   "n_tasks": 6
+  },
+  {
+   "grouping": "changed after the first pass",
+   "group": "definition not changed",
+   "per_label": {
+    "single-notes": {
+     "tasks": 9,
+     "mean_share": 0.6666666666666666,
+     "correct_runs": 6,
+     "runs": 9,
+     "solved": 6
+    }
+   },
+   "pairs": [],
+   "n_tasks": 9
+  },
+  {
+   "grouping": "reference on the demo data",
+   "group": "at least 20 rows, at least 3 of each label",
+   "per_label": {
+    "single-notes": {
+     "tasks": 9,
+     "mean_share": 0.5555555555555556,
+     "correct_runs": 5,
+     "runs": 9,
+     "solved": 5
+    }
+   },
+   "pairs": [],
+   "n_tasks": 9
+  },
+  {
+   "grouping": "reference on the demo data",
+   "group": "smaller",
+   "per_label": {
+    "single-notes": {
+     "tasks": 6,
+     "mean_share": 1.0,
+     "correct_runs": 6,
+     "runs": 6,
+     "solved": 6
+    }
+   },
+   "pairs": [],
+   "n_tasks": 6
+  }
+ ],
+ "decisions": {
+  "by_answer": {
+   "default": {
+    "single-notes": {
+     "run_decisions": 11,
+     "received": 10,
+     "received_unknown": 0,
+     "correct": 11,
+     "correct_unknown": 0,
+     "received_correct": 10,
+     "received_wrong": 0,
+     "missed_correct": 1,
+     "missed_wrong": 0
+    }
+   },
+   "non-default": {
+    "single-notes": {
+     "run_decisions": 13,
+     "received": 12,
+     "received_unknown": 0,
+     "correct": 12,
+     "correct_unknown": 0,
+     "received_correct": 12,
+     "received_wrong": 0,
+     "missed_correct": 0,
+     "missed_wrong": 1
+    }
+   }
+  },
+  "n_decisions": 24,
+  "n_left_out": 0
+ },
+ "other": {
+  "single-notes": {
+   "audit_agree": {
+    "mean": 0.9082533333333332,
+    "n": 15,
+    "missing": 0
+   },
+   "repaired": 3,
+   "wrong_before": 7,
+   "regressed": 0,
+   "right_before": 8,
+   "jaccard": {
+    "mean": 0.9853333333333333,
+    "n": 15,
+    "missing": 0
+   },
+   "jaccard_withheld": 0,
+   "seconds": {
+    "median": 97.2,
+    "p90": 118.202,
+    "mean": 94.86466666666666,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.464074,
+    "p90": 0.7009824,
+    "mean": 0.45374606666666667,
+    "n": 15,
+    "total": 6.806191
+   },
+   "usd_billed_total": 0.0
+  }
+ },
+ "full_data": true,
+ "demo_preview": {
+  "single-notes": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 11,
+     "runs_but_wrong": 1,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 3,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "demo_correct": 12,
+   "demo_correct_full_correct": 11
+  }
+ },
+ "full_overlap": {
+  "single-notes": {
+   "runs": 4,
+   "withheld": 0,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.9535,
+    "n": 4,
+    "missing": 0,
+    "at_least_0_99": 2
+   },
+   "jaccard_keys": {
+    "median": 0.9984999999999999,
+    "n": 4,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "label_agreement": {
+    "median": 0.977,
+    "n": 4,
+    "missing": 0,
+    "at_least_0_99": 2
+   },
+   "only_reference": {
+    "0": 3,
+    "10-99": 0,
+    "100-999": 0,
+    "1000 or more": 1,
+    "withheld": 0
+   },
+   "only_config": {
+    "0": 1,
+    "10-99": 2,
+    "100-999": 1,
+    "1000 or more": 0,
+    "withheld": 0
+   }
+  }
+ },
+ "s2_not_computed": null,
+ "n_tasks_not_found": 0
+}

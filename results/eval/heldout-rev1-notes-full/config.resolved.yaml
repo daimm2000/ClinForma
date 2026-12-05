@@ -1,0 +1,77 @@
+name: heldout-rev1-notes
+task_set: heldout
+runs: 1
+workers: 3
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- label: single-notes
+  system: single
+  notes: specialist
+started: '2026-12-05T02:38:12.286075'
+sessions:
+- started: '2026-12-05T02:38:12.286075'
+  ended: '2026-12-05T02:47:39.002686'
+  runs: 1
+  workers: 3
+  queued_first: 15
+  queued_reruns: 0
+  llm:
+    single-notes:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 3556accf57ae998f2f6f63a473b9359bb4e6a459
+  git_dirty: false
+  cache_dir: .cache/llm
+  cache_dir_from_env: false
+  cache_entries_start: 2041
+  heldout: true
+  manifest_sha256: f2241e5054fb85d52cabcb4b19eacdc2954829bae4f64a5bc2971d317afae4c9
+  frozen_paths_unchanged: false
+  kit_unchanged_since_heldout_freeze: true
+  frozen_paths_changed:
+  - src/clinforma/agents/schemas.py
+  - src/clinforma/agents/single_agent.py
+  - src/clinforma/agents/workflow.py
+  - src/clinforma/eval/simulated_user.py
+  - src/clinforma/orchestrator.py
+  - src/clinforma/prompts/__init__.py
+  - src/clinforma/prompts/aces_guide.md
+  - src/clinforma/prompts/auditor.md
+  - src/clinforma/prompts/auditor_review.md
+  - src/clinforma/prompts/data_guide.md
+  - src/clinforma/prompts/implementer.md
+  - src/clinforma/prompts/implementer_fix.md
+  - src/clinforma/prompts/planner.md
+  - src/clinforma/prompts/profiles/critical_care.md
+  - src/clinforma/prompts/profiles/lab.md
+  - src/clinforma/prompts/reviewer.md
+  - src/clinforma/prompts/single_agent.md
+  - src/clinforma/prompts/specialist.md
+  - src/clinforma/prompts/team.md
+  - src/clinforma/prompts/triage.md
+  - src/clinforma/run.py
+  kit_paths_changed: []
+  tags_not_found: []
+  provenance_warnings:
+  - 'the systems'' code differs from the system-freeze tag in: src/clinforma/agents/schemas.py,
+    src/clinforma/agents/single_agent.py, src/clinforma/agents/workflow.py, src/clinforma/eval/simulated_user.py,
+    src/clinforma/orchestrator.py and 16 more'
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 14
+    budget: 1
+  first_attempts: 15
+  first_attempts_replaying_cache: 0
+  checks_at_end: same
