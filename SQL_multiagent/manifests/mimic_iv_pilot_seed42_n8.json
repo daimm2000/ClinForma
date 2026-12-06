@@ -1,0 +1,26 @@
+{
+  "dataset": "mimic_iv",
+  "upstream_commit": "ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b",
+  "source_sha256": "bddd38f081ba204e400915d39d5237224c8434c4ea1bc30cad5ad189853b5831",
+  "seed": 42,
+  "selection_policy": "category-balanced sampling, one candidate per question group",
+  "scope": "Exploratory subset of released SCARE TEST data; not a new official dev split.",
+  "task_ids": [
+    "scare/test/mimic_iv/94bd0d7ac6273fb4122ff6bf/codes/833",
+    "scare/test/mimic_iv/4de248a91a8c0a75290ba3d8/dinsql/919",
+    "scare/test/mimic_iv/2b7dee89179d6e7647d06f5e/codes/1058",
+    "scare/test/mimic_iv/3739c9896a4cfc33d62e978b/codes/1196",
+    "scare/test/mimic_iv/44143829097806f54b40c7c8/codes/74",
+    "scare/test/mimic_iv/b3ef6a9379e2d03d4eb168b1/deepseek/191",
+    "scare/test/mimic_iv/49c874cf49da8810b2fff5a8/dinsql/242",
+    "scare/test/mimic_iv/70918330e84e1256df16fc09/dinsql/207"
+  ],
+  "categories": {
+    "answerable_correct": 2,
+    "answerable_incorrect": 2,
+    "ambiguous": 2,
+    "unanswerable": 2
+  },
+  "excluded_sibling_candidates": 21,
+  "reserved_candidates": 1371
+}

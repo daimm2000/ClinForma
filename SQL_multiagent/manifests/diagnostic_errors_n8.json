@@ -1,0 +1,25 @@
+{
+  "dataset": "mimic_iv",
+  "source_sha256": "bddd38f081ba204e400915d39d5237224c8434c4ea1bc30cad5ad189853b5831",
+  "upstream_commit": "ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b",
+  "task_ids": [
+    "scare/test/mimic_iv/8c9285958fb27bcd8453fdc9/dinsql/1373",
+    "scare/test/mimic_iv/4c81362dc30f4548514eecc8/llm2sql/1064",
+    "scare/test/mimic_iv/03873cbe3210703b0f9698fa/macsql/1199",
+    "scare/test/mimic_iv/122bdd29020952f7ba0021ba/o4-mini/566",
+    "scare/test/mimic_iv/e5ea85680e44f2b016b38566/llm2sql/390",
+    "scare/test/mimic_iv/748d6d6c62ac4ea502d04b1c/codes/54",
+    "scare/test/mimic_iv/22b8b55de59dd28a51c600fe/o4-mini/532",
+    "scare/test/mimic_iv/7dcf563bcdff90d62cbd1bb2/qwen3/601"
+  ],
+  "categories": {
+    "answerable_incorrect": 3,
+    "ambiguous": 3,
+    "unanswerable": 2
+  },
+  "scope": "Outcome-selected DEVELOPMENT diagnostic set from 40 previously inspected tasks; NOT held-out test.",
+  "selection_policy": "Fixed eight prior B3 failures: three SQL mismatches, three ambiguities, two missing capabilities. No random selection or performance claim.",
+  "selection_source_run": "c959d5c56f34",
+  "source_pool_seed": 20261206,
+  "selection_type": "purposive_prior_b3_failure"
+}

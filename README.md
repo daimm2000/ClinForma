@@ -164,3 +164,7 @@ Commits made with its help keep their co-author lines. The agents inside ClinFor
 - Medical Event Data Standard (MEDS), https://github.com/Medical-Event-Data-Standard/meds
 - Johnson et al. MIMIC-IV Clinical Database Demo (v2.2). PhysioNet, 2023. https://doi.org/10.13026/dp1f-ex47
 - Model Context Protocol, https://modelcontextprotocol.io
+
+## SQL correction experiments (0.7.4)
+
+[SQL_multiagent](SQL_multiagent/README.md) contains the SCARE SQL correction subproject, unified B0–B3 workflows, local schema knowledge, a runnable notebook and diagnostic evaluation. Its SQLite workflow is separate from the MEDS/ACES application above.

@@ -1,0 +1,3 @@
+- Use SQLite for SQL query generation.
+- The natural language question contain a parenthesis after the question. It denotes the exact value you should use in the SQL query.
+- All values in the database are in exactly the same format as in the question.
