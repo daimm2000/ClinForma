@@ -143,7 +143,7 @@ These are targets: create them, then keep this list accurate.
 - Downstream (configs here; labels and MEDS-Tab on the credentialed machine): `python -m clinforma.downstream {export,labels,summarize}` and `bash scripts/downstream/run_meds_tab.sh <MEDS_ROOT> <WORK>` (see `scripts/downstream/README.md`)
 - Full MEDS build on C2B2 (guarded, no download; needs the ontology cache, see PROGRESS Gotchas): `sbatch --export=ALL,NAME=mimiciv_full,RAW=$C/raw/mimiciv_3.1,KEY=dataset $C/code/current/scripts/downstream/c2b2/jobs/build_meds.sbatch`; aggregate summary of a MEDS folder: `python scripts/downstream/c2b2/meds_summary.py <root> [--compare <other root>]`
 - MCP server: `python -m clinforma.mcp_server`
-- Demo: `streamlit run demo/app.py` (offline replay of a saved run: `streamlit run demo/app.py -- --replay demo/replays/hf_adaptive`; save a run for replay: `python -m clinforma.live save results/runs/<run_id> demo/replays/<name>`)
+- Demo: `streamlit run demo/app.py` (offline replay of a saved run: `streamlit run demo/app.py -- --replay demo/replays/hf_adaptive_r3`; save a run for replay: `python -m clinforma.live save results/runs/<run_id> demo/replays/<name>`)
 - Before any demo: `python scripts/preflight.py` (`--no-llm` skips the live model call)
 
 ## Gotchas (verified)

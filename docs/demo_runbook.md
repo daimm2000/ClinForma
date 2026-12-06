@@ -26,8 +26,14 @@ Then open two terminals:
 streamlit run demo/app.py
 
 # terminal 2: the replay, ready as a fallback (http://localhost:8502)
-streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptive
+streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptive_r3
 ```
+
+The replay is a run of the r3 code made on Dec 5 (correct, 4 questions, all 10 audit patients passed in round 1).
+Its answers come from the development task's simulated user, not from the live script below: only the core
+heart-failure codes count, and a death before day 30 leaves the discharge out. If you switch to it, read the
+answers on screen rather than the script. `demo/replays/hf_adaptive` (Dec 3, the frozen system) is the older
+replay; it has a failed audit round and its repair.
 
 Keep the live app in the front browser tab and the replay in a second tab. Close other apps; turn off
 notifications.
@@ -36,35 +42,40 @@ notifications.
 
 The request is preloaded: "Predict 30-day readmission among adults with heart failure." The system is
 `adaptive` (sidebar) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:04. Model time
-is about 1 minute (53–76 s in Dec 3 runs); the run waits at each question until you click, so the human
-answers add to that. Phase times below come from the saved UI run (9 calls, 73 s of model time).
+is about 75 s on the r3 code (the Dec 5 check run: 8 calls, 75 s); the run waits at each question until you
+click, so the human answers add about a minute. Phase times below come from that run (`hf_adaptive_r3`).
 
-- **0:00–0:10, triage call.** Name the request from slide 2. Point at the sidebar: claude-sonnet-5-5 at effort
+- **0:00–0:05, triage call.** Name the request from slide 2. Point at the sidebar: claude-sonnet-5-5 at effort
   low, tools over MCP, caps of 4 questions, 600,000 tokens and 3 repair rounds. The step tracker's "Now:" line
   shows each model call.
-- **About 0:10, section 1, Triage.** "Triage lists the decisions the request leaves open and calls the
+- **About 0:05, section 1, Triage.** "Triage lists the decisions the request leaves open and calls the
   specialists it needs, with a reason for each one it calls or skips." (In the saved run: cardiology called;
   critical care, lab, nephrology and pharmacy skipped.)
-- **0:10–0:40, proposals (about 30 s of waiting).** Design choice 1: "Each field of the spec has one owner;
+- **0:05–0:50, proposals (about 45 s of waiting).** The planner and the specialists draft their fields and
+  questions; code checks the drafts against the decision catalogue for this kind of task. Design choice 1: "Each field of the spec has one owner;
   code enforces who may write it and never overwrites the user's answers. The agents propose; code decides."
-- **About 0:40–1:45, section 2, Questions.** Design choice 2 on the first card (about 25 s): "Two options, a
+- **About 0:50–1:55, section 2, Questions.** Design choice 2 on the first card (about 25 s): "Two options, a
   concrete patient, and the label that patient gets under each. Code rejects any question without such a
   patient, and there are at most four." Then about 13 s per card; tie the censoring card to patient B and
   the day-30 card to patient A. Answer with the scripted story: every stay is a sample; include the
-  combination heart-failure codes; death at home before day 30 is a negative; day 30 counts. Read the options
-  in the card itself: the buttons cut them at 60 characters.
-- **1:45–2:15, sections 3 and 4.** "Every field shows who decided it." The config appears about 8 s after the
-  last answer, with the rows and positives it gives on the demo data. While the auditor finishes, design
+  combination heart-failure codes; death at home before day 30 is a negative; day 30 counts; a transfer to
+  another hospital at discharge stays in (in the check run the catalogue asked this as the fourth card). Read
+  the options in the card itself: the buttons cut them at 60 characters.
+- **1:55–2:25, sections 3 and 4.** "Every field shows who decided it." The step tracker shows "Codes for your
+  answers": the specialist that owns the codes question turns your answer into demo codes, and code checks
+  each one. The config appears about 13 s after the last answer, with the rows and positives it gives on the
+  demo data. While the auditor finishes, design
   choice 3: "The auditor wrote its patients from the spec, in parallel, and never saw this config." One
   reliability sentence: "Preflight runs before every demo, Retry resumes from the completed calls, and a
   replay is labelled as one."
-- **About 2:15–2:30, sections 5 and 6, Audit and Result.** Open the failed round, read the FAIL row
+- **About 2:25–2:40, sections 5 and 6, Audit and Result.** If a round failed, open it, read the FAIL row
   (expected against produced) and the failure-review table (the verdict and where code sent it); then the
   round that passed. Result: samples, positives, prevalence, calls, tokens and time.
-- **2:30–3:30, walkthrough.** Scroll back to one question card and to the spec's "decided by" column. Close
-  with "one request, four questions, about a minute of model time, and a config tested on synthetic boundary
-  patients". If round 1 passed, say: "All passed the first time; slide 8 shows a config the audit caught."
-  Never quote the replay's numbers during a live run.
+- **2:40–3:30, walkthrough.** Scroll back to one question card and to the spec's "decided by" column. Close
+  with "one request, four questions, a little over a minute of model time, and a config tested on synthetic
+  boundary patients". If round 1 passed, say: "All the audit patients passed the first time." (Slide 8 says
+  plainly that on the held-out tasks the audit repaired no run; do not claim more.) Never quote the replay's
+  numbers during a live run.
 
 **Time box.** If no audit round is on screen by 3:06:50, switch to the replay, press **Show all**, narrate
 sections 5 and 6 in 30 s, and be back on the slides by 3:07:50.

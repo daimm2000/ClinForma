@@ -22,7 +22,7 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 
 ## Next
 
-The order of work, the commands and the done-when checks are in `docs/ROADMAP.md` (§3 critical path, §4 work packages). Next (W8): check the republished deck in the claude.ai viewer (the architecture arrows, the tables, the trend chart); gate G2 on it (ROADMAP §5; ask Howie whether a strongest-model review is wanted); the demo on the r3 code: `python scripts/preflight.py`, a fresh live heart-failure adaptive run saved for the replay (`python -m clinforma.live save ...`); Howie: the backup video, two rehearsals, preflight at 2:30 pm on Dec 7, tag `demo-dec7`. Then the report (M11).
+The order of work, the commands and the done-when checks are in `docs/ROADMAP.md` (§3 critical path, §4 work packages). Next (W8): check the republished deck in the claude.ai viewer (the architecture arrows, the tables, the trend chart); gate G2 on it (ROADMAP §5; ask Howie whether a strongest-model review is wanted); the demo on the r3 code is ready (Dec 5, 21:00: preflight 9/9 with a live reply on `f40239b`; a fresh adaptive run of `hf_readmission_30d`, correct, 4 questions, 10 of 10 audit patients passed in round 1, 125,551 tokens, 75 s, saved as `demo/replays/hf_adaptive_r3`, now the runbook's fallback and preflight's replay); Howie: the backup video, two rehearsals, preflight at 2:30 pm on Dec 7, tag `demo-dec7`. Then the report (M11).
 
 ## Blockers / waiting on Howie
 
@@ -305,6 +305,16 @@ Answers to the M1 questions (sent Dec 3):
   old chart on a refill; Gotchas). Seen for this: the aggregate outputs of the four folders only. Reason: Howie (Dec 5):
   one run per cell; the multi-agent systems must surpass the plain single agent; the talk shows the whole path
   honestly, run 0 as the clean first look and the revisions as post-hoc.
+- **The demo's fallback replay is a run of the r3 code (2026-12-05, 21:00).** `demo/replays/hf_adaptive_r3`: one
+  fresh adaptive run of `hf_readmission_30d` from the command line (`--no-cache`), correct on the demo and hidden
+  patients, 4 questions (codes, day 30, censoring, and the catalogue's transfer item), all 10 audit patients
+  passed in round 1, 125,551 tokens, 75 s. It replaces `hf_adaptive` (Dec 3, the frozen system, which stays) in
+  the runbook and in preflight, because the live run uses the r3 code. Its answers are the simulated user's (the
+  development task's hidden spec), not the live script's; the runbook says so. One run only: no rerun to get a
+  failed audit round on screen. The runbook's phase times, the "Codes for your answers" step and the closing
+  line follow r3; the line that pointed to a config the audit caught on slide 8 is gone (the r3 deck shows no
+  repaired run). Reason: the fallback should show the system the talk presents; fishing for a dramatic replay would
+  cost quota and misrepresent what a typical run does.
 
 ## Gotchas
 
@@ -376,3 +386,4 @@ Answers to the M1 questions (sent Dec 3):
 | W2c evaluation code (Dec 4) | 0 billed | 9 Opus agents in Claude Code (about 2.0M tokens, subscription), no model call of the systems |
 | Evaluation review (Dec 3–4) | 0.53 billed (Gemini) | second references for the four dev tasks and the tool's development; reviews ran in Claude Code (not billed). Billed total so far: 0.53 of `MAX_USD` 50 |
 | Reference check (Dec 4, to 17:14) | about 8.30 billed (Gemini) | the ledger `.cache/spend.json` reads 8.83 in all (gemini-3.8-flash, conservative prices); no Gemini call since. Google's budget alert (Dec 5, 04:34): 50% of the $15 budget of the education billing account. r3 and every batch since run on the Claude CLI (not billed). The $15 was an alert threshold, not the credit; Howie raised it to $100 (Dec 5 evening). `MAX_USD` stays 50 |
+| W8 demo check (Dec 5) | 0.47 (CLI, not billed) | preflight's live call and one fresh adaptive run of the heart-failure dev task (125,551 tokens, 8 calls), saved as the fallback replay |

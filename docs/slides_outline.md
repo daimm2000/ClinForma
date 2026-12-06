@@ -247,8 +247,9 @@ report, made with `python -m clinforma.eval.case_study results/runs/<run_id> --b
 
 - Dec 6: export the final deck to PDF and keep it on the laptop (the deck is online; the replay runs
   offline).
-- Dec 6: save a fresh live UI run with a failed audit round over `demo/replays/hf_adaptive` (the saved
-  replay predates the failure-review table), and record the labelled backup video from that run.
+- Done Dec 5: a fresh run of the r3 code, saved as `demo/replays/hf_adaptive_r3` (correct, 4 questions, the
+  audit passed in round 1; its answers are the development task's, not the live script's), and preflight 9/9
+  on it. Dec 6: record the labelled backup video of one live run in the app, answering by the script.
 - Two timed rehearsals: 8:30 of talk, 3:30 live.
 - No batch runs on Dec 7 before 3:15 pm (they share the Claude subscription with the live demo).
 - 2:30 pm: `python scripts/preflight.py`; 2:35 pm: one fresh check run of the heart-failure request with

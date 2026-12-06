@@ -1,7 +1,7 @@
 """ClinForma demo (brief §8): one screen, one flow.
 
     streamlit run demo/app.py                                       # live
-    streamlit run demo/app.py -- --replay demo/replays/hf_adaptive  # play back a saved run (labelled REPLAY)
+    streamlit run demo/app.py -- --replay demo/replays/hf_adaptive_r3  # play back a saved run (labelled REPLAY)
 
 Options after ``--``: ``--system {adaptive,fixed,single}``, ``--tools {mcp,local}``.
 """

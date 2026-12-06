@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 PINS = {"es-aces": "0.8.2", "mcp": "2.3.0", "streamlit": "1.68.0"}
 HF_TASK = ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
-REPLAY = ROOT / "demo" / "replays" / "hf_adaptive"
+REPLAY = ROOT / "demo" / "replays" / "hf_adaptive_r3"   # the fallback for the talk (r3 code, Dec 5)
 
 results: list[tuple[str, bool, str]] = []
 
