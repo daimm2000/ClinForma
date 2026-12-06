@@ -1,0 +1,2 @@
+# Optional public SCARE database archive downloader.
+gdown>=5,<6

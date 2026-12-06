@@ -1,0 +1,3 @@
+[submodule "SQL_multiagent/vendor/SCARE"]
+	path = SQL_multiagent/vendor/SCARE
+	url = https://github.com/glee4810/SCARE.git
