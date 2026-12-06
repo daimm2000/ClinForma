@@ -376,7 +376,7 @@ Answers to the M1 questions (sent Dec 3):
   `experiments/single_aligned.yaml` (held-out, run index 0; single, single-aligned, fixed, adaptive; everything else
   as `rev3.yaml`; cache on). Dry run: 60 cells, the manifest verified, a warning that the system code differs from
   `system-freeze` (expected since r1). Single, fixed and adaptive should replay heldout-rev3 from the cache; new
-  calls only for single-aligned's 15 runs, about 12 to 16 each (about 180 to 240 calls, 5M tokens, $8 list, CLI). |
+  calls only for single-aligned's 15 runs, about 12 to 16 each (about 180 to 240 calls, 5.5M tokens, $9 list at the smoke runs' mean of 363k tokens and $0.61 a run, CLI). |
   Howie's request; a check that the arm runs, not a tuning round. The queue is the team's rule, ported because the
   first run showed the arm without it, not to change a result.
 
