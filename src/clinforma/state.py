@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from clinforma.agents.questions import AskedQuestion, RejectedQuestion
-from clinforma.agents.schemas import AuditPatient
+from clinforma.agents.schemas import SAVED_STATE, AuditPatient
 from clinforma.audit import AuditReport
 from clinforma.spec import TaskSpec
 
@@ -96,4 +96,4 @@ class RunState(BaseModel):
         p = Path(path)
         if p.is_dir():
             p = p / "state.json"
-        return cls.model_validate(json.loads(p.read_text()))
+        return cls.model_validate(json.loads(p.read_text()), context={SAVED_STATE: True})

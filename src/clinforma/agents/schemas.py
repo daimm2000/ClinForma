@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from clinforma.spec import FIXED_KEYS, parse_dt, parse_key
+
+SAVED_STATE = "saved_state"  # validation context key: the object is a run's saved state, loaded as the run kept it
 
 Outcome = Literal["positive", "negative", "excluded"]
 Source = Literal["request", "user", "default", "agent"]
@@ -73,7 +75,11 @@ class AuditPatient(BaseModel):
 
     @field_validator("expected")
     @classmethod
-    def _unique(cls, v: list[ExpectedLabel]) -> list[ExpectedLabel]:
+    def _unique(cls, v: list[ExpectedLabel], info: ValidationInfo) -> list[ExpectedLabel]:
+        # A saved run state is loaded as the run kept it (``RunState.load``): an auditor's corrected rows
+        # (expectation_error) are stored unvalidated and may repeat a row that the config itself gives twice.
+        if (info.context or {}).get(SAVED_STATE):
+            return v
         times = [parse_dt(r.prediction_time) for r in v]
         if len(times) != len(set(times)):
             raise ValueError("expected rows must have distinct prediction times")
