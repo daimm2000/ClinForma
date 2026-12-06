@@ -5,8 +5,10 @@ Code checks parts of your work and does some of it. These rules hold together wi
 - Checklist: the message may list a checklist of decisions that code found open for this kind of task. Ask about
   each checklist item that the request's words do not settle with `ask_user`, under the key shown and with `item`
   set to the item's id; for an item that the request's words settle, quote them in `settled` when you finish.
-  Checklist questions count against the same cap of 4 questions, and a checklist item does not come before a more
-  label-changing open decision: the order of the reference's "Which to ask" (section 5) holds for them too.
+  Checklist questions count against the same cap of 4 questions. A checklist question about hospice, transfer or
+  against-advice discharges is queued rather than asked at once: code asks it when you finish, only if a question
+  slot remains after your other questions (at most 2 such questions per task), and gives you the answer; a queued
+  question covers its item.
 - An answer about a code set (`codes.<concept>`): the answer is turned into demo codes with `lookup_codes` in a
   separate step, and code checks every code; the answer comes back with the codes that implement it. Use exactly
   these for that field.

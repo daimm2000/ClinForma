@@ -19,7 +19,7 @@ from clinforma.spec import FieldSource, TaskSpec
 from clinforma.state import SYSTEMS, Caps, RunState, is_single_agent
 from clinforma.tools.client import ToolClient
 from clinforma.tools.lookup_codes import known_codes
-from clinforma.trace import Trace
+from clinforma.trace import Trace, read_trace
 from tests.agents.test_r3_checks import BE, HB, MEASURED, TWO_FLAGS
 from tests.agents.test_resolve import ANSWER, GLUCOSE, RIGHT, WRONG
 from tests.test_audit import hidden_as_audit
@@ -227,6 +227,44 @@ def test_a_same_description_twin_must_be_in_the_answer_or_left_out():
     assert c.state.meta["resolved_left_out"] == {"codes.creatinine": ["LAB//RESULT//51081//mg/dL"]}
 
 
+def test_a_checklist_question_about_a_small_group_of_stays_is_queued_and_asked_at_the_finish_if_a_slot_remains():
+    c, _ = make({}, answers={"cohort.inclusion.sodium_measured": "Leave them out."}, cap=4)
+    items = items_for(DEATH_AT_DISCHARGE) + items_for(SODIUM)
+    tool = sa.ask_tool(c, items)
+    for item in ("hospice", "transfer", "against_advice"):
+        assert tool.run(question(f"cohort.exclusion.{item}", item=item)).startswith("QUEUED")
+    assert c.desk.asked == [] and [e["item"] for e in sa.queued(c)] == ["hospice", "transfer", "against_advice"]
+    assert tool.run(question("cohort.exclusion.hospice", item="hospice")).startswith("REJECTED")   # queued once
+    assert tool.run(question("cohort.exclusion.transfer", item="transfer",
+                             outcomes=("negative", "negative"))).startswith("REJECTED")       # an invalid question
+    assert len(c.desk.rejected) == 2
+    out = tool.run(question("cohort.inclusion.sodium_measured", item="lab_measured:sodium"))  # tier 1: asked now
+    assert out["answer"] == "Leave them out." and c.desk.remaining == 3
+    # a queued question covers its item, and its key, without counting as a question used
+    f = final(spec=[{"key": "cohort.exclusion.hospice", "value": "kept", "source": "default"}])
+    assert [i.id for i in sa.checklist_cover(c, f, items)[1]] == ["death_record", "lab_threshold:sodium"]
+    assert sa.coverage(c, f) == []
+    budget = final(not_asked=[{"key": "outcome.censoring", "reason": "question budget"}])
+    assert "only 1 of 4 questions are used" in sa.coverage(c, budget)[0]
+    # at the finish: two extras at most, in order; the third stays queued and covered
+    lines = sa.ask_queued(c)
+    assert len(lines) == 2 and lines[0].startswith("- [cohort.exclusion.hospice]") and "code decided" in lines[0]
+    assert [q.draft.key for q in c.desk.asked][1:] == ["cohort.exclusion.hospice", "cohort.exclusion.transfer"]
+    assert c.state.meta["catalogue_extra_asked"] == 2 and [e["item"] for e in sa.queued(c)] == ["against_advice"]
+    assert sa.ask_queued(c) == [] and c.desk.remaining == 1
+    assert "against_advice" not in [i.id for i in sa.checklist_cover(c, final(), items)[1]]
+
+
+def test_no_queued_question_is_asked_at_the_forced_final():
+    c, _ = make({"SingleAlignedFinalStep": [{"thought": "t", "action": "lookup_codes", "args": {"query": "x"}}],
+                 "SingleAlignedFinal": [{"spec": [], "config_yaml": "x", "summary": "s"}]})
+    assert not sa.forced_final(c)
+    c.caps = Caps(max_tool_steps=1)
+    res = c.llm.tool_loop("single", "s", "t", [sa.lookup_tool(c)], SingleAlignedFinal, max_steps=1,
+                          accept=lambda f: "forced" if sa.forced_final(c) else None)
+    assert res.stopped == "step_cap" and [s["observation"] for s in res.steps][-1] == "forced"
+
+
 # --------------------------------------------------------------------------- configs
 
 def test_code_checks_at_finish_are_shown_once():
@@ -286,9 +324,9 @@ def test_end_to_end_on_the_hf_task(tmp_path):
         {"thought": "run", "action": "run_config", "args": {"config_yaml": ref}},
         {"thought": "test", "action": "test_config", "args": {"config_yaml": ref, "patients": patients}},
         {"thought": "done", "action": "finish", "args": {}, "final": {"spec": spec, "config_yaml": ref, "summary": "s"}},
-        {"thought": "quote", "action": "finish", "args": {},
-         "final": {"spec": spec, "config_yaml": ref, "summary": "s", "settled": [
-             {"item": "readmission_definition", "quote": quote}]}},
+        *[{"thought": "quote", "action": "finish", "args": {},
+           "final": {"spec": spec, "config_yaml": ref, "summary": "s", "settled": [
+               {"item": "readmission_definition", "quote": quote}]}}] * 2,     # the queued answers, then accepted
     ]
     backend = FakeBackend(lambda system, prompt, schema: READM_AT_DISCHARGE if schema.get("title") == "ShapeOut"
                           else steps.pop(0))
@@ -297,10 +335,17 @@ def test_end_to_end_on_the_hf_task(tmp_path):
                        use_cache=False, tools_backend="local", run_dir=tmp_path / "run", backend=backend)
     assert state.status == "done" and state.stopped == "finish" and state.system == "single-aligned"
     assert state.final_config == ref and not steps
-    assert [q.draft.key for q in state.questions][1:] == [f"cohort.exclusion.{k}" for k in
-                                                          ("transfer", "hospice", "against_advice")]
+    # the three exclusions were queued; at the finish code asked two (the extras limit) in the slots left
+    assert [q.draft.key for q in state.questions] == ["outcome.boundary", "cohort.exclusion.transfer",
+                                                      "cohort.exclusion.hospice"]
     assert {k: f.decided_by for k, f in state.spec.fields.items() if k.startswith("cohort.exclusion.")} == {
-        "cohort.exclusion.transfer": "code", "cohort.exclusion.hospice": "code", "cohort.exclusion.against_advice": "code"}
+        "cohort.exclusion.transfer": "code", "cohort.exclusion.hospice": "code"}
+    trace = read_trace(tmp_path / "run")
+    assert [r["item"] for r in trace if r["kind"] == "catalogue_queued"] == ["transfer", "hospice", "against_advice"]
+    assert [(r["item"], r["extra"]) for r in trace if r["kind"] == "catalogue_asked"] == [("transfer", True),
+                                                                                          ("hospice", True)]
+    assert [r["items"] for r in trace if r["kind"] == "catalogue_queued_unasked"] == [["against_advice"]]
+    assert sa.QUEUED_NOTE in backend.calls[-1]["prompt"]
     assert state.meta["catalogue_settled"] == {"outcome.event": quote}
     assert state.meta["llm"]["cache_scope"] == "single-aligned" and "team_conventions" in state.meta["prompts"]
     assert prompts.load("team_conventions") in backend.calls[1]["system"]
@@ -308,3 +353,17 @@ def test_end_to_end_on_the_hf_task(tmp_path):
     rejected = backend.calls[-1]["prompt"]
     assert "checklist items not covered: readmission_definition (outcome.event)" in rejected
     assert [n.node for n in state.nodes] == ["shape", "single"]
+
+
+def test_the_batch_config_is_rev3_with_the_arm_beside_the_three_systems():
+    import yaml
+    from clinforma.paths import REPO_ROOT
+
+    def load(name):
+        return yaml.safe_load((REPO_ROOT / "experiments" / name).read_text())
+
+    mine, rev3 = load("single_aligned.yaml"), load("rev3.yaml")
+    assert mine["systems"] == ["single", "single-aligned", "fixed", "adaptive"] and rev3["systems"][0] == "single"
+    same = ("task_set", "runs", "workers", "llm", "caps", "tools")
+    assert {k: mine[k] for k in same} == {k: rev3[k] for k in same}
+    assert set(mine) == set(rev3) and mine["name"] == "heldout-single-aligned" and mine["runs"] == 1

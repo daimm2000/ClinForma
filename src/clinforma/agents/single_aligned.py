@@ -16,7 +16,10 @@ What is ported, and where the agent meets it:
   code lists the items that apply (``catalogue.applicable``) and renders them in the task. At finish every item must
   be asked about (under its key, or with ``item`` set), settled by a quote of the request that code finds
   (``settled``, ``catalogue.settles``), or set aside for 'question budget' once the question cap is used up; a reason
-  that no label depends on it is refused.
+  that no label depends on it is refused. The extra-question rule: a checklist question about a small group of stays
+  (tier 3: hospice, transfer, against-advice) is an extra draft, queued and asked only at the agent's finish if a
+  question slot remains, at most ``workflow.MAX_EXTRA_ASKED`` per run, as the team asks extras after every first
+  draft; it covers its item either way.
 - r3 P2: the no-preference keep rule (``workflow.apply_answer`` on every answer) and code's removal of a vacuous value
   bound (``workflow.settle_bounds``) on every config the agent tests and on its final config.
 - r3 P3: the window checks (``team_checks``: L1 strict, L2 and L3 advice) with the code-set lints, at finish, where
@@ -25,9 +28,9 @@ What is ported, and where the agent meets it:
 - r3 P4: the team conventions (prompts/team_conventions.md) in the agent's system prompt.
 
 Not ported: the specialist profiles and notes (the `single-notes` arm), and what only makes sense with several
-agents: the proposal fallback, the question tiers and queue across proposers, and the extra drafts beyond a
-proposer's first three (this agent asks directly, so its whole allowance is the shared question cap; its checklist
-questions count against it).
+agents: the proposal fallback, the question tiers and round-robin across proposers, and a proposer's limit of three
+first drafts (this agent asks directly, so its allowance is the shared question cap, and checklist questions count
+against it).
 """
 
 from __future__ import annotations
@@ -38,9 +41,8 @@ from pydantic import ValidationError
 
 from clinforma import prompts
 from clinforma.agents import catalogue, codesets, workflow
-from clinforma.agents.questions import NO_PREFERENCE
+from clinforma.agents.questions import NO_PREFERENCE, RejectedQuestion, coverage_problems, user_source_problems
 from clinforma.agents.schemas import QuestionDraft, ResolveOut, ShapeOut, SingleAlignedFinal, TeamQuestionDraft
-from clinforma.agents.single_agent import final_coverage
 from clinforma.agents.single_agent import task_prompt as plain_task_prompt
 from clinforma.agents.toolkit import (
     ASK_DOC,
@@ -69,9 +71,13 @@ ADVICE_NOTE = ("Code checked your config against the codes that implement the us
                "answer), against the demo data and at the trigger's minute. These checks are advice: a predicate that "
                "serves another field, such as a broader outcome or a stay end, may match other codes. If your config "
                "is right, finish again with it unchanged.")
+QUEUED_NOTE = ("Code asked your queued checklist questions, now that your other questions are done. The answers "
+               "decide these fields: change your spec and config where they need it (test again if the config "
+               "changes), and finish again.")
 ASK_ITEM_DOC = ('\nargs may also carry "item": the id of the checklist item the question answers (a question under an '
-                "item's key answers it too). An answer about a code set (`codes.<concept>`) comes back with the codes "
-                "that implement it.")
+                "item's key answers it too). A checklist question about hospice, transfer or against-advice discharges "
+                "is queued: code asks it when you finish, if a question slot remains. An answer about a code set "
+                "(`codes.<concept>`) comes back with the codes that implement it.")
 
 
 # ---------------------------------------------------------------------------
@@ -168,10 +174,10 @@ def checklist_cover(ctx: Context, final: SingleAlignedFinal,
                     items: list[catalogue.Item]) -> tuple[list[str], list[catalogue.Item], dict[str, str]]:
     """``catalogue.cover`` for one agent that asks directly. An item is covered by a question the user was asked
     with its mark or under its key (or a key that ``match_key`` maps to it, as ``workflow.catalogue_items`` reads the
-    asked keys), by a ``settled`` quote of the request that settles it, or by 'question budget' in ``not_asked`` once
-    the question cap is used up. Returns the errors, the uncovered items and the settling quote of each settled item."""
+    asked keys), by a queued extra draft (``queue_extra``), by a ``settled`` quote of the request that settles it, or
+    by 'question budget' in ``not_asked`` once the question cap is used up. Returns the errors, the uncovered items and the settling quote of each settled item."""
     asked = ctx.desk.asked_keys()
-    marked = set(asked_items(ctx))
+    marked = set(asked_items(ctx)) | {e["item"] for e in queued(ctx)}      # a queued extra draft covers its item
     quotes: dict[str, list[str]] = {}
     for s in final.settled:
         quotes.setdefault(s.item, []).append(s.quote)
@@ -205,6 +211,19 @@ def checklist_cover(ctx: Context, final: SingleAlignedFinal,
              "that no label depends on it is not accepted for a checklist item"], uncovered, settled)
 
 
+def coverage(ctx: Context, final: SingleAlignedFinal) -> list[str]:
+    """``single_agent.final_coverage``: every key settled with a usual definition was asked about or has a not_asked
+    reason, and 'question budget' holds only once the shared cap is used up. A key whose question is queued
+    (``queue_extra``) is covered by it, as a drafted question covers its key in the team; it does not count as a
+    question used."""
+    asked = ctx.desk.asked_keys()
+    waiting = {e["key"] for e in queued(ctx)}
+    must = [fv.key for fv in final.spec if fv.source == "default" and fv.key not in asked and fv.key not in waiting]
+    return user_source_problems(final.spec, set(asked)) + coverage_problems(
+        asked, final.not_asked, must, ctx.caps.max_questions,
+        ask_hint=f"ask the user with ask_user ({ctx.desk.remaining} questions left)")
+
+
 def _trace_checklist(ctx: Context, final: SingleAlignedFinal, items: list[catalogue.Item]) -> None:
     """The items the request settles (kept for the keep rule, as the team's) and those a final kept after the step
     cap leaves uncovered."""
@@ -220,6 +239,8 @@ def _trace_checklist(ctx: Context, final: SingleAlignedFinal, items: list[catalo
         ctx.trace.event("catalogue_settled", by=ROLE, items=[{"item": k, "quote": v} for k, v in settled.items()])
     if uncovered:
         ctx.trace.event("catalogue_uncovered", by=ROLE, items=[i.id for i in uncovered])
+    if queued(ctx):
+        ctx.trace.event("catalogue_queued_unasked", by=ROLE, items=[e["item"] for e in queued(ctx)])
 
 
 # ---------------------------------------------------------------------------
@@ -265,10 +286,97 @@ def resolve(ctx: Context, keys: list[str]) -> int:
     return n
 
 
-def ask_tool(ctx: Context, items: list[catalogue.Item]) -> Tool:
-    """ask_user with the team's rules after each answer: code writes the answer into the spec
+def _after_answer(ctx: Context, q: QuestionDraft, answer: str, item: str | None, extra: bool) -> dict:
+    """What code does with an answer, as the team's question round does: it writes the answer into the spec
     (``workflow.apply_answer``, with the no-preference keep rule), marks a checklist item asked, and has an answered
-    code set turned into codes, which come back with the answer."""
+    code set turned into codes. Returns what the agent is told."""
+    workflow.apply_answer(ctx, q.key, q.question, answer, ROLE, draft=q)
+    out: dict = {"answer": answer}
+    kept = ctx.state.meta.get("no_preference_kept", {}).get(q.key)
+    if answer.strip() == NO_PREFERENCE and kept is not None:
+        out["code decided"] = ("the user has no preference, so the usual default holds and the example patient "
+                               f"stays in the cohort: {kept}")
+    if item is not None:
+        with ctx.lock:
+            ctx.state.meta.setdefault("catalogue_asked_items", {})[item] = q.key
+        ctx.trace.event("catalogue_asked", by=ROLE, item=item, key=q.key, tier=workflow.question_tier(q.key),
+                        extra=extra)
+    if q.key in workflow.answered_code_keys(ctx):
+        try:
+            resolve(ctx, [q.key])
+        except LLMError as e:       # the answer still reaches the agent (the team's resolve has no answer to lose)
+            ctx.trace.event("resolve_failed", by=ROLE, key=q.key, error=str(e)[:500])
+        codes = workflow.resolved_codes(ctx).get(q.key)
+        if codes:
+            out["codes that implement the user's answer (use exactly these for this field)"] = codes
+    return out
+
+
+def is_extra(q: QuestionDraft, it: catalogue.Item | None) -> bool:
+    """A checklist question about a small group of stays (tier 3: hospice, transfer, against-advice discharges) is
+    an extra draft: the team asks such drafts only after every proposer's first drafts (``workflow.question_queue``,
+    ``first_draft_problems``), so this agent's are queued until it finishes."""
+    return it is not None and workflow.question_tier(q.key) == 3
+
+
+def queued(ctx: Context) -> list[dict]:
+    """Extra drafts not asked yet, in order: ``{"item", "key", "draft"}``."""
+    return ctx.state.meta.setdefault("catalogue_queued", [])
+
+
+def queue_extra(ctx: Context, q: QuestionDraft, it: catalogue.Item) -> str:
+    """Queue an extra draft (it covers its checklist item, as a drafted extra does in the team); a question the desk
+    would reject now is rejected the same way."""
+    errs = ctx.desk.problems(q)
+    if any(e["item"] == it.id for e in queued(ctx)):
+        errs.append(f"a question for checklist item {it.id} is already queued")
+    if errs:
+        reason = "; ".join(errs)
+        ctx.desk.rejected.append(RejectedQuestion(draft=q.model_dump(), asked_by=ROLE, reason=reason))
+        ctx.trace.event("question_rejected", asked_by=ROLE, key=q.key, question=q.question, reason=reason)
+        ctx.sync()
+        return f"REJECTED (not shown to the user, not counted): {reason}"
+    with ctx.lock:
+        queued(ctx).append({"item": it.id, "key": q.key, "draft": q.model_dump()})
+    ctx.trace.event("catalogue_queued", by=ROLE, item=it.id, key=q.key)
+    ctx.sync()
+    return (f"QUEUED (not asked yet, not counted): checklist item {it.id} is about a small group of stays. Code asks "
+            "it when you finish, only if a question slot remains after your other questions (at most "
+            f"{workflow.MAX_EXTRA_ASKED} such questions per task), and then gives you the answer. The queued question "
+            "covers its checklist item. Ask your other open decisions first.")
+
+
+def ask_queued(ctx: Context) -> list[str]:
+    """At the agent's finish, the queued extra drafts in order while a question slot remains, at most
+    ``workflow.MAX_EXTRA_ASKED`` per run (the team's limit, counted in ``state.meta`` as the team counts it).
+    Returns what the agent is told of each answer."""
+    lines = []
+    while (queued(ctx) and ctx.desk.remaining > 0
+           and ctx.state.meta.get("catalogue_extra_asked", 0) < workflow.MAX_EXTRA_ASKED):
+        with ctx.lock:
+            e = queued(ctx).pop(0)
+        q = QuestionDraft.model_validate(e["draft"])
+        answer, _err = ctx.desk.ask(q, ROLE)
+        if answer is None:          # asked meanwhile under its key: the desk traced why
+            continue
+        with ctx.lock:
+            ctx.state.meta["catalogue_extra_asked"] = ctx.state.meta.get("catalogue_extra_asked", 0) + 1
+        out = _after_answer(ctx, q, answer, e["item"], extra=True)
+        lines.append(f"- [{q.key}] {q.question}\n  " + "\n  ".join(f"{k}: {v}" for k, v in out.items()))
+    ctx.sync()
+    return lines
+
+
+def forced_final(ctx: Context) -> bool:
+    """True inside the tool loop's last call after the step cap (its reply schema is the final's own, not a step's):
+    code then asks no queued question, since the agent could not apply the answer."""
+    return any(r.get("kind") == "llm_call" and r.get("schema") == SingleAlignedFinal.__name__
+               for r in ctx.trace.records)
+
+
+def ask_tool(ctx: Context, items: list[catalogue.Item]) -> Tool:
+    """ask_user with the team's rules: a checklist question about a small group of stays is queued (``is_extra``);
+    any other is asked at once and its answer handled as the team's question round handles it (``_after_answer``)."""
     by_id = {i.id: i for i in items}
     by_key = {i.key: i for i in items}
 
@@ -279,29 +387,13 @@ def ask_tool(ctx: Context, items: list[catalogue.Item]) -> Tool:
             raise ToolArgError("invalid question:\n" + brief_error(e)) from None
         it = (by_id.get(d.item) if d.item else None) or by_key.get(d.key)
         q = QuestionDraft.model_validate(d.model_dump(exclude={"item"}))
+        if is_extra(q, it):
+            return queue_extra(ctx, q, it)
         answer, err = ctx.desk.ask(q, ROLE)
         ctx.sync()
         if err:
             return f"REJECTED (not shown to the user, not counted): {err}"
-        workflow.apply_answer(ctx, q.key, q.question, answer, ROLE, draft=q)
-        out: dict = {"answer": answer}
-        kept = ctx.state.meta.get("no_preference_kept", {}).get(q.key)
-        if answer.strip() == NO_PREFERENCE and kept is not None:
-            out["code decided"] = ("the user has no preference, so the usual default holds and the example patient "
-                                   f"stays in the cohort: {kept}")
-        if it is not None:
-            with ctx.lock:
-                ctx.state.meta.setdefault("catalogue_asked_items", {})[it.id] = q.key
-            ctx.trace.event("catalogue_asked", by=ROLE, item=it.id, key=q.key, tier=workflow.question_tier(q.key),
-                            extra=False)
-        if q.key in workflow.answered_code_keys(ctx):
-            try:
-                resolve(ctx, [q.key])
-            except LLMError as e:       # the answer still reaches the agent (the team's resolve has no answer to lose)
-                ctx.trace.event("resolve_failed", by=ROLE, key=q.key, error=str(e)[:500])
-            codes = workflow.resolved_codes(ctx).get(q.key)
-            if codes:
-                out["codes that implement the user's answer (use exactly these for this field)"] = codes
+        out = _after_answer(ctx, q, answer, it.id if it is not None else None, extra=False)
         out["questions_left"] = ctx.desk.remaining
         ctx.sync()
         return out
@@ -386,9 +478,12 @@ def run_single_aligned(ctx: Context) -> None:
         if not ctx.state.audit_reports:
             return ("run test_config on your test patients at least once before you finish (step 5); "
                     "the config was not recorded")
-        errs = final_coverage(ctx, final) + checklist_cover(ctx, final, items)[0]
+        errs = coverage(ctx, final) + checklist_cover(ctx, final, items)[0]
         if errs:
             return "; ".join(errs)
+        answers = [] if forced_final(ctx) else ask_queued(ctx)
+        if answers:
+            return QUEUED_NOTE + "\n" + "\n".join(answers)
         demo = run_on_demo(ctx, final.config_yaml, ROLE, "finish")
         ctx.sync()
         if not demo.get("ok"):
