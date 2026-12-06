@@ -768,6 +768,14 @@ departs from earlier project documents.
   also guided the final fixes, so fresh tasks are needed to confirm the results. The report keeps the full
   account (run 0 as the clean first look, every revision labelled post-hoc, and the unequal development effort of
   the single baseline and the multi-agent systems). Seen before this entry: the same aggregate outputs.
+- Dec 5, about 23:59, after rev3 was scored (Howie's request): an exploratory ablation, `single-aligned`: the
+  single agent with the general improvements that only fixed and adaptive had received in the revisions (answers
+  that name codes resolved into codes, the decision checklist and its coverage check, the keep rule and the
+  removal of vacuous bounds, the window checks, the team conventions), run once per evaluation task and scored on
+  full MIMIC-IV as the three systems are. It is post hoc and exploratory: it is not part of P or H1-H3, and the
+  confirmatory analysis is unchanged (single, fixed and adaptive replayed rev3 exactly). Result, run 0 on the
+  full data: 9 of 15 correct (single 8, fixed 10, adaptive 8; paired splits 2-1, 0-1 and 2-1, p = 1.0 each);
+  median tokens 307k against 212k, 171k and 156k, more than each other system in 12 or 13 of the 15 tasks.
 
 ## 17. Limits known in advance
 
