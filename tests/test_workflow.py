@@ -68,6 +68,8 @@ class Scripted:
             return {"criteria": []}
         if title == "CritiqueOut":  # r5: so its check finds nothing
             return {"checks": [], "findings": []}
+        if title == "ConfigReviewOut":  # r6 step B: the reviewers find nothing (own tests: tests/agents/test_config_review)
+            return {"issues": []}
         raise AssertionError(f"unexpected call {title} {role}")
 
 

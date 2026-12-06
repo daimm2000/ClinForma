@@ -31,6 +31,9 @@ from clinforma.agents.schemas import (
     AuditPatient,
     AuditReviewOut,
     Concept,
+    ConfigIssue,
+    ConfigReviewOut,
+    ConfigRevisionOut,
     CriteriaOut,
     CriterionWords,
     CritiqueFinding,
@@ -45,10 +48,10 @@ from clinforma.agents.schemas import (
     TeamQuestionDraft,
     TriageOut,
 )
-from clinforma.agents import catalogue, codesets, critique, grounding, team_checks
+from clinforma.agents import catalogue, codesets, config_review, critique, grounding, team_checks
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
-from clinforma.audit import AuditReport, run_audit
-from clinforma.llm import LLMValidationError
+from clinforma.audit import AuditReport, PatientResult, run_audit
+from clinforma.llm import BudgetExceeded, LLMValidationError
 from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus, TaskSpec, match_key
 from clinforma.tools.lookup_codes import known_codes
 
@@ -59,7 +62,8 @@ SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
 RESOLVE_STEPS = 6
 PROMPTS = ["team", "triage", "planner", "specialist", "resolve", "implementer", "implementer_fix", "auditor",
-           "auditor_review", "reviewer", "data_guide", "aces_guide", "criteria", "critique", "revise"]
+           "auditor_review", "reviewer", "data_guide", "aces_guide", "criteria", "critique", "revise", "config_review",
+           "implementer_review"]
 PLANNER_DOMAIN = "the cohort structure and timing, and the criteria that are not tied to a clinical concept"
 
 
@@ -1217,6 +1221,148 @@ def critique_round(ctx: Context, profiles: dict[str, Profile]) -> None:
              f"{len(revised)} fields revised, {len(kept)} kept, {n_asked} asked", seconds=time.perf_counter() - t0)
 
 
+# ---------------------------------------------------------------------------
+# r6 step B: two independent reviews of the final config, then one revision the implementer judges (adaptive graph
+# only; agents/config_review.py, after the teammate's B2 design)
+# ---------------------------------------------------------------------------
+
+REVIEW_CONFIG = True  # r6 step B, adaptive graph only
+
+
+def review_sources(ctx: Context) -> dict[str, list[str]]:
+    """The texts a reviewer may quote, by source name (``config_review.SOURCES``)."""
+    return {"request": [ctx.state.request], "answer": _answers(ctx), "spec": [render_spec(ctx)],
+            "conventions": [prompts.load("team_conventions")],
+            "guide": [prompts.load("aces_guide"), prompts.load("data_guide")]}
+
+
+def _audit_summary(rep: AuditReport, patients: list[AuditPatient]) -> str:
+    lines = [f"The config passes {rep.n_passed} of the auditor's {rep.n_patients} test patients:"]
+    for r in rep.results:
+        lines.append(f"- {'pass' if r.passed else 'FAIL'} ({', '.join(r.probes) or '-'}): {patients[r.index].note}")
+    return "\n".join(lines)
+
+
+def _demo_counts(ctx: Context, config: str) -> str:
+    demo = next((cv.demo for cv in reversed(ctx.state.configs) if cv.yaml == config and cv.demo), None) or {}
+    if not demo.get("ok"):
+        return "(not recorded)"
+    return (f"{demo.get('rows')} rows, {demo.get('positive')} positive, {demo.get('patients')} patients "
+            "(counts only; no rows are shown)")
+
+
+def node_config_review(ctx: Context, lens: str, config: str, patients: list[AuditPatient],
+                       rep: AuditReport) -> ConfigReviewOut:
+    """One reviewer, one lens (``config_review.LENSES``). Code checks each issue's quote against the source it names
+    and its patient's codes; after the retries, the issues that pass both are kept (none if the reply never
+    parsed)."""
+    title, text = config_review.LENSES[lens]
+    kc = known_codes()
+    srcs = review_sources(ctx)
+
+    def check(o: ConfigReviewOut) -> None:
+        _raise(config_review.quote_problems(o.issues, srcs) + config_review.code_problems(o.issues, kc))
+
+    def keep_valid(o: ConfigReviewOut, error: str) -> ConfigReviewOut:
+        return ConfigReviewOut(issues=config_review.valid_issues(o.issues, srcs, kc))
+
+    system = sys_prompt("config_review", repl={"{lens_title}": title, "{lens}": text})
+    prompt = (base_prompt(ctx, "Spec") + f"\n\n# The team's config\n```yaml\n{config.strip()}\n```"
+              + f"\n\n# The config on the demo data\n{_demo_counts(ctx, config)}"
+              + f"\n\n# The auditor's test patients\n{_audit_summary(rep, patients)}")
+    try:
+        return ctx.llm.structured(config_review.ROLE[lens], system, prompt, ConfigReviewOut, check=check,
+                                  fallback=keep_valid)
+    except LLMValidationError as e:  # a review that never parsed does not erase the config (as in B2)
+        ctx.trace.event("config_review_unavailable", lens=lens, error=str(e)[:500])
+        return ConfigReviewOut(issues=[])
+
+
+def _issues_text(shown: list[tuple[str, ConfigIssue, PatientResult]]) -> str:
+    parts = []
+    for n, (lens, iss, res) in enumerate(shown, 1):
+        produced = [tuple(r) for r in res.actual]
+        parts.append(f"# Issue {n} (reviewer: {config_review.LENSES[lens][0]})\n{iss.issue}\n"
+                     f"  source: {iss.source}; quote: \"{iss.quote}\"\n  proposed action: {iss.proposed_action}\n"
+                     + patient_text(n, iss.patient, produced).replace(f"## Patient #{n}", "  patient", 1))
+    return "\n\n".join(parts)
+
+
+def node_config_revise(ctx: Context, config: str, shown: list[tuple[str, ConfigIssue, PatientResult]]
+                       ) -> ConfigRevisionOut:
+    def check(o: ConfigRevisionOut) -> None:
+        got = sorted(d.issue for d in o.decisions)
+        if got != list(range(1, len(shown) + 1)):
+            _raise([f"give exactly one decision for each issue 1-{len(shown)}"])
+
+    prompt = (base_prompt(ctx, "Spec") + f"\n\n# Your current config\n```yaml\n{config.strip()}\n```\n\n"
+              + _issues_text(shown))
+    return ctx.llm.structured("implementer", sys_prompt("implementer_review"), prompt, ConfigRevisionOut, check=check)
+
+
+def config_review_round(ctx: Context, config: str, patients: list[AuditPatient],
+                        rep: AuditReport) -> tuple[str, AuditReport]:
+    """r6 step B (adaptive graph only): two reviewers, in parallel and independently, each return at most three
+    issues with a quote and a patient; code runs the current config on each patient and keeps the issues it shows
+    (``config_review.classify``); the implementer judges them and revises once; code keeps the revision only if
+    ``config_review.gate_problems`` finds nothing, and then records its audit. Returns the config and its audit."""
+    if not REVIEW_CONFIG or ctx.state.system != "adaptive" or not rep.ok or not patients:
+        return config, rep
+    t0 = time.perf_counter()
+    summary = "no issue shown"
+    try:
+        with ThreadPoolExecutor(max_workers=len(config_review.LENSES)) as ex:
+            futs = {lens: ex.submit(node_config_review, ctx, lens, config, patients, rep)
+                    for lens in config_review.LENSES}
+            outs = {lens: f.result() for lens, f in futs.items()}
+        shown: list[tuple[str, ConfigIssue, PatientResult]] = []
+        record = []
+        for lens, out in outs.items():
+            for iss in out.issues:
+                r = run_audit(config, [iss.patient], ctx.tools, base_id=config_review.REVIEW_ID_BASE)
+                verdict = config_review.classify(r)
+                record.append({"lens": lens, "verdict": verdict, **iss.model_dump(exclude={"patient"}),
+                               "error": r.error})
+                if verdict == "shown":
+                    shown.append((lens, iss, r.results[0]))
+        ctx.trace.event("config_review", by="reviewers", issues=record,
+                        raised={lens: len(o.issues) for lens, o in outs.items()}, shown=len(shown))
+        ctx.sync()
+        if not shown:
+            summary = f"{len(record)} issues raised, none shown on its patient"
+            return config, rep
+        rev = node_config_revise(ctx, config, shown)
+        applied = [shown[d.issue - 1] for d in rev.decisions if d.decision == "applied"]
+        decisions = [d.model_dump() for d in rev.decisions]
+        if not applied or rev.config_yaml.strip() == config.strip():
+            ctx.trace.event("config_revision", by="implementer", decisions=decisions, kept=False,
+                            problems=["no issue applied" if not applied else "the config is unchanged"])
+            ctx.sync()
+            summary = f"{len(shown)} issues shown, none applied"
+            return config, rep
+        demo = run_on_demo(ctx, rev.config_yaml, "implementer", "revision after the config review")
+        after = fixed = None
+        if demo.get("ok"):
+            after = run_audit(rev.config_yaml, patients, ctx.tools)
+            fixed = run_audit(rev.config_yaml, [iss.patient for _, iss, _ in applied], ctx.tools,
+                              base_id=config_review.REVIEW_ID_BASE)
+        problems = config_review.gate_problems(rep, after, fixed, bool(demo.get("ok")))
+        ctx.trace.event("config_revision", by="implementer", decisions=decisions, kept=not problems,
+                        problems=problems, notes=rev.notes, version=len(ctx.state.configs))
+        ctx.sync()
+        if problems:
+            summary = f"{len(shown)} issues shown, {len(applied)} applied; revision refused by code"
+            return config, rep
+        summary = f"{len(shown)} issues shown, {len(applied)} applied; revision kept"
+        return rev.config_yaml, audit_round(ctx, rev.config_yaml, patients)
+    except BudgetExceeded as e:  # the token cap: the config as the audit left it stands
+        ctx.trace.event("config_review_budget", error=str(e)[:500])
+        summary = "stopped at the token cap"
+        return config, rep
+    finally:
+        ctx.node("config review", summary, seconds=time.perf_counter() - t0)
+
+
 REVIEW_SPEC = False  # r5's review of the spec against the request's words; off from r6: on heldout-rev5 it raised
 # findings in 2 of 15 runs, changed no run's status, and raised adaptive's median tokens from 156k to 177k
 
@@ -1232,7 +1378,7 @@ def run_adaptive(ctx: Context) -> None:
     revised: set[int] = set()
     for rnd in range(1, ctx.caps.max_repair_rounds + 1):
         if rep.all_passed:
-            return _finish(ctx, config, "audit_pass")
+            break
         if not rep.ok:  # the config broke on the patients: treat as a config bug
             config = node_implement(ctx, f"The config fails on the test patients: {rep.error}", config)
             ctx.state.repair_rounds = rnd
@@ -1311,6 +1457,7 @@ def run_adaptive(ctx: Context) -> None:
                  + (f", {len(opened)} patients left open (no answer from the user)" if opened else ""),
                  seconds=time.perf_counter() - t0)
         rep = audit_round(ctx, config, patients)
+    config, rep = config_review_round(ctx, config, patients, rep)  # r6 step B
     _finish(ctx, config, "audit_pass" if rep.all_passed else "repair_cap")
 
 

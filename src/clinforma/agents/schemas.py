@@ -439,3 +439,48 @@ class AuditPatientR5(AuditPatient):
 class AuditorOutR5(BaseModel):
     model_config = ConfigDict(extra="forbid")
     patients: list[AuditPatientR5] = Field(min_length=4, max_length=16)
+
+
+# ---------------------------------------------------------------------------
+# r6 step B: two independent reviews of the final config and one revision the implementer judges (adaptive graph
+# only; agents/config_review.py), after the B2 design of the teammate's SQL_multiagent.
+# ---------------------------------------------------------------------------
+
+ReviewSource = Literal["request", "answer", "spec", "conventions", "guide"]
+
+
+class ConfigIssue(BaseModel):
+    """A defect a reviewer can show: a synthetic patient on whom the current config gives other rows than words of
+    a citable source imply."""
+    model_config = ConfigDict(extra="forbid")
+    issue: str = Field(description="Why the CURRENT config gives the patient other rows than the quoted words imply")
+    source: ReviewSource = Field(description="Where the quote is: request, answer (a user's answer), spec, "
+                                             "conventions (the team conventions) or guide (the ACES and data "
+                                             "references)")
+    quote: str = Field(description="Words of that source that the current config violates, copied exactly "
+                                   "(at least three words)")
+    proposed_action: str = Field(description="The change to the config, in one sentence (no YAML)")
+    patient: AuditPatient = Field(description="A short synthetic patient on whom the current config and the quoted "
+                                              "words disagree; `expected`: the rows the quoted words imply")
+
+
+class ConfigReviewOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issues: list[ConfigIssue] = Field(default_factory=list, max_length=3,
+                                      description="At most three demonstrated defects, the most consequential "
+                                                  "first; [] if the config follows its sources")
+
+
+class IssueDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue: int = Field(description="The issue's number")
+    decision: Literal["applied", "rejected"]
+    reason: str = Field(description="One sentence: the words that require the change, or why the issue does not hold")
+
+
+class ConfigRevisionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decisions: list[IssueDecision] = Field(description="One decision per issue")
+    config_yaml: str = Field(description="The complete ACES task config: revised for the applied issues only, or "
+                                         "unchanged when every issue is rejected")
+    notes: str = Field(default="", description="What changed and why")
