@@ -285,3 +285,39 @@ class ReviewIssue(BaseModel):
 class ReviewOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
     issues: list[ReviewIssue] = Field(default_factory=list, description="Concrete problems; [] if none")
+
+
+# ---------------------------------------------------------------------------
+# The `single-aligned` ablation arm (agents/single_aligned.py): the single agent with the multi-agent systems'
+# general improvements. The plain single agent's schemas above are unchanged (tests/test_single_unchanged.py).
+# ---------------------------------------------------------------------------
+
+class ShapeConcept(BaseModel):
+    """A triage concept without an owner: the single agent owns every field."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=NAME_RE, description="lower_snake_case; becomes codes.<name>")
+    description: str
+    role: Literal["trigger", "inclusion", "exclusion", "outcome"]
+
+
+class ShapeOut(BaseModel):
+    """The request's shape, tagged as triage tags it (TriageOut's shape fields); code picks the decision catalogue's
+    items from it (agents/catalogue.py)."""
+    model_config = ConfigDict(extra="forbid")
+    concepts: list[ShapeConcept] = Field(default_factory=list)
+    outcome_kind: Literal["death", "readmission", "death_or_readmission", "lab", "other"] = Field(
+        description=TriageOut.model_fields["outcome_kind"].description)
+    predicts_at_discharge: bool = Field(description=TriageOut.model_fields["predicts_at_discharge"].description)
+    lab_value_concepts: list[str] = Field(description=TriageOut.model_fields["lab_value_concepts"].description)
+
+
+class SingleAlignedFinal(SingleAgentFinal):
+    """What the single agent of the `single-aligned` arm returns: the plain single agent's final, plus the checklist
+    items the request settles (as a proposer's ``settled``) and the code checks it keeps (as the implementer's
+    ``kept``)."""
+    settled: list[SettledItem] = Field(default_factory=list,
+                                       description="Checklist items that the request's own words settle, each with "
+                                                   "those words")
+    kept: list[KeptCheck] = Field(default_factory=list,
+                                  description="Code checks of your config that you leave as they are, each with the "
+                                              "words of the request or of an answer that require it")

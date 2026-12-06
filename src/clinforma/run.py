@@ -2,6 +2,7 @@
 
     python -m clinforma.run --system single --task eval/tasks/dev/hf_readmission_30d
     python -m clinforma.run --system adaptive --request "Predict 30-day readmission ..."   # you answer questions
+    python -m clinforma.run --system single-aligned --task eval/tasks/dev/hf_readmission_30d   # the ablation arm
 
 With ``--task``, questions go to the simulated user and the run is scored. Traces and the final state
 are written to ``results/runs/<run_id>/``.
@@ -56,7 +57,9 @@ def progress_printer(rec: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.run", description=__doc__.splitlines()[0])
-    ap.add_argument("--system", choices=SYSTEMS, required=True)
+    ap.add_argument("--system", choices=SYSTEMS, required=True,
+                    help="single, fixed or adaptive (the compared systems), or single-aligned (an ablation: the "
+                         "single agent with the multi-agent systems' general improvements)")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--task", help="task folder (eval/tasks/dev/<id>)")
     src.add_argument("--request", help="a request typed by a person (questions are asked at the terminal)")

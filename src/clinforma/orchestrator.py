@@ -34,8 +34,12 @@ def _policies() -> dict[str, tuple[Callable[[Context], None], list[str]]]:
         from clinforma.agents import workflow
     except ImportError:  # M8
         return pol
+    from clinforma.agents import single_aligned
+
     pol["fixed"] = (workflow.run_fixed, workflow.all_prompt_names())
     pol["adaptive"] = (workflow.run_adaptive, workflow.all_prompt_names())
+    # the ablation arm: the single agent with the multi-agent systems' general improvements (its own cache scope)
+    pol["single-aligned"] = (single_aligned.run_single_aligned, single_aligned.PROMPTS)
     return pol
 
 

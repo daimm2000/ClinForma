@@ -17,7 +17,14 @@ from clinforma.agents.schemas import AuditPatient
 from clinforma.audit import AuditReport
 from clinforma.spec import TaskSpec
 
-SYSTEMS = ("single", "fixed", "adaptive")
+SYSTEMS = ("single", "fixed", "adaptive", "single-aligned")
+# The single-agent systems: the proposal's baseline and the ablation arm with the multi-agent systems' general
+# improvements (agents/single_aligned.py). They test their own config (no auditor) and ask through one tool loop.
+SINGLE_AGENT_SYSTEMS = ("single", "single-aligned")
+
+
+def is_single_agent(system: str | None) -> bool:
+    return system in SINGLE_AGENT_SYSTEMS
 
 
 DEFAULT_TOKEN_CAP = 600_000  # set after M7 (single agent: 94k-134k tokens per dev run); see PROGRESS.md Decisions
