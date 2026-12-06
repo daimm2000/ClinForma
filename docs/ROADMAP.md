@@ -378,11 +378,11 @@ between `main` and `eval-int`, and the plan.
 - Saved development rows reproduced; one live development batch and W3 passed on this code.
 
 **G2, before the talk.** Input: `confirm --interim` output and the slide text.
-- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-full` and the
-  version folders given with `--version`.
-- The slides say: one run per task; run 0 is the frozen systems' first look, and every revision is labelled
-  post-hoc. Verdict words are those of plan §14 as amended (§16, Dec 5, 21:00). The number of tasks that count
-  is shown.
+- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-rev3-full` (no
+  `--version`; Howie's decision of Dec 5: the talk shows the final systems only).
+- The slides say: one run per task; the closing slide's limits keep the clause that the tasks also guided the
+  final fixes, so fresh tasks are needed. Verdict words are those of plan §14 as amended (§16, Dec 5, 21:00 and
+  22:00). The number of tasks is shown.
 - No development number, no demo-based correctness.
 
 **G3, before submission.** Input: the outputs of `confirm` and `describe` on the locked batch, and the

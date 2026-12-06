@@ -22,49 +22,30 @@
     "correctness",
     "questions-cost",
     "auditor",
-    "takeaways",
-    "claims-run0",
-    "claims-rev3",
-    "revisions",
-    "systems",
-    "design",
-    "limitations",
-    "cases",
-    "use",
-    "demo",
-    "decisions",
-    "gap"
+    "takeaways"
   ],
   "sections": {
     "problem": {
-      "description": "Problem: one request leaves label-changing decisions open, and a config can run and still encode the wrong task.",
+      "description": "Why a one-sentence request is not yet a prediction task, and the question and hypotheses we test.",
       "start": "cover"
     },
     "contributions": {
-      "description": "Contributions: agents propose and code decides; then the live demo.",
+      "description": "How ClinForma turns a request into a tested ACES config, followed by the live demo.",
       "start": "architecture"
     },
     "evaluation": {
-      "description": "Evaluation: held-out correctness, questions and cost, the auditor, limits and takeaways.",
+      "description": "How we compared the three systems, what we found, and the limits of the results.",
       "start": "evaluation"
-    },
-    "backup": {
-      "description": "Backup slides for questions, not presented.",
-      "start": "claims-run0"
     }
   },
   "faces": {
-    "space-grotesk": {
-      "family": "Space Grotesk",
-      "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&display=swap"
+    "newsreader": {
+      "family": "Newsreader",
+      "href": "https://fonts.googleapis.com/css2?family=Newsreader:wght@400..700&display=swap"
     },
     "inter": {
       "family": "Inter",
-      "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
-    },
-    "jetbrains-mono": {
-      "family": "JetBrains Mono",
-      "href": "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap"
+      "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap"
     }
   },
   "designSystems": []

@@ -1,20 +1,31 @@
-<section id="auditor" data-transition="fade" style="gap:24px">
-<div class="head">
-<p class="eyebrow">03 · EVALUATION · REV 3, POST-HOC · ONE RUN PER TASK</p>
-<h2>The auditor at work</h2>
-</div>
-<p class="small-ink">Fixed workflow and adaptive graph. The config before the audit is what the run would have returned without an auditor.</p>
+<section id="auditor" data-transition="fade">
+<h2>Auditor and Error Analysis</h2>
+<div class="body cols" style="gap:48px">
+<div class="col-main">
 <div class="steps">
-<div class="card step"><p class="label">BEFORE THE AUDIT</p><p class="step-val"><span data-fill="rev3:h1.before.rbw">11</span></p><p class="step-text">of <span data-fill="rev3:h1.runs">30</span> runs ran but were wrong; correct <span data-fill="rev3:h1.before.correct">19</span>, failed <span data-fill="rev3:h1.before.failed">0</span>.</p></div>
+<div class="step"><p class="label">Before the audit</p><p class="step-val"><span data-fill="h1.before.rbw">11</span></p><p class="step-text">of <span data-fill="h1.runs">30</span> runs ran but were wrong; <span data-fill="h1.before.correct">19</span> correct, <span data-fill="h1.before.failed">0</span> failed.</p></div>
 <div class="step-gap"><x-connector class="arrow" style="width:48px"></x-connector></div>
-<div class="card step"><p class="label">AFTER THE AUDIT</p><p class="step-val"><span data-fill="rev3:h1.after.rbw">12</span></p><p class="step-text">ran but were wrong; correct <span data-fill="rev3:h1.after.correct">18</span>, failed <span data-fill="rev3:h1.after.failed">0</span>. Repaired <span data-fill="rev3:gate.repaired">0 of 11</span> runs that were wrong before the audit; regressed <span data-fill="rev3:gate.regressed">1 of 19</span> that were correct.</p></div>
-<div class="step-gap"></div>
-<div class="card step"><p class="label">RUN 0, FROZEN</p><p class="step-text">Ran but wrong: <span data-fill="h1.before.rbw">25</span> before the audit and <span data-fill="h1.after.rbw">25</span> after it, of <span data-fill="h1.runs">30</span> runs. Repaired <span data-fill="gate.repaired">0 of 25</span>; regressed <span data-fill="gate.regressed">0 of 5</span>.</p></div>
+<div class="step"><p class="label">After the audit</p><p class="step-val"><span data-fill="h1.after.rbw">12</span></p><p class="step-text">ran but were wrong; <span data-fill="h1.after.correct">18</span> correct, <span data-fill="h1.after.failed">0</span> failed.</p></div>
 </div>
-<p class="small-ink"><b>H1:</b> <span data-fill="rev3:say.H1">runs but wrong 11 before the audit and 12 after it, of 30 fixed and adaptive runs; −3 points (95% interval −10 to +4), split 0–1; 1 task with a difference, fewer than 6 cannot be tested</span>.</p>
-<p class="small"><b>Why the wrong runs are wrong:</b> <span data-fill="rev3:errors.systems">single 7: no must-ask answer received 6, other hidden rows differ 1 · fixed 5: rows differ only on full MIMIC-IV 2, no must-ask answer received 1, other hidden rows differ 1, settled decision wrong 1 · adaptive 7: rows differ only on full MIMIC-IV 5, no must-ask answer received 1, settled decision wrong 1</span>. Wrong final configs that passed the audit: <span data-fill="rev3:gate.passed">12 of 12</span>.</p>
-<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>The auditor tests every config on synthetic patients that it wrote from the request and the user’s answers before it saw the config. The config a run first submitted to the audit is what the same run would have returned without an auditor, so before against after is the ablation of the auditor, at no extra cost.
+<p class="lede">Repaired <span data-fill="gate.repaired">0 of 11</span>; regressed <span data-fill="gate.regressed">1 of 19</span>.</p>
+<p class="small">Fixed workflow and adaptive graph together. The config before the audit is what a run would return without an auditor.</p>
+<p class="text"><b>H1:</b> <span data-fill="say.H1">runs but wrong 11 before the audit and 12 after it, of 30 fixed and adaptive runs; −3 points (95% interval −10 to +4), split 0–1; 1 task with a difference, fewer than 6 cannot be tested</span>.</p>
+</div>
+<div class="col-side">
+<p class="label">Why the wrong runs are wrong</p>
+<table class="tbl" data-fill="table.errors" style="table-layout:fixed">
+<tr class="tbl-hd"><th style="width:52%; padding:8px">Why the run is wrong</th><th style="width:16%; padding:8px; text-align:right">Single</th><th style="width:16%; padding:8px; text-align:right">Fixed</th><th style="width:16%; padding:8px; text-align:right">Adaptive</th></tr>
+<tr><td class="rowh" style="padding:8px">No must-ask answer received</td><td style="padding:8px; text-align:right">6</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">1</td></tr>
+<tr><td class="rowh" style="padding:8px">Differs only on full MIMIC-IV</td><td style="padding:8px; text-align:right">0</td><td style="padding:8px; text-align:right">2</td><td style="padding:8px; text-align:right">5</td></tr>
+<tr><td class="rowh" style="padding:8px">Settled decision wrong</td><td style="padding:8px; text-align:right">0</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">1</td></tr>
+<tr><td class="rowh" style="padding:8px">Other hidden rows differ</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">0</td></tr>
+<tr><td class="rowh" style="padding:8px">All wrong runs</td><td style="padding:8px; text-align:right">7</td><td style="padding:8px; text-align:right">5</td><td style="padding:8px; text-align:right">7</td></tr>
+</table>
+<p class="small">Wrong final configs that passed every audit patient: <span data-fill="gate.passed">12 of 12</span></p>
+</div>
+</div>
+<div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
+<aside>The auditor tests each config on synthetic patients it wrote from the request and the user’s answers, before it saw the config. The config a run first sent to the audit is what it would have returned without an auditor, so before against after measures the auditor at no extra cost. On these tasks the audit did not help: of 30 multi-agent runs, 11 were wrong before the audit and 12 after it. It repaired none of the 11 and broke one correct run, so H1 cannot be tested on these runs.
 
-On the held-out tasks the audit repaired no run, in run 0 or after revision 3, and after revision 3 it broke one, so H1 cannot be tested on these runs. The last line says why: most of the multi-agent systems’ wrong configs pass every audit patient and every hidden boundary patient, and their rows differ only on full MIMIC-IV, which no agent can see. The single agent’s wrong runs are different: they are questions it did not ask. An audit can only catch what its patients test.</aside>
+The table shows why. All 12 wrong final configs passed every audit patient. Most wrong multi-agent runs differ only on full MIMIC-IV: they give the expected rows on every hidden patient too, and differ only on data no agent sees. The single agent’s wrong runs are different: six of its seven are decisions it never got an answer for. An audit can only catch what its patients test.</aside>
 </section>

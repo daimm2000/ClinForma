@@ -761,6 +761,13 @@ departs from earlier project documents.
   after run 0"); none is called a held-out result. The talk shows no held-out case (the live demo, on a
   development task, is its case); the case rules of §13 apply to the report. Seen before this entry: the
   aggregate outputs of `confirm --interim`, `describe` and `errors` on the four folders.
+- Dec 5, about 22:00 (Howie's decision; supersedes the previous entry where they differ): the talk shows the
+  final systems (r3) only. Every number on the slides comes from `results/eval/heldout-rev3-full`, one run per
+  task, worded as the previous entry says; run 0, the revisions and the trend are not on the slides, and the
+  slides call the tasks "evaluation tasks", not held-out. The closing slide's limits keep one clause: the tasks
+  also guided the final fixes, so fresh tasks are needed to confirm the results. The report keeps the full
+  account (run 0 as the clean first look, every revision labelled post-hoc, and the unequal development effort of
+  the single baseline and the multi-agent systems). Seen before this entry: the same aggregate outputs.
 
 ## 17. Limits known in advance
 

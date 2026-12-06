@@ -1,34 +1,31 @@
-<section id="question" data-transition="fade" style="gap:24px">
-<div class="head">
-<p class="eyebrow">01 · PROBLEM</p>
-<h2>The gap, our question and hypotheses</h2>
+<section id="question" data-transition="fade">
+<h2>Research Question and Hypotheses</h2>
+<div class="body" style="gap:24px">
+<div class="cols">
+<div class="col" style="width:600px; flex:none; gap:10px">
+<p class="label">Related work</p>
+<div class="rw" style="margin-top:2px"><p class="rw-text"><b>ACES</b> runs a task config on MEDS data; someone still has to write the config</p></div>
+<div class="rw"><p class="rw-text"><b>ClinQueryAgent</b> turns population-health questions into database queries</p></div>
+<div class="rw"><p class="rw-text"><b>SCARE</b> finds that spotting ambiguous EHR questions is still hard for current models</p></div>
+<div class="rw"><p class="rw-text"><b>Language models</b> read clinical language and know the codes, but fill gaps silently</p></div>
+<p class="lede" style="margin-top:14px">What is missing is a check that a config encodes the intended task, not only that it runs.</p>
 </div>
-<div class="split" style="gap:56px">
-<div class="gap-col">
-<p class="label">WHAT CURRENT TOOLS LEAVE OUT</p>
-<p class="claim">A config can run without errors and still encode the wrong task.</p>
-<div class="prior-row"><p class="prior-n">ACES</p><p class="prior-t">runs a task config on MEDS data; someone still has to write it</p></div>
-<div class="prior-row"><p class="prior-n">ClinQueryAgent</p><p class="prior-t">turns population-health questions into database queries</p></div>
-<div class="prior-row"><p class="prior-n">SCARE</p><p class="prior-t">spotting and fixing ambiguous EHR questions is still hard for current models</p></div>
-<div class="prior-row"><p class="prior-n">Language models</p><p class="prior-t">read clinical language and know the codes, but guess silently</p></div>
-</div>
-<div class="rq-col">
-<p class="label">RESEARCH QUESTION</p>
-<p class="rq-text">Does selectively involving the relevant specialty agents make turning clinical requests into executable EHR tasks more correct and more efficient?</p>
-<p class="label">FOUR CLAIMS, FIXED BEFORE ANY HELD-OUT RUN</p>
-<div class="hyp-row"><p class="hyp-id">P</p><p class="hyp-text" style="font-size:24px">Primary: the adaptive graph is correct more often than the single agent.</p></div>
-<div class="hyp-row"><p class="hyp-id">H1</p><p class="hyp-text" style="font-size:24px">The independent auditor lowers the runs-but-wrong rate.</p></div>
-<div class="hyp-row"><p class="hyp-id">H2</p><p class="hyp-text" style="font-size:24px">Both multi-agent systems receive more must-ask answers (key-matched) than the single agent.</p></div>
-<div class="hyp-row"><p class="hyp-id">H3</p><p class="hyp-text" style="font-size:24px">The adaptive graph uses fewer tokens than the fixed workflow and is not worse in correctness by 20 points or more.</p></div>
+<div class="col" style="flex:1; gap:10px">
+<p class="label">Research question</p>
+<h3 class="rq">Does selectively involving relevant specialty agents improve the correctness and efficiency of translating clinical research requests into executable EHR tasks?</h3>
+<p class="label" style="margin-top:22px">Hypotheses</p>
+<div class="hyp"><p class="hyp-id">P (primary)</p><p class="hyp-text">The adaptive graph is correct more often than the single agent.</p></div>
+<div class="hyp"><p class="hyp-id">H1</p><p class="hyp-text">The independent auditor lowers the share of configs that run but are wrong.</p></div>
+<div class="hyp"><p class="hyp-id">H2</p><p class="hyp-text">Both multi-agent systems receive more must-ask answers than the single agent.</p></div>
+<div class="hyp"><p class="hyp-id">H3</p><p class="hyp-text">The adaptive graph uses fewer tokens than the fixed workflow and is at most 20 points less correct.</p></div>
 </div>
 </div>
-<p class="scope"><b>Users:</b> researchers who build labelled cohorts · <b>Scope:</b> the systems see the 100-patient MIMIC-IV demo; runs are scored on full MIMIC-IV 3.1; ACES configs, one model, no fine-tuning · <b>Fair test:</b> same model, tools and caps; <span data-fill="tasks.total">15</span> held-out tasks frozen in advance</p>
-<div class="foot"><p class="foot-text">ClinForma · Problem</p><p class="foot-text pn"></p></div>
-<aside>Execution is not the missing piece. ACES already runs a task config, but someone has to write it. ClinQueryAgent turns population-health questions into database queries. SCARE shows that spotting ambiguous EHR questions is still hard for current models. Language models fit this job, because they read clinical language and know the coding systems, but they guess silently. So ClinForma pairs them with code that checks, and with questions to the user.
+<p class="small"><b>Users:</b> researchers who build labelled cohorts. <b>Scope:</b> ACES configs over MEDS data; the agents see only the 100-patient public MIMIC-IV demo; one model; no fine-tuning.</p>
+</div>
+<div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
+<aside>Tools exist for parts of this. ACES runs a task config on MEDS data, but someone still has to write the config. ClinQueryAgent turns population-health questions into database queries. SCARE finds that spotting ambiguous EHR questions is still hard for current models. Language models read clinical language and know the coding systems, so they fit the job, but they fill gaps silently. What is missing is a check that a config encodes the intended task, not only that it runs.
 
-Our research question, from the proposal: does selectively involving the relevant specialty agents make this translation more correct and more efficient?
+Our research question, from the proposal: does selectively involving relevant specialty agents improve the correctness and efficiency of this translation? We test four hypotheses. The primary comparison, P, is the adaptive graph against a single agent: is it correct more often? H1: the independent auditor reduces configs that run but are wrong. H2: both multi-agent systems get more answers to the questions a task requires. H3: the adaptive graph uses fewer tokens than the fixed workflow and stays within 20 points of its correctness.
 
-We fixed four claims before any held-out run. The primary claim, P: the adaptive graph is correct more often than the single agent; that is the comparison with the baseline. H1: the independent auditor lowers the rate of configs that run but are wrong. H2: both multi-agent systems receive more must-ask answers, key-matched, than the single agent: answers to the decisions a task leaves open. H3: the adaptive graph uses fewer tokens than the fixed workflow and is not worse in correctness by 20 points or more.
-
-Our users are researchers who build labelled cohorts. The systems see only the 100 public demo patients; every run is scored on full MIMIC-IV. Every system gets the same model, tools, token cap and question cap, and the held-out tasks were frozen before any system ran on them.</aside>
+Our users are researchers who build labelled cohorts, and the agents only ever see the public 100-patient demo of MIMIC-IV.</aside>
 </section>

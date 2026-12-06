@@ -1,7 +1,7 @@
 """Values, tables and native charts for the Dec 7 slides, from the analysis outputs of a full-data batch folder.
 
-    python -m clinforma.eval.slides results/eval/heldout-full                  # the fill sheet (markdown)
-    python -m clinforma.eval.slides results/eval/heldout-full --into docs/slides/project/slides
+    python -m clinforma.eval.slides results/eval/heldout-rev3-full             # the fill sheet (markdown)
+    python -m clinforma.eval.slides results/eval/heldout-rev3-full --into docs/slides/project/slides
     python -m clinforma.eval.slides results/eval/<name> --charts <dir>         # chart fragments too
 
 What the talk shows (analysis plan §14, amended on Dec 5 when runs 1 and 2 were dropped: run 0 is the frozen
@@ -27,9 +27,10 @@ and the hidden patients, plan §3), after ``confirm --interim``, ``describe`` an
   audit), the questions under an unmatched key out of all questions, and the list-price dollars per run.
 - ``summary.json`` (``report.write_report``) only for what those two do not hold: the median time of a run over
   first attempts (``seconds_p50``; the times in ``describe.json`` include rows from reruns).
-- ``error_counts.json`` (``errors``) for the error categories of the wrong runs: counts per run index, system and
-  category, which name no task and no run (a held-out folder holds no per-run analysis, CLAUDE.md hard rule 2). When
-  it is missing, the error line stays a marked placeholder (``class="ph"`` on the slides), with a warning.
+- ``error_counts.json`` (``errors``) for the error categories of the wrong runs (``table.errors``, and the lines
+  ``errors.line`` and ``errors.systems`` of the fill sheet): counts per run index, system and category, which name no
+  task and no run (a held-out folder holds no per-run analysis, CLAUDE.md hard rule 2). When it is missing, they stay
+  marked placeholders (``class="ph"`` on a value, ``class="cell-ph"`` on the table's one cell), with a warning.
 
 Checks before anything is shown. The folder goes through ``fulldata.check``: a held-out folder that is not scored
 on the full data is refused unless ``--demo-preview`` is given, and a preview (that, or a development batch on the
@@ -51,7 +52,8 @@ that its gate of the auditor disagrees with the H1 counts beside it (``gate_with
 ``confirm_interim.json`` (``disagreements``). Every warning is printed to stderr as ``warning: ...`` and, for the
 inputs, given in the fill sheet too.
 
-The fill sheet gives every value with its source (``KEYS``). ``--into`` writes them into the slides of
+The fill sheet gives every value with its source (``KEYS``); a key that no slide shows is kept there for the
+report ("fill sheet only"). ``--into`` writes them into the slides of
 ``docs/slides/project/slides``: every element marked ``data-fill="KEY"`` (a value, a table or a chart), so a
 re-run replaces them. The case-study placeholders have no key: plan §13 picks those cases, and they are filled by
 hand from ``case_study``. ``--into`` refuses a batch that is not held-out (``heldout_results``: its name, the task
@@ -65,7 +67,9 @@ order) reads another full-data folder of the same tasks, checked as the main one
 ``data-fill="KEY:<key>"`` is filled from that folder, one without a prefix from the main folder (run 0 of the
 frozen systems). ``TREND_KEYS`` span the main folder and every version in order: the tasks correct per system and
 version (``trend.chart``), and the must-ask answers received and the median tokens from the main folder to the
-last version (``trend.questions``).
+last version (``trend.questions``). Since the redesign of Dec 5 the deck shows the final systems alone, from one
+folder (``results/eval/heldout-rev3-full``): it holds no prefixed key and no trend key, so ``--version`` and
+``TREND_KEYS`` (kept, and tested) fill nothing on it.
 
 A held-out folder gives aggregates only (CLAUDE.md hard rule 2): nothing printed or written names a task or gives
 a per-task value.
@@ -96,7 +100,7 @@ MEMBERS = ("P", "H1", "H2", "H3")
 NAMES = {"single": "Single agent", "fixed": "Fixed workflow", "adaptive": "Adaptive graph"}
 COLOR = {"single": "#257DE0", "fixed": "#F47230", "adaptive": "#00B894"}  # the figures' fixed slots
 OTHER = "#5F6673"
-INK, GRID, BASELINE = "#171A21", "#D8D4CA", "#9A958A"
+INK, GRID, BASELINE = "#1C1D21", "#E4E1D9", "#9C978C"
 STAMP_INK = "#DC3C3D"  # the preview stamp, as in the figures
 AUDITED = ("fixed", "adaptive")  # the systems with the independent auditor
 WIDTH = 856  # chart column on the slides: 1664 - 760 (table column) - 48 (gap)
@@ -115,9 +119,9 @@ BANNED = re.compile(r"\b(supported|unsupported|matches|tie|ties|tied|same\s+accu
 """Words plan §14 keeps off the talk: "supported" belongs to the confirmatory data, the others are never used."""
 
 KEYS: dict[str, tuple[tuple[str, ...], str]] = {
-    "tasks.total": (("question", "evaluation", "limitations"), f"{CONFIRM}: n_tasks + n_left_out"),
-    "tasks.count": (("use",), f"{CONFIRM}: n_tasks"),
-    "tasks.counting": (("claims-run0", "claims-rev3", "takeaways"), f"{CONFIRM}: n_tasks, n_left_out"),
+    "tasks.total": (("evaluation", "takeaways"), f"{CONFIRM}: n_tasks + n_left_out"),
+    "tasks.count": ((), f"{CONFIRM}: n_tasks"),
+    "tasks.counting": ((), f"{CONFIRM}: n_tasks, n_left_out"),
     "say.P": (("correctness",), f"{CONFIRM}: hypotheses.P"),
     "say.H1": (("auditor",), f"{CONFIRM}: hypotheses.H1"),
     "say.H2": (("questions-cost",), f"{CONFIRM}: hypotheses.H2, and unmatched_questions per system"),
@@ -139,32 +143,36 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "gate.regressed": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, regressed of the runs correct before"),
     "gate.passed": (("auditor", "takeaways"), f"{DESCRIBE}: gate of fixed and adaptive, wrong_final_passed of "
                                               "wrong_final"),
-    "errors.line": (("cases",), f"{ERRORS}: the wrong runs of run 0 per category, three systems"),
-    "errors.systems": (("auditor", "cases"), f"{ERRORS}: the wrong runs of run 0 per system and category"),
-    "ma.runs": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs"),
-    "ma.correct": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, correct"),
-    "ma.wrong": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs but wrong and failed"),
-    "acc.adaptive": (("use",), f"{CONFIRM}: secondary.accuracy, adaptive mean"),
-    "acc.adaptive.interval": (("use",), f"{CONFIRM}: secondary.accuracy, adaptive low and high"),
-    "use.tokens": (("use",), f"{CONFIRM}: secondary.tokens, adaptive median"),
-    "use.usd": (("use",), f"{DESCRIBE}: cost, adaptive usd_list mean"),
-    "use.seconds": (("questions-cost", "use"), f"{SUMMARY}: adaptive seconds_p50 (first attempts)"),
-    "table.claims": (("claims-run0", "claims-rev3"), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
-    "table.correctness": (("correctness", "claims-run0", "claims-rev3"), f"{CONFIRM}: secondary.accuracy"),
+    "errors.line": ((), f"{ERRORS}: the wrong runs of run 0 per category, three systems"),
+    "errors.systems": ((), f"{ERRORS}: the wrong runs of run 0 per system and category"),
+    "ma.runs": ((), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs"),
+    "ma.correct": ((), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, correct"),
+    "ma.wrong": ((), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs but wrong and failed"),
+    "acc.adaptive": ((), f"{CONFIRM}: secondary.accuracy, adaptive mean"),
+    "acc.adaptive.interval": ((), f"{CONFIRM}: secondary.accuracy, adaptive low and high"),
+    "use.tokens": ((), f"{CONFIRM}: secondary.tokens, adaptive median"),
+    "use.usd": (("questions-cost",), f"{DESCRIBE}: cost, adaptive usd_list mean"),
+    "use.seconds": (("questions-cost",), f"{SUMMARY}: adaptive seconds_p50 (first attempts)"),
+    "table.claims": ((), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
+    "table.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
+    "chart.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy, mean, low and high"),
     "chart.questions-cost": (("questions-cost",), f"{CONFIRM}: secondary.recall and secondary.tokens"),
     "table.questions-cost": (("questions-cost",), f"{CONFIRM}: secondary.recall and secondary.tokens; {DESCRIBE}: "
                                                   "clarification (unmatched, questions) and cost (usd_list)"),
+    "table.errors": (("auditor",), f"{ERRORS}: the wrong runs of run 0 per category and system, with the totals"),
 }
-"""Every ``data-fill`` key of the deck: the slides that show it, with or without a version's prefix, and where its
-value comes from (in the main folder, or in the version's folder for ``KEY:<key>``)."""
+"""Every ``data-fill`` key: the slides that show it, with or without a version's prefix, and where its value comes
+from (in the main folder, or in the version's folder for ``KEY:<key>``). A key with no slide (an empty tuple) is in
+the fill sheet only, for the report; the deck of Dec 5 shows every other key without a prefix."""
 
 TREND_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
-    "trend.chart": (("correctness",), f"{CONFIRM} of the folder and of every --version, in order: secondary.accuracy, "
-                                      "correct and n_tasks"),
-    "trend.questions": (("questions-cost",), f"{CONFIRM} of the folder and of the last --version: secondary.recall "
-                                             "and secondary.tokens, median"),
+    "trend.chart": ((), f"{CONFIRM} of the folder and of every --version, in order: secondary.accuracy, correct "
+                        "and n_tasks"),
+    "trend.questions": ((), f"{CONFIRM} of the folder and of the last --version: secondary.recall and "
+                            "secondary.tokens, median"),
 }
-"""The keys that span the main folder and the versions (``--version``); they take no prefix."""
+"""The keys that span the main folder and the versions (``--version``); they take no prefix. No slide of the deck
+of Dec 5 shows them."""
 
 CASE_ORDER = "task id (ascending, as strings), then system (adaptive, fixed), of run 0"
 BY_HAND: tuple[tuple[str, str, str], ...] = ()
@@ -491,8 +499,8 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
                               f"in all) of {errors.get('batch')}, and {folder.name} has {wrong} as it is now scored "
                               f"and counted (analysis plan §9): run python -m clinforma.eval.errors {folder}")
     else:
-        _warn(warnings, f"{folder.name} has no {ERRORS}: the error line stays a marked placeholder; run python -m "
-                        f"clinforma.eval.errors {folder}")
+        _warn(warnings, f"{folder.name} has no {ERRORS}: the error categories stay marked placeholders; run python "
+                        f"-m clinforma.eval.errors {folder}")
     for text in disagreements(conf, desc, errors):
         _warn(warnings, text)
     return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes, warnings)
@@ -862,25 +870,36 @@ CELL_PAD = "8px"
 the column widths are measured with this one."""
 
 
-def _html_table(key: str, head, rows) -> str:
+def _html_table(key: str, head, rows, mark: bool = False) -> str:
     """The table with its column widths fixed (``table-layout:fixed``), as measured for one line per cell with the
-    padding ``CELL_PAD``. A row with fewer cells than the head has its last cell span the columns left."""
-    pad = f"padding:{CELL_PAD}"
-    th = "".join(f'<th style="width:{w}%; {pad}">{html.escape(h)}</th>' for h, w in head)
+    padding ``CELL_PAD``; a column with a third item, as ("Single", 16, "right"), is aligned so. A row with fewer
+    cells than the head has its last cell span the columns left; a row of one cell spans them all. ``mark`` makes
+    the first cell of each row a marked placeholder (``class="cell-ph"`` with the key: ``placeholders``)."""
+    def style(j: int) -> str:
+        return f"padding:{CELL_PAD}" + (f"; text-align:{head[j][2]}" if len(head[j]) > 2 else "")
+
+    th = "".join(f'<th style="width:{col[1]}%; {style(j)}">{html.escape(col[0])}</th>' for j, col in enumerate(head))
 
     def tds(r: list[str]) -> str:
-        cells = [f'<td style="{pad}">{_cell(c)}</td>' for c in r[1:]]
+        cells = [f'<td style="{style(j)}">{_cell(c)}</td>' for j, c in enumerate(r[1:], 1)]
         if 1 < len(r) < len(head):
-            cells[-1] = f'<td colspan="{len(head) - len(r) + 1}" style="{pad}">{_cell(r[-1])}</td>'
+            cells[-1] = f'<td colspan="{len(head) - len(r) + 1}" style="{style(len(r) - 1)}">{_cell(r[-1])}</td>'
         return "".join(cells)
 
-    trs = "".join(f'\n<tr><td class="rowh" style="{pad}">{_cell(r[0])}</td>{tds(r)}</tr>' for r in rows)
+    first = f'class="cell-ph" data-fill="{key}"' if mark else 'class="rowh"'
+
+    def lead(r: list[str]) -> str:
+        span = f' colspan="{len(head)}"' if len(r) == 1 < len(head) else ""
+        return f'<td {first}{span} style="{style(0)}">{_cell(r[0])}</td>'
+
+    trs = "".join(f"\n<tr>{lead(r)}{tds(r)}</tr>" for r in rows)
     return (f'<table class="tbl" data-fill="{key}" style="table-layout:fixed">\n<tr class="tbl-hd">{th}</tr>{trs}'
             '\n</table>')
 
 
 def _md_table(head, rows) -> list[str]:
-    return (["| " + " | ".join(h for h, _ in head) + " |", "|" + "---|" * len(head)]
+    return (["| " + " | ".join(col[0] for col in head) + " |",
+             "|" + "".join("---:|" if col[2:] == ("right",) else "---|" for col in head)]
             + ["| " + " | ".join(c.replace("|", "\\|") for c in [*r, *[""] * (len(head) - len(r))]) + " |"
                for r in rows])
 
@@ -895,6 +914,54 @@ def table_correctness(conf: dict) -> str:
 
 def table_questions_cost(conf: dict, desc: dict) -> str:
     return _html_table("table.questions-cost", *questions_cost_rows(conf, desc))
+
+
+# Column widths in percent of the 760-px column, measured at 24-px Inter (PIL, the static fonts, which run wider than
+# the web font) with the cell padding CELL_PAD, scaled back to the table as a browser does: the first column has
+# 363 px for its text, so every row word fits one line with 23 px or more to spare ("Answer received but not
+# applied", 367 px, takes two), and each count column 111 px, 6 px more than "Adaptive" in bold.
+ERRORS_HEAD = (("Why the run is wrong", 52), ("Single", 16, "right"), ("Fixed", 16, "right"),
+               ("Adaptive", 16, "right"))
+ERROR_ROWS = {"failed": "Run failed", "missed_question": "No must-ask answer received",
+              "answer_not_applied": "Answer received but not applied", "answer_withheld": "Answer withheld",
+              "settled_wrong": "Settled decision wrong", FULL_ONLY: "Differs only on full MIMIC-IV",
+              "demo_only": "Differs only on the demo rows", "other": "Other hidden rows differ",
+              NO_STATE: "Not analysed"}
+"""The rows of ``table.errors``, in the order that breaks a tie of their totals (``errors.CATEGORIES``; the runs that
+asked under an unmatched key are counted under missed_question)."""
+ERRORS_TOTAL = "All wrong runs"
+
+
+def _no_counts(folder: Path) -> str:
+    return f"n/a (run python -m clinforma.eval.errors {folder})"
+
+
+def _merged(by_category: dict | None) -> Counter:
+    """A system's wrong runs per category, with those that asked under an unmatched key under missed_question."""
+    cats = Counter(by_category or {})
+    cats["missed_question"] += cats.pop("asked_unmatched", 0)
+    return cats
+
+
+def errors_rows(counted: dict | None, folder: Path) -> tuple[tuple, list[list[str]]]:
+    """``table.errors``: the wrong runs of run 0 per category and system (``error_counts.json``), a row per category
+    with a run in some system, the largest three-system total first (a tie in the order of ``ERROR_ROWS``; a category
+    it does not know last, by its name), then the totals. Counts only: nothing names a task. Without the file, one
+    cell that says how to make it (a marked placeholder on the slides)."""
+    if counted is None:
+        return ERRORS_HEAD, [[_no_counts(folder)]]
+    by_system = (counted.get("counts") or {}).get("0", {})
+    per = {s: _merged(by_system.get(s)) for s in SYSTEMS}
+    order = list(ERROR_ROWS)
+    cats = {c for s in SYSTEMS for c, n in per[s].items() if n}
+    ranked = sorted(cats, key=lambda c: (-sum(per[s][c] for s in SYSTEMS),
+                                         order.index(c) if c in order else len(order), c))
+    rows = [[ERROR_ROWS.get(c, c), *(str(per[s][c]) for s in SYSTEMS)] for c in ranked]
+    return ERRORS_HEAD, rows + [[ERRORS_TOTAL, *(str(sum(per[s].values())) for s in SYSTEMS)]]
+
+
+def table_errors(counted: dict | None, folder: Path) -> str:
+    return _html_table("table.errors", *errors_rows(counted, folder), mark=counted is None)
 
 
 # -- values ----------------------------------------------------------------------------------------------------
@@ -918,7 +985,7 @@ def errors_line(counted: dict | None, folder: Path, full: bool) -> str:
     (``errors.counts_record``; plan §11: a run without a must-ask answer is counted with the number of those that
     asked a question under an unmatched key)."""
     if counted is None:
-        return f"n/a (run python -m clinforma.eval.errors {folder})"
+        return _no_counts(folder)
     cats = Counter()
     for by_category in (counted.get("counts") or {}).get("0", {}).values():
         cats.update(by_category)
@@ -940,12 +1007,11 @@ def errors_by_system(counted: dict | None, folder: Path) -> str:
     """The wrong runs of run 0 per system, each with its categories that are not zero, largest first:
     "single 7: no must-ask answer received 6, other hidden rows differ 1 · fixed 5: ..." (``error_counts.json``)."""
     if counted is None:
-        return f"n/a (run python -m clinforma.eval.errors {folder})"
+        return _no_counts(folder)
     by_system = (counted.get("counts") or {}).get("0", {})
     out = []
     for s in SYSTEMS:
-        cats = Counter(by_system.get(s) or {})
-        cats["missed_question"] += cats.pop("asked_unmatched", 0)
+        cats = _merged(by_system.get(s))
         words = {**ERROR_WORDS, "missed_question": "no must-ask answer received"}
         items = sorted(((n, c) for c, n in cats.items() if n), key=lambda x: (-x[0], x[1]))
         total = sum(n for n, _ in items)
@@ -954,9 +1020,10 @@ def errors_by_system(counted: dict | None, folder: Path) -> str:
 
 
 def placeholders(inp: Inputs) -> set[str]:
-    """The value keys left as marked placeholders on the slides (``class="ph"``): the error line without
-    ``error_counts.json`` (Howie, Dec 4: written, marked and warned of, instead of refused)."""
-    return {"errors.line", "errors.systems"} if inp.errors is None else set()
+    """The keys left as marked placeholders on the slides (``class="ph"``, or ``class="cell-ph"`` in a table): the
+    error categories without ``error_counts.json`` (Howie, Dec 4: written, marked and warned of, instead of
+    refused)."""
+    return {"errors.line", "errors.systems", "table.errors"} if inp.errors is None else set()
 
 
 def values(inp: Inputs) -> dict[str, str]:
@@ -1294,6 +1361,7 @@ TABLE_PARTS: dict[str, Callable[[Inputs], tuple]] = {
     "table.claims": lambda i: (CLAIMS_HEAD, claim_rows(i.conf)),
     "table.correctness": lambda i: correctness_rows(i.conf),
     "table.questions-cost": lambda i: questions_cost_rows(i.conf, i.desc),
+    "table.errors": lambda i: errors_rows(i.errors, i.folder),
 }
 
 
@@ -1339,9 +1407,16 @@ def banner(inp: Inputs) -> str | None:
     return " ".join(parts) or None
 
 
+SHEET_ONLY = "(fill sheet only)"
+
+
 def _on(key: str) -> str:
-    """The slides that show a key, with or without a version's prefix (``KEYS``)."""
-    return ", ".join(KEYS[key][0])
+    """The slides that show a key, with or without a version's prefix (``KEYS``), or ``SHEET_ONLY``."""
+    return ", ".join({**KEYS, **TREND_KEYS}[key][0]) or SHEET_ONLY
+
+
+def _section(title: str, key: str) -> str:
+    return f"## {title} ({_on(key).strip('()')})"
 
 
 def fill_sheet(inp: Inputs, versions: list[Version] | None = None) -> str:
@@ -1358,7 +1433,7 @@ def fill_sheet(inp: Inputs, versions: list[Version] | None = None) -> str:
             f"in {inp.folder}. `--into` writes every value below into the slides.", ""]
     out += [f"note: {n}" for n in inp.notes] + ([""] if inp.notes else [])
     out += [f"warning: {w}" for w in inp.warnings] + ([""] if inp.warnings else [])
-    out += [f"## The four claims ({_on('table.claims')})", "", *_md_table(CLAIMS_HEAD, claim_rows(conf)), "",
+    out += [_section("The four claims", "table.claims"), "", *_md_table(CLAIMS_HEAD, claim_rows(conf)), "",
             "Split: tasks the claimed way–the other way (H3 tokens: fewer–more; H3 correctness: adaptive higher–fixed "
             "higher). H3's non-inferiority check: plan §5, read off the interval (ni_shown).", "",
             f"The claims as {CONFIRM} states them:"]
@@ -1366,12 +1441,14 @@ def fill_sheet(inp: Inputs, versions: list[Version] | None = None) -> str:
     out += [f"Sentences from {CONFIRM}, as confirm words them (its \"interim, run 1 of 3\" predates the Dec 5 "
             f"amendment of plan §14; the slides say: {ONE_RUN.lower()}):"]
     out += [f"- {name}: {conf['hypotheses'][name].get('sentence', 'n/a')}" for name in MEMBERS] + [""]
-    out += [f"## Accuracy per system ({_on('table.correctness')})", "", *_md_table(*correctness_rows(conf)), "",
+    out += [_section("Accuracy per system", "table.correctness"), "", *_md_table(*correctness_rows(conf)), "",
             system_failures_line(conf), ""]
-    out += [f"## Questions and cost ({_on('table.questions-cost')})", "",
+    out += [_section("Questions and cost", "table.questions-cost"), "",
             *_md_table(*questions_cost_rows(conf, inp.desc)), ""]
+    out += [_section("Why the wrong runs are wrong", "table.errors"), "",
+            *_md_table(*errors_rows(inp.errors, inp.folder)), ""]
     out += ["## Values by key", "", "| Key | Value | Slides | Source |", "|---|---|---|---|"]
-    out += [f"| {k} | {v[k]} | {', '.join(KEYS[k][0])} | {KEYS[k][1]} |" for k in KEYS if k in v]
+    out += [f"| {k} | {v[k]} | {_on(k)} | {KEYS[k][1]} |" for k in KEYS if k in v]
     if BY_HAND:
         out += ["", "## By hand (analysis plan §13)", ""] + [f"- {sid}, {what}: {rule}" for sid, what, rule in BY_HAND]
         out += ["", f"Render each case with python -m clinforma.eval.case_study <run> --batch {inp.folder}."]
@@ -1426,7 +1503,7 @@ def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None, versions:
     def table(m: re.Match) -> str:
         key = m.group(1)
         pre, base = split_key(key)
-        return _html_table(key, *TABLE_PARTS[base](f.srcs[pre]))
+        return _html_table(key, *TABLE_PARTS[base](f.srcs[pre]), mark=key in f.open_)
 
     def column(m: re.Match) -> str:
         key = m.group(1)
@@ -1512,7 +1589,7 @@ def _load(d: Path, ap: argparse.ArgumentParser, args, what: str) -> tuple[list[d
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.slides", description=__doc__.splitlines()[0])
-    ap.add_argument("eval_dir", help="the full-data batch folder, e.g. results/eval/heldout-full")
+    ap.add_argument("eval_dir", help="the full-data batch folder, e.g. results/eval/heldout-rev3-full")
     ap.add_argument("--version", action="append", default=[], metavar="KEY=FOLDER",
                     help="a revision's full-data folder of the same tasks, in order (repeatable): it fills the "
                          "elements marked data-fill=\"KEY:<key>\" and the trend over the versions")
