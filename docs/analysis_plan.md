@@ -752,6 +752,15 @@ departs from earlier project documents.
   held-out results has no held-out result of its own. Run 0 stays the confirmatory first look. Runs 1 and 2 of the
   frozen systems (W9) are dropped (Howie, Dec 5): run 0's interim analysis is the frozen systems' final analysis, reported as
   one run.
+- Dec 5, about 21:00, after run 0 and the three revisions (rev1 to rev3) had been scored: the talk's wording of
+  §14 follows from dropping runs 1 and 2. Run 0 is the frozen systems' only run, so where §14 has "interim, run 1
+  of 3" the talk says "one run per task", and the verdicts are those §5 gives on one run. The non-inferiority
+  check of H3, which §14 left to the confirmatory data, is made on run 0 by the rule of §5: shown when the
+  unrounded lower limit of the 95% interval for adaptive minus fixed is above -20 points, or when no task
+  differs. The revisions appear beside run 0 with the same tables and words, each labelled post-hoc ("revised
+  after run 0"); none is called a held-out result. The talk shows no held-out case (the live demo, on a
+  development task, is its case); the case rules of §13 apply to the report. Seen before this entry: the
+  aggregate outputs of `confirm --interim`, `describe` and `errors` on the four folders.
 
 ## 17. Limits known in advance
 

@@ -301,8 +301,10 @@ check_frozen = check_after: yes. Checked with git (PROGRESS, M6). The steps belo
 1. Deck source `docs/slides/project/`: the evaluation slide now says that the systems see 100 public
    patients and are scored on full MIMIC-IV plus the hidden patients; the limits slide names strict
    equality and the overlap table.
-2. `python -m clinforma.eval.slides results/eval/heldout-full --into docs/slides/project/slides`;
-   case studies by the rule of plan §13; republish the deck (slug
+2. `python -m clinforma.eval.slides results/eval/heldout-full --version rev1=results/eval/heldout-rev1-full
+   --version rev2=results/eval/heldout-rev2-full --version rev3=results/eval/heldout-rev3-full --into
+   docs/slides/project/slides` (Dec 5: run 0 and the three revisions, labelled post-hoc; one run per task; no
+   held-out case on the slides, the cases of plan §13 go to the report); republish the deck (slug
    `f030a051-e215-4c4a-9167-1c21ccd45995`: list its files first, then publish in patch mode).
 3. Gate G2 (§5).
 4. `docs/demo_runbook.md`: only the heart-failure 30-day readmission example; replay as the fallback.
@@ -376,9 +378,11 @@ between `main` and `eval-int`, and the plan.
 - Saved development rows reproduced; one live development batch and W3 passed on this code.
 
 **G2, before the talk.** Input: `confirm --interim` output and the slide text.
-- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-full`.
-- The slide says: run 0, one run per cell, interim; the confirmatory analysis is in the report. Verdict
-  words are the interim ones of plan §14. The number of tasks that count is shown.
+- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-full` and the
+  version folders given with `--version`.
+- The slides say: one run per task; run 0 is the frozen systems' first look, and every revision is labelled
+  post-hoc. Verdict words are those of plan §14 as amended (§16, Dec 5, 21:00). The number of tasks that count
+  is shown.
 - No development number, no demo-based correctness.
 
 **G3, before submission.** Input: the outputs of `confirm` and `describe` on the locked batch, and the

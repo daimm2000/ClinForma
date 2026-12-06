@@ -6,22 +6,26 @@ and ``errors`` ran as they do after ``fullscore apply``; the tests read only key
 import json
 import re
 import shutil
+from pathlib import Path
 
 import pytest
 
 from clinforma.eval import confirm, describe, errors, fulldata
 from clinforma.eval.report import write_report
 from clinforma.eval.rows import load_rows
-from clinforma.eval.slides import (BANNED, BAR, BY_HAND, KEYS, WORD_JOINER, Inputs, SlidesError, _bar, _nice, _wrong,
-                                   chart_correctness,
-                                   chart_questions_cost, ci, claim_row, clean, correctness_row, errors_line, fill_html,
-                                   fill_sheet, main, questions_cost_rows, read_inputs, say_h1, say_h2, say_p,
-                                   system_failures_line, unmatched_counts, values, write_into, claim_rows)
+from clinforma.eval.slides import (BANNED, BAR, BY_HAND, CELL_PAD, KEYS, MAX_PINNED, TREND_KEYS, WORD_JOINER, Inputs,
+                                   SlidesError, Version, _bar, _nice, _trend_counts, _wrong, chart_correctness,
+                                   chart_questions_cost, chart_trend, ci, claim_row, clean, correctness_row,
+                                   errors_line, fill_html, fill_sheet, main, ni_shown, parse_version,
+                                   questions_cost_rows, read_inputs, say_h1, say_h2, say_p, series, split_key,
+                                   system_failures_line, trend_questions, unmatched_counts, values, version_label,
+                                   write_into, claim_rows)
 from clinforma.paths import REPO_ROOT
 
 DECK = REPO_ROOT / "docs" / "slides" / "project"
 FILLED = ("correctness", "questions-cost", "auditor", "takeaways", "use", "question", "evaluation", "limitations",
-          "cases")
+          "cases", "claims-run0", "claims-rev3")
+PAD = f' style="padding:{CELL_PAD}"'            # every table cell sets its padding (Slides' default is another)
 
 PATTERN = {"h01": (0, 1, 1), "h02": (0, 1, 1), "h03": (1, 1, 1), "h04": (0, 0, 1), "h05": (0, 1, 0),
            "h06": (1, 1, 1), "h07": (0, 0, 0), "h08": (0, 1, 1)}          # task: correct for single, fixed, adaptive
@@ -109,6 +113,37 @@ def inp(full):
     return read_inputs(full, load_rows(full), None, heldout=True)
 
 
+REV3 = {("single", "h03"): False, ("fixed", "h04"): True, ("fixed", "h07"): True}   # a revision: other results
+
+
+def changed(rs: list[dict], changes: dict) -> list[dict]:
+    """The rows with each (system, task) in ``changes`` correct (True) or runs-but-wrong (False), as a revision of the
+    systems would leave them; the tasks stay the same."""
+    out = []
+    for r in rs:
+        c = changes.get((r["label"], r["task_id"]))
+        if c is not None:
+            status = "correct" if c else "runs_but_wrong"
+            r = dict(r, status=status, correct=c, runs=True, demo_status=status, demo_correct=c, pre_audit_status=status,
+                     pre_audit_correct=c, repaired=False)
+            if "full_equal" in r:
+                r.update(full_equal=c, full_runs=True, full_n_only_reference=0 if c else "1-9",
+                         full_n_only_config=0 if c else 12)
+        out.append(r)
+    return out
+
+
+@pytest.fixture(scope="module")
+def rev3(full):
+    """The folder of a revision after run 0 over the same tasks (``--version rev3=``), analysed by the same tools."""
+    return analysed(full.parent / "heldout-rev3-full", changed(rows(task_set=heldout_set(full.parent)), REV3))
+
+
+@pytest.fixture
+def versions(rev3):
+    return [Version("rev3", "Rev 3", read_inputs(rev3, load_rows(rev3), None, heldout=True))]
+
+
 def deck_copy(tmp_path):
     out = tmp_path / "slides"
     shutil.copytree(DECK / "slides", out)
@@ -121,10 +156,12 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     assert main([str(full)]) == 0
     md = capsys.readouterr().out
     assert md.startswith("# Slide values: heldout-full\n") and "DEMO PREVIEW" not in md
-    assert "Interim, run 1 of 3: run 0, one run per system and task (analysis plan §2, §14); 8 tasks count." in md
-    # the four claims (plan §14: estimate, interval, split, p or "not testable" with its k, the interim verdict);
-    # H3 in two rows: the token test of run 0, and the correctness difference (its check: the confirmatory data)
-    assert "| Claim | Estimate (95% interval) | Split | Test | Interim verdict |" in md
+    assert ("One run per task: run 0 of every system and task (analysis plan §2, §14; runs 1 and 2 dropped on Dec 5); "
+            "8 tasks count.") in md
+    # the four claims (plan §14: estimate, interval, split, p or "not testable" with its k, the verdict); H3 in two
+    # rows: the token test, and the correctness difference with its non-inferiority check, read off the interval
+    assert "## The four claims (claims-run0, claims-rev3)" in md
+    assert "| Claim | Estimate (95% interval) | Split | Test | Verdict |" in md
     for line in (
             "| P (primary) · correct: adaptive − single | +50 points (+2 to +75) | 4–0 | k = 4; 6 needed "
             "| not testable |",
@@ -136,8 +173,7 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
             "|  |\n| H3 ·",
             "| H3 · tokens: adaptive / fixed | 0.41 of the tokens (0.40 to 0.41) | 8–0 | p = 0.0078 "
             "| rejected in the claimed direction |",
-            "| H3 · correctness: adaptive − fixed | 0 points (−38 to +38) | 1–1 | non-inferiority "
-            "| made on the confirmatory data |"):
+            "| H3 · correctness: adaptive − fixed | 0 points (−38 to +38) | 1–1 | non-inferiority | not shown |"):
         assert line in md, line
     # the claims in full, as confirm states them, for the speaker
     assert "- H3: adaptive uses fewer tokens than fixed and is not worse in correctness by 20 points or more" in md
@@ -154,24 +190,26 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     # values by key, each with its source
     for line in ("| tasks.total | 8 | question, evaluation, limitations | confirm_interim.json: n_tasks + n_left_out |",
                  "| h1.before.rbw | 5 | auditor |", "| h1.after.rbw | 4 | auditor |", "| h1.runs | 16 | auditor |",
-                 "| gate.repaired | 1 of 5 | auditor |", "| gate.regressed | 0 of 11 | auditor |",
+                 "| gate.repaired | 1 of 5 | auditor, takeaways |", "| gate.regressed | 0 of 11 | auditor |",
                  "| ma.runs | 16 |", "| ma.correct | 12 |", "| ma.wrong | 4 |",
                  "| acc.adaptive | 75% |", "| acc.adaptive.interval | 41–93% |",
-                 "| use.tokens | 124k |", "| use.usd | $0.12 | questions-cost, use | describe.json:",
+                 "| use.tokens | 124k |", "| use.usd | $0.12 | use | describe.json:",
                  "| use.seconds | 64 s | questions-cost, use | summary.json: adaptive seconds_p50 (first attempts) |"):
         assert line in md, line
     # H3 as plan §14 words it for the talk
     assert ("| say.H3 | 0.41 of the tokens (95% interval 0.40 to 0.41); correctness difference 0 points (95% interval "
-            "−38 to +38), split 1–1; the non-inferiority check is made on the confirmatory data |") in md
+            "−38 to +38), split 1–1; non-inferiority (20 points) not shown |") in md
     assert ("| say.P | adaptive minus single +50 points (95% interval +2 to +75), split 4–0; the two systems differed "
             "on 4 tasks; fewer than 6 cannot be tested |") in md
     # plan §14: the questions under an unmatched key beside the must-ask answers received, on every slide with H2
     assert ("| say.H2 | fixed minus single +50 points on every task, split 5–0; adaptive minus single +50 points on "
             "every task, split 5–0; 5 and 5 tasks with a difference, fewer than 6 cannot be tested; questions under an "
-            "unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0 | questions-cost, takeaways | "
+            "unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0 | questions-cost | "
             "confirm_interim.json: "
             "hypotheses.H2, and unmatched_questions per system |") in md
     assert "- H3: interim, run 1 of 3: 0.41 of the tokens" in md          # confirm's own sentences, for the speaker
+    assert 'as confirm words them (its "interim, run 1 of 3" predates the Dec 5 amendment' in md
+    assert "## Versions" not in md                                        # no --version: run 0 alone
     assert "| errors.line | 10 wrong runs: run failed 0 · " in md and "not analysed (no saved state) 10" in md
     assert "recall" not in md.lower() and not BANNED.search(md)
     assert not re.search(r"\bh0\d\b", md)                                  # held-out: no task id
@@ -190,8 +228,8 @@ def test_the_error_line_names_the_categories_with_the_runs_that_asked_under_an_u
     recs.append(_record("other", run_index=1))                            # not run 0: not in the talk
     assert errors_line(errors.counts_record(recs, "heldout-full", True, None), tmp_path, full=True) == (
         "6 wrong runs: run failed 1 · no must-ask answer received (key-matched) 3, 2 of them after a question under an "
-        "unmatched key · answer received but not applied 0 · settled decision wrong 1 · wrong only beyond the hidden "
-        "patients 1 · other hidden rows differ 0")
+        "unmatched key · answer received but not applied 0 · settled decision wrong 1 · rows differ only on full "
+        "MIMIC-IV 1 · other hidden rows differ 0")
     none = errors.counts_record([], "heldout-full", True, fulldata.PREVIEW_STAMP)
     assert errors_line(none, tmp_path, full=False).startswith("0 wrong runs: ") and "demo rows only 0" in errors_line(
         none, tmp_path, full=False)
@@ -268,8 +306,22 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
                                  "not computed"]
     h3 = inp.conf["hypotheses"]["H3"]
     assert correctness_row(h3) == ["H3 · correctness: adaptive − fixed", "0 points (−38 to +38)", "1–1",
-                                   "non-inferiority", "made on the confirmatory data"]
-    assert correctness_row(dict(h3, non_inferior=False))[-1] == "not shown"     # the confirmatory data only
+                                   "non-inferiority", "not shown"]                 # the lower limit is −38 points
+    assert correctness_row(dict(h3, non_inferior=True))[-1] == "shown"          # confirm's verdict, when it gives one
+
+
+def test_non_inferiority_is_read_off_the_interval_when_confirm_gives_no_verdict():
+    # plan §5 on one run (Dec 5): shown when the unrounded lower limit of adaptive minus fixed is above −20 points,
+    # or when no task differs (confirm gives a zero difference without limits); confirm's own verdict comes first
+    def h3(low, est=-0.05, ni=None):
+        return {"non_inferior": ni, "difference": {"estimate": est, "low": low, "high": 0.1}}
+
+    assert ni_shown(h3(-0.19)) is True and ni_shown(h3(-0.2)) is False and ni_shown(h3(-0.2001)) is False
+    assert ni_shown(h3(-0.38)) is False and ni_shown(h3(-0.38, ni=True)) is True and ni_shown(h3(0.1, ni=False)) is False
+    assert ni_shown(h3(None, est=0.0)) is True and ni_shown(h3(None, est=-0.1)) is False
+    assert ni_shown({"difference": {}}) is None and ni_shown({}) is None
+    row = correctness_row({"difference": {"estimate": 0.0, "low": None, "high": None, "split": [0, 0]}})
+    assert row[1:] == ["0 points on every task", "0–0", "non-inferiority", "shown"]
 
 
 def test_the_task_count_gives_the_reason_a_task_is_left_out(inp):
@@ -301,11 +353,12 @@ def test_the_values_count_failed_runs_left_out_tasks_and_first_attempt_times(inp
     assert questions_cost_rows(conf, desc)[1][0][2] == "8 of 16 (2 runs not recorded)"
 
 
-def test_a_deck_filled_again_from_the_full_data_loses_the_preview_line(inp, tmp_path):
+def test_a_deck_filled_again_from_the_full_data_loses_the_preview_line(inp, versions, tmp_path):
     slides = deck_copy(tmp_path)
-    write_into(slides, Inputs(inp.folder, inp.conf, inp.desc, inp.summary, inp.errors, fulldata.PREVIEW_STAMP))
+    write_into(slides, Inputs(inp.folder, inp.conf, inp.desc, inp.summary, inp.errors, fulldata.PREVIEW_STAMP),
+               versions)
     assert all('data-fill="preview"' in (slides / f"{sid}.html").read_text() for sid in FILLED)
-    write_into(slides, inp)
+    write_into(slides, inp, versions)
     for p in slides.glob("*.html"):
         assert 'data-fill="preview"' not in p.read_text() and fulldata.PREVIEW_STAMP not in p.read_text(), p.name
 
@@ -314,7 +367,7 @@ def test_the_use_slide_compares_no_systems():
     # plan §14: every comparison carries its split; the use slide gives the adaptive graph alone, and its comparison
     # with the single agent is P, with its split, in the claims table
     tile = re.search(r'<p class="tile-cap">.*?</p>', (DECK / "slides" / "use.html").read_text()).group(0)
-    assert 'data-fill="acc.adaptive.interval"' in tile and "single" not in tile
+    assert 'data-fill="rev3:acc.adaptive.interval"' in tile and "single" not in tile
     assert not any(k.startswith("acc.single") for k in KEYS)
 
 
@@ -333,49 +386,166 @@ def test_the_guard_warns_of_a_banned_word_and_keeps_the_text():
 
 # ------------------------------------------------------------------------------------- writing into the slides
 
-def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, tmp_path, capsys):
+def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, rev3, tmp_path, capsys):
     slides = deck_copy(tmp_path)
-    assert main([str(full), "--into", str(slides)]) == 0
+    args = [str(full), "--version", f"rev3={rev3}", "--into", str(slides)]
+    assert main(args) == 0
     out = capsys.readouterr().out
     first = {p.name: p.read_text() for p in slides.glob("*.html")}
-    assert {f"{sid}.html" for sid in FILLED} <= {line.split("/")[-1] for line in out.splitlines()
+    assert {f"{sid}.html" for sid in FILLED} == {line.split("/")[-1] for line in out.splitlines()
                                                  if line.startswith("wrote ")}
     for name, text in first.items():
         assert not re.search(r'class="(?:ph|ph-dark|cell-ph)" data-fill=', text), name
         assert 'data-fill="preview"' not in text and "DEMO PREVIEW" not in text, name
         assert not BANNED.search(text), name
         assert re.search(r"</aside>\s*</section>\s*$", text), name
-    cor, qc = (first[n].replace(WORD_JOINER, "") for n in ("correctness.html", "questions-cost.html"))
-    assert cor.count('<div class="chart"') == 1 and 'class="frame' not in cor and cor.count("<table") == 2
-    assert cor.count('style="table-layout:fixed"') == 2 and "chart-note" not in cor     # the chart has its title
-    assert '<td>+50 points (+2 to +75)</td><td>4–0</td><td>k = 4; 6 needed</td><td>not testable</td>' in cor
-    assert ('<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 5, fixed 0, '
-            'adaptive 0 (in the runs H2 compares)</td></tr>') in cor
-    assert "<td>8–" + WORD_JOINER + "0</td>" in first["correctness.html"]            # a split is not broken
-    assert '<span data-fill="tasks.counting">8 tasks count</span>' in cor
-    assert ('<tr><td class="rowh">Single agent</td><td>50% (17–83%)</td><td>8 of 16</td><td>154k</td>'
-            '<td>$0.15</td>') in qc
-    assert '<span data-fill="use.seconds">64 s</span>' in qc
+        for table in re.findall(r'<table class="tbl" data-fill=.*?</table>', text, re.S):   # the tool's tables
+            cells = re.findall(r"<t[dh](?: [^>]*)?>", table)
+            assert cells and all(f"padding:{CELL_PAD}" in c for c in cells), name               # each its padding
+    cor, run0, qc = (first[n].replace(WORD_JOINER, "") for n in ("correctness.html", "claims-run0.html",
+                                                                 "questions-cost.html"))
+    # the main result: the trend over the versions, revision 3's table beside it, and P for run 0 and revision 3
+    assert cor.count('<div class="chart"') == 1 and cor.count("<table") == 1 and 'class="frame' not in cor
+    assert '<p class="chart-title">Tasks correct of 8, by version</p>' in cor and '<div class="legend">' in cor
+    assert ('<tr><td class="rowh"' + PAD + '>Fixed workflow</td><td' + PAD + '>100% (8 of 8)</td><td' + PAD
+            + '>68–100%</td>') in cor                                              # revision 3's numbers
+    assert '<span data-fill="rev3:say.P">adaptive minus single +62 points' in cor
+    assert '<span data-fill="say.P">adaptive minus single +50 points' in cor
+    assert '<span data-fill="rev3:cmp.fixed">fixed minus single +88 points' in cor
+    # the claims on run 0, in full, with the correctness table at full width under them (a backup slide)
+    assert run0.count("<table") == 2 and '<div class="chart"' not in run0
+    assert run0.count('style="table-layout:fixed"') == 2
+    assert ('<td' + PAD + '>+50 points (+2 to +75)</td><td' + PAD + '>4–0</td><td' + PAD + '>k = 4; 6 needed</td><td'
+            + PAD + '>not testable</td>') in run0
+    assert ('<tr><td class="rowh"' + PAD + '>H2 · questions under an unmatched key</td><td colspan="4"' + PAD
+            + '>single 5, fixed 0, adaptive 0 (in the runs H2 compares)</td></tr>') in run0
+    assert "<td" + PAD + ">8–" + WORD_JOINER + "0</td>" in first["claims-run0.html"]   # a split is not broken
+    assert '<span data-fill="tasks.counting">8 tasks count</span>' in run0
+    assert "+62 points (+14 to +83)" in first["claims-rev3.html"]
+    assert ('<tr><td class="rowh"' + PAD + '>Single agent</td><td' + PAD + '>50% (17–83%)</td><td' + PAD
+            + '>8 of 16</td><td' + PAD + '>154k</td><td' + PAD + '>$0.15</td>') in qc
+    assert '<span data-fill="rev3:use.seconds">64 s</span>' in qc
+    assert '<span data-fill="trend.questions">From run 0 to rev 3, must-ask answers received (key-matched): ' in qc
     assert '<span data-fill="h1.before.rbw">5</span>' in first["auditor.html"]
+    assert '<span data-fill="rev3:h1.before.rbw">3</span>' in first["auditor.html"]
     assert '<span data-fill="tasks.total">8</span>' in first["question.html"]
-    assert 'Interim, run 1 of 3: <span data-fill="say.H3">0.41 of the tokens' in first["takeaways.html"]
-    assert main([str(full), "--into", str(slides)]) == 0               # a re-run replaces, it does not stack
+    assert '<span data-fill="h3.short">0.41 of the tokens (p = 0.0078); correctness 0 points' in first["takeaways.html"]
+    assert ('<span data-fill="rev3:counts.correct">single 1, fixed 8, adaptive 6 of 8 tasks correct</span>'
+            in first["takeaways.html"])
+    assert main(args) == 0                                              # a re-run replaces, it does not stack
     assert {p.name: p.read_text() for p in slides.glob("*.html")} == first
-    for sid in ("cover", "patients", "architecture"):                    # slides without values stay as they are
+    for sid in ("cover", "patients", "architecture", "revisions"):       # slides without values stay as they are
         assert first[f"{sid}.html"] == (DECK / "slides" / f"{sid}.html").read_text()
 
 
-def test_a_value_with_a_banned_word_is_written_with_a_warning_that_names_the_slide(full, tmp_path, monkeypatch,
+def test_the_deck_needs_its_version_and_refuses_a_prefix_it_was_not_given(full, rev3, versions, inp, tmp_path,
+                                                                           capsys):
+    # the deck shows revision 3 by its prefix: without --version rev3= nothing is written, and the error names keys
+    slides = deck_copy(tmp_path)
+    before = {p.name: p.read_text() for p in slides.glob("*.html")}
+    with pytest.raises(SystemExit):
+        main([str(full), "--into", str(slides)])
+    assert "unknown data-fill keys: rev3:" in capsys.readouterr().err
+    assert {p.name: p.read_text() for p in slides.glob("*.html")} == before
+    with pytest.raises(ValueError, match="unknown data-fill keys: rev9:say.P"):
+        fill_html('<section id="a">\n<span data-fill="rev9:say.P">x</span>\n</section>\n', inp, versions=versions)
+    with pytest.raises(ValueError, match="unknown data-fill keys: rev3:no.such"):
+        fill_html('<section id="a">\n<span data-fill="rev3:no.such">x</span>\n</section>\n', inp, versions=versions)
+    for bad in ("rev3", "=x", "3rev=x", "rev 3=x", "rev3="):
+        with pytest.raises(SystemExit):
+            main([str(full), "--version", bad])
+        assert "--version takes KEY=FOLDER" in capsys.readouterr().err, bad
+    with pytest.raises(SystemExit):
+        main([str(full), "--version", f"rev3={rev3}", "--version", f"rev3={rev3}"])
+    assert "--version rev3 is given twice" in capsys.readouterr().err
+
+
+def test_a_version_over_other_tasks_is_refused_by_counts(full, tmp_path, capsys):
+    # a revision must be over the same tasks as run 0: the message gives counts, never a task (hard rule 2)
+    fewer = analysed(tmp_path / "heldout-fewer-full", [r for r in rows(task_set=heldout_set(full.parent))
+                                                       if r["task_id"] != "h08"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main([str(full), "--version", f"rev1={fewer}"])
+    err = capsys.readouterr().err
+    assert "heldout-fewer-full is not over the tasks of heldout-full: 7 and 8 tasks, 1 not in both" in err
+    assert not re.search(r"\bh0\d\b", err)
+
+
+def test_versions_parse_label_and_split_their_keys():
+    assert parse_version("rev3=results/eval/x") == ("rev3", Path("results/eval/x"))
+    assert parse_version("a_b-2=f") == ("a_b-2", Path("f"))
+    assert version_label("rev3") == "Rev 3" and version_label("rev12") == "Rev 12" and version_label("alt") == "alt"
+    assert split_key("rev3:say.P") == ("rev3", "say.P") and split_key("say.P") == (None, "say.P")
+    for bad in ("rev3", "=f", "3a=f", "a b=f", "a="):
+        with pytest.raises(SlidesError, match="--version takes KEY=FOLDER"):
+            parse_version(bad)
+
+
+def test_the_fill_sheet_lists_every_version_after_run_0_as_post_hoc(full, rev3, capsys):
+    assert main([str(full), "--version", f"rev3={rev3}"]) == 0
+    md = capsys.readouterr().out
+    assert "## Versions (revised after run 0: post-hoc)" in md
+    assert "Run 0 is heldout-full; Rev 3 (`rev3:`) is heldout-rev3-full." in md
+    assert "| Version | single | fixed | adaptive |" in md
+    assert "| Run 0 | 2 of 8 | 6 of 8 | 6 of 8 |\n| Rev 3 | 1 of 8 | 8 of 8 | 6 of 8 |" in md
+    assert "trend.questions: From run 0 to rev 3, must-ask answers received (key-matched): single 50% → 50%" in md
+    assert "### Rev 3 (`rev3:`, heldout-rev3-full)" in md
+    assert "| rev3:say.P | adaptive minus single +62 points (95% interval +14 to +83), split 5–0;" in md
+    assert "| rev3:gate.repaired | 1 of 3 |" in md and "| rev3:use.seconds | 64 s |" in md
+    assert "| H3 · correctness: adaptive − fixed | −25 points (−59 to +12) | 0–2 | non-inferiority | not shown |" in md
+    assert not BANNED.search(md) and not re.search(r"\bh0\d\b", md)
+
+
+def test_the_trend_chart_draws_every_version_in_order_within_the_pinned_limit(inp, versions, full, rev3, tmp_path,
+                                                                              capsys):
+    ser = series(inp, versions)
+    assert [label for label, _ in ser] == ["Run 0", "Rev 3"]
+    assert _trend_counts(ser) == (8, [("Run 0", [2, 6, 6]), ("Rev 3", [1, 8, 6])])
+    html = chart_trend(ser)
+    # the title and the legend are flow boxes above the chart; the chart is one svg with at most 24 pinned children
+    assert html.startswith('<p class="chart-title">Tasks correct of 8, by version</p>\n<div class="legend">')
+    assert html.count('<div class="legend-item"><div class="sw fill-') == 3
+    host = html[html.index('<div class="chart"'):]
+    assert host.count("<svg") == 1 and len(re.findall(r"position:absolute", host)) <= MAX_PINNED
+    assert set(re.findall(r'<p class="([^"]+)" style="position:absolute', host)) == {"chart-tick", "chart-x"}
+    assert re.findall(r'class="chart-x"[^>]*>([^<]+)<', host) == ["Run 0", "Rev 3"]
+    ticks = re.findall(r'class="chart-tick"[^>]*>([^<]+)<', host)
+    assert ticks[:5] == ["0", "2", "4", "6", "8"]                           # the axis, 0 to the number of tasks
+    assert ticks[5:] == ["2", "6", "6", "1", "8", "6", "frozen systems", "revised after run 0 (post-hoc)"]
+    assert 'aria-label="Tasks correct of 8 per system and version: Run 0: single 2, fixed 6, adaptive 6; Rev 3: ' \
+           'single 1, fixed 8, adaptive 6."' in host
+    # a column per system and version, as tall as its count: 276 px for 8 tasks, from the baseline at 316
+    tops = [float(y) for y in re.findall(r'<path d="M[\d.]+,316\.0 V[\d.]+ Q[\d.]+,([\d.]+) ', host)]
+    assert tops == [316 - 276 * k / 8 for k in (2, 6, 6, 1, 8, 6)]
+    assert [c for c in re.findall(r'fill="(#[0-9A-F]{6})"/>', host)] == ["#257DE0", "#F47230", "#00B894"] * 2
+    # the longest set: four versions keep the chart within the limit
+    four = chart_trend([("Run 0", inp.conf)] + [(f"Rev {i}", versions[0].inp.conf) for i in (1, 2, 3)])
+    assert len(re.findall(r"position:absolute", four[four.index('<div class="chart"'):])) <= MAX_PINNED
+    other = json.loads(json.dumps(versions[0].inp.conf))
+    for a in other["secondary"]["accuracy"].values():
+        a["n_tasks"] = 7
+    with pytest.raises(SlidesError, match="the versions count different numbers of tasks"):
+        chart_trend([("Run 0", inp.conf), ("Rev 3", other)])
+    assert trend_questions(ser) == ("From run 0 to rev 3, must-ask answers received (key-matched): single 50% → 50%, "
+                                    "fixed 100% → 100%, adaptive 100% → 100%; median tokens: single 154k → 154k, "
+                                    "fixed 304k → 304k, adaptive 124k → 124k")
+    assert main([str(full), "--version", f"rev3={rev3}", "--charts", str(tmp_path / "charts")]) == 0
+    capsys.readouterr()
+    assert (tmp_path / "charts" / "trend_chart.html").read_text().startswith('<p class="chart-title">Tasks correct')
+
+
+def test_a_value_with_a_banned_word_is_written_with_a_warning_that_names_the_slide(full, rev3, tmp_path, monkeypatch,
                                                                                        capsys):
     slides = deck_copy(tmp_path)
     import clinforma.eval.slides as sl
     monkeypatch.setattr(sl, "say_p", lambda h: "the claim is supported")
-    assert main([str(full), "--into", str(slides)]) == 0
+    assert main([str(full), "--version", f"rev3={rev3}", "--into", str(slides)]) == 0
     printed = capsys.readouterr()
-    assert "the claim is supported" in (slides / "takeaways.html").read_text()
-    assert "warning: takeaways.html: 'supported' is not used for results (analysis plan §14)" in printed.err
+    assert "the claim is supported" in (slides / "correctness.html").read_text()
+    assert "warning: correctness.html: 'supported' is not used for results (analysis plan §14)" in printed.err
     assert "warning: the fill sheet: 'supported'" in printed.err
-    assert f"wrote {slides / 'takeaways.html'}" in printed.out
+    assert f"wrote {slides / 'correctness.html'}" in printed.out
 
 
 def test_an_unknown_key_is_refused(inp):
@@ -425,7 +595,8 @@ def test_charts_option_writes_the_fragments(full, tmp_path, capsys):
 
 # ------------------------------------------------------------------------- the guard: full data, run 0, dev rule
 
-def test_a_heldout_folder_not_scored_on_the_full_data_is_refused_unless_a_preview_is_asked_for(tmp_path, capsys):
+def test_a_heldout_folder_not_scored_on_the_full_data_is_refused_unless_a_preview_is_asked_for(full, tmp_path,
+                                                                                                      capsys):
     d = analysed(tmp_path / "heldout-x", rows(task_set=heldout_set(tmp_path), full=False), full=False,
                  demo_preview=True)
     capsys.readouterr()
@@ -436,9 +607,16 @@ def test_a_heldout_folder_not_scored_on_the_full_data_is_refused_unless_a_previe
     assert main([str(d), fulldata.PREVIEW_OPTION]) == 0
     md = capsys.readouterr().out
     assert md.startswith(fulldata.PREVIEW_STAMP + "\n\n# Slide values: heldout-x")
-    assert "demo rows only" in md and "wrong only beyond the hidden patients" not in md
+    assert "demo rows only" in md and "rows differ only on full MIMIC-IV" not in md
+    v = analysed(tmp_path / "heldout-y", changed(rows(task_set=heldout_set(tmp_path), full=False), REV3), full=False,
+                 demo_preview=True)
+    capsys.readouterr()
+    with pytest.raises(SystemExit):                     # a version passes the same guard as the main folder
+        main([str(full), "--version", f"rev3={v}"])
+    err = capsys.readouterr().err
+    assert "fullscore apply" in err and "heldout-y" in err
     slides = deck_copy(tmp_path)
-    assert main([str(d), fulldata.PREVIEW_OPTION, "--into", str(slides)]) == 0
+    assert main([str(d), fulldata.PREVIEW_OPTION, "--version", f"rev3={v}", "--into", str(slides)]) == 0
     capsys.readouterr()
     for sid in FILLED:                                        # a preview copy says so at the top of every slide
         text = (slides / f"{sid}.html").read_text()
@@ -451,7 +629,9 @@ def test_into_refuses_a_dev_batch_unless_allowed_and_marks_the_copy(tmp_path, ca
     with pytest.raises(SystemExit):
         main([str(d), "--into", str(slides)])
     assert "development numbers never go on the slides" in capsys.readouterr().err
-    assert main([str(d), "--into", str(slides), "--allow-dev"]) == 0
+    v = analysed(tmp_path / "dev-y-full", changed(rows(), REV3))
+    capsys.readouterr()
+    assert main([str(d), "--into", str(slides), "--allow-dev", "--version", f"rev3={v}"]) == 0
     assert capsys.readouterr().out.startswith("Development batch: the prompts were tuned on these tasks")
     assert "Development batch: the prompts were tuned" in (slides / "correctness.html").read_text()
 
@@ -466,7 +646,7 @@ def test_into_takes_a_folder_for_held_out_only_when_its_rows_and_fullscore_say_s
     with pytest.raises(SystemExit):
         main([str(named), "--into", str(slides)])
     assert "development numbers never go on the slides" in capsys.readouterr().err
-    assert main([str(named), "--into", str(slides), "--allow-dev"]) == 0
+    assert main([str(named), "--into", str(slides), "--allow-dev", "--version", f"rev3={named}"]) == 0
     capsys.readouterr()
     assert "Development batch: the prompts were tuned" in (slides / "correctness.html").read_text()
     said = tmp_path / "said"
@@ -479,7 +659,7 @@ def test_into_takes_a_folder_for_held_out_only_when_its_rows_and_fullscore_say_s
     assert "development numbers never go on the slides" in capsys.readouterr().err
 
 
-def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(full, tmp_path, capsys):
+def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(full, rev3, tmp_path, capsys):
     d = tmp_path / "heldout-full"
     shutil.copytree(full, d)
 
@@ -518,17 +698,19 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
     assert "warning: heldout-full has no error_counts.json" in printed.err
     assert "warning: heldout-full has no error_counts.json" in printed.out        # in the sheet too
     slides = deck_copy(tmp_path)
-    assert main([str(d), "--into", str(slides)]) == 0                  # Howie, Dec 4: written, marked, and warned
+    into = ["--version", f"rev3={rev3}", "--into", str(slides)]
+    assert main([str(d), *into]) == 0                                   # Howie, Dec 4: written, marked, and warned
     printed = capsys.readouterr()
     assert "warning: heldout-full has no error_counts.json" in printed.err
-    for sid in ("auditor", "cases"):                                    # still a placeholder, filled by a re-run
-        text = (slides / f"{sid}.html").read_text()
-        assert '<span class="ph" data-fill="errors.line">n/a (run python -m clinforma.eval.errors' in text, sid
-        assert '<span data-fill="h1.runs">16</span>' in text or sid == "cases"
+    cases = (slides / "cases.html").read_text()                         # still a placeholder, filled by a re-run
+    assert '<span class="ph" data-fill="errors.line">n/a (run python -m clinforma.eval.errors' in cases
+    assert '<span class="ph" data-fill="errors.systems">n/a (run python -m clinforma.eval.errors' in cases
+    assert '<span data-fill="rev3:errors.line">9 wrong runs: ' in cases          # the version has its counts
+    assert '<span data-fill="h1.runs">16</span>' in (slides / "auditor.html").read_text()
     shutil.copy(full / "error_counts.json", d / "error_counts.json")
-    assert main([str(d), "--into", str(slides)]) == 0
+    assert main([str(d), *into]) == 0
     assert "warning" not in capsys.readouterr().err
-    assert '<span data-fill="errors.line">10 wrong runs: ' in (slides / "auditor.html").read_text()
+    assert '<span data-fill="errors.line">10 wrong runs: ' in (slides / "cases.html").read_text()
 
 
 def _rescored(folder, changes: dict) -> None:
@@ -722,15 +904,20 @@ def test_the_slides_warn_when_describe_or_the_error_counts_count_other_runs_than
 # ------------------------------------------------------------------------------------------------------ the deck
 
 def test_every_data_fill_key_of_the_deck_is_known_and_shown_where_keys_says():
+    # a key is shown on a slide with or without a version's prefix (rev3:say.P is say.P of revision 3); the trend
+    # keys take every version at once
     used: dict[str, set[str]] = {}
+    prefixes = set()
     for slide in (DECK / "slides").glob("*.html"):
         for key in re.findall(r'data-fill="([^"]+)"', slide.read_text()):
-            used.setdefault(key, set()).add(slide.stem)
-    assert set(used) == set(KEYS)
-    for key, (slides, source) in KEYS.items():
+            pre, base = (None, key) if key in TREND_KEYS else split_key(key)
+            prefixes |= {pre} - {None}
+            used.setdefault(base, set()).add(slide.stem)
+    assert set(used) == set(KEYS) | set(TREND_KEYS) and prefixes == {"rev3"}
+    for key, (slides, source) in {**KEYS, **TREND_KEYS}.items():
         assert used[key] == set(slides), key
-        assert source.split(":")[0] in ("confirm_interim.json", "describe.json", "summary.json",
-                                        "error_counts.json"), key
+        assert source.split(":")[0].split(" ")[0] in ("confirm_interim.json", "describe.json", "summary.json",
+                                                      "error_counts.json"), key
 
 
 def test_the_deck_has_no_banned_word_no_old_name_and_no_development_number():
@@ -759,6 +946,10 @@ def test_deck_order_matches_the_slide_files():
         html = (DECK / "slides" / f"{sid}.html").read_text()
         assert html.count("<section") == 1 and f'<section id="{sid}"' in html
         assert re.search(r"</aside>\s*</section>\s*$", html), f"{sid}: speaker notes must be the last child"
+    backup = [sid for sid in deck["order"]
+              if re.search(r'class="eyebrow[^"]*">BACKUP', (DECK / "slides" / f"{sid}.html").read_text())]
+    start = deck["order"].index(deck["sections"]["backup"]["start"])
+    assert backup == deck["order"][start:]               # the backup section holds the backup slides, at the end
 
 
 def test_values_cover_every_value_key(inp):
@@ -772,9 +963,11 @@ def test_values_cover_every_value_key(inp):
 
 def test_the_outline_gives_every_key_its_slides_and_source_and_the_rules_of_the_cases():
     outline = (REPO_ROOT / "docs" / "slides_outline.md").read_text()
-    for key, (slides, source) in KEYS.items():
+    for key, (slides, source) in {**KEYS, **TREND_KEYS}.items():
         assert f"| `{key}` | {', '.join(slides)} | {source} |" in outline, key
     for sid, what, rule in BY_HAND:
         assert f"| {what} | {sid} | {rule} |" in outline, what
-    assert "python -m clinforma.eval.slides results/eval/heldout-full --into docs/slides/project/slides" in outline
+    assert ("python -m clinforma.eval.slides results/eval/heldout-full --version rev1=results/eval/heldout-rev1-full "
+            "--version rev2=results/eval/heldout-rev2-full --version rev3=results/eval/heldout-rev3-full --into "
+            "docs/slides/project/slides") in outline
     assert "clarification recall" not in outline.lower()

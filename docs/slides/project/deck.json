@@ -11,7 +11,7 @@
       "project/deck.css"
     ]
   },
-  "title": "ClinForma: Dec 7 presentation (draft)",
+  "title": "ClinForma: Dec 7 presentation",
   "cover": "cover",
   "order": [
     "cover",
@@ -23,6 +23,9 @@
     "questions-cost",
     "auditor",
     "takeaways",
+    "claims-run0",
+    "claims-rev3",
+    "revisions",
     "systems",
     "design",
     "limitations",
@@ -47,7 +50,7 @@
     },
     "backup": {
       "description": "Backup slides for questions, not presented.",
-      "start": "systems"
+      "start": "claims-run0"
     }
   },
   "faces": {

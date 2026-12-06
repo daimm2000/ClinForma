@@ -4,13 +4,15 @@
     python -m clinforma.eval.slides results/eval/heldout-full --into docs/slides/project/slides
     python -m clinforma.eval.slides results/eval/<name> --charts <dir>         # chart fragments too
 
-What the talk shows (analysis plan §14). The rules of the report, applied to run 0: one table with the four claims
-P, H1, H2 and H3 and what §5 gives each on run 0, whatever it is, and every statement about a claim labelled
-"interim, run 1 of 3" (the word "supported" is kept for the confirmatory data). Every accuracy carries its 95%
-interval and the number of tasks, and every comparison its split: the tasks that went the claimed way and the
-other way. Key-matched recall is called "must-ask answers received (key-matched)", with the questions under an
-unmatched key beside it. H3 reads "[ratio] of the tokens; correctness difference X points (interval); the
-non-inferiority check is made on the confirmatory data". Nothing this module words says "supported", "matches",
+What the talk shows (analysis plan §14, amended on Dec 5 when runs 1 and 2 were dropped: run 0 is the frozen
+systems' only run). The rules of the report, applied to run 0: one table with the four claims P, H1, H2 and H3 and
+what §5 gives each on run 0, whatever it is, labelled "one run per task" (the word "supported" is kept for the
+confirmatory data). Every accuracy carries its 95% interval and the number of tasks, and every comparison its
+split: the tasks that went the claimed way and the other way. Key-matched recall is called "must-ask answers
+received (key-matched)", with the questions under an unmatched key beside it. H3 reads "[ratio] of the tokens;
+correctness difference X points (interval), split; non-inferiority (20 points) shown" or "not shown": plan §5's
+check read off confirm's interval for adaptive minus fixed (``ni_shown``, as ``analysis.non_inferior`` makes it;
+confirm's own verdict when it gives one). Nothing this module words says "supported", "matches",
 "tie", "same accuracy" or "no difference" (``BANNED``). A text that holds one anyway (a value from an input) is
 printed and written as it is, with a warning that names the slide and the word (Howie, Dec 4: a rule of wording
 warns instead of refusing).
@@ -57,6 +59,14 @@ set of every row and ``fullscore.json`` must all say so) unless ``--allow-dev`` 
 development numbers never go on the slides as the result (plan §15), and such a copy says so at the top of every
 slide written.
 
+Versions (Dec 5). The systems were revised after run 0 (post-hoc: a system revised on held-out results has no
+held-out result of its own, so every slide that shows a revision says so). ``--version KEY=FOLDER`` (repeatable, in
+order) reads another full-data folder of the same tasks, checked as the main one is; an element marked
+``data-fill="KEY:<key>"`` is filled from that folder, one without a prefix from the main folder (run 0 of the
+frozen systems). ``TREND_KEYS`` span the main folder and every version in order: the tasks correct per system and
+version (``trend.chart``), and the must-ask answers received and the median tokens from the main folder to the
+last version (``trend.questions``).
+
 A held-out folder gives aggregates only (CLAUDE.md hard rule 2): nothing printed or written names a task or gives
 a per-task value.
 """
@@ -90,11 +100,14 @@ INK, GRID, BASELINE = "#171A21", "#D8D4CA", "#9A958A"
 STAMP_INK = "#DC3C3D"  # the preview stamp, as in the figures
 AUDITED = ("fixed", "adaptive")  # the systems with the independent auditor
 WIDTH = 856  # chart column on the slides: 1664 - 760 (table column) - 48 (gap)
+MAX_PINNED = 24  # Slides holds a slide read-only past 24 positioned children in one <div>
 BAR = 24  # bar thickness cap
 MINUS = "−"
 RECEIVED = "Must-ask answers received (key-matched)"  # plan §14: the name of key-matched recall
 RECEIVED_SHORT = "Received (key-matched)"  # the same, where a chart title or a table header has no room
-INTERIM = "Interim, run 1 of 3"
+ONE_RUN = "One run per task"  # plan §14 as amended on Dec 5: runs 1 and 2 were dropped, run 0 is the only run
+MAIN_LABEL = "Run 0"  # the main folder's name on the trend chart: the frozen systems' run
+NI_MARGIN = -0.20  # plan §4 and §5: H3's non-inferiority margin, 20 points (analysis.MARGIN)
 DEV_LINE = ("Development batch: the prompts were tuned on these tasks (analysis plan §15). Never on the slides as "
             "the result.")
 NOT_TESTABLE = "fewer than 6 cannot be tested"  # plan §5: a member needs k of at least 6
@@ -104,11 +117,16 @@ BANNED = re.compile(r"\b(supported|unsupported|matches|tie|ties|tied|same\s+accu
 KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "tasks.total": (("question", "evaluation", "limitations"), f"{CONFIRM}: n_tasks + n_left_out"),
     "tasks.count": (("use",), f"{CONFIRM}: n_tasks"),
-    "tasks.counting": (("correctness", "takeaways"), f"{CONFIRM}: n_tasks, n_left_out"),
-    "say.P": (("takeaways",), f"{CONFIRM}: hypotheses.P"),
-    "say.H1": (("auditor", "takeaways"), f"{CONFIRM}: hypotheses.H1"),
-    "say.H2": (("questions-cost", "takeaways"), f"{CONFIRM}: hypotheses.H2, and unmatched_questions per system"),
-    "say.H3": (("questions-cost", "takeaways"), f"{CONFIRM}: hypotheses.H3"),
+    "tasks.counting": (("claims-run0", "claims-rev3", "takeaways"), f"{CONFIRM}: n_tasks, n_left_out"),
+    "say.P": (("correctness",), f"{CONFIRM}: hypotheses.P"),
+    "say.H1": (("auditor",), f"{CONFIRM}: hypotheses.H1"),
+    "say.H2": (("questions-cost",), f"{CONFIRM}: hypotheses.H2, and unmatched_questions per system"),
+    "say.H3": (("questions-cost",), f"{CONFIRM}: hypotheses.H3"),
+    "counts.correct": (("takeaways",), f"{CONFIRM}: secondary.accuracy, correct and n_tasks"),
+    "cmp.fixed": (("correctness",), f"{CONFIRM}: secondary.differences, fixed vs single"),
+    "p.short": (("takeaways",), f"{CONFIRM}: hypotheses.P"),
+    "h2.short": (("takeaways",), f"{CONFIRM}: hypotheses.H2.comparisons"),
+    "h3.short": (("takeaways",), f"{CONFIRM}: hypotheses.H3"),
     "h1.runs": (("auditor",), f"{CONFIRM}: hypotheses.H1.n_runs"),
     "h1.before.correct": (("auditor",), f"{CONFIRM}: hypotheses.H1.before"),
     "h1.before.rbw": (("auditor",), f"{CONFIRM}: hypotheses.H1.before"),
@@ -116,40 +134,46 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "h1.after.correct": (("auditor",), f"{CONFIRM}: hypotheses.H1.after"),
     "h1.after.rbw": (("auditor",), f"{CONFIRM}: hypotheses.H1.after"),
     "h1.after.failed": (("auditor",), f"{CONFIRM}: hypotheses.H1.after"),
-    "gate.repaired": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, repaired of the runs wrong before"),
+    "gate.repaired": (("auditor", "takeaways"), f"{DESCRIBE}: gate of fixed and adaptive, repaired of the runs wrong "
+                                                "before"),
     "gate.regressed": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, regressed of the runs correct before"),
-    "gate.passed": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive, wrong_final_passed of wrong_final"),
-    "errors.line": (("auditor", "cases"), f"{ERRORS}: the wrong runs of run 0 per category, three systems"),
+    "gate.passed": (("auditor", "takeaways"), f"{DESCRIBE}: gate of fixed and adaptive, wrong_final_passed of "
+                                              "wrong_final"),
+    "errors.line": (("cases",), f"{ERRORS}: the wrong runs of run 0 per category, three systems"),
+    "errors.systems": (("auditor", "cases"), f"{ERRORS}: the wrong runs of run 0 per system and category"),
     "ma.runs": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs"),
     "ma.correct": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, correct"),
     "ma.wrong": (("cases",), f"{CONFIRM}: secondary.accuracy of fixed and adaptive, runs but wrong and failed"),
     "acc.adaptive": (("use",), f"{CONFIRM}: secondary.accuracy, adaptive mean"),
     "acc.adaptive.interval": (("use",), f"{CONFIRM}: secondary.accuracy, adaptive low and high"),
     "use.tokens": (("use",), f"{CONFIRM}: secondary.tokens, adaptive median"),
-    "use.usd": (("questions-cost", "use"), f"{DESCRIBE}: cost, adaptive usd_list mean"),
+    "use.usd": (("use",), f"{DESCRIBE}: cost, adaptive usd_list mean"),
     "use.seconds": (("questions-cost", "use"), f"{SUMMARY}: adaptive seconds_p50 (first attempts)"),
-    "table.claims": (("correctness",), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
-    "chart.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
-    "table.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
+    "table.claims": (("claims-run0", "claims-rev3"), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
+    "table.correctness": (("correctness", "claims-run0", "claims-rev3"), f"{CONFIRM}: secondary.accuracy"),
     "chart.questions-cost": (("questions-cost",), f"{CONFIRM}: secondary.recall and secondary.tokens"),
     "table.questions-cost": (("questions-cost",), f"{CONFIRM}: secondary.recall and secondary.tokens; {DESCRIBE}: "
                                                   "clarification (unmatched, questions) and cost (usd_list)"),
 }
-"""Every ``data-fill`` key of the deck: the slides that show it and where its value comes from."""
+"""Every ``data-fill`` key of the deck: the slides that show it, with or without a version's prefix, and where its
+value comes from (in the main folder, or in the version's folder for ``KEY:<key>``)."""
+
+TREND_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
+    "trend.chart": (("correctness",), f"{CONFIRM} of the folder and of every --version, in order: secondary.accuracy, "
+                                      "correct and n_tasks"),
+    "trend.questions": (("questions-cost",), f"{CONFIRM} of the folder and of the last --version: secondary.recall "
+                                             "and secondary.tokens, median"),
+}
+"""The keys that span the main folder and the versions (``--version``); they take no prefix."""
 
 CASE_ORDER = "task id (ascending, as strings), then system (adaptive, fixed), of run 0"
-BY_HAND = (
-    ("auditor", "the repaired case", f"the first run in the order {CASE_ORDER} whose config ran but was wrong before "
-                                     "the audit and is correct after it; if there is none, say so and show the first "
-                                     "silent failure. Its base rate is gate.repaired."),
-    ("cases", "the success and the failure", f"the first correct and the first wrong run in the order {CASE_ORDER}, "
-                                             "each with its base rate (ma.correct, ma.wrong of ma.runs)."),
-)
-"""The placeholders filled by hand: plan §13 picks the cases (this module has no case picker). Each is rendered with
-``python -m clinforma.eval.case_study <run> --batch <this folder>``."""
+BY_HAND: tuple[tuple[str, str, str], ...] = ()
+"""The placeholders filled by hand. Since Dec 5 the talk shows no held-out case (the live demo is its case, and the
+held-out cases of plan §13, picked in the order ``CASE_ORDER`` gives, go to the report), so there are none; an entry
+is (slide, placeholder, rule), and the outline must give each."""
 
 ERROR_WORDS = {"failed": "run failed", "answer_not_applied": "answer received but not applied",
-               "settled_wrong": "settled decision wrong", FULL_ONLY: "wrong only beyond the hidden patients",
+               "settled_wrong": "settled decision wrong", FULL_ONLY: "rows differ only on full MIMIC-IV",
                "demo_only": "demo rows only", "other": "other hidden rows differ",
                "answer_withheld": "answer withheld", NO_STATE: "not analysed (no saved state)"}
 
@@ -605,26 +629,85 @@ def _ratio(h: dict) -> str:
 
 
 def say_h3(h: dict) -> str:
-    """Plan §14, the talk: "[ratio] of the tokens; correctness difference X points (interval); the non-inferiority
-    check is made on the confirmatory data", with the split of the correctness comparison."""
+    """Plan §14, the talk: "[ratio] of the tokens; correctness difference X points (interval)", with the split of the
+    correctness comparison and the non-inferiority check of plan §5 (``ni_text``; run 0 is the only run, Dec 5)."""
     d = h["difference"]
     corr = (f"correctness difference {pts(d['estimate'])} points (95% interval {_span(d['low'], d['high'])}), "
             f"split {_split(d['split'])}")
-    return f"{_ratio(h)}; {corr}; the non-inferiority check is made on the confirmatory data"
+    return f"{_ratio(h)}; {corr}; {ni_text(h)}"
 
 
 def say(name: str, h: dict, labels: dict, unmatched: str | None = None) -> str:
-    """The talk's sentence on one claim, without its label "interim, run 1 of 3" (the slide puts it before);
+    """The talk's sentence on one claim, without its label (the slide puts "one run per task" before it);
     ``unmatched`` goes with H2 only."""
     if name == "H2":
         return say_h2(h, labels, unmatched)
     return {"P": say_p, "H1": say_h1, "H3": say_h3}[name](h)
 
 
+# -- short forms (the takeaways) and the secondary comparison of fixed with single ----------------------------
+
+def counts_correct(conf: dict) -> str:
+    """"single 5, fixed 3, adaptive 2 of 15 tasks correct": run 0 has one run per task, so correct runs are tasks."""
+    acc, labels = conf["secondary"]["accuracy"], conf["labels"]
+    labs = [labels.get(s, s) for s in SYSTEMS]
+    n = max((acc[lab]["n_tasks"] for lab in labs if lab in acc), default=0)
+    return ", ".join(f"{s} {acc[lab]['correct'] if lab in acc else 'n/a'}" for s, lab in zip(SYSTEMS, labs)) + \
+        f" of {_tasks(n)} correct"
+
+
+def cmp_fixed(conf: dict) -> str:
+    """Fixed minus single in correctness (a secondary comparison, plan §14: "fixed versus single as a secondary
+    comparison" of the research question's first half), with its interval and split."""
+    labels = conf["labels"]
+    c = (conf["secondary"].get("differences") or {}).get(f"{labels['fixed']} vs {labels['single']}")
+    if not c or _num(c.get("estimate")) is None:
+        return "fixed minus single: not computed"
+    if _num(c.get("low")) is None or _num(c.get("high")) is None:
+        return f"fixed minus single {pts(c['estimate'])} points on every task, split {_split(c['split'])}"
+    return _est(c, "fixed minus single ")
+
+
+def _short_test(c: dict) -> str:
+    k = c.get("k")
+    if isinstance(k, int) and k < 6:
+        return f"{_tasks(k)} differ, not testable"
+    return p_text(c.get("p"))
+
+
+def p_short(h: dict) -> str:
+    """P in one line: "adaptive minus single −20 points (3 tasks differ, not testable, split 0–3)"."""
+    if not h.get("computed"):
+        return f"not computed: {h.get('reason')}"
+    return f"adaptive minus single {pts(h['estimate'])} points ({_short_test(h)}, split {_split(h['split'])})"
+
+
+def h2_short(h: dict, labels: dict) -> str:
+    """H2 in one line: "fixed +28 points (p = 0.031, split 6–0), adaptive +25 points (p = 0.11, split 6–1)"."""
+    if not h.get("computed"):
+        return f"not computed: {h.get('reason')}"
+    c = h["comparisons"]
+    return ", ".join(f"{s} {pts(c[labels[s]]['estimate'])} points ({_short_test(c[labels[s]])}, split "
+                     f"{_split(c[labels[s]]['split'])})" for s in AUDITED)
+
+
+def h3_short(h: dict) -> str:
+    """H3 in one line: "0.66 of the tokens (p < 0.001); correctness −7 points (−28 to +14), non-inferiority (20
+    points) not shown"."""
+    if not h.get("computed") or _num(h.get("ratio")) is None:
+        return f"token ratio not computed; {ni_text(h)}"
+    d = h["difference"]
+    corr = (f"correctness {pts(d['estimate'])} points" + (f" ({_span(d['low'], d['high'])})"
+                                                          if _num(d.get("low")) is not None else " on every task"))
+    return f"{h['ratio']:.2f} of the tokens ({_short_test(h)}); {corr}, {ni_text(h)}"
+
+
 # -- the claims table ------------------------------------------------------------------------------------------
 
-# Column widths in percent, measured in Chrome at 24-px Inter: every cell fits one line except H2's (two lines).
-CLAIMS_HEAD = (("Claim", 29), ("Estimate (95% interval)", 25), ("Split", 9), ("Test", 13), ("Interim verdict", 24))
+# Column widths in percent of the 1664-px table, measured in Chrome at 24-px Inter with the cell padding CELL_PAD (a
+# browser adds the padding to the widths and scales the columns back to the table): every cell fits one line except
+# H2's (two lines), with 18 px or more to spare.
+CLAIMS_HEAD = (("Claim", 31), ("Estimate (95% interval)", 25), ("Split", 7.5), ("Test", 12.5), ("Verdict", 24))
 CLAIM_LABELS = {"P": f"P (primary) · correct: adaptive {MINUS} single",
                 "H1": f"H1 · runs but wrong: before {MINUS} after audit",
                 "H2": f"H2 · must-ask answers received (key-matched): fixed, adaptive {MINUS} single",
@@ -633,11 +716,31 @@ CLAIM_LABELS = {"P": f"P (primary) · correct: adaptive {MINUS} single",
                 "H3 correctness": f"H3 · correctness: adaptive {MINUS} fixed"}
 """The rows of the claims table: what each estimate measures and its sign. The question slide states the claims in
 full (plan §4); the fill sheet gives them as ``confirm`` words them. H3 takes two rows: the token test, which §5
-gives on run 0, and the correctness difference, whose non-inferiority check is made on the confirmatory data. Under
+gives on run 0, and the correctness difference with its non-inferiority check (``ni_shown``). Under
 H2 a row of two cells gives the questions under an unmatched key per system (plan §14: beside the must-ask answers
 received); its second cell spans the other columns. In the H2 cells it would take two more lines, and the slide has
 room for one."""
-NI_LATER = "made on the confirmatory data"
+
+
+def ni_shown(h3: dict) -> bool | None:
+    """H3's non-inferiority check (plan §5): ``confirm``'s verdict when it gives one; otherwise read off its interval
+    for adaptive minus fixed as ``analysis.non_inferior`` makes it: shown when the lower limit, unrounded, is above -20
+    points, or when the two systems have the same share of correct runs on every task (then confirm gives a zero
+    difference and no limits). None when the difference was not computed. Run 0 is the frozen systems' only run
+    (Dec 5), so the check is made on it; with one run it is the exact rule of plan §5."""
+    if h3.get("non_inferior") is not None:
+        return bool(h3["non_inferior"])
+    d = h3.get("difference") or {}
+    low, est = _num(d.get("low")), _num(d.get("estimate"))
+    if low is None:
+        return None if est is None else est == 0
+    return low > NI_MARGIN
+
+
+def ni_text(h3: dict) -> str:
+    ni = ni_shown(h3)
+    return "non-inferiority (20 points) not computed" if ni is None else \
+        f"non-inferiority (20 points) {'shown' if ni else 'not shown'}"
 
 
 def _test(name: str, h: dict, labels: dict) -> str:
@@ -681,10 +784,11 @@ def claim_row(name: str, h: dict, labels: dict) -> list[str]:
 
 
 def correctness_row(h3: dict) -> list[str]:
-    """H3's second row: adaptive minus fixed in correctness, adaptive higher first. Run 0 gives no verdict on it
-    (plan §14: "the non-inferiority check is made on the confirmatory data")."""
+    """H3's second row: adaptive minus fixed in correctness, adaptive higher first, with the non-inferiority check of
+    plan §5 (``ni_shown``)."""
     d = h3["difference"]
-    verdict = NI_LATER if h3.get("non_inferior") is None else "shown" if h3["non_inferior"] else "not shown"
+    ni = ni_shown(h3)
+    verdict = "not computed" if ni is None else "shown" if ni else "not shown"
     return [CLAIM_LABELS["H3 correctness"], _points(d), _split(d["split"]), "non-inferiority", verdict]
 
 
@@ -701,7 +805,8 @@ def correctness_rows(conf: dict) -> tuple[list[tuple[str, int]], list[list[str]]
     acc = conf["secondary"]["accuracy"]
     labels = [conf["labels"][s] for s in SYSTEMS]
     n = max((acc[lab]["n_tasks"] for lab in labels if lab in acc), default=0)
-    head = [("System", 26), (f"Correct, {_tasks(n)}", 26), ("95% interval", 17), ("Runs but wrong", 18), ("Failed", 13)]
+    head = [("System", 27.5), (f"Correct, {_tasks(n)}", 25.9), ("95% interval", 16.6), ("Runs but wrong", 17.4),
+            ("Failed", 12.6)]     # in a 760-px column, each cell on one line and a header on two at most
     rows = [[_name(lab), f"{pct(acc[lab]['mean'])} ({acc[lab]['correct']} of {acc[lab]['runs']})",
              ci(acc[lab]["low"], acc[lab]["high"]), str(acc[lab]["runs_but_wrong"]), str(acc[lab]["failed"])]
             for lab in labels if lab in acc]
@@ -733,8 +838,8 @@ def _usd(cost: dict | None) -> str:
 def questions_cost_rows(conf: dict, desc: dict) -> tuple[list[tuple[str, int]], list[list[str]]]:
     rec, tok = conf["secondary"]["recall"], conf["secondary"]["tokens"]
     labels = [conf["labels"][s] for s in SYSTEMS]
-    head = [("System", 26), (f"{RECEIVED_SHORT}, {_tasks(rec['n_tasks'])}", 29), ("Questions, unmatched key", 20),
-            ("Median tokens", 13), ("$ / run", 12)]
+    head = [("System", 26.5), (f"{RECEIVED_SHORT}, {_tasks(rec['n_tasks'])}", 28), ("Questions, unmatched key", 20.3),
+            ("Median tokens", 14.4), ("$ / run", 10.8)]     # in a 760-px column, each body cell on one line
     rows = []
     for lab in labels:
         r, t = rec["systems"].get(lab, {}), tok["systems"].get(lab, {})
@@ -752,18 +857,24 @@ def _cell(text: str) -> str:
     return html.escape(text).replace("–", "–" + WORD_JOINER)
 
 
+CELL_PAD = "8px"
+"""Every table cell's padding, set on the cell: Slides pads a cell 0.35em 0.6em unless the cell sets its own, and
+the column widths are measured with this one."""
+
+
 def _html_table(key: str, head, rows) -> str:
-    """The table with its column widths fixed (``table-layout:fixed``), as measured for one line per cell. A row
-    with fewer cells than the head has its last cell span the columns left."""
-    th = "".join(f'<th style="width:{w}%">{html.escape(h)}</th>' for h, w in head)
+    """The table with its column widths fixed (``table-layout:fixed``), as measured for one line per cell with the
+    padding ``CELL_PAD``. A row with fewer cells than the head has its last cell span the columns left."""
+    pad = f"padding:{CELL_PAD}"
+    th = "".join(f'<th style="width:{w}%; {pad}">{html.escape(h)}</th>' for h, w in head)
 
     def tds(r: list[str]) -> str:
-        cells = [f"<td>{_cell(c)}</td>" for c in r[1:]]
+        cells = [f'<td style="{pad}">{_cell(c)}</td>' for c in r[1:]]
         if 1 < len(r) < len(head):
-            cells[-1] = f'<td colspan="{len(head) - len(r) + 1}">{_cell(r[-1])}</td>'
+            cells[-1] = f'<td colspan="{len(head) - len(r) + 1}" style="{pad}">{_cell(r[-1])}</td>'
         return "".join(cells)
 
-    trs = "".join(f'\n<tr><td class="rowh">{_cell(r[0])}</td>{tds(r)}</tr>' for r in rows)
+    trs = "".join(f'\n<tr><td class="rowh" style="{pad}">{_cell(r[0])}</td>{tds(r)}</tr>' for r in rows)
     return (f'<table class="tbl" data-fill="{key}" style="table-layout:fixed">\n<tr class="tbl-hd">{th}</tr>{trs}'
             '\n</table>')
 
@@ -825,10 +936,27 @@ def errors_line(counted: dict | None, folder: Path, full: bool) -> str:
     return f"{total} wrong run{'' if total == 1 else 's'}: " + " · ".join(parts)
 
 
+def errors_by_system(counted: dict | None, folder: Path) -> str:
+    """The wrong runs of run 0 per system, each with its categories that are not zero, largest first:
+    "single 7: no must-ask answer received 6, other hidden rows differ 1 · fixed 5: ..." (``error_counts.json``)."""
+    if counted is None:
+        return f"n/a (run python -m clinforma.eval.errors {folder})"
+    by_system = (counted.get("counts") or {}).get("0", {})
+    out = []
+    for s in SYSTEMS:
+        cats = Counter(by_system.get(s) or {})
+        cats["missed_question"] += cats.pop("asked_unmatched", 0)
+        words = {**ERROR_WORDS, "missed_question": "no must-ask answer received"}
+        items = sorted(((n, c) for c, n in cats.items() if n), key=lambda x: (-x[0], x[1]))
+        total = sum(n for n, _ in items)
+        out.append(f"{s} {total}" + (": " + ", ".join(f"{words.get(c, c)} {n}" for n, c in items) if items else ""))
+    return " · ".join(out)
+
+
 def placeholders(inp: Inputs) -> set[str]:
     """The value keys left as marked placeholders on the slides (``class="ph"``): the error line without
     ``error_counts.json`` (Howie, Dec 4: written, marked and warned of, instead of refused)."""
-    return {"errors.line"} if inp.errors is None else set()
+    return {"errors.line", "errors.systems"} if inp.errors is None else set()
 
 
 def values(inp: Inputs) -> dict[str, str]:
@@ -842,6 +970,11 @@ def values(inp: Inputs) -> dict[str, str]:
                                                      "unscored (analysis plan §9)" if left else "")}
     for name in MEMBERS:
         v[f"say.{name}"] = say(name, h[name], labels, unmatched_counts(conf))
+    v["counts.correct"] = counts_correct(conf)
+    v["cmp.fixed"] = cmp_fixed(conf)
+    v["p.short"] = p_short(h["P"])
+    v["h2.short"] = h2_short(h["H2"], labels)
+    v["h3.short"] = h3_short(h["H3"])
     h1 = h["H1"]
     v["h1.runs"] = str(h1["n_runs"]) if h1.get("computed") else "n/a"
     for when in ("before", "after"):
@@ -854,6 +987,7 @@ def values(inp: Inputs) -> dict[str, str]:
     v["gate.passed"] = (f"{g['wrong_final_passed']} of {known}"
                         + (f" ({g['wrong_final_unknown']} not known)" if g["wrong_final_unknown"] else ""))
     v["errors.line"] = errors_line(inp.errors, inp.folder, inp.stamp is None)
+    v["errors.systems"] = errors_by_system(inp.errors, inp.folder)
     ma = [acc[labels[s]] for s in AUDITED if labels[s] in acc]
     v["ma.runs"] = str(sum(a["runs"] for a in ma))
     v["ma.correct"] = str(sum(a["correct"] for a in ma))
@@ -993,6 +1127,104 @@ def chart_questions_cost(conf: dict) -> str:
     return _host(int(rows_end + 44), f"{RECEIVED} and median tokens per system: {desc}.", marks, pins)
 
 
+def _col(x0: float, x1: float, ybase: float, ytop: float, color: str) -> str:
+    """A column from the baseline ybase up to ytop: 4-px rounded data end at the top, square at the baseline."""
+    h = ybase - ytop
+    if h <= 0.5:
+        return ""
+    r = min(4.0, h, (x1 - x0) / 2)
+    return (f'<path d="M{x0:.1f},{ybase:.1f} V{ytop + r:.1f} Q{x0:.1f},{ytop:.1f} {x0 + r:.1f},{ytop:.1f} '
+            f'H{x1 - r:.1f} Q{x1:.1f},{ytop:.1f} {x1:.1f},{ytop + r:.1f} V{ybase:.1f} Z" fill="{color}"/>')
+
+
+def _hline(x0: float, x1: float, y: float, color: str = GRID) -> str:
+    return f'<line x1="{x0:.1f}" y1="{y:.1f}" x2="{x1:.1f}" y2="{y:.1f}" stroke="{color}" stroke-width="1"/>'
+
+
+def _bracket(x0: float, x1: float, y: float) -> str:
+    """A thin bracket under a run of groups: a line with its ends turned up."""
+    return (f'<path d="M{x0:.1f},{y - 10:.1f} V{y:.1f} H{x1:.1f} V{y - 10:.1f}" stroke="{BASELINE}" stroke-width="2" '
+            'fill="none" stroke-linecap="round"/>')
+
+
+TREND_MAIN, TREND_REST = "frozen systems", "revised after run 0 (post-hoc)"
+
+
+def _trend_counts(series: list[tuple[str, dict]]) -> tuple[int, list[tuple[str, list[int]]]]:
+    """(tasks, [(version, [correct per system])]); every version has one run per task (``read_inputs``), so correct
+    runs are tasks; SlidesError when the versions count different numbers of tasks."""
+    out, ns = [], set()
+    for label, conf in series:
+        acc, labels = conf["secondary"]["accuracy"], conf["labels"]
+        ks = []
+        for s_ in SYSTEMS:
+            a = acc.get(labels.get(s_, s_)) or {}
+            ks.append(int(a.get("correct") or 0))
+            ns.add(a.get("n_tasks"))
+        out.append((label, ks))
+    if len(ns) != 1 or None in ns:
+        raise SlidesError(f"the versions count different numbers of tasks ({', '.join(sorted(map(str, ns)))}): the "
+                          "trend needs the same tasks in every version")
+    return int(ns.pop()), out
+
+
+def chart_trend(series: list[tuple[str, dict]]) -> str:
+    """Tasks correct per system for each version in order, the main folder first: grouped columns from zero on one
+    axis from 0 to the number of tasks, each column labelled with its count, a legend under the title, and under the
+    versions' names a bracket that marks the main folder "frozen systems" and the others "revised after run 0
+    (post-hoc)". The table beside it gives the intervals. The title and the legend are flow boxes above the chart, so
+    that the chart keeps at most 24 pinned children (Slides' limit: ``MAX_PINNED``) up to four versions."""
+    n, data = _trend_counts(series)
+    x0, x1, top, base = 56.0, 846.0, 40.0, 316.0       # plot area; the count over a full column needs the top 40 px
+    pitch = (x1 - x0) / len(data)
+    bw, gap = 44.0, 8.0
+
+    def sy(k: float) -> float:
+        return base - (base - top) * k / n if n else base
+
+    step = 5 if n > 10 else 2 if n > 4 else 1
+    ticks = list(range(0, n + 1, step)) + ([n] if n % step else [])
+    marks = [_hline(x0, x1, sy(t), BASELINE if t == 0 else GRID) for t in ticks]
+    pins = [_pin("chart-tick", str(t), 0, sy(t) - 15, 44) for t in ticks]
+    for i, (label, ks) in enumerate(data):
+        cx = x0 + pitch * (i + 0.5)
+        left = cx - (3 * bw + 2 * gap) / 2
+        for j, (s_, k) in enumerate(zip(SYSTEMS, ks)):
+            b0 = left + j * (bw + gap)
+            marks.append(_col(b0, b0 + bw, base, sy(k), COLOR[s_]))
+            pins.append(_pin("chart-tick", str(k), b0 + bw / 2 - 30, sy(k) - 34, 60))
+        pins.append(_pin("chart-x", label, cx - pitch / 2, base + 14, pitch))
+    gl = x0 + pitch * 0.5 - (3 * bw + 2 * gap) / 2
+    marks.append(_bracket(gl, gl + 3 * bw + 2 * gap, base + 70))
+    pins.append(_pin("chart-tick", TREND_MAIN, x0 - 10, base + 78, pitch + 20))
+    if len(data) > 1:
+        r0 = x0 + pitch * 1.5 - (3 * bw + 2 * gap) / 2
+        r1 = x0 + pitch * (len(data) - 0.5) + (3 * bw + 2 * gap) / 2
+        marks.append(_bracket(r0, r1, base + 70))
+        pins.append(_pin("chart-tick", TREND_REST, r0, base + 78, r1 - r0))
+    desc = "; ".join(f"{label}: " + ", ".join(f"{s_} {k}" for s_, k in zip(SYSTEMS, ks)) for label, ks in data)
+    legend = "".join(f'<div class="legend-item"><div class="sw fill-{s_}"></div><p class="legend-text">{NAMES[s_]}</p>'
+                     "</div>" for s_ in SYSTEMS)
+    return (f'<p class="chart-title">Tasks correct of {n}, by version</p>\n<div class="legend">{legend}</div>\n'
+            + _host(int(base + 120), f"Tasks correct of {n} per system and version: {desc}.", marks, pins))
+
+
+def trend_questions(series: list[tuple[str, dict]]) -> str:
+    """From the main folder to the last version: the must-ask answers received (key-matched) and the median tokens
+    per system, "from run 0 to rev 3, ...: single 67% → 62%, ...; median tokens: single 119k → 212k, ..."."""
+    (l0, c0), (l1, c1) = series[0], series[-1]
+
+    def rec(c: dict, s_: str) -> str:
+        return pct((c["secondary"]["recall"]["systems"].get(c["labels"].get(s_, s_)) or {}).get("mean"))
+
+    def tok(c: dict, s_: str) -> str:
+        return ktok((c["secondary"]["tokens"]["systems"].get(c["labels"].get(s_, s_)) or {}).get("median"))
+
+    r = ", ".join(f"{s_} {rec(c0, s_)} → {rec(c1, s_)}" for s_ in SYSTEMS)
+    t = ", ".join(f"{s_} {tok(c0, s_)} → {tok(c1, s_)}" for s_ in SYSTEMS)
+    return f"From {l0.lower()} to {l1.lower()}, {RECEIVED.lower()}: {r}; median tokens: {t}"
+
+
 def chart_notes(conf: dict) -> dict[str, str]:
     """The line under a chart, where its title has no room for what it shows (none under the correctness chart)."""
     u = conf["secondary"]["recall"]["n_tasks"]
@@ -1004,6 +1236,101 @@ def charts(conf: dict) -> dict[str, str]:
     return {"chart.correctness": chart_correctness(conf), "chart.questions-cost": chart_questions_cost(conf)}
 
 
+# -- versions (Dec 5) ------------------------------------------------------------------------------------------
+
+@dataclass
+class Version:
+    """Another full-data folder of the same tasks: a revision of the systems after run 0 (post-hoc)."""
+
+    key: str       # the prefix of its data-fill keys, as in "rev3:say.P"
+    label: str     # its name on the trend chart, as in "Rev 3"
+    inp: Inputs
+
+
+VERSION_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+
+
+def version_label(key: str) -> str:
+    """The name a version's key gives on the slides: "rev3" → "Rev 3"; any other key as it is."""
+    m = re.fullmatch(r"([A-Za-z]+)(\d+)", key)
+    return f"{m.group(1).capitalize()} {m.group(2)}" if m else key
+
+
+def parse_version(text: str) -> tuple[str, Path]:
+    key, sep, folder = text.partition("=")
+    if not sep or not folder or not VERSION_KEY.fullmatch(key):
+        raise SlidesError(f"--version takes KEY=FOLDER, with a key of letters, digits, - and _ that starts with a "
+                          f"letter: {text!r}")
+    return key, Path(folder)
+
+
+def split_key(key: str) -> tuple[str | None, str]:
+    """A data-fill key's version and base key: "rev3:say.P" → ("rev3", "say.P"); "say.P" → (None, "say.P")."""
+    pre, sep, base = key.partition(":")
+    return (pre, base) if sep else (None, key)
+
+
+def same_tasks(main_folder: Path, main_rows: list[dict], folder: Path, rows: list[dict]) -> None:
+    """A version must hold the main folder's tasks; the message gives counts only (nothing names a task)."""
+    a, b = {str(r.get("task_id")) for r in main_rows}, {str(r.get("task_id")) for r in rows}
+    if a != b:
+        raise SlidesError(f"{folder.name} is not over the tasks of {main_folder.name}: {len(b)} and {len(a)} tasks, "
+                          f"{len(a ^ b)} not in both")
+
+
+def series(inp: Inputs, versions: list[Version]) -> list[tuple[str, dict]]:
+    return [(MAIN_LABEL, inp.conf)] + [(x.label, x.inp.conf) for x in versions]
+
+
+def trend_values(inp: Inputs, versions: list[Version]) -> dict[str, str]:
+    """The values of ``TREND_KEYS``; none without a version."""
+    if not versions:
+        return {}
+    ser = series(inp, versions)
+    return {"trend.chart": chart_trend(ser), "trend.questions": trend_questions(ser)}
+
+
+TABLE_PARTS: dict[str, Callable[[Inputs], tuple]] = {
+    "table.claims": lambda i: (CLAIMS_HEAD, claim_rows(i.conf)),
+    "table.correctness": lambda i: correctness_rows(i.conf),
+    "table.questions-cost": lambda i: questions_cost_rows(i.conf, i.desc),
+}
+
+
+@dataclass
+class Fill:
+    """What the slides are filled from: the main folder (keys without a prefix), the versions (``KEY:`` keys) and
+    the trend over all of them."""
+
+    srcs: dict[str | None, Inputs]
+    vals: dict[str | None, dict[str, str]]
+    trend: dict[str, str]
+    open_: set[str]
+
+    @classmethod
+    def of(cls, inp: Inputs, v: dict[str, str] | None = None, versions: list[Version] | None = None) -> "Fill":
+        versions = versions or []
+        srcs: dict[str | None, Inputs] = {None: inp, **{x.key: x.inp for x in versions}}
+        vals = {None: values(inp) if v is None else v, **{x.key: values(x.inp) for x in versions}}
+        open_ = {(f"{p}:{k}" if p else k) for p, i in srcs.items() for k in placeholders(i)}
+        return cls(srcs, vals, trend_values(inp, versions), open_)
+
+    def known(self, key: str) -> bool:
+        if key in TREND_KEYS:
+            return key in self.trend
+        pre, base = split_key(key)
+        return pre in self.srcs and base in KEYS
+
+    def value(self, key: str) -> str:
+        if key in TREND_KEYS:
+            return self.trend[key]
+        pre, base = split_key(key)
+        return self.vals[pre][base]
+
+    def banner(self) -> str | None:
+        return " ".join(dict.fromkeys(b for b in (banner(i) for i in self.srcs.values()) if b)) or None
+
+
 # -- the fill sheet --------------------------------------------------------------------------------------------
 
 def banner(inp: Inputs) -> str | None:
@@ -1012,32 +1339,58 @@ def banner(inp: Inputs) -> str | None:
     return " ".join(parts) or None
 
 
-def fill_sheet(inp: Inputs) -> str:
+def _on(key: str) -> str:
+    """The slides that show a key, with or without a version's prefix (``KEYS``)."""
+    return ", ".join(KEYS[key][0])
+
+
+def fill_sheet(inp: Inputs, versions: list[Version] | None = None) -> str:
     """Every value the slides show, with its source, as markdown; aggregates only."""
+    versions = versions or []
     v, conf = values(inp), inp.conf
     out = []
     if banner(inp):
         out += [banner(inp), ""]
     out += [f"# Slide values: {inp.folder.name}", "",
-            f"{INTERIM}: run 0, one run per system and task (analysis plan §2, §14); {v['tasks.counting']}.",
+            f"{ONE_RUN}: run 0 of every system and task (analysis plan §2, §14; runs 1 and 2 dropped on Dec 5); "
+            f"{v['tasks.counting']}.",
             f"From {CONFIRM}, {DESCRIBE}, {SUMMARY} (the time of first attempts) and {ERRORS} (the error categories) "
             f"in {inp.folder}. `--into` writes every value below into the slides.", ""]
     out += [f"note: {n}" for n in inp.notes] + ([""] if inp.notes else [])
     out += [f"warning: {w}" for w in inp.warnings] + ([""] if inp.warnings else [])
-    out += ["## The four claims (correctness)", "", *_md_table(CLAIMS_HEAD, claim_rows(conf)), "",
+    out += [f"## The four claims ({_on('table.claims')})", "", *_md_table(CLAIMS_HEAD, claim_rows(conf)), "",
             "Split: tasks the claimed way–the other way (H3 tokens: fewer–more; H3 correctness: adaptive higher–fixed "
-            "higher). H3's non-inferiority check is made on the confirmatory data.", "",
+            "higher). H3's non-inferiority check: plan §5, read off the interval (ni_shown).", "",
             f"The claims as {CONFIRM} states them:"]
     out += [f"- {name}: {conf['hypotheses'][name].get('claim', 'n/a')}" for name in MEMBERS] + [""]
-    out += [f"Sentences from {CONFIRM} (the plan's wording):"]
+    out += [f"Sentences from {CONFIRM}, as confirm words them (its \"interim, run 1 of 3\" predates the Dec 5 "
+            f"amendment of plan §14; the slides say: {ONE_RUN.lower()}):"]
     out += [f"- {name}: {conf['hypotheses'][name].get('sentence', 'n/a')}" for name in MEMBERS] + [""]
-    out += ["## Accuracy per system (correctness)", "", *_md_table(*correctness_rows(conf)), "",
+    out += [f"## Accuracy per system ({_on('table.correctness')})", "", *_md_table(*correctness_rows(conf)), "",
             system_failures_line(conf), ""]
-    out += ["## Questions and cost (questions-cost)", "", *_md_table(*questions_cost_rows(conf, inp.desc)), ""]
+    out += [f"## Questions and cost ({_on('table.questions-cost')})", "",
+            *_md_table(*questions_cost_rows(conf, inp.desc)), ""]
     out += ["## Values by key", "", "| Key | Value | Slides | Source |", "|---|---|---|---|"]
     out += [f"| {k} | {v[k]} | {', '.join(KEYS[k][0])} | {KEYS[k][1]} |" for k in KEYS if k in v]
-    out += ["", "## By hand (analysis plan §13)", ""] + [f"- {sid}, {what}: {rule}" for sid, what, rule in BY_HAND]
-    out += ["", f"Render each case with python -m clinforma.eval.case_study <run> --batch {inp.folder}."]
+    if BY_HAND:
+        out += ["", "## By hand (analysis plan §13)", ""] + [f"- {sid}, {what}: {rule}" for sid, what, rule in BY_HAND]
+        out += ["", f"Render each case with python -m clinforma.eval.case_study <run> --batch {inp.folder}."]
+    if versions:
+        out += ["", "## Versions (revised after run 0: post-hoc)", "",
+                f"{MAIN_LABEL} is {inp.folder.name}; " + "; ".join(f"{x.label} (`{x.key}:`) is {x.inp.folder.name}"
+                                                                  for x in versions) + ".", ""]
+        n, data = _trend_counts(series(inp, versions))
+        out += [f"| Version | {' | '.join(SYSTEMS)} |", "|---|" + "---|" * len(SYSTEMS)]
+        out += [f"| {label} | " + " | ".join(f"{k} of {n}" for k in ks) + " |" for label, ks in data]
+        out += ["", f"trend.questions: {trend_questions(series(inp, versions))}", ""]
+        for x in versions:
+            xv = values(x.inp)
+            out += [f"### {x.label} (`{x.key}:`, {x.inp.folder.name})", ""]
+            out += [f"note: {t}" for t in x.inp.notes] + [f"warning: {t}" for t in x.inp.warnings]
+            out += [*_md_table(CLAIMS_HEAD, claim_rows(x.inp.conf)), "", *_md_table(*correctness_rows(x.inp.conf)), "",
+                    *_md_table(*questions_cost_rows(x.inp.conf, x.inp.desc)), "",
+                    "| Key | Value |", "|---|---|"]
+            out += [f"| {x.key}:{k} | {xv[k]} |" for k in KEYS if k in xv] + [""]
     return clean("\n".join(out) + "\n", "the fill sheet", inp.warnings)
 
 
@@ -1047,42 +1400,56 @@ _SPAN = re.compile(r'<span(?: class="(ph|ph-dark)")? data-fill="([^"]+)">.*?</sp
 _MARKED = re.compile(r'class="(?:ph|ph-dark|cell-ph)" data-fill="([^"]+)"')
 _TABLE = re.compile(r'<table class="tbl" data-fill="([^"]+)"[^>]*>.*?</table>', re.S)
 _FRAME = re.compile(r'<div class="frame res-chart" data-fill="([^"]+)">.*?</div>\n', re.S)
-_COLUMN = re.compile(r'<div class="res-chart chart-col" data-fill="([^"]+)">\n<div class="chart".*?</div>\n'
-                     r'(?:<p class="chart-note">.*?</p>\n)?</div>\n', re.S)
+_COLUMN = re.compile(r'<div class="res-chart chart-col" data-fill="([^"]+)">\n'
+                     r'(?:<p class="chart-title">[^\n]*\n<div class="legend">[^\n]*\n)?'   # the trend's flow boxes
+                     r'<div class="chart".*?</div>\n(?:<p class="chart-note">.*?</p>\n)?</div>\n', re.S)
+_SLOT = re.compile(r'<div class="(?:res-chart chart-col|frame res-chart)" data-fill="([^"]+)">')
 _BANNER = re.compile(r'<p class="small" data-fill="preview"[^>]*>.*?</p>\n', re.S)
 _OPEN = re.compile(r"<section[^>]*>\n")
 _KEY = re.compile(r'data-fill="([^"]+)"')
 
 
-def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None) -> str:
-    """The slide with every ``data-fill`` element filled, and the banner at its top for a preview. A key of
-    ``placeholders`` keeps its placeholder class, so the value shows as one."""
-    v = values(inp) if v is None else v
-    open_ = placeholders(inp)
-    conf = inp.conf
-    tables = {"table.claims": lambda: table_claims(conf), "table.correctness": lambda: table_correctness(conf),
-              "table.questions-cost": lambda: table_questions_cost(conf, inp.desc)}
-    figs, notes = charts(conf), chart_notes(conf)
-    unknown = sorted({k for k in _KEY.findall(text)} - set(KEYS) - {"preview"})
+def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None, versions: list[Version] | None = None,
+              fill: Fill | None = None) -> str:
+    """The slide with every ``data-fill`` element filled, and the banner at its top for a preview. A key without a
+    prefix comes from the main folder, ``KEY:<key>`` from the version ``KEY`` (``--version``), and ``TREND_KEYS``
+    from all of them. A key of ``placeholders`` keeps its placeholder class, so the value shows as one."""
+    f = fill or Fill.of(inp, v, versions)
+    unknown = sorted({k for k in _KEY.findall(text) if k != "preview" and not f.known(k)})
     if unknown:
         raise ValueError(f"unknown data-fill keys: {', '.join(unknown)}")
+    found = [m.group(1) for r in (_FRAME, _COLUMN) for m in r.finditer(text)]
+    stale = sorted(set(_SLOT.findall(text)) - set(found))
+    if stale:      # a chart slot the patterns do not take would keep its old chart, so it is refused
+        raise ValueError(f"chart slots not in a form the fill knows: {', '.join(stale)}")
+
+    def table(m: re.Match) -> str:
+        key = m.group(1)
+        pre, base = split_key(key)
+        return _html_table(key, *TABLE_PARTS[base](f.srcs[pre]))
 
     def column(m: re.Match) -> str:
         key = m.group(1)
-        note = f'<p class="chart-note">{html.escape(notes[key])}</p>\n' if notes.get(key) else ""
-        return f'<div class="res-chart chart-col" data-fill="{key}">\n{figs[key]}\n{note}</div>\n'
+        if key in TREND_KEYS:
+            fig, note = f.trend[key], ""
+        else:
+            pre, base = split_key(key)
+            conf = f.srcs[pre].conf
+            fig, note = charts(conf)[base], chart_notes(conf).get(base, "")
+        note = f'<p class="chart-note">{html.escape(note)}</p>\n' if note else ""
+        return f'<div class="res-chart chart-col" data-fill="{key}">\n{fig}\n{note}</div>\n'
 
     def span(m: re.Match) -> str:
         cls, key = m.group(1), m.group(2)
-        mark = f' class="{cls or "ph"}"' if key in open_ else ""       # a placeholder still shows as one
-        return f'<span{mark} data-fill="{key}">{html.escape(v[key], quote=False)}</span>'
+        mark = f' class="{cls or "ph"}"' if key in f.open_ else ""       # a placeholder still shows as one
+        return f'<span{mark} data-fill="{key}">{html.escape(f.value(key), quote=False)}</span>'
 
-    text = _TABLE.sub(lambda m: tables[m.group(1)](), text)
+    text = _TABLE.sub(table, text)
     text = _FRAME.sub(column, text)
     text = _COLUMN.sub(column, text)
     text = _SPAN.sub(span, text)
     text = _BANNER.sub("", text)
-    top = banner(inp)
+    top = f.banner()
     if top:
         stamp = (f'<p class="small" data-fill="preview" style="position:absolute; left:128px; top:24px; width:1664px; '
                  f'color:{STAMP_INK}; font-weight:600">{html.escape(top, quote=False)}</p>\n')
@@ -1090,21 +1457,20 @@ def fill_html(text: str, inp: Inputs, v: dict[str, str] | None = None) -> str:
     return text
 
 
-def write_into(slides_dir: str | Path, inp: Inputs) -> list[Path]:
+def write_into(slides_dir: str | Path, inp: Inputs, versions: list[Version] | None = None) -> list[Path]:
     """Fill every slide in ``slides_dir`` that has a ``data-fill`` element (idempotent). Nothing is written when a
-    slide holds a key this module does not know, or an element that was not filled (other than ``placeholders``). A
-    word plan §14 keeps off the talk is written with a warning that names the slide (``clean``, into
-    ``inp.warnings``)."""
-    v = values(inp)
-    open_ = placeholders(inp)
+    slide holds a key this module does not know (a prefix with no ``--version`` among them), or an element that was
+    not filled (other than ``placeholders``). A word plan §14 keeps off the talk is written with a warning that names
+    the slide (``clean``, into ``inp.warnings``)."""
+    f = Fill.of(inp, None, versions)
     new = {}
     for path in sorted(Path(slides_dir).glob("*.html")):
         text = path.read_text()
         if 'data-fill="' not in text:
             continue
-        filled = fill_html(text, inp, v)
-        left = [k for k in _KEY.findall(filled) if k != "preview" and k not in KEYS]
-        if left or any(k not in open_ for k in _MARKED.findall(filled)):
+        filled = fill_html(text, inp, fill=f)
+        left = [k for k in _KEY.findall(filled) if k != "preview" and not f.known(k)]
+        if left or any(k not in f.open_ for k in _MARKED.findall(filled)):
             raise ValueError(f"{path.name}: a data-fill element was not filled")
         new[path] = clean(filled, path.name, inp.warnings)
     for path, text in new.items():
@@ -1126,9 +1492,30 @@ def heldout_results(rows: list[dict], folder: str | Path) -> bool:
     return said is not False
 
 
+def _load(d: Path, ap: argparse.ArgumentParser, args, what: str) -> tuple[list[dict], Inputs]:
+    """A folder's rows and checked inputs, as for the main folder: ``--into`` takes held-out results only, unless
+    ``--allow-dev``; ``fulldata.check`` refuses a held-out folder not scored on the full data, unless
+    ``--demo-preview``."""
+    if not (d / "scores.jsonl").is_file():
+        ap.error(f"no scores.jsonl in {d}{what}")
+    rows = load_rows(d)
+    heldout, results = is_heldout(rows, d), heldout_results(rows, d)
+    if args.into and not results and not args.allow_dev:
+        ap.error(f"{d.name} is not a held-out batch (its name, the task set of every row and fullscore.json must say "
+                 "so); development numbers never go on the slides (--allow-dev for a preview copy)")
+    try:
+        stamp = check(d, rows, heldout=heldout, demo_preview=args.demo_preview)
+        return rows, read_inputs(d, rows, stamp, heldout=heldout, dev=not results)
+    except (DemoPreviewRefused, SlidesError) as e:
+        ap.error(str(e))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.slides", description=__doc__.splitlines()[0])
     ap.add_argument("eval_dir", help="the full-data batch folder, e.g. results/eval/heldout-full")
+    ap.add_argument("--version", action="append", default=[], metavar="KEY=FOLDER",
+                    help="a revision's full-data folder of the same tasks, in order (repeatable): it fills the "
+                         "elements marked data-fill=\"KEY:<key>\" and the trend over the versions")
     ap.add_argument("--charts", metavar="DIR", help="also write the chart fragments to DIR")
     ap.add_argument("--into", metavar="SLIDES_DIR", help="write every value, table and chart into the slides there")
     ap.add_argument("--allow-dev", action="store_true", help="allow --into from a batch that is not held-out (a "
@@ -1138,33 +1525,45 @@ def main(argv: list[str] | None = None) -> int:
                          "everything printed and written then says so (analysis plan §3)")
     args = ap.parse_args(argv)
     d = Path(args.eval_dir)
-    if not (d / "scores.jsonl").is_file():
-        ap.error(f"no scores.jsonl in {d}")
-    rows = load_rows(d)
-    heldout, results = is_heldout(rows, d), heldout_results(rows, d)
-    if args.into and not results and not args.allow_dev:
-        ap.error(f"{d.name} is not a held-out batch (its name, the task set of every row and fullscore.json must say "
-                 "so); development numbers never go on the slides (--allow-dev for a preview copy)")
+    rows, inp = _load(d, ap, args, "")
+    versions: list[Version] = []
+    for text in args.version:
+        try:
+            key, vd = parse_version(text)
+            if key in {x.key for x in versions}:
+                raise SlidesError(f"--version {key} is given twice")
+            vrows, vinp = _load(vd, ap, args, f" (--version {key})")
+            same_tasks(d, rows, vd, vrows)
+        except SlidesError as e:
+            ap.error(str(e))
+        versions.append(Version(key, version_label(key), vinp))
     try:
-        stamp = check(d, rows, heldout=heldout, demo_preview=args.demo_preview)
-        inp = read_inputs(d, rows, stamp, heldout=heldout, dev=not results)
-        sheet = fill_sheet(inp)
-    except (DemoPreviewRefused, SlidesError) as e:
+        sheet = fill_sheet(inp, versions)
+    except SlidesError as e:
         ap.error(str(e))
     print(sheet, end="")
+    f = Fill.of(inp, None, versions)
     if args.charts:
         out = Path(args.charts)
         out.mkdir(parents=True, exist_ok=True)
-        top = (f'<p class="small" style="color:{STAMP_INK}; font-weight:600">{html.escape(banner(inp), quote=False)}'
-               '</p>\n' if banner(inp) else "")
+        top = (f'<p class="small" style="color:{STAMP_INK}; font-weight:600">{html.escape(f.banner(), quote=False)}'
+               '</p>\n' if f.banner() else "")
+        written = []
         for key, svg in charts(inp.conf).items():
             (out / f"{key.replace('.', '_').replace('-', '_')}.html").write_text(top + svg + "\n")
-        print(f"charts: {out}/chart_correctness.html, {out}/chart_questions_cost.html")
+            written.append(f"{out}/{key.replace('.', '_').replace('-', '_')}.html")
+        if "trend.chart" in f.trend:
+            (out / "trend_chart.html").write_text(top + f.trend["trend.chart"] + "\n")
+            written.append(f"{out}/trend_chart.html")
+        print(f"charts: {', '.join(written)}")
     if args.into:
-        for path in write_into(args.into, inp):
-            print(f"wrote {path}")
-    for w in inp.warnings:                     # counts and slide names only: nothing names a task
-        print(f"warning: {w}", file=sys.stderr)
+        try:
+            for path in write_into(args.into, inp, versions):
+                print(f"wrote {path}")
+        except (ValueError, SlidesError) as e:
+            ap.error(str(e))
+    for w in inp.warnings + [f"{x.key}: {t}" for x in versions for t in x.inp.warnings]:
+        print(f"warning: {w}", file=sys.stderr)               # counts and slide names only: nothing names a task
     return 0
 
 

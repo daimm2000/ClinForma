@@ -4,9 +4,9 @@
 <h2>Use, scale and cost</h2>
 </div>
 <div class="tiles">
-<div class="card col"><p class="big"><span data-fill="acc.adaptive">13%</span></p><p class="tile-cap">of <span data-fill="tasks.count">15</span> held-out tasks correct for the adaptive graph (95% interval <span data-fill="acc.adaptive.interval">4–38%</span>); interim, run 1 of 3</p></div>
-<div class="card col"><p class="big"><span data-fill="use.tokens">96k</span></p><p class="tile-cap">median tokens per run for the adaptive graph, about <span data-fill="use.usd">$0.23</span> at API list price</p></div>
-<div class="card col"><p class="big"><span data-fill="use.seconds">62 s</span></p><p class="tile-cap">median time per run for the adaptive graph, end to end, first attempts</p></div>
+<div class="card col"><p class="big"><span data-fill="rev3:acc.adaptive">53%</span></p><p class="tile-cap">of <span data-fill="rev3:tasks.count">15</span> held-out tasks correct for the adaptive graph (95% interval <span data-fill="rev3:acc.adaptive.interval">30–75%</span>); revision 3, post-hoc, one run per task</p></div>
+<div class="card col"><p class="big"><span data-fill="rev3:use.tokens">156k</span></p><p class="tile-cap">median tokens per run for the adaptive graph, about <span data-fill="rev3:use.usd">$0.32</span> at API list price</p></div>
+<div class="card col"><p class="big"><span data-fill="rev3:use.seconds">79 s</span></p><p class="tile-cap">median time per run for the adaptive graph, end to end, first attempts</p></div>
 </div>
 <div class="spacer"></div>
 <div class="row3">
@@ -15,7 +15,7 @@
 <div class="fact col"><p class="label">USER EXPERIENCE</p><p class="body">At most 4 questions, each with a concrete patient; every field shows who decided it.</p></div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma · Contributions</p><p class="foot-text pn"></p></div>
-<aside>What does ClinForma gain over the baseline, and what does it cost? The left tile gives the share of held-out tasks the adaptive graph got exactly right, with its 95% interval; it is interim, run 1 of 3. Its comparison with the single agent is the primary claim, with its split, on the results slide. The other two tiles give the median tokens, the cost at API list price and the median time of an adaptive run.
+<aside>What does ClinForma gain over the baseline, and what does it cost? The left tile gives the share of held-out tasks the adaptive graph got exactly right, with its 95% interval, after revision 3; that is post-hoc, one run per task. Its comparison with the single agent is the primary claim, on the correctness slide. The other two tiles give the median tokens, the cost at API list price and the median time of an adaptive run.
 
 It scales because the output is an ordinary ACES config: the same file runs on full MIMIC-IV, and every config here was run on it to be scored. Adding a specialty is one prompt file, and the three tools are served over MCP, so any MCP client can use them. For the user, there are at most four questions, each with a concrete patient, and every field shows who decided it. The expensive part is the model calls, and the adaptive graph only calls the specialists a request needs.</aside>
 </section>

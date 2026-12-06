@@ -1,62 +1,76 @@
-<section id="correctness" data-transition="fade" style="gap:16px">
+<section id="correctness" data-transition="fade" style="gap:20px">
 <div class="head">
-<p class="eyebrow">03 · EVALUATION · INTERIM, RUN 1 OF 3</p>
-<h2>Held-out results: the four claims</h2>
+<p class="eyebrow">03 · EVALUATION · HELD-OUT TASKS · ONE RUN PER TASK</p>
+<h2>Correctness: the first look, then three revisions</h2>
 </div>
-<table class="tbl" data-fill="table.claims" style="table-layout:fixed">
-<tr class="tbl-hd"><th style="width:29%">Claim</th><th style="width:25%">Estimate (95% interval)</th><th style="width:9%">Split</th><th style="width:13%">Test</th><th style="width:24%">Interim verdict</th></tr>
-<tr><td class="rowh">P (primary) · correct: adaptive − single</td><td>−20 points (−43 to +5)</td><td>0–⁠3</td><td>k = 3; 6 needed</td><td>not testable</td></tr>
-<tr><td class="rowh">H1 · runs but wrong: before − after audit</td><td>0 points on every task</td><td>0–⁠0</td><td>k = 0; 6 needed</td><td>not testable</td></tr>
-<tr><td class="rowh">H2 · must-ask answers received (key-matched): fixed, adaptive − single</td><td>fixed +7 points (−3 to +17); adaptive +2 points (−15 to +18)</td><td>2–⁠0 and 2–⁠1</td><td>k = 2 and 3; 6 needed</td><td>not testable</td></tr>
-<tr><td class="rowh">H2 · questions under an unmatched key</td><td colspan="4">single 0, fixed 5, adaptive 3 (in the runs H2 compares)</td></tr>
-<tr><td class="rowh">H3 · tokens: adaptive / fixed</td><td>0.66 of the tokens (0.55 to 0.79)</td><td>13–⁠2</td><td>p &lt; 0.001</td><td>rejected in the claimed direction</td></tr>
-<tr><td class="rowh">H3 · correctness: adaptive − fixed</td><td>−7 points (−28 to +14)</td><td>0–⁠1</td><td>non-inferiority</td><td>made on the confirmatory data</td></tr>
-</table>
-<p class="small">Interim, run 1 of 3: <span data-fill="tasks.counting">15 tasks count</span>. Split: tasks the claimed way–the other way; a test needs 6 tasks with a difference.</p>
 <div class="res">
-<div class="res-chart chart-col" data-fill="chart.correctness">
-<div class="chart" style="width:856px; height:214px">
-<svg aria-label="Share of tasks correct per system: Single agent 33% (95% interval 15–58%); Fixed workflow 20% (95% interval 7–45%); Adaptive graph 13% (95% interval 4–38%)." style="position:absolute; left:0; top:0" width="856" height="214" viewBox="0 0 856 214">
-<line x1="246.0" y1="42.0" x2="246.0" y2="170.0" stroke="#9A958A" stroke-width="1"/>
-<line x1="391.0" y1="42.0" x2="391.0" y2="170.0" stroke="#D8D4CA" stroke-width="1"/>
-<line x1="536.0" y1="42.0" x2="536.0" y2="170.0" stroke="#D8D4CA" stroke-width="1"/>
-<line x1="681.0" y1="42.0" x2="681.0" y2="170.0" stroke="#D8D4CA" stroke-width="1"/>
-<line x1="826.0" y1="42.0" x2="826.0" y2="170.0" stroke="#D8D4CA" stroke-width="1"/>
-<path d="M246.0,44.0 H435.3 Q439.3,44.0 439.3,48.0 V64.0 Q439.3,68.0 435.3,68.0 H246.0 Z" fill="#257DE0"/>
-<path d="M334.0,46.0 V66.0 M334.0,56.0 H584.1 M584.1,46.0 V66.0" stroke="#171A21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M246.0,88.0 H358.0 Q362.0,88.0 362.0,92.0 V108.0 Q362.0,112.0 358.0,112.0 H246.0 Z" fill="#F47230"/>
-<path d="M286.9,90.0 V110.0 M286.9,100.0 H508.1 M508.1,90.0 V110.0" stroke="#171A21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M246.0,132.0 H319.3 Q323.3,132.0 323.3,136.0 V152.0 Q323.3,156.0 319.3,156.0 H246.0 Z" fill="#00B894"/>
-<path d="M267.7,134.0 V154.0 M267.7,144.0 H465.7 M465.7,134.0 V154.0" stroke="#171A21" stroke-width="2" fill="none" stroke-linecap="round"/>
+<div class="res-chart chart-col" data-fill="trend.chart">
+<p class="chart-title">Tasks correct of 15, by version</p>
+<div class="legend"><div class="legend-item"><div class="sw fill-single"></div><p class="legend-text">Single agent</p></div><div class="legend-item"><div class="sw fill-fixed"></div><p class="legend-text">Fixed workflow</p></div><div class="legend-item"><div class="sw fill-adaptive"></div><p class="legend-text">Adaptive graph</p></div></div>
+<div class="chart" style="width:856px; height:436px">
+<svg aria-label="Tasks correct of 15 per system and version: Run 0: single 5, fixed 3, adaptive 2; Rev 1: single 8, fixed 6, adaptive 7; Rev 2: single 8, fixed 7, adaptive 7; Rev 3: single 8, fixed 10, adaptive 8." style="position:absolute; left:0; top:0" width="856" height="436" viewBox="0 0 856 436">
+<line x1="56.0" y1="316.0" x2="846.0" y2="316.0" stroke="#9A958A" stroke-width="1"/>
+<line x1="56.0" y1="224.0" x2="846.0" y2="224.0" stroke="#D8D4CA" stroke-width="1"/>
+<line x1="56.0" y1="132.0" x2="846.0" y2="132.0" stroke="#D8D4CA" stroke-width="1"/>
+<line x1="56.0" y1="40.0" x2="846.0" y2="40.0" stroke="#D8D4CA" stroke-width="1"/>
+<path d="M80.8,316.0 V228.0 Q80.8,224.0 84.8,224.0 H120.8 Q124.8,224.0 124.8,228.0 V316.0 Z" fill="#257DE0"/>
+<path d="M132.8,316.0 V264.8 Q132.8,260.8 136.8,260.8 H172.8 Q176.8,260.8 176.8,264.8 V316.0 Z" fill="#F47230"/>
+<path d="M184.8,316.0 V283.2 Q184.8,279.2 188.8,279.2 H224.8 Q228.8,279.2 228.8,283.2 V316.0 Z" fill="#00B894"/>
+<path d="M278.2,316.0 V172.8 Q278.2,168.8 282.2,168.8 H318.2 Q322.2,168.8 322.2,172.8 V316.0 Z" fill="#257DE0"/>
+<path d="M330.2,316.0 V209.6 Q330.2,205.6 334.2,205.6 H370.2 Q374.2,205.6 374.2,209.6 V316.0 Z" fill="#F47230"/>
+<path d="M382.2,316.0 V191.2 Q382.2,187.2 386.2,187.2 H422.2 Q426.2,187.2 426.2,191.2 V316.0 Z" fill="#00B894"/>
+<path d="M475.8,316.0 V172.8 Q475.8,168.8 479.8,168.8 H515.8 Q519.8,168.8 519.8,172.8 V316.0 Z" fill="#257DE0"/>
+<path d="M527.8,316.0 V191.2 Q527.8,187.2 531.8,187.2 H567.8 Q571.8,187.2 571.8,191.2 V316.0 Z" fill="#F47230"/>
+<path d="M579.8,316.0 V191.2 Q579.8,187.2 583.8,187.2 H619.8 Q623.8,187.2 623.8,191.2 V316.0 Z" fill="#00B894"/>
+<path d="M673.2,316.0 V172.8 Q673.2,168.8 677.2,168.8 H713.2 Q717.2,168.8 717.2,172.8 V316.0 Z" fill="#257DE0"/>
+<path d="M725.2,316.0 V136.0 Q725.2,132.0 729.2,132.0 H765.2 Q769.2,132.0 769.2,136.0 V316.0 Z" fill="#F47230"/>
+<path d="M777.2,316.0 V172.8 Q777.2,168.8 781.2,168.8 H817.2 Q821.2,168.8 821.2,172.8 V316.0 Z" fill="#00B894"/>
+<path d="M80.8,376.0 V386.0 H228.8 V376.0" stroke="#9A958A" stroke-width="2" fill="none" stroke-linecap="round"/>
+<path d="M278.2,376.0 V386.0 H821.2 V376.0" stroke="#9A958A" stroke-width="2" fill="none" stroke-linecap="round"/>
 </svg>
-<p class="chart-title" style="position:absolute; left:246px; top:0px; width:600px">Share of tasks correct (95% interval)</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:41px; width:226px">Single agent</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:85px; width:226px">Fixed workflow</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:129px; width:226px">Adaptive graph</p>
-<p class="chart-tick" style="position:absolute; left:196px; top:178px; width:100px">0%</p>
-<p class="chart-tick" style="position:absolute; left:341px; top:178px; width:100px">25%</p>
-<p class="chart-tick" style="position:absolute; left:486px; top:178px; width:100px">50%</p>
-<p class="chart-tick" style="position:absolute; left:631px; top:178px; width:100px">75%</p>
-<p class="chart-tick" style="position:absolute; left:776px; top:178px; width:100px">100%</p>
+<p class="chart-tick" style="position:absolute; left:0px; top:301px; width:44px">0</p>
+<p class="chart-tick" style="position:absolute; left:0px; top:209px; width:44px">5</p>
+<p class="chart-tick" style="position:absolute; left:0px; top:117px; width:44px">10</p>
+<p class="chart-tick" style="position:absolute; left:0px; top:25px; width:44px">15</p>
+<p class="chart-tick" style="position:absolute; left:73px; top:190px; width:60px">5</p>
+<p class="chart-tick" style="position:absolute; left:125px; top:227px; width:60px">3</p>
+<p class="chart-tick" style="position:absolute; left:177px; top:245px; width:60px">2</p>
+<p class="chart-x" style="position:absolute; left:56px; top:330px; width:198px">Run 0</p>
+<p class="chart-tick" style="position:absolute; left:270px; top:135px; width:60px">8</p>
+<p class="chart-tick" style="position:absolute; left:322px; top:172px; width:60px">6</p>
+<p class="chart-tick" style="position:absolute; left:374px; top:153px; width:60px">7</p>
+<p class="chart-x" style="position:absolute; left:254px; top:330px; width:198px">Rev 1</p>
+<p class="chart-tick" style="position:absolute; left:468px; top:135px; width:60px">8</p>
+<p class="chart-tick" style="position:absolute; left:520px; top:153px; width:60px">7</p>
+<p class="chart-tick" style="position:absolute; left:572px; top:153px; width:60px">7</p>
+<p class="chart-x" style="position:absolute; left:451px; top:330px; width:198px">Rev 2</p>
+<p class="chart-tick" style="position:absolute; left:665px; top:135px; width:60px">8</p>
+<p class="chart-tick" style="position:absolute; left:717px; top:98px; width:60px">10</p>
+<p class="chart-tick" style="position:absolute; left:769px; top:135px; width:60px">8</p>
+<p class="chart-x" style="position:absolute; left:648px; top:330px; width:198px">Rev 3</p>
+<p class="chart-tick" style="position:absolute; left:46px; top:394px; width:218px">frozen systems</p>
+<p class="chart-tick" style="position:absolute; left:278px; top:394px; width:543px">revised after run 0 (post-hoc)</p>
 </div>
 </div>
-<div class="res-side">
-<table class="tbl" data-fill="table.correctness" style="table-layout:fixed">
-<tr class="tbl-hd"><th style="width:26%">System</th><th style="width:26%">Correct, 15 tasks</th><th style="width:17%">95% interval</th><th style="width:18%">Runs but wrong</th><th style="width:13%">Failed</th></tr>
-<tr><td class="rowh">Single agent</td><td>33% (5 of 15)</td><td>15–⁠58%</td><td>10</td><td>0</td></tr>
-<tr><td class="rowh">Fixed workflow</td><td>20% (3 of 15)</td><td>7–⁠45%</td><td>12</td><td>0</td></tr>
-<tr><td class="rowh">Adaptive graph</td><td>13% (2 of 15)</td><td>4–⁠38%</td><td>13</td><td>0</td></tr>
+<div class="res-side" style="gap:20px">
+<p class="label">REV 3, POST-HOC</p>
+<table class="tbl" data-fill="rev3:table.correctness" style="table-layout:fixed">
+<tr class="tbl-hd"><th style="width:27.5%; padding:8px">System</th><th style="width:25.9%; padding:8px">Correct, 15 tasks</th><th style="width:16.6%; padding:8px">95% interval</th><th style="width:17.4%; padding:8px">Runs but wrong</th><th style="width:12.6%; padding:8px">Failed</th></tr>
+<tr><td class="rowh" style="padding:8px">Single agent</td><td style="padding:8px">53% (8 of 15)</td><td style="padding:8px">30–⁠75%</td><td style="padding:8px">7</td><td style="padding:8px">0</td></tr>
+<tr><td class="rowh" style="padding:8px">Fixed workflow</td><td style="padding:8px">67% (10 of 15)</td><td style="padding:8px">42–⁠85%</td><td style="padding:8px">5</td><td style="padding:8px">0</td></tr>
+<tr><td class="rowh" style="padding:8px">Adaptive graph</td><td style="padding:8px">53% (8 of 15)</td><td style="padding:8px">30–⁠75%</td><td style="padding:8px">7</td><td style="padding:8px">0</td></tr>
 </table>
+<p class="small-ink"><b>P:</b> <span data-fill="rev3:say.P">adaptive minus single 0 points (95% interval −20 to +20), split 1–1; the two systems differed on 2 tasks; fewer than 6 cannot be tested</span>. <b>Fixed vs single:</b> <span data-fill="rev3:cmp.fixed">fixed minus single +13 points (95% interval −7 to +32), split 2–0</span>.</p>
+<p class="small"><b>Run 0, P:</b> <span data-fill="say.P">adaptive minus single −20 points (95% interval −43 to +5), split 0–3; the two systems differed on 3 tasks; fewer than 6 cannot be tested</span>.</p>
 </div>
 </div>
+<p class="small">Correct: the reference’s rows on full MIMIC-IV 3.1 and the expected rows on every hidden patient. Revisions 1–3 came after run 0’s failures were read (post-hoc). The single agent took revision 1’s shared fixes and one config check; the multi-agent systems were revised three times.</p>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>The four claims we fixed before any held-out run, on run 0: one run per system and task. That makes every row interim, run 1 of 3; the confirmatory analysis of three runs per task is in the report, and only it gives the final verdicts.
+<aside>This is the main result. Each group is one version of the systems, each column one system, and its height the number of held-out tasks it got exactly right: the reference’s rows on full MIMIC-IV and the expected rows on every hidden patient.
 
-Read each row as the table gives it, and say "interim, run 1 of 3" with it. A claim needs at least 6 tasks on which the two sides differ before its test can reject anything; a row that says not testable is evidence neither way, and a row that is not rejected means we could not distinguish the two, not that they are equal. The split is the number of tasks that went the claimed way and the other way.
+Run 0 is the clean first look: the systems as we froze them before any held-out run. There the single agent was ahead.
 
-H3 has two rows: the token test, which run 0 can give, and the correctness difference, whose non-inferiority check is made on the confirmatory data. Under H2, the questions each system asked under a key that is none of the task's decision keys: the key-matched count cannot credit them, even when one was about a must-ask decision under another name.
+We then read run 0’s failures and revised the systems three times, so revisions 1 to 3 are post-hoc: they show what the fixes did on these tasks, not a held-out result of their own. Revision 1 fixed errors in the guide that all three systems read, such as an age-boundary rule that contradicted the requests, and added facts about the full data that the demo does not show, so all three moved up. Revisions 2 and 3 changed only the multi-agent systems: the specialist that owns a concept turns the user’s answer into codes, and a checklist of the decisions that change labels is checked by code. After them the fixed workflow is ahead of the single agent; the adaptive graph is not ahead of it.
 
-Below the table, the share of tasks each system got exactly right on full MIMIC-IV and on every hidden patient, each with its 95% interval over the tasks. Runs but wrong are configs that executed and still encoded the wrong task; failed counts every run without a config that runs, system failures included.
-
-Every number on this slide was written by python -m clinforma.eval.slides from the full-data folder; never show a development number here.</aside>
+On the right, revision 3 with its intervals, and below it run 0. Read the P line and the fixed-versus-single line as they stand: with 15 tasks, a difference on two or three tasks cannot be tested, so these are directions, not findings.</aside>
 </section>

@@ -1,24 +1,20 @@
-<section id="auditor" data-transition="fade" style="gap:28px">
+<section id="auditor" data-transition="fade" style="gap:24px">
 <div class="head">
-<p class="eyebrow">03 · EVALUATION</p>
+<p class="eyebrow">03 · EVALUATION · REV 3, POST-HOC · ONE RUN PER TASK</p>
 <h2>The auditor at work</h2>
 </div>
-<p class="small-ink">Fixed workflow and adaptive graph, run 0. The config before the audit is what the run would have returned without an auditor.</p>
+<p class="small-ink">Fixed workflow and adaptive graph. The config before the audit is what the run would have returned without an auditor.</p>
 <div class="steps">
-<div class="card step"><p class="label">BEFORE THE AUDIT</p><p class="step-val"><span data-fill="h1.before.rbw">25</span></p><p class="step-text">of <span data-fill="h1.runs">30</span> runs ran but were wrong; correct <span data-fill="h1.before.correct">5</span>, failed <span data-fill="h1.before.failed">0</span>.</p></div>
+<div class="card step"><p class="label">BEFORE THE AUDIT</p><p class="step-val"><span data-fill="rev3:h1.before.rbw">11</span></p><p class="step-text">of <span data-fill="rev3:h1.runs">30</span> runs ran but were wrong; correct <span data-fill="rev3:h1.before.correct">19</span>, failed <span data-fill="rev3:h1.before.failed">0</span>.</p></div>
 <div class="step-gap"><x-connector class="arrow" style="width:48px"></x-connector></div>
-<div class="card step"><p class="label">AFTER THE AUDIT</p><p class="step-val"><span data-fill="h1.after.rbw">25</span></p><p class="step-text">ran but were wrong; correct <span data-fill="h1.after.correct">5</span>, failed <span data-fill="h1.after.failed">0</span>. Repaired <span data-fill="gate.repaired">0 of 25</span> runs that were wrong before the audit; regressed <span data-fill="gate.regressed">0 of 5</span> that were correct.</p></div>
+<div class="card step"><p class="label">AFTER THE AUDIT</p><p class="step-val"><span data-fill="rev3:h1.after.rbw">12</span></p><p class="step-text">ran but were wrong; correct <span data-fill="rev3:h1.after.correct">18</span>, failed <span data-fill="rev3:h1.after.failed">0</span>. Repaired <span data-fill="rev3:gate.repaired">0 of 11</span> runs that were wrong before the audit; regressed <span data-fill="rev3:gate.regressed">1 of 19</span> that were correct.</p></div>
 <div class="step-gap"></div>
-<div class="card step" style="flex:1.4"><p class="label">THE REPAIRED CASE (PLAN §13)</p><p class="step-text"><span class="ph">[The first adaptive or fixed run, by task id, whose config ran but was wrong before the audit and is correct after it: what the audit caught and where code routed the repair. If there is none, say so and show the first silent failure.]</span></p></div>
+<div class="card step"><p class="label">RUN 0, FROZEN</p><p class="step-text">Ran but wrong: <span data-fill="h1.before.rbw">25</span> before the audit and <span data-fill="h1.after.rbw">25</span> after it, of <span data-fill="h1.runs">30</span> runs. Repaired <span data-fill="gate.repaired">0 of 25</span>; regressed <span data-fill="gate.regressed">0 of 5</span>.</p></div>
 </div>
-<p class="small-ink"><b>H1, interim, run 1 of 3:</b> <span data-fill="say.H1">runs but wrong 25 before the audit and 25 after it, of 30 fixed and adaptive runs; 0 points on every task, split 0–0; 0 tasks with a difference, fewer than 6 cannot be tested</span>.</p>
-<p class="small">Wrong final configs that passed the audit: <span data-fill="gate.passed">22 of 25</span>. Why the wrong runs of all three systems are wrong: <span data-fill="errors.line">35 wrong runs: run failed 0 · no must-ask answer received (key-matched) 17, 4 of them after a question under an unmatched key · answer received but not applied 1 · settled decision wrong 9 · wrong only beyond the hidden patients 8 · other hidden rows differ 0</span>.</p>
+<p class="small-ink"><b>H1:</b> <span data-fill="rev3:say.H1">runs but wrong 11 before the audit and 12 after it, of 30 fixed and adaptive runs; −3 points (95% interval −10 to +4), split 0–1; 1 task with a difference, fewer than 6 cannot be tested</span>.</p>
+<p class="small"><b>Why the wrong runs are wrong:</b> <span data-fill="rev3:errors.systems">single 7: no must-ask answer received 6, other hidden rows differ 1 · fixed 5: rows differ only on full MIMIC-IV 2, no must-ask answer received 1, other hidden rows differ 1, settled decision wrong 1 · adaptive 7: rows differ only on full MIMIC-IV 5, no must-ask answer received 1, settled decision wrong 1</span>. Wrong final configs that passed the audit: <span data-fill="rev3:gate.passed">12 of 12</span>.</p>
 <div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
-<aside>The auditor at work, on the held-out runs of the fixed workflow and the adaptive graph. The config a run submitted to the audit first is what the same run would have returned without an auditor, so before against after is the ablation of the auditor, at no extra cost.
+<aside>The auditor tests every config on synthetic patients that it wrote from the request and the user’s answers before it saw the config. The config a run first submitted to the audit is what the same run would have returned without an auditor, so before against after is the ablation of the auditor, at no extra cost.
 
-Before the audit, the left card; after it, the middle card, with the runs the audit repaired and the runs it broke. Then the case: the first run, by the rule we fixed in advance, that ran but was wrong before the audit and is correct after it; if there is none, say so, and show the first silent failure instead.
-
-H1: read the H1 line as it stands, with "interim, run 1 of 3". We expected H1 to be hard to test with one run, because repairs are rare.
-
-Why the wrong runs are wrong, from the hidden patients each one fails: the counts come from python -m clinforma.eval.errors on the full-data folder. A run that passes every hidden patient and still differs on full MIMIC-IV is wrong only beyond the hidden patients.</aside>
+On the held-out tasks the audit repaired no run, in run 0 or after revision 3, and after revision 3 it broke one, so H1 cannot be tested on these runs. The last line says why: most of the multi-agent systems’ wrong configs pass every audit patient and every hidden boundary patient, and their rows differ only on full MIMIC-IV, which no agent can see. The single agent’s wrong runs are different: they are questions it did not ask. An audit can only catch what its patients test.</aside>
 </section>

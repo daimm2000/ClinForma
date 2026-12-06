@@ -1,0 +1,18 @@
+<section id="revisions" data-transition="fade">
+<div class="head">
+<p class="eyebrow">BACKUP · 03 · EVALUATION</p>
+<h2>What changed after run 0</h2>
+</div>
+<div class="grid3">
+<div class="card"><p class="label">REVISION 1 · ALL THREE</p><p class="lim-d">Errors in the guide all three systems read: an age bound is read from the request’s words; facts about the full data (a prediction at discharge triggers on the admission, some lab results have no number, code sets are ICD prefixes). Test patients are written from the request and the answers. Multi-agent only: the planner’s checklist of decisions requests leave open.</p></div>
+<div class="card"><p class="label">REVISION 2 · MULTI-AGENT</p><p class="lim-d">The specialist that owns a concept turns the user’s answer into codes, and code checks them. A proposal that fails a check keeps its valid part. Two checks of the config: code sets that cover part of a concept, and bounds that only drop results without a number (the single agent got this one too).</p></div>
+<div class="card"><p class="label">REVISION 3 · MULTI-AGENT</p><p class="lim-d">A checklist of the decisions that change labels, checked by code: each is asked or given a reason. “No preference” keeps the example patient in for small groups of stays. Checks of window boundaries and of a death-only label after discharge.</p></div>
+</div>
+<p class="small-ink">Each revision is a general rule written from a kind of failure, never a task’s answer, and was tried on the development tasks first. Run 0 stays the clean first look.</p>
+<div class="foot"><p class="foot-text">ClinForma · Evaluation</p><p class="foot-text pn"></p></div>
+<aside>What we changed after reading run 0’s failures. Revision 1 fixed errors in documentation that all three systems read, so the single agent got it too: an age-boundary rule that contradicted the requests, and facts about the full data that the 100 demo patients do not show. Keeping a known error in the baseline would have made the comparison about the documentation, not about the agents. Revisions 2 and 3 went to the multi-agent systems only: the hand-off of an answer to the specialist who owns the concept, and a checklist of label-changing decisions that code checks.
+
+Each change is a general rule written from a kind of failure, not a task’s answer, and was tried on the development tasks first. Still, the revised systems were tuned after we had seen these tasks, which is why their numbers are labelled post-hoc.
+
+If asked whether the gain is the knowledge or the structure: a single agent given every specialist’s notes, an ablation in the report, was correct more often than both multi-agent systems in revision 2, at about twice their tokens. Much of the gain is the knowledge the specialists carry; the multi-agent structure delivers it at a lower token cost.</aside>
+</section>

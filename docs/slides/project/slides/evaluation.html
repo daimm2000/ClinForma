@@ -1,4 +1,4 @@
-<section id="evaluation" data-transition="fade" style="gap:28px">
+<section id="evaluation" data-transition="fade" style="gap:24px">
 <div class="head">
 <p class="eyebrow">03 · EVALUATION</p>
 <h2>How we evaluate</h2>
@@ -11,7 +11,7 @@
 <p class="budget">Same for all three: claude-sonnet-5-5 at effort low · MCP tools · 600,000 tokens per task · 4 questions · 3 repair rounds</p>
 <div class="split" style="gap:48px">
 <div class="stack" style="gap:20px; justify-content:flex-start">
-<div class="block"><p class="label">TASKS</p><p class="small-ink">Development tasks to build the system (the prompts were tuned on them); <span data-fill="tasks.total">15</span> held-out tasks, drafted in an isolated session and frozen before any system ran on them.</p></div>
+<div class="block"><p class="label">TASKS</p><p class="small-ink">Development tasks to build the system (the prompts were tuned on them); <span data-fill="tasks.total">15</span> held-out tasks, drafted in an isolated session and frozen before any system ran on them. Run 0 is the frozen systems’ first look; revisions 1–3 came after it and are labelled post-hoc.</p></div>
 <div class="block"><p class="label">EACH TASK</p><p class="small-ink">A request, a reference spec and ACES config, and hidden boundary patients, such as a readmission at exactly day 30; a mutation check shows they catch small config changes. A simulated user answers from the reference spec.</p></div>
 </div>
 <div class="card" style="width:780px; gap:12px">
@@ -26,5 +26,7 @@
 
 We built the system on development tasks, and the prompts were tuned on them, so their results are never shown as results. The held-out tasks were drafted in a separate, isolated session and frozen before any system ran on them; the system was frozen first. Each task has a request, a reference spec and config, and hidden boundary patients such as a readmission at exactly day 30, and a mutation check shows those patients catch small config changes. A simulated user answers from the reference spec.
 
-The systems see only the 100 public demo patients; credentialed data never reaches a model. Every run is then scored on full MIMIC-IV 3.1, built with the demo's ETL: correct means the config gives exactly the reference's rows on the full data and the expected rows on every hidden patient. One differing row makes a run wrong, and a config that is right on the full data but wrong on day 30 counts as wrong. Beside correctness we report the must-ask answers received (key-matched), the auditor's repairs, tokens, time and cost. The tests are exact sign-flip tests over tasks with Holm's correction over the four claims; the intervals are Wilson intervals over tasks.</aside>
+The systems see only the 100 public demo patients; credentialed data never reaches a model. Every run is then scored on full MIMIC-IV 3.1, built with the demo's ETL: correct means the config gives exactly the reference's rows on the full data and the expected rows on every hidden patient. One differing row makes a run wrong, and a config that is right on the full data but wrong on day 30 counts as wrong. Beside correctness we report the must-ask answers received (key-matched), the auditor's repairs, tokens, time and cost. The tests are exact sign-flip tests over tasks with Holm's correction over the four claims; the intervals are Wilson intervals over tasks.
+
+Versions: run 0 is the systems as we froze them, the clean first look. After reading run 0’s failures we revised them three times; those runs are scored the same way and labelled post-hoc on every slide, because a system revised on these tasks has no held-out result of its own.</aside>
 </section>
