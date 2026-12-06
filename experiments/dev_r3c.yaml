@@ -1,0 +1,27 @@
+# r3 with the review fixes and the draft-order check (Decisions 12-05) on the development tasks, before any
+# held-out run of r3:
+#   python experiments/evaluate.py --config experiments/dev_r3c.yaml
+#
+# The single agent is the proposal's plain baseline, unchanged since r1 (Howie, Dec 5): its calls replay from the
+# response cache where an earlier dev batch made them. Development numbers never go on the slides.
+# One run per cell first (Howie, Dec 5: stage experiments, smaller and cheaper first).
+
+name: dev-r3c
+task_set: dev
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

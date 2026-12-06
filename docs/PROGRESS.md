@@ -253,8 +253,16 @@ Answers to the M1 questions (sent Dec 3):
   for a proposer's own `source: request`; (10) `_justified` reads window names from L1's list only; (11) the
   whitelist matches word stems (transfers, against_medical_advice, self_discharge, sodium_measurement), also for
   tier 3; (12) "or greater" and similar words state a cut-off. Not done: a code-enforced item for an earlier
-  abnormal value (one adaptive run missed it; the profile lists it). Next: dev again on the fixed code (`dev-r3b`,
-  multi-agent systems; single replays from the cache), then held-out run 0 of r3.
+  abnormal value (one adaptive run missed it; the profile lists it). `dev-r3b` (the fixes, run 0): single 6/15
+  (from the cache), fixed 9/15, adaptive 6/15. Gained: meds_dev_hyponatremia in both (the concept is now
+  `sodium`). Adaptive lost md_mort_hosp_48h (same questions and answers, another config), md_readm_icu_same_stay
+  (the must-ask minimum ICU stay unasked in both batches; dev-r3's default happened to match) and
+  readmission_30d_plain: the planner drafted the transfer item among its first three and set aside
+  `outcome.boundary` (a must-ask), `outcome.censoring` and `timing.gap` for the budget, so the tiers held in
+  code's queue but not in the drafts. New check (`workflow.first_draft_problems`, both systems): a tier-3
+  checklist item may take one of a proposer's first drafts only if no open decision of a higher tier is set
+  aside for the budget; otherwise the proposal goes back once with the reason. `dev-r3c` reruns dev on it (the
+  prompts are unchanged, so a run where the check does not fire replays dev-r3b from the cache).
 
 ## Gotchas
 
