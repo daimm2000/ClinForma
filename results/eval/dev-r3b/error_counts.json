@@ -1,0 +1,159 @@
+{
+ "preview": "DEMO PREVIEW, not a result: correctness here is on the 100 demo patients and the hidden patients, not on full MIMIC-IV (analysis plan \u00a73).",
+ "batch": "dev-r3b",
+ "heldout": false,
+ "n_wrong": 24,
+ "counts": {
+  "0": {
+   "adaptive": {
+    "missed_question": 3,
+    "asked_unmatched": 1,
+    "answer_not_applied": 3,
+    "settled_wrong": 1,
+    "demo_only": 1
+   },
+   "fixed": {
+    "missed_question": 2,
+    "answer_not_applied": 1,
+    "settled_wrong": 2,
+    "demo_only": 1
+   },
+   "single": {
+    "missed_question": 4,
+    "answer_not_applied": 2,
+    "settled_wrong": 2,
+    "demo_only": 1
+   }
+  }
+ },
+ "decision_points": [
+  {
+   "key": "cohort.inclusion.bicarbonate_measured",
+   "cause": "settled_wrong",
+   "runs": 5
+  },
+  {
+   "key": "cohort.sampling",
+   "cause": "answer_not_applied",
+   "runs": 4
+  },
+  {
+   "key": "codes.bicarbonate",
+   "cause": "settled_wrong",
+   "runs": 3
+  },
+  {
+   "key": "codes.bicarbonate.threshold",
+   "cause": "answer_not_applied",
+   "runs": 3
+  },
+  {
+   "key": "codes.platelets",
+   "cause": "settled_wrong",
+   "runs": 3
+  },
+  {
+   "key": "codes.platelets.threshold",
+   "cause": "answer_not_applied",
+   "runs": 3
+  },
+  {
+   "key": "timing.gap",
+   "cause": "settled_wrong",
+   "runs": 3
+  },
+  {
+   "key": "cohort.exclusion.dead_at_discharge",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "cohort.exclusion.ended_within_48h",
+   "cause": "settled_wrong",
+   "runs": 2
+  },
+  {
+   "key": "cohort.exclusion.prior_thrombocytopenia",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "cohort.inclusion.minimum_icu_stay",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "outcome.event",
+   "cause": "answer_not_applied",
+   "runs": 2
+  },
+  {
+   "key": "codes.bicarbonate",
+   "cause": "answer_not_applied",
+   "runs": 1
+  },
+  {
+   "key": "codes.bicarbonate.threshold",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "codes.death",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.early_readmission",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "cohort.inclusion.ckd",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.inclusion.platelets_measured",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "cohort.sampling",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "outcome.boundary",
+   "cause": "asked_unmatched",
+   "runs": 1
+  },
+  {
+   "key": "outcome.event",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "timing.gap",
+   "cause": "missed_question",
+   "runs": 1
+  }
+ ],
+ "notes": [],
+ "selection": {
+  "computed": true,
+  "reason": null,
+  "runs": 1,
+  "runs_rule": "largest R whose cells are all settled",
+  "runs_counted": 45,
+  "rows_read": 45,
+  "rows_beyond_r": 0,
+  "rows_dropped": 0,
+  "dropped_pairs": 0,
+  "left_out_tasks": 0,
+  "crash_from_state": 0,
+  "crash_without_state": 0,
+  "crash_dropped": 0,
+  "dropped": [],
+  "left_out": []
+ }
+}
