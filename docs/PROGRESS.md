@@ -262,7 +262,27 @@ Answers to the M1 questions (sent Dec 3):
   code's queue but not in the drafts. New check (`workflow.first_draft_problems`, both systems): a tier-3
   checklist item may take one of a proposer's first drafts only if no open decision of a higher tier is set
   aside for the budget; otherwise the proposal goes back once with the reason. `dev-r3c` reruns dev on it (the
-  prompts are unchanged, so a run where the check does not fire replays dev-r3b from the cache).
+  prompts are unchanged, so a run where the check does not fire replays dev-r3b from the cache): single 6/15,
+  fixed 9/15, adaptive 7/15; must-ask answers received 64%, 88%, 90%; median tokens 234k, 146k, 107k. The check
+  fired in 3 runs: adaptive readmission_30d_plain turned right, adaptive hf_readmission_30d and fixed
+  md_readm_ckd_30d stayed right; the other 27 multi-agent runs replayed dev-r3b exactly. Held-out run 0 of r3
+  (`experiments/rev3.yaml`, `results/eval/heldout-rev3`) ran Dec 5, 19:22-19:33, on r3-dev `6d0d256` (45 of 45 cells complete; C2B2 jobs 1979626 and 1979627).
+- **r3 on the held-out set (post-hoc), scored on full MIMIC-IV** (`results/eval/heldout-rev3`, `-r`, `-full`,
+  `-r-s1`, `-full-s1`; C2B2 jobs 1979626 (labels, 8 slices, 1-4 min each) and 1979627 (compare, 2:52), exit 0,
+  scores of 19:40:33). Full data: single 8/15, fixed 10/15, adaptive 8/15 (r2: 8, 7, 7; rev1: 8, 6, 7; run 0: 5,
+  3, 2); on the demo and hidden patients 8, 12, 13; S1: 8, 10, 9. Fixed vs single +13.3 points (95% interval
+  -7.4 to +32.1, split 2-0: fixed is right on every task single is right on, and on two more); adaptive vs single
+  0 (split 1-1); adaptive vs fixed split 0-2. Must-ask answers received (key-matched, 10 underspecified tasks):
+  61.7%, 90.0%, 86.7%; fixed vs single +28.3 points (+9.7 to +47.0, split 6-0, exact p = 0.031), adaptive vs
+  single +25.0 (-0.9 to +50.9, split 6-1, p = 0.11). Median tokens per run 212k, 171k, 156k; adaptive/fixed 0.86
+  (0.72 to 1.03). The audit repaired no multi-agent run and turned one adaptive run wrong (H1: 11 runs but wrong
+  before, 12 after, of 30). Wrong runs by category: single missed_question 6, other 1; fixed full_data_only 2,
+  asked_unmatched 1, settled_wrong 1, other 1; adaptive full_data_only 5, asked_unmatched 1, settled_wrong 1. So the
+  multi-agent systems now ask what changes labels (single's errors are unasked questions), and their wrong configs
+  are mostly right on the demo and the hidden patients but not on the full data (row overlap with the reference
+  0.99). The single arm replayed r2 from the cache (15 of 15 cells). Seen after the batch: these aggregate tables;
+  the analyse step also printed two of single's per-run error lines (task ids, decision keys, row counts), which a
+  later revision must list as seen. Per-run records stay in the gitignored `logs/`, for Howie.
 
 ## Gotchas
 
