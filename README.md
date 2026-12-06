@@ -30,7 +30,7 @@ All three get the same model, tools (over MCP), token cap (600,000 per run), que
 |---|---|
 | `single` | One agent with all tools: asks, writes the config, writes its own test patients and repairs. |
 | `fixed` | Triage, the planner and all five specialists in a fixed order; implementer and auditor; on a failed audit the implementer revises and every specialist reviews. |
-| `adaptive` | Triage calls only the specialists the request needs; the auditor labels each failure and code routes it (config bug → implementer, spec ambiguity → the field's owner, who may ask the user, expectation error → auditor). |
+| `adaptive` | Triage calls only the specialists the request needs; the auditor labels each failure and code routes it (config bug → implementer, spec ambiguity → the field's owner, who may ask the user, expectation error → auditor). After the audit the spec changes only on a user's answer (r4): without one, the spec is put back and the config stands for that patient. |
 
 ## Setup
 

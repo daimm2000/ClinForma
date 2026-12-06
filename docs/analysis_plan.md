@@ -776,6 +776,14 @@ departs from earlier project documents.
   confirmatory analysis is unchanged (single, fixed and adaptive replayed rev3 exactly). Result, run 0 on the
   full data: 9 of 15 correct (single 8, fixed 10, adaptive 8; paired splits 2-1, 0-1 and 2-1, p = 1.0 each);
   median tokens 307k against 212k, 171k and 156k, more than each other system in 12 or 13 of the 15 tasks.
+- Dec 6, after rev3's aggregates and the process records of every saved adaptive run had been seen (Howie's
+  request for task-agnostic improvements of the adaptive graph): r4, one change to the adaptive graph only. After
+  the audit the spec changes only on a user's answer; without one, code puts the spec back and the ambiguous
+  patients take the config's rows (`docs/superpowers/specs/2026-12-06-adaptive-optimization.md`). Single and fixed
+  are unchanged and replayed rev3 exactly, so P and H1-H3 stay rev3's; r4 has no held-out result of its own, and its
+  numbers are post hoc. Result, run 0 on the full data (heldout-rev4-full): adaptive 9 of 15 (rev3: 8), single 8,
+  fixed 10; paired splits against single 1-0 and against fixed 0-1; no regressed run (rev3: 1). Under S1 adaptive
+  is 9 of 15 in rev3 and r4 alike: the one run r4 changes differed from its reference only in same-minute rows.
 
 ## 17. Limits known in advance
 

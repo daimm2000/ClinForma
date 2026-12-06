@@ -1,0 +1,27 @@
+# r4 on the development tasks: r3 plus one change to the adaptive graph (Decisions 12-06, r4: after the audit the
+# spec changes only on a user's answer):
+#   python experiments/evaluate.py --config experiments/dev_r4.yaml
+#
+# The single agent and the fixed workflow are unchanged, and r4 changes no prompt, so every call replays from the
+# response cache of dev-r3c; dev-r3c has no repair round in fixed or adaptive, so every row should equal
+# dev-r3c's (checked Dec 6: 45 of 45 identical, no new model call). Development numbers never go on the slides.
+
+name: dev-r4
+task_set: dev
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

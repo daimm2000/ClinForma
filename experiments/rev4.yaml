@@ -1,0 +1,28 @@
+# r4 on the 15 held-out tasks: r3 plus one change to the adaptive graph (Decisions 12-06, r4: after the audit the
+# spec changes only on a user's answer). Revised after seeing held-out aggregates and process records of r3, so
+# r4 has no held-out result of its own: its numbers are post hoc and labelled so.
+#   python experiments/evaluate.py --config experiments/rev4.yaml
+#
+# The single agent and the fixed workflow are unchanged, and r4 changes no prompt, so every call replays from the
+# response cache of heldout-rev3 (checked Dec 6: 44 of 45 cells identical, no new model call; the other is the
+# adaptive run whose spec r4 puts back).
+
+name: heldout-rev4
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

@@ -243,7 +243,8 @@ AgentCoder, Olausson, Self-Refine, Aliannejadi, CLAM, MedAgents, MDAgents.
     equal the expected rows.
   - Failure review labels each failing patient `config_bug`, `spec_ambiguity` or `expectation_error`. Code
     routes them: to the implementer, to the field's owner (who may ask the user), or to the auditor (one
-    correction per patient).
+    correction per patient). r4 (Dec 6, post hoc): after the audit the spec changes only on a user's answer;
+    without one, code puts the spec back and the patient takes the config's rows.
   - All patients rerun after every repair, so regressions show. Stop when all pass, after 3 repair rounds or at
     the token cap; return the best config so far.
 - 4.6 Tools and the model layer

@@ -1,7 +1,8 @@
 # Optimizing the adaptive system: diagnosis and recommendation (Dec 6, 2026)
 
 Status: reviewed on Dec 6 with two more held-out checks (§3.6, §3.7). Decision in §2: one change to the adaptive
-graph, after the talk (§6). Nothing is implemented yet; the code, the demo and the slides are unchanged.
+graph (§6), implemented on Dec 6 on branch `adaptive-rev4`; result in §8. Main, the demo and the slides stay
+unchanged until after the talk.
 
 ## 1. The question
 
@@ -264,8 +265,31 @@ aggregates and process records: verdicts before and after the audit, verdict cla
 result is labelled as a revision made after seeing held-out results. It recovers a known run and does not show
 that the rule generalizes.
 
-**When and cost.** After the talk (Dec 7, 3:15 pm). About 0.3 to 0.6M tokens (one implementing agent and one
-review) and one C2B2 scoring round.
+**When and cost.** Moved forward to Dec 6 at Howie's request, on a branch: main, the demo
+and the slides stay unchanged until after the talk. The replays made no new model call. One C2B2 scoring
+round.
+
+**Implementation (Dec 6, branch `adaptive-rev4`, commit `792ea1d`).** `run_adaptive` and four helpers in
+`agents/workflow.py`: `spec_snapshot`, `restore_spec`, `answered_since`, `rows_as_expected`. Calls made while
+implementing it:
+- Code decides right after the question round, before `confirm_all` and `node_resolve`. Without an answer their
+  work would be put back anyway, so the two are skipped.
+- Restored with the spec: the `state.meta` keys that follow from it (`resolved_codes`, `resolved_left_out`,
+  `resolve_tried`, `no_preference_kept`). Question counters and records of what was asked stay: a question asked
+  in the round still counts against the cap.
+- A patient left open is dropped from that round's config bugs: the spec does not decide it.
+- No once-per-patient limit. A patient left open whose rows later change, because the config changed for other
+  patients, can be left open again with the new rows. The repair cap bounds the loop.
+- A patient whose produced rows repeat a prediction time is not left open, because expected rows may not repeat
+  one. It is recorded as `not_opened`.
+- When an answer arrives in the round, the owners' other changes in that round stand too, as before r4. This was
+  never observed.
+- Trace: a new event `ambiguity_open` (round, owners, questions asked, patients, keys, `not_opened`). The `review`
+  record is unchanged, so the analysis tools read old and new traces alike.
+- Tests in `tests/test_workflow.py`. The earlier spec-ambiguity test now expects r4's behaviour: audit pass in round
+  1 instead of the repair cap. Added: an answer revises the spec and the config; a no-preference reply, and no
+  question left, each leave the ambiguity open; a config bug beside an open ambiguity reaches the implementer
+  alone; and a unit test of the helpers.
 
 **Left for the report's future work.** Code could ask the user itself when a slot is free. The failing patient
 already is what `ask_user` needs: a concrete patient whose label differs between the two readings.
@@ -288,6 +312,43 @@ without evidence from either task set, which is a bet on the reference author's 
   units.
 - **Optional:** a script you run yourself that prints only the number of held-out full-data-only configs anchored
   on the admission. It would size T on the held-out set without anyone reading a held-out config.
+
+## 8. Result (Dec 6, post hoc)
+
+Branch `adaptive-rev4`, commit `792ea1d`.
+
+**Replays.** Every call replayed from the response cache; no new model call.
+- `dev-r4` equals `dev-r3c` in 45 of 45 cells: status, verdicts, tokens, final and first audited configs, repair
+  rounds, and how the run stopped. The dev set has no repair round in fixed or adaptive, so the rule never fires.
+- `heldout-rev4` equals `heldout-rev3` in 44 of 45 cells.
+- The other cell is the run of §3.7. It keeps its first audited config and still passes demo + hidden. It makes
+  13 calls instead of 14 and uses 206,119 tokens instead of 219,809.
+
+**Full MIMIC-IV** (`heldout-rev4-full`; C2B2 jobs 1980354 and 1980355; cluster scoring code `3556accf57`):
+
+| | single | fixed | adaptive rev3 | adaptive r4 |
+|---|---|---|---|---|
+| Correct of 15 (Wilson 95%) | 8 (30-75%) | 10 (42-85%) | 8 (30-75%) | 9 (36-80%) |
+| Right before the audit, wrong after | 0 | 0 | 1 | 0 |
+| Wrong only on the full data | 0 | 2 | 5 | 4 |
+| Correct under S1 (same-minute rows left out) | 8 | 10 | 9 | 9 |
+
+- Paired with r4: adaptive against single 1-0, adaptive against fixed 0-1. With one run per task neither split is
+  significant.
+- Must-ask answers received (87%), questions (3.0 a run) and median tokens (156k) are unchanged. So are confirm's
+  verdicts: P and H1 not testable, H2 and H3 not rejected.
+
+**Read it with S1.** The run r4 recovers differed from its reference only in same-minute rows, which S1 leaves out:
+under S1 adaptive is 9 of 15 in rev3 and r4 alike.
+- So the planner's unasked spec change in rev3 broke only same-minute rows.
+- On the primary measure, r4 removes the one run the audit loop made wrong. It adds nothing that S1 did not already
+  count.
+
+**What it does and does not show.** r4 removes a failure mode: a spec change with no new information. It has fired
+3 times in 174 runs. On the held-out set it recovers the one known run and changes nothing else.
+- It is a revision made after seeing held-out results, so it has no held-out result of its own.
+- Whether it helps on fresh tasks is not shown.
+- The ceiling of §3.6 still holds: every task adaptive gets right, fixed gets right too.
 
 ## Appendix A: rules fixed before the diagnosis (Dec 6, written before its results arrived)
 

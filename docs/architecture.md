@@ -65,7 +65,7 @@ decisions requests usually leave open and their usual defaults, so the three sys
 | Who proposes | the one agent | planner and all five specialists, in a fixed order, each seeing the spec so far | planner and the specialists triage chose, in parallel |
 | Questions | the agent calls `ask_user` | round-robin queue, cap 4 | round-robin queue, cap 4 |
 | Testing | its own test patients | independent auditor | independent auditor |
-| On a failed audit | the agent repairs its own config | the implementer revises; every specialist reviews the config; the implementer revises again if they found issues | the failure review labels each failure; code routes a config bug to the implementer, a spec ambiguity to the field's owner (who may ask the user), an expectation error to the auditor (once per patient) |
+| On a failed audit | the agent repairs its own config | the implementer revises; every specialist reviews the config; the implementer revises again if they found issues | the failure review labels each failure; code routes a config bug to the implementer, a spec ambiguity to the field's owner (who may ask the user), an expectation error to the auditor (once per patient); after the audit the spec changes only on a user's answer (r4): without one, code puts the spec back and the patient takes the config's rows |
 | Stops | `finish`, step cap or token cap | all patients pass, 3 repair rounds, or the token cap | same as fixed |
 
 All three use the same model, tools, token cap, question cap and repair cap.
