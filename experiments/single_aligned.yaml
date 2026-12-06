@@ -1,0 +1,33 @@
+# Ablation "single-aligned" on the 15 held-out tasks (Decisions 12-05, "single-aligned"; post-hoc, labelled so).
+#   python experiments/evaluate.py --config experiments/single_aligned.yaml --dry-run    # plan only
+#   python experiments/evaluate.py --config experiments/single_aligned.yaml
+#
+# The plain single agent plus the general improvements that only fixed and adaptive received after r1 (the r2
+# hand-off of answered code sets, the r3 decision catalogue, the no-preference keep rule, the removal of vacuous value
+# bounds, the window checks and the team conventions; agents/single_aligned.py), beside the three systems of the final
+# batch. Same model, tools and caps as experiments/rev3.yaml, run index 0.
+#
+# Pairing through the response cache: single, fixed and adaptive are unchanged since heldout-rev3 (r3-dev 6d0d256),
+# so with the cache on their calls replay that batch's replies and their rows are its rows. single-aligned is a system
+# of its own with its own cache scope: every call of it is new.
+
+name: heldout-single-aligned
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - single-aligned
+  - fixed
+  - adaptive
