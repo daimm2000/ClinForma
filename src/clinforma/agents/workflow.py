@@ -27,18 +27,25 @@ from clinforma.agents.profiles import Profile, load_profiles, roster_text
 from clinforma.agents.questions import NO_PREFERENCE, coverage_problems, question_problems, user_source_problems
 from clinforma.agents.schemas import (
     AuditorOut,
+    AuditorOutR5,
     AuditPatient,
     AuditReviewOut,
     Concept,
+    CriteriaOut,
+    CriterionWords,
+    CritiqueFinding,
+    CritiqueOut,
     ExpectedLabel,
     ImplementerOut,
     ProposalOut,
     QuestionDraft,
     ResolveOut,
     ReviewOut,
+    RevisionOut,
+    TeamQuestionDraft,
     TriageOut,
 )
-from clinforma.agents import catalogue, codesets, grounding, team_checks
+from clinforma.agents import catalogue, codesets, critique, grounding, team_checks
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
 from clinforma.audit import AuditReport, run_audit
 from clinforma.llm import LLMValidationError
@@ -52,7 +59,8 @@ SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
 RESOLVE_STEPS = 6
 PROMPTS = ["team", "triage", "planner", "specialist", "resolve", "implementer", "implementer_fix", "auditor",
-           "auditor_review", "reviewer", "data_guide", "aces_guide"]
+           "auditor_review", "reviewer", "data_guide", "aces_guide", "criteria", "critique", "revise"]
+PLANNER_DOMAIN = "the cohort structure and timing, and the criteria that are not tied to a clinical concept"
 
 
 def all_prompt_names() -> list[str]:
@@ -823,8 +831,18 @@ def drop_unknown_static(patients: list[AuditPatient], kc: frozenset[str]) -> tup
     return out, sorted(set(dropped))
 
 
+def review_criteria(ctx: Context) -> tuple[list[CriterionWords], dict[int, list[str]]]:
+    """The criteria of the auditor's review of the spec (r5, adaptive graph only) and, by number, the fields that
+    implement each; ([], {}) when no review ran."""
+    rev = ctx.state.meta.get("critique") or {}
+    return ([CriterionWords.model_validate(c) for c in rev.get("criteria", [])],
+            {c["criterion"]: c["keys"] for c in rev.get("checks", [])})
+
+
 def node_audit_write(ctx: Context) -> list[AuditPatient]:
     kc = known_codes()
+    crit, crit_keys = review_criteria(ctx)  # r5: only the adaptive graph reviews the spec; else nothing changes
+    schema = AuditorOutR5 if crit else AuditorOut
 
     def bad(p: AuditPatient) -> list[str]:
         return sorted({e.code for e in p.events if e.code not in kc and e.time is not None})
@@ -834,19 +852,30 @@ def node_audit_write(ctx: Context) -> list[AuditPatient]:
                 for i, p in enumerate(o.patients) if bad(p)]
         if errs:
             raise ValueError("; ".join(errs) + ". Use exact codes from the spec's evidence or the data reference.")
+        if crit:
+            _raise(critique.coverage_problems(o.patients, len(crit)))
 
     system, prompt = sys_prompt("auditor"), base_prompt(ctx, "Spec")
     examples = answered_examples_text(ctx)
     if examples:
         prompt += ("\n\n# Answered questions and their example patients (make each a test patient with the rows "
                    "its answer implies)\n" + examples)
+    if crit:
+        prompt += ("\n\n# The criteria from your review of the spec (the request's and the answers' own words)\n"
+                   + critique.criteria_text(crit, crit_keys) + "\n\n" + critique.COVERAGE_NOTE)
     try:
-        out = ctx.llm.structured("auditor", system, prompt, AuditorOut, check=check)
+        out = ctx.llm.structured("auditor", system, prompt, schema, check=check)
         patients = out.patients
     except LLMValidationError:
-        out = ctx.llm.structured("auditor", system, prompt, AuditorOut)
+        out = ctx.llm.structured("auditor", system, prompt, schema)
         patients = [p for p in out.patients if not bad(p)]
         ctx.trace.event("audit_patients_dropped", n=len(out.patients) - len(patients))
+    if crit:  # back to plain test patients, each note naming the words it tests (for the review of a failure)
+        ctx.trace.event("audit_criteria", by="auditor", tested=[p.criteria for p in patients],
+                        untested=[i for i in range(1, len(crit) + 1) if all(i not in p.criteria for p in patients)])
+        patients = [AuditPatient.model_validate({**p.model_dump(exclude={"criteria"}),
+                                                 "note": critique.tag_note(p.note, p.criteria, crit)})
+                    for p in patients]
     patients, dropped = drop_unknown_static(patients, kc)
     if dropped:
         ctx.trace.event("audit_static_codes_dropped", codes=dropped)
@@ -1043,8 +1072,115 @@ def rows_as_expected(actual: list[tuple[str, bool]]) -> list[ExpectedLabel] | No
     return [ExpectedLabel(prediction_time=t, label=lab) for t, lab in actual]
 
 
+# ---------------------------------------------------------------------------
+# r5 (adaptive graph only): the auditor reviews the spec against the request's words before the config and the test
+# patients are written (agents/critique.py)
+# ---------------------------------------------------------------------------
+
+def node_criteria(ctx: Context) -> CriteriaOut:
+    """The reading step: the request and the answers only, no spec. Code keeps the criteria whose quotes it finds and
+    the qualifiers that are words of their criterion (``critique.criteria_problems``)."""
+    texts = critique.user_texts(ctx.state.request, ctx.desk.asked)
+    dropped: list[str] = []
+
+    def fallback(o: CriteriaOut, _error: str) -> CriteriaOut:
+        errs, kept = critique.criteria_problems(o, texts)
+        dropped.extend(errs)
+        return kept
+
+    out = ctx.llm.structured("auditor", critique.reading_system(),
+                             critique.reading_prompt(ctx.state.request, ctx.desk.asked), CriteriaOut,
+                             check=lambda o: _raise(critique.criteria_problems(o, texts)[0]), fallback=fallback)
+    if dropped:
+        ctx.trace.event("criteria_dropped", by="code", problems=dropped)
+    return out
+
+
+def node_critique(ctx: Context, criteria: list[CriterionWords]) -> CritiqueOut:
+    """The check, with a filtered context (the request, the answers, the criteria and each field's value); code keeps
+    only the findings whose quotes it finds, and asks for a finding wherever a qualifier is not kept
+    (``critique.critique_problems``)."""
+    spec, texts = ctx.state.spec, critique.user_texts(ctx.state.request, ctx.desk.asked)
+    dropped: list[str] = []
+
+    def fallback(o: CritiqueOut, _error: str) -> CritiqueOut:
+        errs, kept = critique.critique_problems(o, spec, texts, criteria)
+        dropped.extend(errs)
+        return kept
+
+    prompt = (critique.reading_prompt(ctx.state.request, ctx.desk.asked)
+              + f"\n\n# Your criteria (from the words alone)\n{critique.criteria_list_text(criteria)}"
+              + f"\n\n# The spec (each field's value)\n{critique.spec_values_text(spec, resolved_codes(ctx), _key_order)}")
+    out = ctx.llm.structured("auditor", critique.critique_system(), prompt, CritiqueOut,
+                             check=lambda o: _raise(critique.critique_problems(o, spec, texts, criteria)[0]),
+                             fallback=fallback)
+    if dropped:
+        ctx.trace.event("critique_dropped", by="code", problems=dropped)
+    return critique.critique_problems(out, spec, texts, criteria)[1]  # also drops invalid keys from the checks
+
+
+def node_revise(ctx: Context, by: str, profiles: dict[str, Profile], findings: list[CritiqueFinding]) -> RevisionOut:
+    """The owner of the reviewed fields revises each one or keeps it, with the words that support it."""
+    keys = {f.key for f in findings}
+    if by == PLANNER:
+        role, repl = PLANNER, {"{title}": "planner", "{domain}": PLANNER_DOMAIN, "{profile}": ""}
+    else:
+        prof = profiles[by]
+        role, repl = prof.role, {"{title}": prof.title, "{domain}": prof.domain, "{profile}": prof.notes}
+    prompt = base_prompt(ctx, "Spec") + "\n\n# The auditor's review of your fields\n" + critique.findings_text(findings)
+    return ctx.llm.structured(role, sys_prompt("revise", repl=repl), prompt, RevisionOut,
+                              check=lambda r: _raise(critique.revision_problems(r, keys)),
+                              fallback=lambda r, _e: critique.revision_fallback(r, keys))
+
+
+def critique_round(ctx: Context, profiles: dict[str, Profile]) -> None:
+    """Review the spec, send each finding to the owner of its field, apply what the owners revise (only the reviewed
+    fields), and ask an owner's question if a slot is left. The review's criteria stay in ``state.meta`` for the
+    test patients (``node_audit_write``)."""
+    t0 = time.perf_counter()
+    criteria = node_criteria(ctx).criteria
+    rev = node_critique(ctx, criteria)
+    with ctx.lock:
+        ctx.state.meta["critique"] = {"criteria": [c.model_dump() for c in criteria],
+                                      "checks": [c.model_dump() for c in rev.checks],
+                                      "findings": [f.model_dump() for f in rev.findings]}
+    ctx.trace.event("critique", by="auditor", criteria=[c.model_dump() for c in criteria],
+                    checks=[{**c.model_dump(), "follows": critique.follows(c)} for c in rev.checks],
+                    findings=[f.model_dump() for f in rev.findings])
+    by_owner: dict[str, list[CritiqueFinding]] = defaultdict(list)
+    for f in rev.findings:
+        by_owner[_owner(ctx, f.key)].append(f)
+    props: list[tuple[str, ProposalOut]] = []
+    revised: list[str] = []
+    kept: list[str] = []
+    for by, findings in by_owner.items():
+        keys = {f.key for f in findings}
+        out = node_revise(ctx, by, profiles, findings)
+        p = ProposalOut(fields=[fv for fv in out.fields if fv.key in keys],
+                        questions=[TeamQuestionDraft.model_validate(q.model_dump()) for q in out.questions
+                                   if q.key in keys])
+        before = {k: f.value for k, f in ctx.state.spec.fields.items()}
+        apply_proposal(ctx, p, by)
+        changed = sorted(k for k in keys if ctx.state.spec.get(k) is not None
+                         and ctx.state.spec.get(k).value != before.get(k))
+        revised += changed
+        kept += sorted(k.key for k in out.kept if k.key in keys)
+        props.append((by, p))
+        ctx.trace.event("critique_revision", by=by, revised=changed, kept=[k.model_dump() for k in out.kept],
+                        questions=[q.key for q in p.questions])
+    n_asked = ask_round(ctx, props) if any(p.questions for _, p in props) else 0
+    confirm_all(ctx)
+    if n_asked and answered_code_keys(ctx):
+        node_resolve(ctx, profiles)
+    with ctx.lock:
+        ctx.state.meta["critique"].update({"revised": revised, "kept": kept, "asked": n_asked})
+    ctx.node("critique", f"{len(criteria)} criteria, {len(rev.findings)} findings on the spec; "
+             f"{len(revised)} fields revised, {len(kept)} kept, {n_asked} asked", seconds=time.perf_counter() - t0)
+
+
 def run_adaptive(ctx: Context) -> None:
     profiles, concepts, _ = _initial(ctx, adaptive=True)
+    critique_round(ctx, profiles)  # r5
     config, patients = _implement_and_audit(ctx)
     if not config or not patients:
         return _finish(ctx, config, "no_audit")

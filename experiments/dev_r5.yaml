@@ -1,0 +1,27 @@
+# r5 on the development tasks: r4 plus the auditor's review of the spec against the request's words, before the
+# config and the test patients are written (adaptive graph only; Decisions 12-06, r5):
+#   python experiments/evaluate.py --config experiments/dev_r5.yaml
+#
+# The single agent and the fixed workflow are unchanged, so their calls replay from the response cache of dev-r4
+# (itself dev-r3c's); the adaptive graph replays every call up to the review and runs the rest. Compare with dev-r4.
+# Development numbers never go on the slides.
+
+name: dev-r5
+task_set: dev
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

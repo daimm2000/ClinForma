@@ -64,6 +64,10 @@ class Scripted:
                                   "explanation": "day 30 should count"} for i in idx]}
         if title == "ReviewOut":
             return {"issues": []}
+        if title == "CriteriaOut":  # r5: the auditor's reading lists nothing (r5's own tests: tests/agents/test_critique)
+            return {"criteria": []}
+        if title == "CritiqueOut":  # r5: so its check finds nothing
+            return {"checks": [], "findings": []}
         raise AssertionError(f"unexpected call {title} {role}")
 
 
@@ -103,7 +107,7 @@ def test_adaptive_repairs_a_config_bug(task, wrong, tmp_path):
     s = score_run(task, state)
     assert s.status == "correct" and s.repaired is True and s.audit_agree == 1.0
     nodes = [n.node for n in state.nodes]
-    assert nodes[:4] == ["triage", "proposals", "questions", "implement+audit"] and "repair 1" in nodes
+    assert nodes[:5] == ["triage", "proposals", "questions", "critique", "implement+audit"] and "repair 1" in nodes
     reviews = [r for r in read_trace(tmp_path / "adaptive") if r["kind"] == "review"]
     assert len(reviews) == 1 and reviews[0]["round"] == 1
     assert {v["category"] for v in reviews[0]["verdicts"]} == {"config_bug"}
