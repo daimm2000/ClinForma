@@ -1,0 +1,52 @@
+name: dev-r5
+task_set: dev
+runs: 1
+workers: 4
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- single
+- fixed
+- adaptive
+started: '2026-12-06T16:00:39.753713'
+sessions:
+- started: '2026-12-06T16:00:39.753713'
+  ended: '2026-12-06T16:05:47.125786'
+  runs: 1
+  workers: 4
+  queued_first: 45
+  queued_reruns: 0
+  llm:
+    single:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    fixed:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    adaptive:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 039feb77c0b85965c976c748a7a6a5a11f398437
+  git_dirty: true
+  cache_dir: ~/Desktop/COMSE6998/ClinForma/ClinForma/.cache/llm
+  cache_dir_from_env: true
+  cache_entries_start: 3564
+  heldout: false
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 45
+  first_attempts: 45
+  first_attempts_replaying_cache: 45
