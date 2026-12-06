@@ -1,0 +1,3343 @@
+{
+ "batch": "dev-r5b-full",
+ "heldout": false,
+ "labels": [
+  "single",
+  "fixed",
+  "adaptive"
+ ],
+ "n_rows": 45,
+ "n_counted": 45,
+ "selection": {
+  "computed": true,
+  "reason": null,
+  "runs": 1,
+  "runs_rule": "largest R whose cells are all settled",
+  "runs_counted": 45,
+  "rows_read": 45,
+  "rows_beyond_r": 0,
+  "rows_dropped": 0,
+  "dropped_pairs": 0,
+  "left_out_tasks": 0,
+  "crash_from_state": 0,
+  "crash_without_state": 0,
+  "crash_dropped": 0,
+  "dropped": [],
+  "left_out": []
+ },
+ "lock_r": null,
+ "rows_beyond_lock": 0,
+ "n_without_state": 0,
+ "tasks_not_found": [],
+ "tasks_yaml": true,
+ "coverage": "coverage.jsonl",
+ "rows_missing_fields": {},
+ "outcome": {
+  "single": {
+   "system": "single",
+   "runs": 15,
+   "correct": 3,
+   "runs_but_wrong": 12,
+   "failed": 0,
+   "system_failures": 0,
+   "stopped": {
+    "finish": 15
+   },
+   "silent": 10,
+   "silent_runs": [
+    [
+     "md_lab_acidosis",
+     0
+    ],
+    [
+     "md_lab_acidosis_full",
+     0
+    ],
+    [
+     "md_mort_hosp_48h",
+     0
+    ],
+    [
+     "md_pdmort_32d",
+     0
+    ],
+    [
+     "md_readm_cad_30d",
+     0
+    ],
+    [
+     "md_readm_ckd_30d",
+     0
+    ],
+    [
+     "md_readm_icu_same_stay",
+     0
+    ],
+    [
+     "md_readm_icu_same_stay_full",
+     0
+    ],
+    [
+     "meds_dev_mortality_in_icu",
+     0
+    ],
+    [
+     "readmission_30d_plain",
+     0
+    ]
+   ],
+   "no_state": 0,
+   "untested": 1,
+   "untested_wrong": 1,
+   "untested_runs": [
+    [
+     "meds_dev_hyponatremia",
+     0,
+     "runs_but_wrong"
+    ]
+   ],
+   "tested_earlier": 0
+  },
+  "fixed": {
+   "system": "fixed",
+   "runs": 15,
+   "correct": 2,
+   "runs_but_wrong": 13,
+   "failed": 0,
+   "system_failures": 0,
+   "stopped": {
+    "audit_pass": 15
+   },
+   "silent": 13,
+   "silent_runs": [
+    [
+     "md_icu_transfer_24h",
+     0
+    ],
+    [
+     "md_lab_acidosis",
+     0
+    ],
+    [
+     "md_lab_acidosis_full",
+     0
+    ],
+    [
+     "md_lab_thrombocytopenia",
+     0
+    ],
+    [
+     "md_mort_hosp_48h",
+     0
+    ],
+    [
+     "md_pdmort_32d",
+     0
+    ],
+    [
+     "md_pdmort_32d_full",
+     0
+    ],
+    [
+     "md_readm_cad_30d",
+     0
+    ],
+    [
+     "md_readm_ckd_30d",
+     0
+    ],
+    [
+     "md_readm_icu_same_stay",
+     0
+    ],
+    [
+     "md_readm_icu_same_stay_full",
+     0
+    ],
+    [
+     "meds_dev_hyponatremia",
+     0
+    ],
+    [
+     "meds_dev_mortality_in_icu",
+     0
+    ]
+   ],
+   "no_state": 0
+  },
+  "adaptive": {
+   "system": "adaptive",
+   "runs": 15,
+   "correct": 4,
+   "runs_but_wrong": 11,
+   "failed": 0,
+   "system_failures": 0,
+   "stopped": {
+    "audit_pass": 15
+   },
+   "silent": 11,
+   "silent_runs": [
+    [
+     "md_lab_acidosis",
+     0
+    ],
+    [
+     "md_lab_thrombocytopenia",
+     0
+    ],
+    [
+     "md_mort_hosp_48h",
+     0
+    ],
+    [
+     "md_pdmort_32d",
+     0
+    ],
+    [
+     "md_readm_cad_30d",
+     0
+    ],
+    [
+     "md_readm_ckd_30d",
+     0
+    ],
+    [
+     "md_readm_icu_same_stay",
+     0
+    ],
+    [
+     "meds_dev_hyponatremia",
+     0
+    ],
+    [
+     "meds_dev_mortality_in_icu",
+     0
+    ],
+    [
+     "md_pdmort_32d_full",
+     0
+    ],
+    [
+     "md_lab_acidosis_full",
+     0
+    ]
+   ],
+   "no_state": 0
+  }
+ },
+ "gate": {
+  "single": {
+   "system": "single",
+   "kind": "self-test",
+   "runs": 15,
+   "checked": 15,
+   "not_checked": 0,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 2,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 1,
+     "runs_but_wrong": 12,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 1,
+   "regressed": 0,
+   "wrong_final": 12,
+   "wrong_final_passed": 10,
+   "wrong_final_unknown": 0,
+   "correct_final": 3,
+   "correct_final_repair_cap": 0,
+   "correct_final_unknown": 0
+  },
+  "fixed": {
+   "system": "fixed",
+   "kind": "audit",
+   "runs": 15,
+   "checked": 15,
+   "not_checked": 0,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 2,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 13,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 0,
+   "regressed": 0,
+   "wrong_final": 13,
+   "wrong_final_passed": 13,
+   "wrong_final_unknown": 0,
+   "correct_final": 2,
+   "correct_final_repair_cap": 0,
+   "correct_final_unknown": 0
+  },
+  "adaptive": {
+   "system": "adaptive",
+   "kind": "audit",
+   "runs": 15,
+   "checked": 15,
+   "not_checked": 0,
+   "unknown": 0,
+   "before_after": {
+    "correct": {
+     "correct": 4,
+     "runs_but_wrong": 0,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 11,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "pre_status_not_recorded": 0,
+   "pre_status_assumed_failed": 0,
+   "repaired": 0,
+   "regressed": 0,
+   "wrong_final": 11,
+   "wrong_final_passed": 11,
+   "wrong_final_unknown": 0,
+   "correct_final": 4,
+   "correct_final_repair_cap": 0,
+   "correct_final_unknown": 0
+  }
+ },
+ "clarification": {
+  "single": {
+   "runs_underspecified": 12,
+   "runs_fully_specified": 3,
+   "questions_per_run_underspecified": {
+    "mean": 2.9166666666666665,
+    "n": 12,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 1.0,
+    "n": 3,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.638888888888889,
+    "n": 12,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.5694444444444444,
+    "n": 12,
+    "missing": 0
+   },
+   "questions": 38,
+   "unmatched": {
+    "sum": 0,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 2,
+    "n": 12,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.48717948717948717,
+    "n": 13,
+    "missing": 0
+   },
+   "rejected": 0,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.5277777777777778,
+     "n": 12,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.6805555555555555,
+     "n": 12,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 8,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 1,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 0,
+     "n": 3,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 0,
+    "missing": 0
+   }
+  },
+  "fixed": {
+   "runs_underspecified": 12,
+   "runs_fully_specified": 3,
+   "questions_per_run_underspecified": {
+    "mean": 3.8333333333333335,
+    "n": 12,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 2.3333333333333335,
+    "n": 3,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.875,
+    "n": 12,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.8055555555555555,
+    "n": 12,
+    "missing": 0
+   },
+   "questions": 53,
+   "unmatched": {
+    "sum": 4,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 2,
+    "n": 12,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.43333333333333335,
+    "n": 15,
+    "missing": 0
+   },
+   "rejected": 0,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.611111111111111,
+     "n": 12,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.611111111111111,
+     "n": 12,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 10,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 4,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 0,
+     "n": 2,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 0,
+    "missing": 0
+   }
+  },
+  "adaptive": {
+   "runs_underspecified": 12,
+   "runs_fully_specified": 3,
+   "questions_per_run_underspecified": {
+    "mean": 3.8333333333333335,
+    "n": 12,
+    "missing": 0
+   },
+   "questions_per_run_fully_specified": {
+    "mean": 2.6666666666666665,
+    "n": 3,
+    "missing": 0
+   },
+   "recall_any_key": {
+    "mean": 0.9027777777777778,
+    "n": 12,
+    "missing": 0
+   },
+   "recall_must_ask_key": {
+    "mean": 0.8333333333333334,
+    "n": 12,
+    "missing": 0
+   },
+   "questions": 54,
+   "unmatched": {
+    "sum": 4,
+    "n": 15,
+    "missing": 0
+   },
+   "carrier_only": {
+    "sum": 2,
+    "n": 12,
+    "missing": 0
+   },
+   "precision": {
+    "mean": 0.45,
+    "n": 15,
+    "missing": 0
+   },
+   "rejected": 0,
+   "coverage": {
+    "patient_recall": {
+     "mean": 0.7083333333333334,
+     "n": 12,
+     "missing": 0
+    },
+    "patient_recall_h2": {
+     "mean": 0.7083333333333334,
+     "n": 12,
+     "missing": 0
+    },
+    "unscorable": {
+     "sum": 6,
+     "n": 15,
+     "missing": 0
+    },
+    "filed_not_covering": {
+     "sum": 4,
+     "n": 15,
+     "missing": 0
+    },
+    "correct_runs_received_uncovered": {
+     "sum": 0,
+     "n": 4,
+     "missing": 0
+    },
+    "s2a": 0,
+    "s2b": 0,
+    "missing": 0
+   }
+  }
+ },
+ "clarification_per_task": {
+  "computed": true,
+  "runs": 1,
+  "runs_rule": "largest R whose cells are all settled",
+  "rule": "the mean over underspecified tasks of the per-task mean (plan \u00a76), over the runs that have a key-matched recall, on the tasks where every system has one: the tasks and runs of H2 (\u00a74, \u00a75)",
+  "n_tasks": 12,
+  "systems": {
+   "single": {
+    "runs": 12,
+    "recall_any_key": {
+     "mean": 0.6388888888888888,
+     "mean_exact": "23/36",
+     "n_tasks": 12
+    },
+    "recall_must_ask_key": {
+     "mean": 0.5694444444444444,
+     "mean_exact": "41/72",
+     "n_tasks": 12
+    },
+    "patient_recall": {
+     "mean": 0.5277777777777778,
+     "mean_exact": "19/36",
+     "n_tasks": 12
+    },
+    "unscorable_questions": 6,
+    "unmatched_questions": 0,
+    "runs_without_unmatched_count": 0
+   },
+   "fixed": {
+    "runs": 12,
+    "recall_any_key": {
+     "mean": 0.875,
+     "mean_exact": "7/8",
+     "n_tasks": 12
+    },
+    "recall_must_ask_key": {
+     "mean": 0.8055555555555556,
+     "mean_exact": "29/36",
+     "n_tasks": 12
+    },
+    "patient_recall": {
+     "mean": 0.6111111111111112,
+     "mean_exact": "11/18",
+     "n_tasks": 12
+    },
+    "unscorable_questions": 9,
+    "unmatched_questions": 2,
+    "runs_without_unmatched_count": 0
+   },
+   "adaptive": {
+    "runs": 12,
+    "recall_any_key": {
+     "mean": 0.9027777777777778,
+     "mean_exact": "65/72",
+     "n_tasks": 12
+    },
+    "recall_must_ask_key": {
+     "mean": 0.8333333333333334,
+     "mean_exact": "5/6",
+     "n_tasks": 12
+    },
+    "patient_recall": {
+     "mean": 0.7083333333333334,
+     "mean_exact": "17/24",
+     "n_tasks": 12
+    },
+    "unscorable_questions": 4,
+    "unmatched_questions": 1,
+    "runs_without_unmatched_count": 0
+   }
+  }
+ },
+ "cost": {
+  "single": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 233956.0,
+    "p90": 348033.0,
+    "mean": 245914.4,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 0.0,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 245914.4,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.0,
+   "specialists_per_task": {
+    "mean": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 73.12,
+    "p90": 118.586,
+    "mean": 80.51866666666666,
+    "n": 15
+   },
+   "seconds": {
+    "median": 0.65,
+    "p90": 1.0819999999999999,
+    "mean": 0.7633333333333333,
+    "n": 15
+   },
+   "calls": {
+    "median": 8.0,
+    "p90": 10.6,
+    "mean": 8.2,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.37594,
+    "p90": 0.5808682,
+    "mean": 0.3859806,
+    "n": 15,
+    "total": 5.789709
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 0,
+   "runs_without_a_call": 0
+  },
+  "fixed": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 145675.0,
+    "p90": 190006.0,
+    "mean": 151845.86666666667,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 82552.26666666666,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 69293.6,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.5436583061420177,
+   "specialists_per_task": {
+    "mean": 5.0,
+    "min": 5.0,
+    "max": 5.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 87.94,
+    "p90": 122.984,
+    "mean": 92.46866666666666,
+    "n": 15
+   },
+   "seconds": {
+    "median": 1.11,
+    "p90": 1.312,
+    "mean": 1.1853333333333333,
+    "n": 15
+   },
+   "calls": {
+    "median": 12.0,
+    "p90": 13.6,
+    "mean": 11.866666666666667,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.274463,
+    "p90": 0.40239139999999995,
+    "mean": 0.2882552,
+    "n": 15,
+    "total": 4.323828
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 0,
+   "runs_without_a_call": 0
+  },
+  "adaptive": {
+   "runs": 15,
+   "measure": "spent",
+   "tokens": {
+    "median": 150697.0,
+    "p90": 196847.6,
+    "mean": 148186.8,
+    "n": 15
+   },
+   "specialist_tokens": {
+    "mean": 48456.2,
+    "n": 15,
+    "missing": 0
+   },
+   "other_tokens": {
+    "mean": 99730.6,
+    "n": 15,
+    "missing": 0
+   },
+   "specialist_share": 0.32699403725568,
+   "specialists_per_task": {
+    "mean": 0.8,
+    "min": 0.0,
+    "max": 2.0,
+    "tasks": 15,
+    "runs_missing": 0
+   },
+   "llm_seconds": {
+    "median": 129.37,
+    "p90": 166.238,
+    "mean": 126.49066666666667,
+    "n": 15
+   },
+   "seconds": {
+    "median": 1.19,
+    "p90": 36.791999999999994,
+    "mean": 11.966000000000001,
+    "n": 15
+   },
+   "calls": {
+    "median": 11.0,
+    "p90": 13.0,
+    "mean": 10.8,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.351887,
+    "p90": 0.46606479999999995,
+    "mean": 0.3447983333333333,
+    "n": 15,
+    "total": 5.171975
+   },
+   "cost_rows_metered": 0,
+   "runs_at_token_cap": 0,
+   "runs_without_a_call": 0
+  }
+ },
+ "routing": {
+  "labels": [
+   "adaptive"
+  ],
+  "tasks": [
+   {
+    "label": "adaptive",
+    "task_id": "hf_readmission_30d",
+    "areas_known": true,
+    "mapped": [
+     "cardiology"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "cardiology"
+      ],
+      "both": [
+       "cardiology"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_icu_transfer_24h",
+    "areas_known": true,
+    "mapped": [
+     "critical_care"
+    ],
+    "unmapped_areas": [
+     "general medicine"
+    ],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "critical_care"
+      ],
+      "both": [
+       "critical_care"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_lab_acidosis",
+    "areas_known": true,
+    "mapped": [
+     "critical_care",
+     "lab",
+     "nephrology"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "lab"
+      ],
+      "both": [
+       "lab"
+      ],
+      "selected_only": [],
+      "mapped_only": [
+       "critical_care",
+       "nephrology"
+      ]
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_lab_acidosis_full",
+    "areas_known": true,
+    "mapped": [
+     "critical_care",
+     "lab",
+     "nephrology"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "critical_care",
+       "lab"
+      ],
+      "both": [
+       "critical_care",
+       "lab"
+      ],
+      "selected_only": [],
+      "mapped_only": [
+       "nephrology"
+      ]
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_lab_thrombocytopenia",
+    "areas_known": true,
+    "mapped": [
+     "critical_care",
+     "lab"
+    ],
+    "unmapped_areas": [
+     "hematology"
+    ],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "lab"
+      ],
+      "both": [
+       "lab"
+      ],
+      "selected_only": [],
+      "mapped_only": [
+       "critical_care"
+      ]
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_mort_hosp_48h",
+    "areas_known": true,
+    "mapped": [],
+    "unmapped_areas": [
+     "general medicine"
+    ],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [],
+      "both": [],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_pdmort_32d",
+    "areas_known": true,
+    "mapped": [],
+    "unmapped_areas": [
+     "general medicine",
+     "palliative care"
+    ],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [],
+      "both": [],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_pdmort_32d_full",
+    "areas_known": true,
+    "mapped": [],
+    "unmapped_areas": [
+     "general medicine",
+     "palliative care"
+    ],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [],
+      "both": [],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_readm_cad_30d",
+    "areas_known": true,
+    "mapped": [
+     "cardiology"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "cardiology"
+      ],
+      "both": [
+       "cardiology"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_readm_ckd_30d",
+    "areas_known": true,
+    "mapped": [
+     "nephrology"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "nephrology"
+      ],
+      "both": [
+       "nephrology"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_readm_icu_same_stay",
+    "areas_known": true,
+    "mapped": [
+     "critical_care"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "critical_care"
+      ],
+      "both": [
+       "critical_care"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "md_readm_icu_same_stay_full",
+    "areas_known": true,
+    "mapped": [
+     "critical_care"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "critical_care"
+      ],
+      "both": [
+       "critical_care"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "meds_dev_hyponatremia",
+    "areas_known": true,
+    "mapped": [
+     "lab",
+     "nephrology"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "lab"
+      ],
+      "both": [
+       "lab"
+      ],
+      "selected_only": [],
+      "mapped_only": [
+       "nephrology"
+      ]
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "meds_dev_mortality_in_icu",
+    "areas_known": true,
+    "mapped": [
+     "critical_care"
+    ],
+    "unmapped_areas": [],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [
+       "critical_care"
+      ],
+      "both": [
+       "critical_care"
+      ],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   },
+   {
+    "label": "adaptive",
+    "task_id": "readmission_30d_plain",
+    "areas_known": true,
+    "mapped": [],
+    "unmapped_areas": [
+     "general medicine"
+    ],
+    "agree": true,
+    "groups": [
+     {
+      "runs": [
+       0
+      ],
+      "selected": [],
+      "both": [],
+      "selected_only": [],
+      "mapped_only": []
+     }
+    ]
+   }
+  ],
+  "totals": {
+   "adaptive": {
+    "runs": 15,
+    "both": 12,
+    "selected_only": 0,
+    "mapped_only": 5,
+    "runs_without_triage": 0
+   }
+  }
+ },
+ "groups": [
+  {
+   "grouping": "specification",
+   "group": "fully specified",
+   "tasks": [
+    "md_lab_acidosis_full",
+    "md_pdmort_32d_full",
+    "md_readm_icu_same_stay_full"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 3,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 3,
+     "solved": 0
+    },
+    "adaptive": {
+     "tasks": 3,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 1,
+     "runs": 3,
+     "solved": 1
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 3,
+     "a_higher": 1,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 1,
+     "a_lower": 1
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 3,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ]
+  },
+  {
+   "grouping": "specification",
+   "group": "underspecified",
+   "tasks": [
+    "hf_readmission_30d",
+    "md_icu_transfer_24h",
+    "md_lab_acidosis",
+    "md_lab_thrombocytopenia",
+    "md_mort_hosp_48h",
+    "md_pdmort_32d",
+    "md_readm_cad_30d",
+    "md_readm_ckd_30d",
+    "md_readm_icu_same_stay",
+    "meds_dev_hyponatremia",
+    "meds_dev_mortality_in_icu",
+    "readmission_30d_plain"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 12,
+     "mean_share": 0.16666666666666666,
+     "correct_runs": 2,
+     "runs": 12,
+     "solved": 2
+    },
+    "fixed": {
+     "tasks": 12,
+     "mean_share": 0.16666666666666666,
+     "correct_runs": 2,
+     "runs": 12,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 12,
+     "mean_share": 0.25,
+     "correct_runs": 3,
+     "runs": 12,
+     "solved": 3
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 12,
+     "a_higher": 1,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 12,
+     "a_higher": 0,
+     "a_lower": 1
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 12,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ]
+  },
+  {
+   "grouping": "task type",
+   "group": "abnormal_lab",
+   "tasks": [
+    "md_lab_acidosis",
+    "md_lab_acidosis_full",
+    "md_lab_thrombocytopenia",
+    "meds_dev_hyponatremia"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 4,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 4,
+     "solved": 0
+    },
+    "fixed": {
+     "tasks": 4,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 4,
+     "solved": 0
+    },
+    "adaptive": {
+     "tasks": 4,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 4,
+     "solved": 0
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 4,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 4,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 4,
+     "a_higher": 0,
+     "a_lower": 0
+    }
+   ]
+  },
+  {
+   "grouping": "task type",
+   "group": "icu_stay",
+   "tasks": [
+    "md_icu_transfer_24h"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 1,
+     "mean_share": 1.0,
+     "correct_runs": 1,
+     "runs": 1,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 1,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 1,
+     "solved": 0
+    },
+    "adaptive": {
+     "tasks": 1,
+     "mean_share": 1.0,
+     "correct_runs": 1,
+     "runs": 1,
+     "solved": 1
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 1,
+     "a_higher": 1,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 1,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 1,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ]
+  },
+  {
+   "grouping": "task type",
+   "group": "mortality",
+   "tasks": [
+    "md_mort_hosp_48h",
+    "meds_dev_mortality_in_icu"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 2,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 2,
+     "solved": 0
+    },
+    "fixed": {
+     "tasks": 2,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 2,
+     "solved": 0
+    },
+    "adaptive": {
+     "tasks": 2,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 2,
+     "solved": 0
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 2,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 2,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 2,
+     "a_higher": 0,
+     "a_lower": 0
+    }
+   ]
+  },
+  {
+   "grouping": "task type",
+   "group": "post_discharge_mortality",
+   "tasks": [
+    "md_pdmort_32d",
+    "md_pdmort_32d_full"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 2,
+     "mean_share": 0.5,
+     "correct_runs": 1,
+     "runs": 2,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 2,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 2,
+     "solved": 0
+    },
+    "adaptive": {
+     "tasks": 2,
+     "mean_share": 0.0,
+     "correct_runs": 0,
+     "runs": 2,
+     "solved": 0
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 2,
+     "a_higher": 1,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 2,
+     "a_higher": 1,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 2,
+     "a_higher": 0,
+     "a_lower": 0
+    }
+   ]
+  },
+  {
+   "grouping": "task type",
+   "group": "readmission",
+   "tasks": [
+    "hf_readmission_30d",
+    "md_readm_cad_30d",
+    "md_readm_ckd_30d",
+    "md_readm_icu_same_stay",
+    "md_readm_icu_same_stay_full",
+    "readmission_30d_plain"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 6,
+     "mean_share": 0.16666666666666666,
+     "correct_runs": 1,
+     "runs": 6,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 6,
+     "mean_share": 0.3333333333333333,
+     "correct_runs": 2,
+     "runs": 6,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 6,
+     "mean_share": 0.5,
+     "correct_runs": 3,
+     "runs": 6,
+     "solved": 3
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 6,
+     "a_higher": 0,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 6,
+     "a_higher": 0,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 6,
+     "a_higher": 0,
+     "a_lower": 1
+    }
+   ]
+  },
+  {
+   "grouping": "the guide's worked example",
+   "group": "does not",
+   "tasks": [
+    "md_icu_transfer_24h",
+    "md_lab_acidosis",
+    "md_lab_acidosis_full",
+    "md_lab_thrombocytopenia",
+    "md_mort_hosp_48h",
+    "md_pdmort_32d",
+    "md_pdmort_32d_full",
+    "md_readm_cad_30d",
+    "md_readm_ckd_30d",
+    "md_readm_icu_same_stay",
+    "md_readm_icu_same_stay_full",
+    "meds_dev_hyponatremia",
+    "meds_dev_mortality_in_icu",
+    "readmission_30d_plain"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 14,
+     "mean_share": 0.14285714285714285,
+     "correct_runs": 2,
+     "runs": 14,
+     "solved": 2
+    },
+    "fixed": {
+     "tasks": 14,
+     "mean_share": 0.07142857142857142,
+     "correct_runs": 1,
+     "runs": 14,
+     "solved": 1
+    },
+    "adaptive": {
+     "tasks": 14,
+     "mean_share": 0.21428571428571427,
+     "correct_runs": 3,
+     "runs": 14,
+     "solved": 3
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 14,
+     "a_higher": 2,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 14,
+     "a_higher": 1,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 14,
+     "a_higher": 0,
+     "a_lower": 2
+    }
+   ]
+  },
+  {
+   "grouping": "the guide's worked example",
+   "group": "resembles it",
+   "tasks": [
+    "hf_readmission_30d"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 1,
+     "mean_share": 1.0,
+     "correct_runs": 1,
+     "runs": 1,
+     "solved": 1
+    },
+    "fixed": {
+     "tasks": 1,
+     "mean_share": 1.0,
+     "correct_runs": 1,
+     "runs": 1,
+     "solved": 1
+    },
+    "adaptive": {
+     "tasks": 1,
+     "mean_share": 1.0,
+     "correct_runs": 1,
+     "runs": 1,
+     "solved": 1
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 1,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 1,
+     "a_higher": 0,
+     "a_lower": 0
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 1,
+     "a_higher": 0,
+     "a_lower": 0
+    }
+   ]
+  },
+  {
+   "grouping": "changed after the first pass",
+   "group": "definition not changed",
+   "tasks": [
+    "hf_readmission_30d",
+    "md_icu_transfer_24h",
+    "md_lab_acidosis",
+    "md_lab_acidosis_full",
+    "md_lab_thrombocytopenia",
+    "md_mort_hosp_48h",
+    "md_pdmort_32d",
+    "md_pdmort_32d_full",
+    "md_readm_cad_30d",
+    "md_readm_ckd_30d",
+    "md_readm_icu_same_stay",
+    "md_readm_icu_same_stay_full",
+    "meds_dev_hyponatremia",
+    "meds_dev_mortality_in_icu",
+    "readmission_30d_plain"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 15,
+     "mean_share": 0.2,
+     "correct_runs": 3,
+     "runs": 15,
+     "solved": 3
+    },
+    "fixed": {
+     "tasks": 15,
+     "mean_share": 0.13333333333333333,
+     "correct_runs": 2,
+     "runs": 15,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 15,
+     "mean_share": 0.26666666666666666,
+     "correct_runs": 4,
+     "runs": 15,
+     "solved": 4
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 15,
+     "a_higher": 2,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 15,
+     "a_higher": 1,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 15,
+     "a_higher": 0,
+     "a_lower": 2
+    }
+   ]
+  },
+  {
+   "grouping": "reference on the demo data",
+   "group": "at least 20 rows, at least 3 of each label",
+   "tasks": [
+    "hf_readmission_30d",
+    "md_icu_transfer_24h",
+    "md_lab_acidosis",
+    "md_lab_acidosis_full",
+    "md_lab_thrombocytopenia",
+    "md_mort_hosp_48h",
+    "md_pdmort_32d",
+    "md_pdmort_32d_full",
+    "md_readm_cad_30d",
+    "md_readm_ckd_30d",
+    "md_readm_icu_same_stay",
+    "md_readm_icu_same_stay_full",
+    "meds_dev_hyponatremia",
+    "meds_dev_mortality_in_icu",
+    "readmission_30d_plain"
+   ],
+   "per_label": {
+    "single": {
+     "tasks": 15,
+     "mean_share": 0.2,
+     "correct_runs": 3,
+     "runs": 15,
+     "solved": 3
+    },
+    "fixed": {
+     "tasks": 15,
+     "mean_share": 0.13333333333333333,
+     "correct_runs": 2,
+     "runs": 15,
+     "solved": 2
+    },
+    "adaptive": {
+     "tasks": 15,
+     "mean_share": 0.26666666666666666,
+     "correct_runs": 4,
+     "runs": 15,
+     "solved": 4
+    }
+   },
+   "pairs": [
+    {
+     "a": "single",
+     "b": "fixed",
+     "tasks": 15,
+     "a_higher": 2,
+     "a_lower": 1
+    },
+    {
+     "a": "single",
+     "b": "adaptive",
+     "tasks": 15,
+     "a_higher": 1,
+     "a_lower": 2
+    },
+    {
+     "a": "fixed",
+     "b": "adaptive",
+     "tasks": 15,
+     "a_higher": 0,
+     "a_lower": 2
+    }
+   ]
+  }
+ ],
+ "decisions": {
+  "by_answer": {
+   "default": {
+    "single": {
+     "run_decisions": 11,
+     "received": 7,
+     "received_unknown": 0,
+     "correct": 7,
+     "correct_unknown": 0,
+     "received_correct": 4,
+     "received_wrong": 3,
+     "missed_correct": 3,
+     "missed_wrong": 1
+    },
+    "fixed": {
+     "run_decisions": 11,
+     "received": 9,
+     "received_unknown": 0,
+     "correct": 9,
+     "correct_unknown": 0,
+     "received_correct": 7,
+     "received_wrong": 2,
+     "missed_correct": 2,
+     "missed_wrong": 0
+    },
+    "adaptive": {
+     "run_decisions": 11,
+     "received": 10,
+     "received_unknown": 0,
+     "correct": 8,
+     "correct_unknown": 0,
+     "received_correct": 8,
+     "received_wrong": 2,
+     "missed_correct": 0,
+     "missed_wrong": 1
+    }
+   },
+   "non-default": {
+    "single": {
+     "run_decisions": 17,
+     "received": 11,
+     "received_unknown": 0,
+     "correct": 12,
+     "correct_unknown": 0,
+     "received_correct": 10,
+     "received_wrong": 1,
+     "missed_correct": 2,
+     "missed_wrong": 4
+    },
+    "fixed": {
+     "run_decisions": 17,
+     "received": 15,
+     "received_unknown": 0,
+     "correct": 15,
+     "correct_unknown": 0,
+     "received_correct": 15,
+     "received_wrong": 0,
+     "missed_correct": 0,
+     "missed_wrong": 2
+    },
+    "adaptive": {
+     "run_decisions": 17,
+     "received": 15,
+     "received_unknown": 0,
+     "correct": 15,
+     "correct_unknown": 0,
+     "received_correct": 15,
+     "received_wrong": 0,
+     "missed_correct": 0,
+     "missed_wrong": 2
+    }
+   }
+  },
+  "n_decisions": 28,
+  "left_out": [],
+  "decisions": [
+   {
+    "task_id": "hf_readmission_30d",
+    "key": "codes.heart_failure",
+    "answer": "non-default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "hf_readmission_30d",
+    "key": "outcome.boundary",
+    "answer": "default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "hf_readmission_30d",
+    "key": "outcome.censoring",
+    "answer": "non-default",
+    "showing_patients": 3,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_icu_transfer_24h",
+    "key": "outcome.censoring",
+    "answer": "default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_icu_transfer_24h",
+    "key": "codes.icu",
+    "answer": "default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_lab_acidosis",
+    "key": "codes.bicarbonate.threshold",
+    "answer": "default",
+    "showing_patients": 3,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_lab_acidosis",
+    "key": "cohort.inclusion.minimum_stay",
+    "answer": "non-default",
+    "showing_patients": 5,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_lab_thrombocytopenia",
+    "key": "codes.platelets.threshold",
+    "answer": "default",
+    "showing_patients": 9,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_lab_thrombocytopenia",
+    "key": "cohort.exclusion.prior_thrombocytopenia",
+    "answer": "non-default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     }
+    }
+   },
+   {
+    "task_id": "md_mort_hosp_48h",
+    "key": "outcome.event",
+    "answer": "non-default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_mort_hosp_48h",
+    "key": "cohort.sampling",
+    "answer": "default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_pdmort_32d",
+    "key": "outcome.window",
+    "answer": "non-default",
+    "showing_patients": 3,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_pdmort_32d",
+    "key": "cohort.exclusion.dead_at_discharge",
+    "answer": "non-default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     }
+    }
+   },
+   {
+    "task_id": "md_pdmort_32d",
+    "key": "cohort.exclusion.hospice_discharge",
+    "answer": "default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_cad_30d",
+    "key": "codes.coronary_artery_disease",
+    "answer": "non-default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_cad_30d",
+    "key": "outcome.event",
+    "answer": "default",
+    "showing_patients": 3,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_ckd_30d",
+    "key": "timing.gap",
+    "answer": "non-default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_ckd_30d",
+    "key": "cohort.inclusion.ckd",
+    "answer": "non-default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_icu_same_stay",
+    "key": "timing.gap",
+    "answer": "non-default",
+    "showing_patients": 5,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_icu_same_stay",
+    "key": "outcome.censoring",
+    "answer": "default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "md_readm_icu_same_stay",
+    "key": "cohort.inclusion.minimum_icu_stay",
+    "answer": "default",
+    "showing_patients": 5,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 1,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     }
+    }
+   },
+   {
+    "task_id": "meds_dev_hyponatremia",
+    "key": "cohort.exclusion.prior_hyponatremia",
+    "answer": "non-default",
+    "showing_patients": 3,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "meds_dev_hyponatremia",
+    "key": "cohort.inclusion.sodium_measured",
+    "answer": "non-default",
+    "showing_patients": 2,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "meds_dev_hyponatremia",
+    "key": "codes.sodium",
+    "answer": "non-default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "meds_dev_mortality_in_icu",
+    "key": "timing.gap",
+    "answer": "non-default",
+    "showing_patients": 3,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "meds_dev_mortality_in_icu",
+    "key": "cohort.sampling",
+    "answer": "default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "readmission_30d_plain",
+    "key": "cohort.sampling",
+    "answer": "non-default",
+    "showing_patients": 6,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 0,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 1
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   },
+   {
+    "task_id": "readmission_30d_plain",
+    "key": "outcome.boundary",
+    "answer": "non-default",
+    "showing_patients": 1,
+    "per_label": {
+     "single": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 0,
+      "correct_unknown": 0,
+      "received_correct": 0,
+      "received_wrong": 1,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "fixed": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     },
+     "adaptive": {
+      "run_decisions": 1,
+      "received": 1,
+      "received_unknown": 0,
+      "correct": 1,
+      "correct_unknown": 0,
+      "received_correct": 1,
+      "received_wrong": 0,
+      "missed_correct": 0,
+      "missed_wrong": 0
+     }
+    }
+   }
+  ]
+ },
+ "other": {
+  "single": {
+   "audit_agree": {
+    "mean": 0.9185199999999999,
+    "n": 15,
+    "missing": 0
+   },
+   "repaired": 1,
+   "wrong_before": 13,
+   "regressed": 0,
+   "right_before": 2,
+   "jaccard": {
+    "mean": 0.8630769230769231,
+    "n": 13,
+    "missing": 0
+   },
+   "jaccard_withheld": 2,
+   "seconds": {
+    "median": 0.65,
+    "p90": 1.0819999999999999,
+    "mean": 0.7633333333333333,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.37594,
+    "p90": 0.5808682,
+    "mean": 0.3859806,
+    "n": 15,
+    "total": 5.789709
+   },
+   "usd_billed_total": 0.0
+  },
+  "fixed": {
+   "audit_agree": {
+    "mean": 0.99394,
+    "n": 15,
+    "missing": 0
+   },
+   "repaired": 0,
+   "wrong_before": 13,
+   "regressed": 0,
+   "right_before": 2,
+   "jaccard": {
+    "mean": 0.9455454545454546,
+    "n": 11,
+    "missing": 0
+   },
+   "jaccard_withheld": 4,
+   "seconds": {
+    "median": 1.11,
+    "p90": 1.312,
+    "mean": 1.1853333333333333,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.274463,
+    "p90": 0.40239139999999995,
+    "mean": 0.2882552,
+    "n": 15,
+    "total": 4.323828
+   },
+   "usd_billed_total": 0.0
+  },
+  "adaptive": {
+   "audit_agree": {
+    "mean": 0.9657066666666666,
+    "n": 15,
+    "missing": 0
+   },
+   "repaired": 0,
+   "wrong_before": 11,
+   "regressed": 0,
+   "right_before": 4,
+   "jaccard": {
+    "mean": 0.9249166666666667,
+    "n": 12,
+    "missing": 0
+   },
+   "jaccard_withheld": 3,
+   "seconds": {
+    "median": 1.19,
+    "p90": 36.791999999999994,
+    "mean": 11.966000000000001,
+    "n": 15
+   },
+   "usd_list": {
+    "median": 0.351887,
+    "p90": 0.46606479999999995,
+    "mean": 0.3447983333333333,
+    "n": 15,
+    "total": 5.171975
+   },
+   "usd_billed_total": 0.0
+  }
+ },
+ "full_data": true,
+ "demo_preview": {
+  "single": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 3,
+     "runs_but_wrong": 3,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 9,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "demo_correct": 6,
+   "demo_correct_full_correct": 3
+  },
+  "fixed": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 2,
+     "runs_but_wrong": 7,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 6,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "demo_correct": 9,
+   "demo_correct_full_correct": 2
+  },
+  "adaptive": {
+   "runs": 15,
+   "demo_by_full": {
+    "correct": {
+     "correct": 4,
+     "runs_but_wrong": 5,
+     "failed": 0
+    },
+    "runs_but_wrong": {
+     "correct": 0,
+     "runs_but_wrong": 6,
+     "failed": 0
+    },
+    "failed": {
+     "correct": 0,
+     "runs_but_wrong": 0,
+     "failed": 0
+    }
+   },
+   "demo_correct": 9,
+   "demo_correct_full_correct": 4
+  }
+ },
+ "full_overlap": {
+  "single": {
+   "runs": 12,
+   "withheld": 2,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.8895,
+    "n": 10,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "jaccard_keys": {
+    "median": 0.892,
+    "n": 10,
+    "missing": 0,
+    "at_least_0_99": 5
+   },
+   "label_agreement": {
+    "median": 1.0,
+    "n": 10,
+    "missing": 0,
+    "at_least_0_99": 10
+   },
+   "only_reference": {
+    "0": 1,
+    "10-99": 2,
+    "100-999": 2,
+    "1000 or more": 5,
+    "withheld": 2
+   },
+   "only_config": {
+    "0": 2,
+    "10-99": 1,
+    "100-999": 1,
+    "1000 or more": 6,
+    "withheld": 2
+   }
+  },
+  "fixed": {
+   "runs": 13,
+   "withheld": 4,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.995,
+    "n": 9,
+    "missing": 0,
+    "at_least_0_99": 6
+   },
+   "jaccard_keys": {
+    "median": 0.996,
+    "n": 9,
+    "missing": 0,
+    "at_least_0_99": 7
+   },
+   "label_agreement": {
+    "median": 1.0,
+    "n": 9,
+    "missing": 0,
+    "at_least_0_99": 9
+   },
+   "only_reference": {
+    "0": 1,
+    "10-99": 2,
+    "100-999": 3,
+    "1000 or more": 3,
+    "withheld": 4
+   },
+   "only_config": {
+    "0": 1,
+    "10-99": 2,
+    "100-999": 2,
+    "1000 or more": 4,
+    "withheld": 4
+   }
+  },
+  "adaptive": {
+   "runs": 11,
+   "withheld": 3,
+   "s1": 0,
+   "jaccard_rows": {
+    "median": 0.99,
+    "n": 8,
+    "missing": 0,
+    "at_least_0_99": 4
+   },
+   "jaccard_keys": {
+    "median": 0.994,
+    "n": 8,
+    "missing": 0,
+    "at_least_0_99": 5
+   },
+   "label_agreement": {
+    "median": 1.0,
+    "n": 8,
+    "missing": 0,
+    "at_least_0_99": 8
+   },
+   "only_reference": {
+    "0": 0,
+    "10-99": 2,
+    "100-999": 2,
+    "1000 or more": 4,
+    "withheld": 3
+   },
+   "only_config": {
+    "0": 1,
+    "10-99": 2,
+    "100-999": 0,
+    "1000 or more": 5,
+    "withheld": 3
+   }
+  }
+ },
+ "s2_not_computed": null
+}
