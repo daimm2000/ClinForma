@@ -14,7 +14,7 @@ from clinforma.agents.schemas import QuestionDraft
 from clinforma.llm import LLMConfig
 from clinforma.orchestrator import new_run_id, run_system
 from clinforma.paths import runs_dir
-from clinforma.state import Caps, RunState
+from clinforma.state import Caps, RunState, is_single_agent
 from clinforma.trace import read_trace
 
 
@@ -148,7 +148,7 @@ def state_at(replay: Replay, n_events: int) -> dict:
     return {
         "triage": "triage" in nodes,
         "questions": sum(e.get("kind") == "answer" for e in shown),
-        "spec": "questions" in nodes or "run_end" in kinds or replay.state.system == "single",
+        "spec": "questions" in nodes or "run_end" in kinds or is_single_agent(replay.state.system),
         "configs": sum(e.get("kind") == "config" for e in shown) or (1 if "run_end" in kinds else 0),
         "audits": sum(e.get("kind") == "audit" for e in shown),
         "done": "run_end" in kinds,
@@ -260,7 +260,7 @@ OPTIONAL = ("resolve", "repair")  # only when an answer names codes / when the a
 
 def progress(events: list[dict], system: str) -> list[tuple[str, str]]:
     """(step, done|active|todo) for the step tracker."""
-    if system == "single":
+    if is_single_agent(system):
         finished = any(e.get("kind") == "run_end" for e in events)
         return [("agent", "done" if finished else "active"), ("done", "done" if finished else "todo")]
     seen = {("repair" if str(e.get("node", "")).startswith("repair") else e.get("node"))

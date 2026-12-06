@@ -98,6 +98,9 @@ def test_ran_into_the_repair_cap():
     assert describe.ran_into_repair_cap(run("single", "t", 0, "correct", state("single", "A", failing[:2], 1,
                                                                                 max_rounds=1))) is True
     assert describe.ran_into_repair_cap(run("single", "t", 0, "correct")) is None
+    # the single agent's ablation system `single-aligned` tests its own config, as the single agent does
+    aligned = run("single-aligned", "t", 0, "correct", state("single-aligned", "A", failing, 3), system="single-aligned")
+    assert aligned.system == "single-aligned" and describe.ran_into_repair_cap(aligned) is True
 
 
 # ---------------------------------------------------------------------------

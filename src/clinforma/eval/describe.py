@@ -103,7 +103,7 @@ from clinforma.eval.rows import (FOR_HOWIE, Cell, cell, for_howie, is_heldout, l
 from clinforma.eval.stats import quantile
 from clinforma.paths import runs_dir
 from clinforma.audit import AuditReport
-from clinforma.state import Caps, RunState
+from clinforma.state import Caps, RunState, is_single_agent
 
 DESCRIBE_JSON = "describe.json"
 DESCRIBE_MD = "describe.md"
@@ -236,7 +236,7 @@ def final_config_check(run: Run) -> AuditReport | None:
     st = run.state
     if st is None or not st.audit_reports:
         return None
-    if run.system != "single":
+    if not is_single_agent(run.system):
         return st.audit_reports[-1]
     if not st.final_config:
         return None
@@ -287,7 +287,7 @@ def ran_into_repair_cap(run: Run) -> bool | None:
     """The run stopped at the repair cap with its last check still failing. The fixed workflow and the adaptive
     graph record it as ``stopped: repair_cap``; for the single agent: it used every ``test_config`` call (one plus
     the cap of repair rounds) and its last self-test did not pass every patient."""
-    if run.system != "single":
+    if not is_single_agent(run.system):
         return run.row.get("stopped") == "repair_cap"
     st = run.state
     if st is None:
@@ -351,7 +351,7 @@ def outcome_table(runs: list[Run], labels: list[str]) -> dict:
             "silent_runs": [[r.task_id, r.run_index] for r in silent],
             "no_state": sum(r.state is None for r in rs),
         }
-        if entry["system"] == "single":
+        if is_single_agent(entry["system"]):
             unt = [r for r in rs if untested(r)]
             entry["untested"] = len(unt)
             entry["untested_wrong"] = sum(r.status == "runs_but_wrong" for r in unt)
@@ -391,7 +391,7 @@ def gate_table(runs: list[Run], labels: list[str]) -> dict:
         correct = [r for r in checked if r.status == "correct"]
         out[lab] = {
             "system": system,
-            "kind": None if system is None else "self-test" if system == "single" else "audit",    # None: no run
+            "kind": None if system is None else "self-test" if is_single_agent(system) else "audit",    # None: no run
             "runs": len(rs),
             "checked": len(checked),
             "not_checked": sum(is_checked(r) is False for r in rs),

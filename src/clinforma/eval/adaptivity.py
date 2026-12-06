@@ -73,7 +73,7 @@ from clinforma.eval.rows import (FOR_HOWIE, for_howie, is_heldout, library_messa
 from clinforma.eval.scorer import SPECIALIST_ROLE, received_in_answers, role_tokens, trace_file
 from clinforma.paths import REPO_ROOT
 from clinforma.spec import default_owner, is_valid_key, match_key, parse_key
-from clinforma.state import RunState
+from clinforma.state import RunState, is_single_agent
 
 # ---------------------------------------------------------------------------
 # Which specialists a task needs (section a)
@@ -345,7 +345,7 @@ def _question_rounds(state: RunState, trace: list[dict] | None) -> list[int | No
     questions in order (``_trace_rounds``); without such a trace every question is of round 0 when the run began no
     repair round (``began_repair``), and its round is not known (None) when it did. None for the single agent."""
     n = len(state.questions)
-    if state.system == "single":
+    if is_single_agent(state.system):
         return [None] * n
     if state.system == "fixed":
         return [0] * n
@@ -967,7 +967,7 @@ def adaptivity_batch(batch: str | Path, runs: int | None = None) -> dict:
         "rows_beyond_runs": beyond_runs,
         "n_tasks": len(folders),
         "n_without_state": sum(r.state is None for r in runs_),
-        "n_without_trace": sum(r.state is not None and t is None and r.system != "single"
+        "n_without_trace": sum(r.state is not None and t is None and not is_single_agent(r.system)
                                for r, t in zip(runs_, traces)),
         "tasks_not_found": sorted(set(folders) - set(loaded)),
         "coverage": ds.COVERAGE if cov is not None else None,

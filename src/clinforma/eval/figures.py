@@ -28,7 +28,8 @@ FIXED_SLOT = {"single": 0, "fixed": 1, "adaptive": 2}
 STATUS = [("correct", "Correct", "#0aac23", "#ffffff"), ("runs_but_wrong", "Runs but wrong", "#fbb315", "#0b0b0b"),
           ("failed", "Failed", "#dc3c3d", "#ffffff")]
 INK, INK2, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-PRETTY = {"single": "Single agent", "fixed": "Fixed workflow", "adaptive": "Adaptive (ClinForma)"}
+PRETTY = {"single": "Single agent", "fixed": "Fixed workflow", "adaptive": "Adaptive (ClinForma)",
+          "single-aligned": "Single agent, aligned"}
 STAMP_INK = "#dc3c3d"
 
 plt.rcParams.update({

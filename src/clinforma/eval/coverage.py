@@ -18,10 +18,10 @@ in the analysis. A patient that cannot be built or run gets no row from any conf
 **Per run.**
 - ``covered``: the must-ask decisions covered by at least one question; ``patient_recall`` = their share of the
   must-ask decisions (None on a fully specified task).
-- ``patient_recall_h2``: the same with unscorable questions counted against H2 (plan §5): for the system ``single``
-  an unscorable question covers the must-ask decisions that its key carries (the hidden-spec key it matched, and
-  ``decisions.carriers``); for the other systems it covers nothing. The rule follows the run's system, not its
-  label, so an ablation of a system gets that system's rule.
+- ``patient_recall_h2``: the same with unscorable questions counted against H2 (plan §5): for the single-agent
+  systems (``single`` and its ablation ``single-aligned``) an unscorable question covers the must-ask decisions that
+  its key carries (the hidden-spec key it matched, and ``decisions.carriers``); for the other systems it covers
+  nothing. The rule follows the run's system, not its label, so an ablation of a system gets that system's rule.
 - ``received``: the must-ask decisions whose sentence the run received: some logged answer contains the decision's
   note sentence (``decisions.carries``; case, spacing and the final full stop are ignored). The answers decide, not
   the keys, so the no-answers ablation receives nothing.
@@ -99,6 +99,7 @@ from clinforma.eval.rows import is_heldout, library_messages_silenced, load_rows
 from clinforma.eval.scorer import Span, TaskEval, prepare, without_spans
 from clinforma.paths import demo_data_path, runs_dir
 from clinforma.spec import match_key
+from clinforma.state import is_single_agent
 from clinforma.tools.aces_runner import run_aces_df
 from clinforma.tools.timelines import build_timeline
 
@@ -359,7 +360,7 @@ def run_coverage(row: dict, tc: TaskCoverage, state: dict, full: str | None = No
     system = row.get("system") or state.get("system")
     qs = [_question(tc, q) for q in state.get("questions") or [] if isinstance(q, dict)]
     covered = [k for k in tc.must if any(k in q["covers"] for q in qs)]
-    extra = {k for q in qs if not q["has_row"] for k in q["carries"]} if system == "single" else set()
+    extra = {k for q in qs if not q["has_row"] for k in q["carries"]} if is_single_agent(system) else set()
     covered_h2 = [k for k in tc.must if k in covered or k in extra]
     received = [k for k in tc.must_all if any(k in q["delivered"] for q in qs)]
     lost = [k for k in covered if k not in received]

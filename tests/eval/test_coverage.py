@@ -128,6 +128,9 @@ def test_unscorable_questions_count_for_the_single_agent_only_in_the_h2_variant(
     # an ablation label of the single agent follows the system's rule
     abl = coverage.run_coverage(_row(system="single", label="single-x"), hf, _state(qs, system="single"))
     assert abl["label"] == "single-x" and abl["patient_recall_h2"] == pytest.approx(2 / 3)
+    # the single agent's ablation system `single-aligned` is a single agent too
+    aligned = coverage.run_coverage(_row(system="single-aligned"), hf, _state(qs, system="single-aligned"))
+    assert aligned["covered_h2"] == single["covered_h2"] and aligned["label"] == "single-aligned"
 
 
 @pytest.mark.demo_data
