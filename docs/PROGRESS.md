@@ -334,6 +334,52 @@ Answers to the M1 questions (sent Dec 3):
   follows), with the README, CLAUDE.md, the runbook, the outline, preflight and the app's usage line. Records
   (this file, the plan, result folders such as `heldout-rev3-full`) keep the name: they are the audit trail.
 
+- **Ablation `single-aligned` (2026-12-05, 23:00-23:59; branch `single-aligned`, not merged; post-hoc, labelled).**
+  Howie: see how the single agent does with the general improvements that only fixed and adaptive received after r1.
+  A system of its own (`agents/single_aligned.py`, its own policy, cache scope and prompt files): the plain single
+  agent's prompt, tools, caps and finish schema, plus, adapted to one agent that owns every field and calling the
+  team's rules unchanged: (1) r2 hand-off: an answer to a `codes.<concept>` question is resolved into demo codes by
+  a resolve call of the agent (`resolve.md` with its role lines replaced, `ResolveOut`, entry and same-description
+  twin checks) and comes back with the answer as the codes to use exactly; the conformance lint at finish; (2) r3
+  catalogue: a structured call tags the request's shape (`ShapeOut`, triage's tags, `prompts/single_shape.md`); code
+  lists the items, renders the checklist and enforces at finish that each is asked, settled by a quote of the request
+  that code finds, or set aside for the budget once the 4 questions are used ("no label depends on it" is refused);
+  the extra-question rule as a queue: a tier-3 checklist question (hospice, transfer, against-advice) is queued and
+  asked at the finish only if a slot remains, at most 2 per run; (3) the keep rule (`workflow.apply_answer`) and the
+  removal of vacuous bounds (`workflow.settle_bounds`, on every tested config and the final one); (4) L1-L3 with the
+  code-set lints at finish (`workflow.config_checks`: advice once, L1 kept only with words code finds); (5) the team
+  conventions in its system prompt. `prompts/single_aligned.md` states these rules to the agent, as team.md,
+  planner.md and implementer_fix.md state them to the team. Not ported: the specialist profiles and notes (that is
+  `single-notes`) and what needs several agents (proposal fallback, tiers and round-robin across proposers, a
+  proposer's limit of three first drafts). single, fixed and adaptive are unchanged: `test_single_unchanged.py` passes
+  as is, the system paths differ from r3-dev `6d0d256` only by additions, and a cache-only replay of the three on
+  hf_readmission_30d (a backend that refuses every call) made no provider call and completed all three runs. The
+  analysis tools read `state.is_single_agent` (describe, adaptivity, coverage's H2 rule, the demo tracker). Dev smoke
+  runs and the prepared held-out batch (`experiments/single_aligned.yaml`, not run): next entry. | Howie's request:
+  an ablation reported beside the main comparison; the plain single agent stays the proposal's baseline.
+
+- **`single-aligned`: dev smoke runs and the prepared held-out batch (2026-12-05, 23:00-23:59; post-hoc).** Two live
+  runs, as asked, not used to tune anything. hf_readmission_30d, first run (before the queue): RUNS_BUT_WRONG (demo
+  and hidden rows differ, Jaccard 0.95), 344,737 tokens, 11 calls; its first three questions went to the tier-3
+  checklist items (transfer, hospice, against-advice; the keep rule kept each in), the fourth to the boundary, and
+  it set censoring aside for the budget: the failure the team's extra-question rule fixed in dev-r3b, so that rule
+  was ported as the queue above (`9102a0f`). hf_readmission_30d, rerun: CORRECT (demo and hidden equal), 369,641
+  tokens, 13 calls; asked the boundary and censoring, queued the three tier-3 items; at the finish code asked
+  hospice and transfer (the keep rule kept both in) and against-advice stayed queued, set aside for the budget; the
+  readmission definition was settled by a quote of the request; one budget claim was refused while questions were
+  left; two audit rounds, all passed. meds_dev_hyponatremia (code of `0d65ee2`; its checklist has no tier-3 item,
+  so the queue does not apply): RUNS_BUT_WRONG (Jaccard 0.39), 376,208 tokens, 15 calls; asked the sodium
+  measurement requirement (a checklist item), the sodium code set, sampling and the boundary; the threshold was
+  settled by a quote; the sodium answer was resolved into three demo codes (`LAB//RESULT//50983//mEq/L`,
+  `ICU_CHART//220645` with two units) and the twin check passed; one finish was refused by the coverage check. No
+  lint and no bound removal fired in these runs (the unit tests cover both). Prepared, not run:
+  `experiments/single_aligned.yaml` (held-out, run index 0; single, single-aligned, fixed, adaptive; everything else
+  as `rev3.yaml`; cache on). Dry run: 60 cells, the manifest verified, a warning that the system code differs from
+  `system-freeze` (expected since r1). Single, fixed and adaptive should replay heldout-rev3 from the cache; new
+  calls only for single-aligned's 15 runs, about 12 to 16 each (about 180 to 240 calls, 5M tokens, $8 list, CLI). |
+  Howie's request; a check that the arm runs, not a tuning round. The queue is the team's rule, ported because the
+  first run showed the arm without it, not to change a result.
+
 ## Gotchas
 
 - `meds-extract-run` fails with `MEDS_transform-stage: command not found` unless `.venv-etl/bin` is on PATH: activate the ETL venv first (`scripts/build_demo_data.sh` does).
@@ -405,3 +451,4 @@ Answers to the M1 questions (sent Dec 3):
 | Evaluation review (Dec 3–4) | 0.53 billed (Gemini) | second references for the four dev tasks and the tool's development; reviews ran in Claude Code (not billed). Billed total so far: 0.53 of `MAX_USD` 50 |
 | Reference check (Dec 4, to 17:14) | about 8.30 billed (Gemini) | the ledger `.cache/spend.json` reads 8.83 in all (gemini-3.8-flash, conservative prices); no Gemini call since. Google's budget alert (Dec 5, 04:34): 50% of the $15 budget of the education billing account. r3 and every batch since run on the Claude CLI (not billed). The $15 was an alert threshold, not the credit; Howie raised it to $100 (Dec 5 evening). `MAX_USD` stays 50 |
 | W8 demo check (Dec 5) | 0.47 (CLI, not billed) | preflight's live call and one fresh adaptive run of the heart-failure dev task (125,551 tokens, 8 calls), saved as the fallback replay |
+| `single-aligned` arm (Dec 5) | 1.84 (CLI, not billed) | three live dev smoke runs (hf_readmission_30d twice, meds_dev_hyponatremia once; 39 calls, 1.09M tokens); the cache-only replay of single, fixed and adaptive made no call |
