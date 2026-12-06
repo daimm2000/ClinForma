@@ -202,6 +202,8 @@ def test_l5_code_changes_only_that_flag_and_keeps_the_rest_of_the_text():
 def test_l5_code_settles_the_flag_in_the_adaptive_graph_only(monkeypatch):
     from clinforma.agents import workflow
 
+    assert workflow.SETTLE_STAY_END is False                       # r6: off by default
+    monkeypatch.setattr(workflow, "SETTLE_STAY_END", True)
     c, seen = ctx([{"config_yaml": BLOCK, "notes": ""}])
     out = node_implement(c)
     assert "start_inclusive: False   # from the admission" in out

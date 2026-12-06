@@ -1,0 +1,29 @@
+# r6, step A, on the 15 held-out tasks (Howie, Dec 6, evening: run experiments on the held-out set directly). The
+# adaptive graph is r4's again (r5's review of the spec and L5 switched off, workflow.REVIEW_SPEC and
+# SETTLE_STAY_END) plus one change to its question round: a question about a code set that the usual definitions
+# settle (`codes.icu`) is asked only when a slot is left (workflow.ASK_SETTLED_LAST). Designed after seeing the
+# held-out results of r3 to r5 (aggregates, process records and one per-run error table), so post hoc.
+#   python experiments/evaluate.py --config experiments/rev6a.yaml
+#
+# Single and fixed replay heldout-rev4 from the response cache; an adaptive run whose question round is unchanged
+# replays heldout-rev4 too, and the others run from their question round on.
+
+name: heldout-rev6a
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

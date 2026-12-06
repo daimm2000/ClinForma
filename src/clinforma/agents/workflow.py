@@ -277,7 +277,17 @@ def question_tier(key: str) -> int:
     return 1
 
 
-def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, QuestionDraft, dict | None]]:
+# r6 (adaptive graph only): a question about a code set that the team's usual definitions settle ("every ICU care
+# unit counts", aces_guide section 5) goes after every other question, so that it is asked only when a slot is left.
+# On the held-out set, r4, `codes.icu` was asked in 11 runs and answered "no preference" in 9 of them, and in one run
+# it took the slot of a must-ask exclusion. Borrowed from the SQL multi-agent workflow (SQL_multiagent/workflow.py,
+# PLAN): a clarification is for a consequential decision that nothing settles, not for one a convention covers.
+ASK_SETTLED_LAST = True
+SETTLED_BY_USUAL = frozenset({"codes.icu"})
+
+
+def question_queue(proposals: list[tuple[str, ProposalOut]],
+                   last: frozenset[str] = frozenset()) -> list[tuple[str, QuestionDraft, dict | None]]:
     """The proposers' questions in asking order. Each comes as the plain QuestionDraft the user sees, with its mark
     (``item``, ``key``, ``tier``, ``extra``; None for an unmarked draft among a proposer's first drafts).
 
@@ -285,7 +295,8 @@ def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, 
     (``question_tier``), round-robin by each proposer's ranking within a tier. The extra drafts (r3: beyond a
     proposer's first drafts, only for catalogue items) all come after them, so that no extra draft can displace a
     proposer's first draft, whatever its key's tier: position decides, not key. The extras keep the same order among
-    themselves, except that the death record goes ahead of the readmission definition (``catalogue.reserve_rank``)."""
+    themselves, except that the death record goes ahead of the readmission definition (``catalogue.reserve_rank``).
+    r6: the drafts whose key is in ``last`` then go to the end, in the same order among themselves."""
     first, extra = [], []
     depth = max((len(p.questions) for _, p in proposals), default=0)
     for rank in range(depth):
@@ -304,7 +315,8 @@ def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, 
     at = [i for i, r in enumerate(extra) if catalogue.reserve_rank(r[2]["item"]) is not None]
     for i, r in zip(at, sorted((extra[i] for i in at), key=lambda r: catalogue.reserve_rank(r[2]["item"]))):
         extra[i] = r
-    return first + extra
+    queue = first + extra
+    return [r for r in queue if r[1].key not in last] + [r for r in queue if r[1].key in last]
 
 
 def _extras_full(ctx: Context, mark: dict | None) -> bool:
@@ -325,7 +337,9 @@ def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
     """Ask the proposers' questions in ``question_queue`` order until the shared cap is used up; at most
     MAX_EXTRA_ASKED extra drafts per run, reserve items or not (counted in ``state.meta``)."""
     n = 0
-    for by, q, mark in question_queue(proposals):
+    adaptive = getattr(ctx.state, "system", None) == "adaptive"
+    last = SETTLED_BY_USUAL if ASK_SETTLED_LAST and adaptive else frozenset()
+    for by, q, mark in question_queue(proposals, last):
         if ctx.desk.remaining <= 0:
             break
         if _extras_full(ctx, mark):
@@ -764,7 +778,8 @@ def settle_bounds(ctx: Context, config: str) -> str:
     return stripped
 
 
-SETTLE_STAY_END = True  # r5, adaptive graph only: False for an ablation without it
+SETTLE_STAY_END = False  # r5 (L5), adaptive graph only; off from r6: on heldout-rev5 it edited 2 configs and turned
+# one right run wrong (that task's reference counts the trigger's own minute), and it gained nothing on the full data
 
 
 def settle_stay_end(ctx: Context, config: str) -> str:
@@ -1202,9 +1217,14 @@ def critique_round(ctx: Context, profiles: dict[str, Profile]) -> None:
              f"{len(revised)} fields revised, {len(kept)} kept, {n_asked} asked", seconds=time.perf_counter() - t0)
 
 
+REVIEW_SPEC = False  # r5's review of the spec against the request's words; off from r6: on heldout-rev5 it raised
+# findings in 2 of 15 runs, changed no run's status, and raised adaptive's median tokens from 156k to 177k
+
+
 def run_adaptive(ctx: Context) -> None:
     profiles, concepts, _ = _initial(ctx, adaptive=True)
-    critique_round(ctx, profiles)  # r5
+    if REVIEW_SPEC:
+        critique_round(ctx, profiles)  # r5
     config, patients = _implement_and_audit(ctx)
     if not config or not patients:
         return _finish(ctx, config, "no_audit")

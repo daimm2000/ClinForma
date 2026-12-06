@@ -344,6 +344,13 @@ def test_the_patients_see_each_criterion_with_its_qualifiers_and_fields_and_a_no
 WINDOW_FIX = "REVISED: from the discharge, exclusive, to 30 days after it, inclusive"
 
 
+@pytest.fixture(autouse=True)
+def review_on(monkeypatch):
+    """r5's review of the spec is off by default from r6 (Decisions, "Adaptive r6"); its own tests switch it on."""
+    from clinforma.agents import workflow
+    monkeypatch.setattr(workflow, "REVIEW_SPEC", True)
+
+
 @pytest.fixture(scope="module")
 def task():
     return load_task(HF)
