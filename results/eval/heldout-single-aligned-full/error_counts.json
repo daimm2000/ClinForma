@@ -1,0 +1,124 @@
+{
+ "preview": null,
+ "batch": "heldout-single-aligned-full",
+ "heldout": true,
+ "n_wrong": 25,
+ "counts": {
+  "0": {
+   "adaptive": {
+    "asked_unmatched": 1,
+    "settled_wrong": 1,
+    "full_data_only": 5
+   },
+   "fixed": {
+    "asked_unmatched": 1,
+    "settled_wrong": 1,
+    "full_data_only": 2,
+    "other": 1
+   },
+   "single": {
+    "missed_question": 6,
+    "other": 1
+   },
+   "single-aligned": {
+    "missed_question": 2,
+    "asked_unmatched": 1,
+    "settled_wrong": 2,
+    "full_data_only": 1
+   }
+  }
+ },
+ "decision_points": [
+  {
+   "key": "cohort.exclusion.early_exit",
+   "cause": "settled_wrong",
+   "runs": 4
+  },
+  {
+   "key": "cohort.exclusion.icu_in_first_24h",
+   "cause": "settled_wrong",
+   "runs": 3
+  },
+  {
+   "key": "codes.icu_admission",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "cohort.exclusion.acute_hospital_transfer",
+   "cause": "asked_unmatched",
+   "runs": 2
+  },
+  {
+   "key": "cohort.exclusion.limited_life_expectancy",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "outcome.event",
+   "cause": "missed_question",
+   "runs": 2
+  },
+  {
+   "key": "codes.end_stage_liver_disease",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "codes.heart_failure",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.acute_hospital_transfer",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.hospice",
+   "cause": "missed_question",
+   "runs": 1
+  },
+  {
+   "key": "cohort.exclusion.in_hospital_death",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "cohort.inclusion.ckd_stage_3_5",
+   "cause": "asked_unmatched",
+   "runs": 1
+  },
+  {
+   "key": "outcome.censoring",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "outcome.event",
+   "cause": "settled_wrong",
+   "runs": 1
+  },
+  {
+   "key": "outcome.window",
+   "cause": "settled_wrong",
+   "runs": 1
+  }
+ ],
+ "notes": [],
+ "selection": {
+  "computed": false,
+  "reason": "the batch does not have one label per system single, fixed and adaptive",
+  "runs": null,
+  "runs_rule": null,
+  "runs_counted": 60,
+  "rows_read": 60,
+  "rows_beyond_r": 0,
+  "rows_dropped": 0,
+  "dropped_pairs": 0,
+  "left_out_tasks": 0,
+  "crash_from_state": 0,
+  "crash_without_state": 0,
+  "crash_dropped": 0
+ }
+}
