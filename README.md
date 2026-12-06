@@ -66,7 +66,7 @@ pytest -q
 # the demo app (one screen, live; http://localhost:8501)
 streamlit run demo/app.py
 # offline replay of a saved run, labelled REPLAY on screen
-streamlit run demo/app.py -- --replay demo/replays/hf_adaptive_r3
+streamlit run demo/app.py -- --replay demo/replays/hf_adaptive_final
 
 # one system on one task folder (the simulated user answers; prints the score)
 python -m clinforma.run --system adaptive --task eval/tasks/dev/hf_readmission_30d

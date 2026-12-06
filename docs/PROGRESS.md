@@ -329,6 +329,10 @@ Answers to the M1 questions (sent Dec 3):
   otherwise read as a clean test; the speaker notes of the closing slide hold short Q&A answers (run 0's counts,
   what the single agent got), for Howie only. An AI-use line is on the closing slide (syllabus). Reason: Howie's
   call on the talk; the report and these records keep the full account (plan §16, Dec 5, 22:00).
+- **No "r3" on anything the audience sees (Howie, 2026-12-05, 22:40).** The slides and notes never held it; the
+  demo's fallback replay folder `demo/replays/hf_adaptive_r3` is renamed `hf_adaptive_final` (its `run_dir` field
+  follows), with the README, CLAUDE.md, the runbook, the outline, preflight and the app's usage line. Records
+  (this file, the plan, result folders such as `heldout-rev3-full`) keep the name: they are the audit trail.
 
 ## Gotchas
 

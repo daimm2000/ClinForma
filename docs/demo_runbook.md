@@ -26,7 +26,7 @@ Then open two terminals:
 streamlit run demo/app.py
 
 # terminal 2: the replay, ready as a fallback (http://localhost:8502)
-streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptive_r3
+streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptive_final
 ```
 
 The replay is a run of the r3 code made on Dec 5 (correct, 4 questions, all 10 audit patients passed in round 1).
@@ -43,7 +43,7 @@ notifications.
 The request is preloaded: "Predict 30-day readmission among adults with heart failure." The system is
 `adaptive` (sidebar) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:04. Model time
 is about 75 s on the r3 code (the Dec 5 check run: 8 calls, 75 s); the run waits at each question until you
-click, so the human answers add about a minute. Phase times below come from that run (`hf_adaptive_r3`).
+click, so the human answers add about a minute. Phase times below come from that run (`hf_adaptive_final`).
 
 - **0:00–0:05, triage call.** Name the request from slide 2. Point at the sidebar: claude-sonnet-5-5 at effort
   low, tools over MCP, caps of 4 questions, 600,000 tokens and 3 repair rounds. The step tracker's "Now:" line

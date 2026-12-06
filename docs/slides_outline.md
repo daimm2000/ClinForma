@@ -122,7 +122,7 @@ demo is its case).
 ## Before the slot
 
 - Dec 6: export the final deck to PDF and keep it on the laptop (the deck is online; the replay runs offline).
-- Done Dec 5: a fresh run of the final code, saved as `demo/replays/hf_adaptive_r3` (correct, 4 questions, the
+- Done Dec 5: a fresh run of the final code, saved as `demo/replays/hf_adaptive_final` (correct, 4 questions, the
   audit passed in round 1; its answers are the development task's, not the live script's), and preflight 9/9 on
   it. Dec 6: record the labelled video of one live run in the app, answering by the script.
 - Two timed rehearsals: 8:30 of talk, 3:30 live.

@@ -1342,7 +1342,7 @@
   },
   "git_commit": "f40239b",
   "started": "2026-12-05T21:00:57",
-  "run_dir": "demo/replays/hf_adaptive_r3",
+  "run_dir": "demo/replays/hf_adaptive_final",
   "catalogue_settled": {
    "outcome.event": "any new hospital admission, of any type"
   },
