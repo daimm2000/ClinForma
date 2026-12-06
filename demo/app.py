@@ -78,6 +78,9 @@ def describe(e: dict) -> str:
     if k == "config":
         demo = e.get("demo") or {}
         return "config written: " + ("runs on the demo data" if demo.get("ok") else f"ACES error: {demo.get('error')}")
+    if k == "ambiguity_open":
+        n = len(e.get("patients") or [])
+        return f"no answer from the user: the spec stays, the config stands ({n} test patient(s) left open)"
     return str(k)
 
 

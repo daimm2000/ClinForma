@@ -20,6 +20,8 @@ every folder they make. The reported numbers come from ``python -m clinforma.eva
   lock the rows and crashed cells of run index R or more are left out, and the table says so.
 - Time p50 and p90 use first-attempt rows only. A rerun replays from the response cache the calls that its earlier
   attempt got, so its seconds leave those calls out. A row without ``attempt`` predates the field: a first attempt.
+  A first attempt that replays calls another run made (``replays_another_run``: a revision replayed from its source
+  batch's cache, say) is left out too, for the same reason: its time is not measured.
 - Provenance (plan §3, ``fulldata.check``). A folder that is not scored on the full data is a demo preview: the
   table, the summary and the figures start with ``fulldata.PREVIEW_STAMP``. By default a held-out preview is
   stamped, not refused, because the runner, rescore and apply write this table into every folder they make, before
@@ -106,6 +108,13 @@ def _regressed(r: dict) -> bool:
     return bool(r.get("regressed")) or (_system_error(r) and bool(r.get("pre_audit_correct")))
 
 
+def replays_another_run(r: dict) -> bool:
+    """The run took from the response cache replies that another run's calls got (``calls_cached_cross_run``), so
+    its seconds leave out the time of those calls. A row without the field predates it: measured."""
+    n = r.get("calls_cached_cross_run")
+    return isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+
 def _rate(rows: list[dict], status: str) -> float:
     return sum(counted_status(r) == status for r in rows) / len(rows) if rows else math.nan
 
@@ -114,7 +123,8 @@ def summarize_label(rows: list[dict]) -> dict:
     """The table's numbers for one label. ``rows`` may hold crashed cells (``crashed_runs``): they count in the
     outcome columns (runs, tasks, correct, runs but wrong, failed) and in nothing else."""
     real = [r for r in rows if not r.get("no_row")]
-    first = [r for r in real if (r.get("attempt") or 1) == 1]          # the time columns (module docstring)
+    first = [r for r in real if (r.get("attempt") or 1) == 1]
+    timed = [r for r in first if not replays_another_run(r)]           # the time columns (module docstring)
     n = len(rows)
     k = sum(counted_correct(r) for r in rows)
     lo, hi = wilson(k, n)
@@ -148,16 +158,17 @@ def summarize_label(rows: list[dict]) -> dict:
         "tokens_q1": tok_q1,
         "tokens_q3": tok_q3,
         "calls_median": quantile([r["calls"] for r in real], 0.5),
-        "seconds_p50": quantile([r.get("seconds") for r in first], 0.5),
-        "seconds_p90": quantile([r.get("seconds") for r in first], 0.9),
+        "seconds_p50": quantile([r.get("seconds") for r in timed], 0.5),
+        "seconds_p90": quantile([r.get("seconds") for r in timed], 0.9),
         "usd_list_mean": mean([r.get("usd_list", 0.0) for r in real]),
         "usd_list_total": sum(r.get("usd_list", 0.0) for r in real),
         "usd_billed_total": sum(r.get("usd_billed", 0.0) for r in real),
         "stopped": dict(sorted(_count(r.get("stopped") or "?" for r in real).items())),
         "system_error_rows": sum(_system_error(r) for r in real),     # counted failed and not correct (plan §9)
         "crash_system_cells": n - len(real),                            # cells without a row, counted failed
-        "time_rows": sum(r.get("seconds") is not None for r in first),  # the rows behind seconds_p50 and p90
+        "time_rows": sum(r.get("seconds") is not None for r in timed),  # the rows behind seconds_p50 and p90
         "rows_from_reruns": len(real) - len(first),                     # left out of the time columns
+        "rows_replayed": len(first) - len(timed),                       # left out too: another run's calls
     }
 
 
@@ -218,6 +229,11 @@ def _rows_phrase(n: int, what: str) -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
 
 
+def _replay_phrase(n: int) -> str:
+    return ("" if n == 0 else "; 1 row that replays another run's calls left out" if n == 1 else
+            f"; {n} rows that replay other runs' calls left out")
+
+
 def _rerun_phrase(n: int) -> str:
     return ("no row comes from a rerun" if n == 0 else
             "1 row from a rerun left out" if n == 1 else f"{n} rows from reruns left out")
@@ -254,7 +270,7 @@ def markdown(summary: dict, title: str = "", batch: str | Path | None = None, de
             lines.append(f"- {p['a']} vs {p['b']}: {p['tasks']} tasks, only {p['a']} correct {p['only_a']}, "
                          f"only {p['b']} correct {p['only_b']}, p = {p['p']:.3f}")
     total = {k: sum(s.get(k) or 0 for s in summary["systems"].values())
-             for k in ("system_error_rows", "crash_system_cells", "rows_from_reruns")}
+             for k in ("system_error_rows", "crash_system_cells", "rows_from_reruns", "rows_replayed")}
     lines += ["", "This table is the operational view of the batch, with a Wilson interval over runs. The reported "
               "numbers come from python -m clinforma.eval.confirm (the hypotheses, and accuracy with its interval over "
               "tasks) and python -m clinforma.eval.describe (the outcome, gate, clarification and cost tables).",
@@ -263,9 +279,10 @@ def markdown(summary: dict, title: str = "", batch: str | Path | None = None, de
               "its system's denominator (it adds nothing to the other columns). In this table: "
               f"{_rows_phrase(total['system_error_rows'], 'such row')}, "
               f"{_rows_phrase(total['crash_system_cells'], 'such cell')}.",
-              "", f"Time p50 / p90 use first-attempt rows only ({_rerun_phrase(total['rows_from_reruns'])}): a rerun "
-              "replays from the response cache the calls that its earlier attempt got, so its seconds leave those "
-              "calls out."]
+              "", f"Time p50 / p90 use first-attempt rows only ({_rerun_phrase(total['rows_from_reruns'])}"
+                  f"{_replay_phrase(total['rows_replayed'])}): a rerun replays from the response cache the calls that "
+                  "its earlier attempt got, so its seconds leave those calls out, and so do those of a run that "
+                  "replays calls another run made (a revision replayed from its source batch, say)."]
     if summary.get("lock_r") is not None:
         r = summary["lock_r"]
         lines += ["", f"R = {r} (lock.json): run indices {r} and above are not used (analysis plan §2); "

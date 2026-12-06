@@ -1,7 +1,8 @@
 """Values, tables and native charts for the Dec 7 slides, from the analysis outputs of a full-data batch folder.
 
-    python -m clinforma.eval.slides results/eval/heldout-rev3-full             # the fill sheet (markdown)
-    python -m clinforma.eval.slides results/eval/heldout-rev3-full --into docs/slides/project/slides
+    python -m clinforma.eval.slides results/eval/heldout-rev4-full --seconds-from results/eval/heldout-rev3-full
+    python -m clinforma.eval.slides results/eval/heldout-rev4-full --seconds-from results/eval/heldout-rev3-full \
+        --into docs/slides/project/slides
     python -m clinforma.eval.slides results/eval/<name> --charts <dir>         # chart fragments too
 
 What the talk shows (analysis plan §14, amended on Dec 5 when runs 1 and 2 were dropped: run 0 is the frozen
@@ -26,7 +27,10 @@ and the hidden patients, plan §3), after ``confirm --interim``, ``describe`` an
 - ``describe.json``: the auditor as a gate (repaired and regressed runs, wrong final configs that passed the
   audit), the questions under an unmatched key out of all questions, and the list-price dollars per run.
 - ``summary.json`` (``report.write_report``) only for what those two do not hold: the median time of a run over
-  first attempts (``seconds_p50``; the times in ``describe.json`` include rows from reruns).
+  first attempts (``seconds_p50``; the times in ``describe.json`` include rows from reruns). A run that replays model
+  calls another batch's run made (a revision replayed from the response cache) did not measure their time:
+  ``--seconds-from`` names that batch, and each such run takes the measured time of the same task's run there
+  (``run_seconds``); without it the slides are refused.
 - ``error_counts.json`` (``errors``) for the error categories of the wrong runs (``table.errors``, and the lines
   ``errors.line`` and ``errors.systems`` of the fill sheet): counts per run index, system and category, which name no
   task and no run (a held-out folder holds no per-run analysis, CLAUDE.md hard rule 2). When it is missing, they stay
@@ -68,8 +72,9 @@ order) reads another full-data folder of the same tasks, checked as the main one
 frozen systems). ``TREND_KEYS`` span the main folder and every version in order: the tasks correct per system and
 version (``trend.chart``), and the must-ask answers received and the median tokens from the main folder to the
 last version (``trend.questions``). Since the redesign of Dec 5 the deck shows the final systems alone, from one
-folder (``results/eval/heldout-rev3-full``): it holds no prefixed key and no trend key, so ``--version`` and
-``TREND_KEYS`` (kept, and tested) fill nothing on it.
+folder (``results/eval/heldout-rev4-full`` since Dec 6, the final adaptive graph; its runs replay the model calls
+of ``heldout-rev3-full``, whose measured times ``--seconds-from`` gives): it holds no prefixed key and no trend key,
+so ``--version`` and ``TREND_KEYS`` (kept, and tested) fill nothing on it.
 
 A held-out folder gives aggregates only (CLAUDE.md hard rule 2): nothing printed or written names a task or gives
 a per-task value.
@@ -92,7 +97,9 @@ from clinforma.eval import confirm as cf
 from clinforma.eval.confirm import SYSTEM_FAILURE_CLASSES, analyse, jsonable, read_batch
 from clinforma.eval.errors import COUNTS_JSON, FULL_ONLY, NO_STATE, system_failure
 from clinforma.eval.fulldata import PREVIEW_OPTION, PROVENANCE, DemoPreviewRefused, check
+from clinforma.eval.report import replays_another_run
 from clinforma.eval.rows import cell, is_heldout, library_messages_silenced, load_rows
+from clinforma.eval.stats import quantile
 
 CONFIRM, DESCRIBE, SUMMARY, ERRORS = "confirm_interim.json", "describe.json", "summary.json", COUNTS_JSON
 SYSTEMS = ("single", "fixed", "adaptive")
@@ -152,7 +159,8 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "acc.adaptive.interval": ((), f"{CONFIRM}: secondary.accuracy, adaptive low and high"),
     "use.tokens": ((), f"{CONFIRM}: secondary.tokens, adaptive median"),
     "use.usd": (("questions-cost",), f"{DESCRIBE}: cost, adaptive usd_list mean"),
-    "use.seconds": (("questions-cost",), f"{SUMMARY}: adaptive seconds_p50 (first attempts)"),
+    "use.seconds": (("questions-cost",), f"{SUMMARY}: adaptive seconds_p50 (first attempts; a run replayed from "
+                                         "the cache takes the time of the run it replays, --seconds-from)"),
     "table.claims": ((), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
     "table.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
     "chart.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy, mean, low and high"),
@@ -279,6 +287,8 @@ class Inputs:
     dev: bool = False
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)   # printed to stderr; those of the inputs in the sheet too
+    seconds_p50: float | None = None    # the adaptive graph's median time, when its runs are timed by another batch
+    seconds_from: str | None = None     # that batch (``run_seconds``)
 
     def label(self, system: str) -> str:
         return self.conf["labels"].get(system, system)
@@ -293,6 +303,49 @@ def _json(folder: Path, name: str, command: str) -> dict:
     if not path.is_file():
         raise SlidesError(f"{folder.name} has no {name}: run {command} first")
     return json.loads(path.read_text())
+
+
+def _first_runs(rows: list[dict], label: str) -> dict[str, dict]:
+    """The first attempts of run 0 of one label, by task (the rows behind the time of a run)."""
+    return {str(r.get("task_id")): r for r in rows
+            if not r.get("no_row") and (r.get("label") or r.get("system")) == label
+            and (r.get("run_index") or 0) == 0 and (r.get("attempt") or 1) == 1}
+
+
+def run_seconds(rows: list[dict], label: str, source: list[dict], source_name: str) -> tuple[float, int, int]:
+    """The median time of ``label``'s first attempts of run 0, when some of them replay calls another run made.
+
+    A run measured its own time when it replayed nothing that another run's calls got (``replays_another_run``).
+    A run that did, and took every reply from the cache, takes the time of the same task's run in ``source``, the
+    batch whose calls it replays: that run made every call itself and at least as many as the replay (a replay makes
+    the same calls or skips some, so it takes at most that long). Returns the median, the number of runs timed by
+    ``source`` and how many of those make fewer calls than their source run. SlidesError, by counts only (nothing
+    names a task), for a run that also made calls of its own (its time is neither measured nor its source's) or
+    whose task has no such run in ``source``."""
+    src = _first_runs(source, label)
+    times, borrowed, fewer, unfit = [], 0, 0, 0
+    for task, r in _first_runs(rows, label).items():
+        if not replays_another_run(r):
+            times.append(r.get("seconds"))
+            continue
+        s = src.get(task)
+        if (s is None or replays_another_run(s) or s.get("seconds") is None
+                or not isinstance(r.get("calls"), int) or not isinstance(s.get("calls"), int)
+                or r["calls"] > s["calls"] or (r.get("calls_cached") or 0) < r["calls"]):
+            unfit += 1
+            continue
+        times.append(s["seconds"])
+        borrowed += 1
+        fewer += r["calls"] < s["calls"]
+    if unfit:
+        raise SlidesError(f"--seconds-from {source_name}: {unfit} of the {label} runs that replay calls another run "
+                          f"made cannot take a time from it: such a run must take every reply from the cache, and "
+                          f"{source_name} must hold a first attempt of run 0 of the same task that made every call "
+                          "itself, with a time and at least as many calls")
+    p50 = _num(quantile(times, 0.5))
+    if p50 is None:
+        raise SlidesError(f"no {label} run of run 0 has a time")
+    return p50, borrowed, fewer
 
 
 def _wrong(row: dict) -> bool:
@@ -432,14 +485,16 @@ def run_zero_tables(folder: Path, rows: list[dict], stamp: str | None, labels: l
     return desc, {"preview": stamp, **report.summarize(first, labels, crashed)}
 
 
-def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False) -> Inputs:
+def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, heldout: bool, dev: bool = False,
+                seconds_from: tuple[str, list[dict]] | None = None) -> Inputs:
     """The four inputs, each checked against the folder's present rows (``confirm_drift`` for the interim
     analysis); SlidesError when one is missing, other than the error counts, or made from something else. A folder
     with rows of a later run index is read as run 0 alone, with a note (plan §2: the talk uses run 0 only):
     ``describe.json`` and ``summary.json`` are then made from run 0 here (``run_zero_tables``), not read. A missing
     ``error_counts.json``, a ``describe.json`` made before describe counted confirm's cells (``stale_describe``), a
     gate that counts a system failure by its config (``gate_without_plan_9``) and a disagreement with confirm's
-    counts (``disagreements``) are warnings."""
+    counts (``disagreements``) are warnings. ``seconds_from`` (a batch's name and rows) times the adaptive runs
+    that replay calls another run made (``run_seconds``); when some do and it is not given, SlidesError."""
     folder = Path(folder)
     notes: list[str] = []
     warnings: list[str] = []
@@ -503,7 +558,22 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
                         f"-m clinforma.eval.errors {folder}")
     for text in disagreements(conf, desc, errors):
         _warn(warnings, text)
-    return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes, warnings)
+    ad = (conf.get("labels") or {}).get("adaptive", "adaptive")
+    replayed = sum(replays_another_run(r) for r in _first_runs(rows, ad).values())
+    seconds = source = None
+    if replayed:
+        if seconds_from is None:
+            raise SlidesError(f"{replayed} of the {ad} runs of run 0 in {folder.name} replay model calls that another "
+                              "run made, so their time is not measured: give --seconds-from with the batch whose "
+                              "calls they replay")
+        source = seconds_from[0]
+        seconds, borrowed, fewer = run_seconds(rows, ad, seconds_from[1], source)
+        few = ("none makes fewer calls than the run it replays" if fewer == 0 else
+               "1 makes fewer calls than the run it replays and takes at most that long" if fewer == 1 else
+               f"{fewer} make fewer calls than the runs they replay and take at most that long")
+        notes.append(f"use.seconds: {borrowed} of the {ad} runs replay model calls that the runs of {source} made, "
+                     f"so each takes the measured time of the same task's run there; {few}.")
+    return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes, warnings, seconds, source)
 
 
 # -- what the talk says about each claim ----------------------------------------------------------------------
@@ -679,7 +749,7 @@ def cmp_fixed(conf: dict) -> str:
 def _short_test(c: dict) -> str:
     k = c.get("k")
     if isinstance(k, int) and k < 6:
-        return f"{_tasks(k)} differ, not testable"
+        return f"{_tasks(k)} {'differs' if k == 1 else 'differ'}, not testable"
     return p_text(c.get("p"))
 
 
@@ -1065,7 +1135,8 @@ def values(inp: Inputs) -> dict[str, str]:
     ad = labels["adaptive"]
     v["use.tokens"] = ktok(sec["tokens"]["systems"].get(ad, {}).get("median"))
     v["use.usd"] = _usd(desc.get("cost", {}).get(ad))
-    sec_p50 = _num((inp.summary.get("systems", {}).get(ad) or {}).get("seconds_p50"))
+    sec_p50 = (inp.seconds_p50 if inp.seconds_from else
+               _num((inp.summary.get("systems", {}).get(ad) or {}).get("seconds_p50")))
     v["use.seconds"] = "n/a" if sec_p50 is None else f"{sec_p50:.0f} s"
     return v
 
@@ -1448,7 +1519,10 @@ def fill_sheet(inp: Inputs, versions: list[Version] | None = None) -> str:
     out += [_section("Why the wrong runs are wrong", "table.errors"), "",
             *_md_table(*errors_rows(inp.errors, inp.folder)), ""]
     out += ["## Values by key", "", "| Key | Value | Slides | Source |", "|---|---|---|---|"]
-    out += [f"| {k} | {v[k]} | {_on(k)} | {KEYS[k][1]} |" for k in KEYS if k in v]
+    src = dict((k, s) for k, (_, s) in KEYS.items())
+    if inp.seconds_from:                # the runs were replayed: their time is that of the runs they replay (note)
+        src["use.seconds"] = f"scores.jsonl of {inp.seconds_from}: adaptive seconds of the runs replayed (note above)"
+    out += [f"| {k} | {v[k]} | {_on(k)} | {src[k]} |" for k in KEYS if k in v]
     if BY_HAND:
         out += ["", "## By hand (analysis plan §13)", ""] + [f"- {sid}, {what}: {rule}" for sid, what, rule in BY_HAND]
         out += ["", f"Render each case with python -m clinforma.eval.case_study <run> --batch {inp.folder}."]
@@ -1569,7 +1643,8 @@ def heldout_results(rows: list[dict], folder: str | Path) -> bool:
     return said is not False
 
 
-def _load(d: Path, ap: argparse.ArgumentParser, args, what: str) -> tuple[list[dict], Inputs]:
+def _load(d: Path, ap: argparse.ArgumentParser, args, what: str,
+          seconds_from: tuple[str, list[dict]] | None = None) -> tuple[list[dict], Inputs]:
     """A folder's rows and checked inputs, as for the main folder: ``--into`` takes held-out results only, unless
     ``--allow-dev``; ``fulldata.check`` refuses a held-out folder not scored on the full data, unless
     ``--demo-preview``."""
@@ -1582,14 +1657,14 @@ def _load(d: Path, ap: argparse.ArgumentParser, args, what: str) -> tuple[list[d
                  "so); development numbers never go on the slides (--allow-dev for a preview copy)")
     try:
         stamp = check(d, rows, heldout=heldout, demo_preview=args.demo_preview)
-        return rows, read_inputs(d, rows, stamp, heldout=heldout, dev=not results)
+        return rows, read_inputs(d, rows, stamp, heldout=heldout, dev=not results, seconds_from=seconds_from)
     except (DemoPreviewRefused, SlidesError) as e:
         ap.error(str(e))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m clinforma.eval.slides", description=__doc__.splitlines()[0])
-    ap.add_argument("eval_dir", help="the full-data batch folder, e.g. results/eval/heldout-rev3-full")
+    ap.add_argument("eval_dir", help="the full-data batch folder, e.g. results/eval/heldout-rev4-full")
     ap.add_argument("--version", action="append", default=[], metavar="KEY=FOLDER",
                     help="a revision's full-data folder of the same tasks, in order (repeatable): it fills the "
                          "elements marked data-fill=\"KEY:<key>\" and the trend over the versions")
@@ -1600,9 +1675,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(PREVIEW_OPTION, action="store_true",
                     help="let a held-out folder that is not scored on the full data through, as a demo preview: "
                          "everything printed and written then says so (analysis plan §3)")
+    ap.add_argument("--seconds-from", metavar="FOLDER",
+                    help="the batch whose model calls the adaptive runs replay from the response cache: each such run "
+                         "takes the measured time of the same task's run there")
     args = ap.parse_args(argv)
     d = Path(args.eval_dir)
-    rows, inp = _load(d, ap, args, "")
+    timing = None
+    if args.seconds_from:
+        sd = Path(args.seconds_from)
+        if not (sd / "scores.jsonl").is_file():
+            ap.error(f"no scores.jsonl in {sd} (--seconds-from)")
+        timing = (sd.name, load_rows(sd))
+    rows, inp = _load(d, ap, args, "", seconds_from=timing)
     versions: list[Version] = []
     for text in args.version:
         try:

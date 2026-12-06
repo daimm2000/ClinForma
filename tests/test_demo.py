@@ -88,3 +88,17 @@ def test_live_heart_failure_example_end_to_end(monkeypatch):
     assert run.state.status == "done" and run.state.final_config and answered == len(run.state.questions)
     print(f"\nlive demo run: {run.run_dir} stopped {run.state.stopped}, {answered} questions, "
           f"{len(run.state.audit_reports)} audit rounds")
+
+
+def test_the_event_list_names_an_ambiguity_left_open():
+    """r4: when the owner's consultation brings no answer, the trace records it; the demo shows it in words."""
+    from clinforma.paths import REPO_ROOT
+
+    src = (REPO_ROOT / "demo" / "app.py").read_text()
+    start = src.index("def describe(e: dict) -> str:")
+    end = src.index("\ndef ", start + 10)
+    ns: dict = {}
+    exec(src[start:end], ns)
+    text = ns["describe"]({"kind": "ambiguity_open", "round": 1, "patients": [0], "asked": 0})
+    assert text == "no answer from the user: the spec stays, the config stands (1 test patient(s) left open)"
+    assert ns["describe"]({"kind": "something_new"}) == "something_new"

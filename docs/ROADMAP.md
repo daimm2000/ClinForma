@@ -378,8 +378,9 @@ between `main` and `eval-int`, and the plan.
 - Saved development rows reproduced; one live development batch and W3 passed on this code.
 
 **G2, before the talk.** Input: `confirm --interim` output and the slide text.
-- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-rev3-full` (no
-  `--version`; Howie's decision of Dec 5: the talk shows the final systems only).
+- Every number on a slide was written by `clinforma.eval.slides` from `results/eval/heldout-rev4-full` (no
+  `--version`; Howie's decisions of Dec 5 and Dec 6: the talk shows the final systems only, with the adaptive
+  graph's last change), the time of a run from the runs it replays (`--seconds-from results/eval/heldout-rev3-full`).
 - The slides say: one run per task; the closing slide's limits keep the clause that the tasks also guided the
   final fixes, so fresh tasks are needed. Verdict words are those of plan §14 as amended (§16, Dec 5, 21:00 and
   22:00). The number of tasks is shown.

@@ -784,6 +784,14 @@ departs from earlier project documents.
   numbers are post hoc. Result, run 0 on the full data (heldout-rev4-full): adaptive 9 of 15 (rev3: 8), single 8,
   fixed 10; paired splits against single 1-0 and against fixed 0-1; no regressed run (rev3: 1). Under S1 adaptive
   is 9 of 15 in rev3 and r4 alike: the one run r4 changes differed from its reference only in same-minute rows.
+- Dec 6, evening (Howie's decision; supersedes the previous entry where they differ): the talk shows the final
+  systems with r4, from `results/eval/heldout-rev4-full`, worded as the Dec 5 entries say and with no version
+  label; r4 is merged into main before the talk. On the slides P is adaptive minus single +7 points (1 task
+  differs, split 1-0, not testable), H1 0 points (no task differs) and H3 0.86 of the tokens with correctness -7
+  points (non-inferiority not shown). The closing slide keeps the clause that the tasks also guided the final
+  fixes; the report keeps the full account, r4 labelled post hoc like r3. The time of an adaptive run comes from
+  rev3's measured runs, whose calls r4's runs replay (`slides --seconds-from`); the batch tables now leave runs
+  that replay another run's calls out of their time columns. Seen before this entry: the same aggregate outputs.
 
 ## 17. Limits known in advance
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from clinforma.eval import fulldata
-from clinforma.eval.report import crashed_runs, markdown, per_task_markdown, summarize, write_report
+from clinforma.eval.report import crashed_runs, markdown, per_task_markdown, replays_another_run, summarize, write_report
 from clinforma.paths import REPO_ROOT
 
 
@@ -207,6 +207,18 @@ def test_a_note_in_the_attempt_log_is_no_attempt_of_any_cell(tmp_path):
     summary = write_report(d, order=["single", "adaptive"], figures=False)
     assert summary["systems"]["single"]["crash_system_cells"] == 1
     assert summary["systems"]["adaptive"]["crash_system_cells"] == 0 and summary["systems"]["adaptive"]["n_runs"] == 3
+
+
+def test_time_quantiles_leave_out_rows_that_replay_another_runs_calls():
+    # a revision replayed from its source batch's cache did not wait for the model: its seconds are not a time
+    # (a row without the count predates it and is measured; a count of 0 replays nothing)
+    rows = [row("single", t, "correct", seconds=s, attempt=1, calls_cached_cross_run=x)
+            for t, s, x in (("a", 10.0, 0), ("b", 20.0, None), ("c", 1.0, 3), ("d", 30.0, 0))]
+    s = summarize(rows)["systems"]["single"]
+    assert (s["seconds_p50"], s["time_rows"], s["rows_replayed"], s["n_runs"]) == (20.0, 3, 1, 4)
+    assert "(no row comes from a rerun; 1 row that replays another run's calls left out)" in markdown(summarize(rows))
+    assert not replays_another_run({"calls_cached_cross_run": True})
+    assert replays_another_run({"calls_cached_cross_run": 2}) and not replays_another_run({})
 
 
 def test_time_quantiles_use_first_attempt_rows_only():

@@ -10,7 +10,7 @@ deck shows, the order and timing, and where each value comes from. The wording l
 Nine light slides on the final systems (single agent, fixed workflow, adaptive graph) on the 15 evaluation
 tasks, one run per system and task, every run scored on full MIMIC-IV 3.1 and on the hidden boundary patients.
 Every number on the slides is marked `data-fill="KEY"` and written by the fill tool from one folder,
-`results/eval/heldout-rev3-full`, as aggregates over the 15 tasks; nothing names a task. The deck shows no other
+`results/eval/heldout-rev4-full`, as aggregates over the 15 tasks; nothing names a task. The deck shows no other
 folder and nothing about earlier versions of the systems (Howie's decision, Dec 5): no first run, no revisions,
 no trend, no backup slides. The closing slide's limits line keeps the clause "the tasks also guided our final
 fixes, so fresh tasks are needed to confirm these results"; nothing else on the slides is about process.
@@ -18,12 +18,17 @@ fixes, so fresh tasks are needed to confirm these results"; nothing else on the 
 On the folder, after `fullscore apply` (which also writes `summary.json`):
 
 ```
-python -m clinforma.eval.confirm results/eval/heldout-rev3-full --interim   # confirm_interim.json: the four claims
-python -m clinforma.eval.describe results/eval/heldout-rev3-full            # describe.json: gate, questions, cost
-python -m clinforma.eval.errors results/eval/heldout-rev3-full              # error_counts.json: the categories
-python -m clinforma.eval.slides results/eval/heldout-rev3-full              # the fill sheet
-python -m clinforma.eval.slides results/eval/heldout-rev3-full --into docs/slides/project/slides
+python -m clinforma.eval.confirm results/eval/heldout-rev4-full --interim   # confirm_interim.json: the four claims
+python -m clinforma.eval.describe results/eval/heldout-rev4-full            # describe.json: gate, questions, cost
+python -m clinforma.eval.errors results/eval/heldout-rev4-full              # error_counts.json: the categories
+python -m clinforma.eval.slides results/eval/heldout-rev4-full --seconds-from results/eval/heldout-rev3-full
+python -m clinforma.eval.slides results/eval/heldout-rev4-full --seconds-from results/eval/heldout-rev3-full --into docs/slides/project/slides
 ```
+
+The runs of `heldout-rev4-full` replay from the response cache the model calls that the runs of
+`heldout-rev3-full` made (the final adaptive graph differs only in a step after the audit, Dec 6), so their own
+wall times are not measurements. `--seconds-from` gives each replayed adaptive run the measured time of the same
+task's run there; the one run that makes a call fewer takes at most that long. The fill sheet's note says so.
 
 The fill sheet prints every value with its source. `--into` writes every value, table and chart into the
 slides, so a re-run replaces them and changes nothing else; nothing is filled by hand. Then publish the changed
@@ -63,7 +68,7 @@ plus switching), 2 minutes of questions, 0:30 spare.
 
 ## Where each value comes from
 
-Every key is filled from `results/eval/heldout-rev3-full`. "Slides" lists where a key is shown; "(fill sheet
+Every key is filled from `results/eval/heldout-rev4-full` (the time of a run from the runs it replays, above). "Slides" lists where a key is shown; "(fill sheet
 only)" marks a key no slide shows, kept in the fill sheet for the report. `python -m clinforma.eval.slides`
 defines this table (`KEYS`, `TREND_KEYS`), and a test checks that this file gives every row.
 
@@ -100,7 +105,7 @@ defines this table (`KEYS`, `TREND_KEYS`), and a test checks that this file give
 | `acc.adaptive.interval` | (fill sheet only) | confirm_interim.json: secondary.accuracy, adaptive low and high |
 | `use.tokens` | (fill sheet only) | confirm_interim.json: secondary.tokens, adaptive median |
 | `use.usd` | questions-cost | describe.json: cost, adaptive usd_list mean |
-| `use.seconds` | questions-cost | summary.json: adaptive seconds_p50 (first attempts) |
+| `use.seconds` | questions-cost | summary.json: adaptive seconds_p50 (first attempts; a run replayed from the cache takes the time of the run it replays, --seconds-from) |
 | `table.claims` | (fill sheet only) | confirm_interim.json: hypotheses, and unmatched_questions per system (H2) |
 | `table.correctness` | correctness | confirm_interim.json: secondary.accuracy |
 | `chart.correctness` | correctness | confirm_interim.json: secondary.accuracy, mean, low and high |

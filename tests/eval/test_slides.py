@@ -18,7 +18,7 @@ from clinforma.eval.slides import (BANNED, BAR, BY_HAND, CELL_PAD, ERRORS_HEAD, 
                                    TREND_KEYS, WORD_JOINER, Inputs, SlidesError, Version, _bar, _nice, _trend_counts,
                                    _wrong, chart_correctness, chart_questions_cost, chart_trend, ci, claim_row, clean,
                                    correctness_row, errors_line, errors_rows, fill_html, fill_sheet, main, ni_shown,
-                                   parse_version, placeholders, questions_cost_rows, read_inputs, say_h1, say_h2,
+                                   p_short, parse_version, placeholders, questions_cost_rows, read_inputs, say_h1, say_h2,
                                    say_p, series, split_key, system_failures_line, table_claims, table_errors, trend_questions,
                                    unmatched_counts, values, version_label, write_into, claim_rows)
 from clinforma.paths import REPO_ROOT
@@ -198,7 +198,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
                  "| ma.runs | 16 | (fill sheet only) |", "| ma.correct | 12 |", "| ma.wrong | 4 |",
                  "| acc.adaptive | 75% |", "| acc.adaptive.interval | 41–93% |",
                  "| use.tokens | 124k | (fill sheet only) |", "| use.usd | $0.12 | questions-cost | describe.json:",
-                 "| use.seconds | 64 s | questions-cost | summary.json: adaptive seconds_p50 (first attempts) |",
+                 "| use.seconds | 64 s | questions-cost | summary.json: adaptive seconds_p50 (first attempts; a run "
+                 "replayed from the cache takes the time of the run it replays, --seconds-from) |",
                  "| tasks.counting | 8 tasks count | (fill sheet only) |"):
         assert line in md, line
     # H3 as plan §14 words it for the talk
@@ -398,6 +399,12 @@ def test_each_verdict_is_worded_as_plan_14_says(inp):
     assert correctness_row(dict(h3, non_inferior=True))[-1] == "shown"          # confirm's verdict, when it gives one
 
 
+def test_the_short_p_line_agrees_with_the_number_of_tasks_that_differ():
+    h = {"computed": True, "estimate": 1 / 15, "k": 1, "split": [1, 0]}
+    assert p_short(h) == "adaptive minus single +7 points (1 task differs, not testable, split 1–0)"
+    assert "(3 tasks differ, not testable, split 2–1)" in p_short(dict(h, k=3, split=[2, 1]))
+
+
 def test_non_inferiority_is_read_off_the_interval_when_confirm_gives_no_verdict():
     # plan §5 on one run (Dec 5): shown when the unrounded lower limit of adaptive minus fixed is above −20 points,
     # or when no task differs (confirm gives a zero difference without limits); confirm's own verdict comes first
@@ -439,6 +446,42 @@ def test_the_values_count_failed_runs_left_out_tasks_and_first_attempt_times(inp
     assert v["use.seconds"] == "99 s"
     assert "Fixed workflow 1" in system_failures_line(conf) and "Single agent 0" in system_failures_line(conf)
     assert questions_cost_rows(conf, desc)[1][0][2] == "8 of 16 (2 runs not recorded)"
+
+
+def test_adaptive_runs_that_replay_another_batch_are_timed_by_its_runs(full, tmp_path, capsys):
+    # a revision replayed from the response cache did not wait for the model: each adaptive run takes the time of the
+    # same task's run in the batch whose calls it replays (one that skips a call takes at most that long)
+    replay = []
+    for r in rows(task_set=heldout_set(full.parent)):
+        if r["label"] == "adaptive":
+            n = r["calls"] - (r["task_id"] == "h08")
+            r = dict(r, seconds=1.0, calls=n, calls_cached=n, calls_cached_cross_run=n)
+        replay.append(r)
+    d = analysed(tmp_path / "heldout-rev9-full", replay)
+    src = load_rows(full)
+    inp = read_inputs(d, load_rows(d), None, heldout=True, seconds_from=(full.name, src))
+    assert values(inp)["use.seconds"] == "64 s"           # full's adaptive times, 60 to 67 s: median 63.5
+    assert ("use.seconds: 8 of the adaptive runs replay model calls that the runs of heldout-full made, so each takes "
+            "the measured time of the same task's run there; 1 makes fewer calls than the run it replays and takes at "
+            "most that long.") in inp.notes
+    with pytest.raises(SlidesError, match="8 of the adaptive runs of run 0 in heldout-rev9-full replay model calls"):
+        read_inputs(d, load_rows(d), None, heldout=True)
+    short = [dict(r, calls=1) if (r["label"], r["task_id"]) == ("adaptive", "h01") else r for r in src]
+    with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
+        read_inputs(d, load_rows(d), None, heldout=True, seconds_from=(full.name, short))
+    mixed = [dict(r, calls_cached=r["calls"] - 1) if (r["label"], r["task_id"]) == ("adaptive", "h02") else r
+             for r in replay]                         # one call of its own: neither measured nor its source's time
+    m = analysed(tmp_path / "heldout-rev8-full", mixed)
+    with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
+        read_inputs(m, load_rows(m), None, heldout=True, seconds_from=(full.name, src))
+    assert main([str(d), "--seconds-from", str(full)]) == 0
+    printed = capsys.readouterr()
+    assert "| use.seconds | 64 s |" in printed.out and "use.seconds: 8 of the adaptive runs" in printed.out
+    assert "scores.jsonl of heldout-full: adaptive seconds of the runs replayed (note above) |" in printed.out
+    assert not re.search(r"\bh0\d\b", printed.out + printed.err)
+    with pytest.raises(SystemExit):
+        main([str(d)])
+    assert "give --seconds-from" in capsys.readouterr().err
 
 
 def test_a_deck_filled_again_from_the_full_data_loses_the_preview_line(inp, versions, tmp_path):
@@ -1095,6 +1138,7 @@ def test_the_outline_gives_every_key_its_slides_and_source_and_the_command():
         assert f"| `{key}` | {', '.join(slides) or SHEET_ONLY} | {source} |" in outline, key
     for sid, what, rule in BY_HAND:
         assert f"| {what} | {sid} | {rule} |" in outline, what
-    assert "python -m clinforma.eval.slides results/eval/heldout-rev3-full --into docs/slides/project/slides" in outline
+    assert ("python -m clinforma.eval.slides results/eval/heldout-rev4-full --seconds-from "
+            "results/eval/heldout-rev3-full --into docs/slides/project/slides") in outline
     assert LIMITS in " ".join(outline.split())
     assert "clarification recall" not in outline.lower()

@@ -31,8 +31,8 @@
    "tokens_q1": 135432.5,
    "tokens_q3": 249643.5,
    "calls_median": 7.0,
-   "seconds_p50": 0.69,
-   "seconds_p90": 1.0639999999999998,
+   "seconds_p50": NaN,
+   "seconds_p90": NaN,
    "usd_list_mean": 0.368412,
    "usd_list_total": 5.52618,
    "usd_billed_total": 0.0,
@@ -41,8 +41,9 @@
    },
    "system_error_rows": 0,
    "crash_system_cells": 0,
-   "time_rows": 15,
-   "rows_from_reruns": 0
+   "time_rows": 0,
+   "rows_from_reruns": 0,
+   "rows_replayed": 15
   },
   "fixed": {
    "n_runs": 15,
@@ -69,8 +70,8 @@
    "tokens_q1": 155700.0,
    "tokens_q3": 219455.0,
    "calls_median": 12.0,
-   "seconds_p50": 1.19,
-   "seconds_p90": 1.664,
+   "seconds_p50": NaN,
+   "seconds_p90": NaN,
    "usd_list_mean": 0.4179665333333333,
    "usd_list_total": 6.269498,
    "usd_billed_total": 0.0,
@@ -80,8 +81,9 @@
    },
    "system_error_rows": 0,
    "crash_system_cells": 0,
-   "time_rows": 15,
-   "rows_from_reruns": 0
+   "time_rows": 0,
+   "rows_from_reruns": 0,
+   "rows_replayed": 15
   },
   "adaptive": {
    "n_runs": 15,
@@ -108,8 +110,8 @@
    "tokens_q1": 124981.5,
    "tokens_q3": 172430.0,
    "calls_median": 10.0,
-   "seconds_p50": 1.17,
-   "seconds_p90": 1.342,
+   "seconds_p50": NaN,
+   "seconds_p90": NaN,
    "usd_list_mean": 0.3222718,
    "usd_list_total": 4.834077,
    "usd_billed_total": 0.0,
@@ -118,8 +120,9 @@
    },
    "system_error_rows": 0,
    "crash_system_cells": 0,
-   "time_rows": 15,
-   "rows_from_reruns": 0
+   "time_rows": 0,
+   "rows_from_reruns": 0,
+   "rows_replayed": 15
   }
  },
  "paired": [
@@ -147,5 +150,51 @@
    "only_b": 0,
    "p": 1.0
   }
- ]
+ ],
+ "cells": {
+  "runs": 1,
+  "tasks": 15,
+  "rows_not_planned": 0,
+  "labels": {
+   "single": {
+    "planned": 15,
+    "scored": 15,
+    "system_error": 0,
+    "system_error_correct": 0,
+    "rows_from_reruns": 0,
+    "crash_system": 0,
+    "exhausted": 0,
+    "unscored": 0,
+    "rerun": 0,
+    "new": 0,
+    "waiting": 0
+   },
+   "fixed": {
+    "planned": 15,
+    "scored": 15,
+    "system_error": 0,
+    "system_error_correct": 0,
+    "rows_from_reruns": 0,
+    "crash_system": 0,
+    "exhausted": 0,
+    "unscored": 0,
+    "rerun": 0,
+    "new": 0,
+    "waiting": 0
+   },
+   "adaptive": {
+    "planned": 15,
+    "scored": 15,
+    "system_error": 0,
+    "system_error_correct": 0,
+    "rows_from_reruns": 0,
+    "crash_system": 0,
+    "exhausted": 0,
+    "unscored": 0,
+    "rerun": 0,
+    "new": 0,
+    "waiting": 0
+   }
+  }
+ }
 }
