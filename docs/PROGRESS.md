@@ -22,6 +22,15 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 
 ## Next
 
+**Dec 6, 19:45 (branch `adaptive-r6b`, worktree `ClinForma-r6b`):** adaptive r6 (two lessons from the teammate's
+SQL multi-agent workflow) scored on full MIMIC-IV, post hoc: step A (a code set that the usual definitions settle
+is asked last) gives adaptive 10/15 against r4's 9 (fixed 10, single 8; paired with fixed 1-1, with single 2-0);
+step B (two quote-bound config reviewers and a judged revision) adds nothing (10/15) and is switched off
+(Decisions, "Adaptive r6"). Waiting on Howie: whether the deck shows r6a's numbers (adaptive 10 of 15, level with
+fixed); the teammate edits the live deck, so pull it first. Whether r6a goes into main before or after the talk:
+the saved heart-failure demo runs ask no `codes.icu` question, so step A leaves the demo's question order as it
+is.
+
 **Dec 6, 17:45 (branch `adaptive-r5`, worktree `ClinForma-r5`):** adaptive r5 (the auditor's review of the spec against the request's words, L5, two token savings) scored on full MIMIC-IV: held-out adaptive 8/15 against r4's 9/15 (single 8, fixed 10; post hoc), dev 4/15 against r4's 3/15 (Decisions, "Adaptive r5"). r4 stays the reported system: nothing changes for the talk. After the talk: bring the r5 record, its results and the saved-state fix (`800b3f0`) into main (with r5 off by default, or by cherry-pick; Howie decides), and give r5 in the report as an exploratory revision that did not transfer.
 
 The order of work, the commands and the done-when checks are in `docs/ROADMAP.md` (§3 critical path, §4 work packages). **Dec 6, 11:45:** the deck shows the final systems with r4 (Decisions, "Slides on r4"). Howie: check slides 4 and 6 to 9 in the viewer (values, charts, speaker notes), export the PDF or PPTX again, rehearse with the new numbers (adaptive 9 of 15; the Q&A prep in the closing slide's notes). The demo runs on main with r4 merged: preflight `--no-llm` 8/8 (Dec 6, 11:41); the preflight with a live reply stays for Dec 7, 2:30 pm. For the report: `describe.json` still counts replayed runs in its time quantiles (Gotchas). Earlier, Next (W8): Howie checks the restyled 9-slide deck in the claude.ai viewer (the architecture arrows, the tables, the charts); gate G2 on it (ROADMAP §5; ask Howie whether a strongest-model review is wanted); the demo on the r3 code is ready (Dec 5, 21:00: preflight 9/9 with a live reply on `f40239b`; a fresh adaptive run of `hf_readmission_30d`, correct, 4 questions, 10 of 10 audit patients passed in round 1, 125,551 tokens, 75 s, saved as `demo/replays/hf_adaptive_r3`, now the runbook's fallback and preflight's replay); Howie: the backup video, two rehearsals, preflight at 2:30 pm on Dec 7, tag `demo-dec7`. Then the report (M11).
@@ -538,6 +547,66 @@ Answers to the M1 questions (sent Dec 3):
   not load (an `expectation_error` correction that repeats a row; Gotchas): found from the pydantic field path and
   the code path only, fixed in `800b3f0`, then rescored.
 
+- **Adaptive r6: two lessons from the teammate's SQL multi-agent workflow, run on the held-out set directly
+  (2026-12-06, about 18:00-19:30; branch `adaptive-r6b`: step A `18ac503`, step B `a90c382`; main, the demo and
+  the slides unchanged until after the talk).** Howie (Dec 6, evening): r5 did not improve the result, which he
+  does not accept; find a way to improve it, learn the essence of the teammate's pushed code (`SQL_multiagent/` on
+  origin/main, v0.7.4, the SCARE SQL-correction workflow, arms B0-B3) without copying it, and run experiments on the
+  held-out set directly, not on dev, unless a dev run is a necessary step (none was run). Seen before designing: the
+  held-out aggregates and process records of r3 to r5 and r5's per-run error table (above); read of the teammate's
+  code: README.md and workflow.py (code and prompts only). Its B2 arm: a question-first plan written before any
+  candidate is seen (requirements kept in the question's words; blockers only for consequential unanswered
+  requirements); two reviewers with distinct lenses (semantic; SQL), each with at most three issues that quote a
+  citable source verbatim (the question, the schema, the released definitions, tool observations), which code
+  checks; review boundaries (ties, event grain, no strict-to-inclusive change without an explicit task word or an
+  applicable convention); one revision in which the writer judges the reports as "fallible proposals" and rejects
+  speculative readings; execution feedback without rows. ClinForma already had the first part (the spec comes
+  before the config, and the auditor writes its patients from the spec before it sees the config); r6 took two
+  others, each a post hoc revision on the held-out set (designed after its results had been seen), so neither has a
+  held-out result of its own.
+  *Step A* (`18ac503`; `REVIEW_SPEC` and `SETTLE_STAY_END` off, so r4's graph again, plus `ASK_SETTLED_LAST`): in the
+  adaptive graph's question round a question about a code set that the usual definitions settle (`codes.icu`:
+  "every ICU care unit counts", aces_guide §5) goes after every other question, so that it is asked only when a
+  slot is left (the teammate's rule that a clarification is for a consequential decision nothing settles). On
+  heldout-rev4 `codes.icu` had been asked in 11 runs and answered "no preference" in 9, and in one run it took the
+  slot of a must-ask exclusion. heldout-rev6a (`experiments/rev6a.yaml`): 45 of 45 cells; single and fixed replayed
+  heldout-rev4 from the cache (no call); adaptive 17 fresh calls (243k tokens, $0.75 list); 14 of 15 adaptive
+  statuses as in r4. Full MIMIC-IV (C2B2 1980634 labels, 1980635 compare; scoring code `3556accf57`): **adaptive
+  10/15 (r4: 9), fixed 10, single 8**; paired, adaptive against r4 gained 1 task and lost none, against fixed 1-1,
+  against single 2-0; on the demo and hidden patients 14 (r4: 13), 12 and 8. Adaptive's wrong runs: full_data_only
+  4, settled_wrong 1 (asked_unmatched 0; r4: 1). Confirm, interim: P not testable (k = 2, +13.3 points), H1 not
+  testable, H2 not rejected (k = 6, +28.3 points, p = 0.094), H3 not rejected (adaptive/fixed tokens 0.87, p =
+  0.108). S1 unchanged (10, 10, 8). Median tokens unchanged (adaptive 156k, $0.34 a run; fixed 171k, $0.42).
+  *Step B* (`a90c382`; `workflow.config_review_round`, `agents/config_review.py`, prompts `config_review.md` and
+  `implementer_review.md`, switch `REVIEW_CONFIG`, adaptive graph only): after the audit loop, two reviewers (the
+  config's meaning; how ACES evaluates it) review the config the audit leaves, in parallel and independently, with at
+  most three issues each; an issue quotes a citable source verbatim (request, answer, spec, team conventions,
+  guides; at least three words, found by `grounding.quote_found`) and carries a synthetic patient with the rows the
+  quoted words imply. Added by ClinForma (code decides): code runs the current config on each issue's patient and
+  drops an issue the config already gets right; the implementer judges the rest as fallible proposals and revises
+  once; code keeps the revision only if it runs on the demo data, loses no test patient of the auditor's that the
+  current config passes, and gives the quoted rows to the patient of an applied issue. Tests: 10 new
+  (`tests/agents/test_config_review.py`); 1544 passed, 6 skipped. heldout-rev6b (`experiments/rev6b.yaml`): 45 of 45
+  cells; single and fixed replayed (no call); adaptive 31 fresh calls (530k tokens, $0.97 list; the review costs a
+  median of 30k tokens a run: adaptive's median goes from 156k to 195k, above fixed's 171k). The reviewers raised 1
+  issue in 30 reviews (the ACES lens, quoting a user's answer); code found it shown on its patient; the implementer
+  applied it; the gate kept the revision; that run went from right to wrong on the demo and hidden patients (adaptive
+  13/15 there; r6a 14). Full MIMIC-IV (C2B2 1980653 labels, 1980654 compare): adaptive 10/15 (r6a: 10), fixed 10, single 8; the
+  revised run was already wrong on the full data in r6a (full_data_only there, `other` now); P, H1 and H2 as in
+  r6a; H3's ratio 1.06 (p = 0.46; r6a: 0.87); S1 unchanged.
+  Outcome: step A stays: adaptive 10/15 on full MIMIC-IV against r4's 9, level with fixed and 2 above single, with
+  13% fewer tokens than fixed; it changes the question order only in runs where a proposer asks about
+  `codes.icu`. Step B is switched off (`REVIEW_CONFIG = False`, `c95a6dc`; the code and its tests stay): under the
+  review boundaries the reviewers almost never find a citable defect in a config the audit has passed, the one
+  revision they led to was wrong, and four of adaptive's five wrong runs are wrong in fixed too: conventions on
+  rare record structures (dev-r3c's attribution, above) that no citable source settles, which a quote-bound review
+  cannot reach. The report gives r6a as the adaptive graph's last revision (post hoc) and r6b as an exploratory
+  negative result; the deck and main stay on r4 until Howie decides (Next). Results `results/eval/heldout-rev6a`,
+  `-r`, `-full`, `-r-s1`, `-full-s1` and the same for `heldout-rev6b` (the exports stay out of git).
+  Seen in this session from the held-out set for r6: aggregates and process records only (fresh calls, how many
+  statuses changed, the review's counts by lens, source, verdict and decision, and the gate's verdict); no per-run
+  table, task text, quote, answer, config or reference.
+
 ## Gotchas
 
 - An LLM's yes/no judgment of whether a spec field keeps a qualifier of the request (r5's first check, `kept`) reads
@@ -612,6 +681,11 @@ Answers to the M1 questions (sent Dec 3):
   no longer took the filled slot, and a refill kept the old chart without a word (found by a test with other
   numbers). `fill_html` now refuses a slot it cannot take, by key.
 
+- **A new git worktree has no demo data (Dec 6, r6).** `data/` (except `data/README.md`) and `third_party/` are
+  gitignored, so a fresh worktree fails every demo-data test with "Vocabulary not found". Link them from the main
+  checkout, as `ClinForma-r5` does: `data/meds`, `data/raw`, `data/etl_demo.log` (to `../../ClinForma/data/...`)
+  and `third_party` (to `../ClinForma/third_party`).
+
 ## Spend (API-list-price equivalent)
 
 | Milestone | USD | Notes |
@@ -631,3 +705,4 @@ Answers to the M1 questions (sent Dec 3):
 | `single-aligned` held-out batch (Dec 5) | 8.01 (CLI, not billed) | 15 single-aligned runs: 167 calls, 4.65M fresh tokens; the 45 single, fixed and adaptive cells replayed heldout-rev3 from the cache (no call); C2B2 jobs 1980240 and 1980241 |
 | Adaptive r5 (Dec 6) | 8.37 (CLI, not billed) | 10 live development runs outside any batch: 31 fresh calls, 375k tokens, $1.45; dev-r5: 74 calls, 915k tokens, $2.82; dev-r5b: 9 calls, 137k tokens, $0.42; heldout-rev5: 68 calls, 991k tokens, $3.68; single and fixed replayed from the cache (no call); C2B2 jobs 1980554/1980555, 1980580/1980581, 1980606/1980607 |
 | r5 review of the dev failures (Dec 6) | 0 billed | one workflow: 7 Opus analysts and 1 Fable decision (about 2.3M tokens, subscription) |
+| Adaptive r6 (Dec 6) | 1.72 (CLI, not billed) | no development run; heldout-rev6a: adaptive 17 fresh calls, 243k tokens, $0.75; heldout-rev6b: adaptive 31 calls, 530k tokens, $0.97; single and fixed replayed from the cache (no call); C2B2 jobs 1980634/1980635 and 1980653/1980654 |
