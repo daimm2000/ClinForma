@@ -1,0 +1,99 @@
+name: heldout-rev6a
+task_set: heldout
+runs: 1
+workers: 4
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- single
+- fixed
+- adaptive
+started: '2026-12-06T17:52:02.847403'
+sessions:
+- started: '2026-12-06T17:52:02.847403'
+  ended: '2026-12-06T17:54:18.800666'
+  runs: 1
+  workers: 4
+  queued_first: 45
+  queued_reruns: 0
+  llm:
+    single:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    fixed:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    adaptive:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 18ac503672b24c446c93d9b276320b3d59dd6cb9
+  git_dirty: false
+  cache_dir: ~/Desktop/COMSE6998/ClinForma/ClinForma/.cache/llm
+  cache_dir_from_env: true
+  cache_entries_start: 3715
+  heldout: true
+  manifest_sha256: f2241e5054fb85d52cabcb4b19eacdc2954829bae4f64a5bc2971d317afae4c9
+  frozen_paths_unchanged: false
+  kit_unchanged_since_heldout_freeze: true
+  frozen_paths_changed:
+  - src/clinforma/agents/catalogue.py
+  - src/clinforma/agents/codesets.py
+  - src/clinforma/agents/critique.py
+  - src/clinforma/agents/grounding.py
+  - src/clinforma/agents/schemas.py
+  - src/clinforma/agents/single_agent.py
+  - src/clinforma/agents/single_aligned.py
+  - src/clinforma/agents/team_checks.py
+  - src/clinforma/agents/workflow.py
+  - src/clinforma/eval/simulated_user.py
+  - src/clinforma/llm.py
+  - src/clinforma/orchestrator.py
+  - src/clinforma/prompts/__init__.py
+  - src/clinforma/prompts/aces_guide.md
+  - src/clinforma/prompts/auditor.md
+  - src/clinforma/prompts/auditor_review.md
+  - src/clinforma/prompts/criteria.md
+  - src/clinforma/prompts/critique.md
+  - src/clinforma/prompts/data_guide.md
+  - src/clinforma/prompts/implementer.md
+  - src/clinforma/prompts/implementer_fix.md
+  - src/clinforma/prompts/planner.md
+  - src/clinforma/prompts/profiles/critical_care.md
+  - src/clinforma/prompts/profiles/lab.md
+  - src/clinforma/prompts/resolve.md
+  - src/clinforma/prompts/reviewer.md
+  - src/clinforma/prompts/revise.md
+  - src/clinforma/prompts/single_agent.md
+  - src/clinforma/prompts/single_aligned.md
+  - src/clinforma/prompts/single_shape.md
+  - src/clinforma/prompts/specialist.md
+  - src/clinforma/prompts/team.md
+  - src/clinforma/prompts/team_conventions.md
+  - src/clinforma/prompts/triage.md
+  - src/clinforma/run.py
+  - src/clinforma/state.py
+  kit_paths_changed: []
+  tags_not_found: []
+  provenance_warnings:
+  - 'the systems'' code differs from the system-freeze tag in: src/clinforma/agents/catalogue.py,
+    src/clinforma/agents/codesets.py, src/clinforma/agents/critique.py, src/clinforma/agents/grounding.py,
+    src/clinforma/agents/schemas.py and 31 more'
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 45
+  first_attempts: 45
+  first_attempts_replaying_cache: 45
+  checks_at_end: same
