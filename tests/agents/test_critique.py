@@ -122,6 +122,13 @@ def words_(quote, *qualifiers):
     return CriterionWords(quote=quote, qualifiers=list(qualifiers))
 
 
+def test_a_criterion_that_quotes_how_a_no_preference_answer_is_shown_is_dropped_without_a_retry():
+    o = CriteriaOut(criteria=[words_(critique.NO_PREFERENCE_SHOWN), words_("no preference"),
+                              words_("within 30 days of it", "within 30 days")])
+    errs, kept = critique.criteria_problems(o, [REQUEST])
+    assert errs == [] and [c.quote for c in kept.criteria] == ["within 30 days of it"]
+
+
 def test_a_reading_keeps_quoted_criteria_and_the_qualifiers_that_are_their_words():
     o = CriteriaOut(criteria=[words_("any new hospital admission, of any type, after the discharge", "of any type",
                                      "after the discharge", "within 30 days"),
@@ -309,6 +316,15 @@ def test_every_criterion_needs_a_patient_and_the_numbers_must_exist():
     errs = critique.coverage_problems([patient(1), patient(4)], 3)
     assert errs == ["criteria are numbered 1 to 3; there is no 4",
                     "each criterion needs at least one patient that tests it; none tests C2, C3"]
+
+
+def test_no_patient_tests_the_input_window_and_any_row_tests_the_prediction_time():
+    window = {1: ["timing.input_window"], 2: ["timing.prediction_time", "timing.input_window"], 3: ["outcome.window"]}
+    row = patient(3).model_copy(update={"expected": [["2100-01-01 12:00", False]]})
+    assert critique.coverage_problems([row], 3, window) == []
+    assert critique.uncovered([patient(3)], 3, window) == [2]                     # no patient has a row
+    assert critique.uncovered([row], 3, {}) == [1, 2]                             # keys unknown: every one is tested
+    assert critique.uncovered([row], 4, {**window, 4: []}) == [4]                 # a criterion without a field
 
 
 def test_the_patients_see_each_criterion_with_its_qualifiers_and_fields_and_a_note_carries_its_words():

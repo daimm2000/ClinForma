@@ -116,8 +116,103 @@ def test_no_dev_reference_config_is_flagged():
         assert team_checks.strict_problems(text) == [], f
         assert team_checks.advice_problems(text, [request]) == [], f
         assert codesets.strippable_bounds(text) == [], f
+        assert team_checks.stay_end_windows(text) == [], f
         n += 1
     assert n >= 40
+
+
+# --------------------------------------------------------------------------- L5 (r5, adaptive only): code settles
+
+ICU_STAY = """predicates:
+  icu_in: {code: {regex: "^ICU_ADMISSION//"}}
+  icu_out: {code: {regex: "^ICU_DISCHARGE//"}}
+  hosp_out: {code: {regex: "^HOSPITAL_DISCHARGE//"}}
+  death: {code: MEDS_DEATH}
+trigger: icu_in
+windows:
+  early: {start: trigger, end: start + 24h, start_inclusive: True, end_inclusive: True, has: {%s}}
+"""
+
+
+def test_l5_a_window_from_the_trigger_minute_that_only_forbids_the_stays_end_is_flagged():
+    early = "{start: trigger, end: start + 48h, start_inclusive: True, end_inclusive: True, has: {%s}}"
+    flagged = lambda has, **more: team_checks.stay_end_windows(windows(early=early % has, **more))  # noqa: E731
+    assert flagged("discharge: '(None, 0)'") == ["early"]
+    assert flagged("discharge: '(None, 0)', death: '(None, 0)'") == ["early"]
+    assert flagged("death: '(None, 0)'") == []                                   # no discharge: nothing to end
+    assert flagged("discharge: '(None, 0)', admission: '(None, 0)'") == []       # forbids another event too
+    assert flagged("discharge: '(1, None)'") == []                                # requires, does not forbid
+    assert flagged("discharge: '(None, 0)'", other="{start: trigger, end: start + 48h, start_inclusive: False, "
+                   "end_inclusive: True, has: {death: '(None, 0)'}}") == []        # L1's case: one period, two flags
+    has = "has: {discharge: '(None, 0)'}"
+    for w in (f"{{start: trigger, end: start + 48h, start_inclusive: False, end_inclusive: True, {has}}}",
+              f"{{start: trigger, end: start -> discharge, start_inclusive: True, end_inclusive: True, {has}}}",
+              f"{{start: trigger, end: start + 48h, start_inclusive: True, end_inclusive: True, {has}, label: death}}",
+              f"{{start: null, end: trigger, start_inclusive: True, end_inclusive: True, {has}}}"):
+        assert team_checks.stay_end_windows(windows(w=w)) == [], w
+    assert team_checks.stay_end_windows(windows(early=early % "discharge: '(None, 0)'").replace(
+        "trigger: admission", "trigger: discharge")) == []                        # no stay starts at the trigger
+    # an ICU stay ends with an ICU discharge; a hospital discharge is another kind of stay
+    assert team_checks.stay_end_windows(ICU_STAY % "icu_out: '(None, 0)', death: '(None, 0)'") == ["early"]
+    assert team_checks.stay_end_windows(ICU_STAY % "hosp_out: '(None, 0)'") == []
+
+
+BLOCK = """predicates:
+  admission: {code: {regex: "^HOSPITAL_ADMISSION//.*"}}
+  discharge: {code: {regex: "^HOSPITAL_DISCHARGE//.*"}}
+  death: {code: MEDS_DEATH}
+trigger: admission
+windows:
+  input:
+    start: null
+    end: trigger + 24h
+    start_inclusive: True
+    end_inclusive: True
+    index_timestamp: end
+  early_end:  # the stay lasts 48 hours
+    start: trigger
+    end: start + 48h
+    start_inclusive: True   # from the admission
+    end_inclusive: True
+    has:
+      discharge: (None, 0)
+      death: (None, 0)
+  target:
+    start: input.end
+    end: start -> discharge
+    start_inclusive: False
+    end_inclusive: True
+    label: death
+"""
+
+
+def test_l5_code_changes_only_that_flag_and_keeps_the_rest_of_the_text():
+    import yaml
+
+    assert team_checks.stay_end_windows(BLOCK) == ["early_end"]
+    out = team_checks.open_start(BLOCK, ["early_end"])
+    assert out == BLOCK.replace("start_inclusive: True   # from", "start_inclusive: False   # from")
+    flow = windows(early="{start: trigger, end: start + 48h, start_inclusive: True, end_inclusive: True, "
+                         "has: {discharge: '(None, 0)'}}")
+    want = yaml.safe_load(flow)
+    want["windows"]["early"]["start_inclusive"] = False
+    assert yaml.safe_load(team_checks.open_start(flow, ["early"])) == want     # written again from its parsed form
+
+
+def test_l5_code_settles_the_flag_in_the_adaptive_graph_only(monkeypatch):
+    from clinforma.agents import workflow
+
+    c, seen = ctx([{"config_yaml": BLOCK, "notes": ""}])
+    out = node_implement(c)
+    assert "start_inclusive: False   # from the admission" in out
+    assert [r["windows"] for r in c.trace.records if r["kind"] == "stay_end_settled"] == [["early_end"]]
+    assert c.state.configs[-1].by == "code" and c.state.configs[-1].yaml == out
+    for system, on in (("fixed", True), ("adaptive", False)):
+        monkeypatch.setattr(workflow, "SETTLE_STAY_END", on)
+        c, seen = ctx([{"config_yaml": BLOCK, "notes": ""}])
+        c.state.system = system
+        assert node_implement(c) == BLOCK
+        assert not [r for r in c.trace.records if r["kind"] == "stay_end_settled"]
 
 
 AFTER_DISCHARGE = """predicates:

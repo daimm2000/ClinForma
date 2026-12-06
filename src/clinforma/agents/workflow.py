@@ -764,13 +764,37 @@ def settle_bounds(ctx: Context, config: str) -> str:
     return stripped
 
 
+SETTLE_STAY_END = True  # r5, adaptive graph only: False for an ablation without it
+
+
+def settle_stay_end(ctx: Context, config: str) -> str:
+    """L5 (r5, adaptive graph only): a window that runs a fixed time from the trigger and forbids only the end of the
+    trigger's own kind of stay leaves the trigger's own minute out, since a discharge in that minute ends the previous
+    stay (``team_checks.stay_end_windows``). Code sets that one flag (a config edit of its own, traced
+    ``stay_end_settled``) if the config still runs; the audit then runs on the edited config. The single agent and
+    the fixed workflow do not get it."""
+    if not SETTLE_STAY_END or ctx.state.system != "adaptive":
+        return config
+    names = team_checks.stay_end_windows(config)
+    if not names:
+        return config
+    edited = team_checks.open_start(config, names)
+    demo = run_on_demo(ctx, edited, "code", "the trigger's own minute left out of a stay-end window")
+    if not demo.get("ok"):
+        return config
+    ctx.trace.event("stay_end_settled", by="code", version=len(ctx.state.configs), windows=names)
+    ctx.sync()
+    return edited
+
+
 def node_implement(ctx: Context, problem: str | None = None, prev: str | None = None) -> str | None:
     """Write (or repair) the config; retry until it runs on the demo data (at most IMPLEMENT_ATTEMPTS calls).
 
     A config that runs is checked by code (``config_checks``). Each check is shown once per run (kept in
     ``state.meta``), after the problem being repaired; a strict check kept without words of the request or an answer
     is shown once more. If a rewrite made after a check does not run, the last config that ran is returned (trace
-    ``lint_reverted``). The config returned passes through ``settle_bounds``."""
+    ``lint_reverted``). The config returned passes through ``settle_bounds`` and, in the adaptive graph,
+    ``settle_stay_end``."""
     config, last_ok, linted = prev, None, False
     task = problem
     with ctx.lock:
@@ -794,7 +818,7 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
             new = [p for p in advice + strict if p not in shown]
             again = [p for p in strict if p in shown and p not in reshown]
             if not (new or again) or attempt == IMPLEMENT_ATTEMPTS - 1:
-                return settle_bounds(ctx, config)
+                return settle_stay_end(ctx, settle_bounds(ctx, config))
             with ctx.lock:
                 shown.extend(new)
                 reshown.extend(again)
@@ -817,7 +841,7 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
             problem += f"\n\nThe problem this config was meant to fix:\n{task}"
     if linted and last_ok is not None and last_ok != config:
         ctx.trace.event("lint_reverted", by="code", version=len(ctx.state.configs))
-        return settle_bounds(ctx, last_ok)
+        return settle_stay_end(ctx, settle_bounds(ctx, last_ok))
     return config
 
 
@@ -853,7 +877,7 @@ def node_audit_write(ctx: Context) -> list[AuditPatient]:
         if errs:
             raise ValueError("; ".join(errs) + ". Use exact codes from the spec's evidence or the data reference.")
         if crit:
-            _raise(critique.coverage_problems(o.patients, len(crit)))
+            _raise(critique.coverage_problems(o.patients, len(crit), crit_keys))
 
     system, prompt = sys_prompt("auditor"), base_prompt(ctx, "Spec")
     examples = answered_examples_text(ctx)
@@ -872,7 +896,7 @@ def node_audit_write(ctx: Context) -> list[AuditPatient]:
         ctx.trace.event("audit_patients_dropped", n=len(out.patients) - len(patients))
     if crit:  # back to plain test patients, each note naming the words it tests (for the review of a failure)
         ctx.trace.event("audit_criteria", by="auditor", tested=[p.criteria for p in patients],
-                        untested=[i for i in range(1, len(crit) + 1) if all(i not in p.criteria for p in patients)])
+                        untested=critique.uncovered(patients, len(crit), crit_keys))
         patients = [AuditPatient.model_validate({**p.model_dump(exclude={"criteria"}),
                                                  "note": critique.tag_note(p.note, p.criteria, crit)})
                     for p in patients]

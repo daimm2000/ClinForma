@@ -102,11 +102,14 @@ def user_texts(request: str, asked: Iterable) -> list[str]:
 # What each step sees
 # ---------------------------------------------------------------------------
 
+NO_PREFERENCE_SHOWN = "no preference (the usual definition holds)"  # how the reading sees a 'no preference' answer
+
+
 def answers_text(asked: Iterable) -> str:
     out = []
     for q in asked:
         a = q.answer.strip()
-        a = "no preference (the usual definition holds)" if a == NO_PREFERENCE else a
+        a = NO_PREFERENCE_SHOWN if a == NO_PREFERENCE else a
         out.append(f"- [{q.draft.key}] {q.draft.question}\n  user: {a}")
     return "\n".join(out) or "(no question was asked)"
 
@@ -208,11 +211,15 @@ def _valid_key(key: str) -> bool:
 
 def criteria_problems(o: CriteriaOut, texts: list[str]) -> tuple[list[str], CriteriaOut]:
     """The problems of a reading, and the reading without what they name: a criterion must quote the request or an
-    answer, and each qualifier must be words of its criterion's quote."""
+    answer, and each qualifier must be words of its criterion's quote. A criterion that quotes how a 'no
+    preference' answer is shown states nothing and is dropped without a retry (in dev-r5 it cost three reading
+    calls in each of three runs)."""
     errs: list[str] = []
     kept: list[CriterionWords] = []
     for i, c in enumerate(o.criteria):
         if not quote_in(c.quote, texts):
+            if quote_in(c.quote, [NO_PREFERENCE_SHOWN], min_words=1):
+                continue
             errs.append(f"criteria[{i}]: not the exact words of the request or of an answer: {c.quote!r}")
             continue
         quals = []
@@ -359,13 +366,34 @@ def criteria_text(criteria: list[CriterionWords], keys: dict[int, list[str]] | N
     return "\n".join(out)
 
 
-def coverage_problems(patients: Iterable, n: int) -> list[str]:
-    """Each criterion C1..Cn is tested by at least one patient (its ``criteria``)."""
+NO_ROW_KEYS = frozenset({"timing.input_window"})       # what the model may use: no patient's rows depend on it
+ANY_ROW_KEYS = frozenset({"timing.prediction_time"})   # every row is at the prediction time
+
+
+def uncovered(patients: Iterable, n: int, keys: dict[int, list[str]] | None = None) -> list[int]:
+    """The criteria C1..Cn that no patient tests (its ``criteria``). A criterion whose fields are only the input
+    window needs no patient, since no row depends on it, and one whose fields are only the prediction time (and the
+    input window) is tested by any patient with an expected row (in dev-r5 these cost a rewrite of the patients in
+    three runs)."""
+    patients, keys = list(patients), keys or {}
+    covered = {c for p in patients for c in p.criteria}
+    rows = any(p.expected for p in patients)
+
+    def tested(i: int) -> bool:
+        k = set(keys.get(i) or ())
+        return (i in covered or bool(k) and k <= NO_ROW_KEYS
+                or bool(k) and k <= NO_ROW_KEYS | ANY_ROW_KEYS and rows)
+    return [i for i in range(1, n + 1) if not tested(i)]
+
+
+def coverage_problems(patients: Iterable, n: int, keys: dict[int, list[str]] | None = None) -> list[str]:
+    """Each criterion C1..Cn is tested by at least one patient (``uncovered``), and the numbers exist."""
+    patients = list(patients)
     covered = {c for p in patients for c in p.criteria}
     errs = []
     if bad := sorted(c for c in covered if not 1 <= c <= n):
         errs.append(f"criteria are numbered 1 to {n}; there is no {', '.join(map(str, bad))}")
-    if missing := [i for i in range(1, n + 1) if i not in covered]:
+    if missing := uncovered(patients, n, keys):
         errs.append("each criterion needs at least one patient that tests it; none tests "
                     + ", ".join(f"C{i}" for i in missing))
     return errs

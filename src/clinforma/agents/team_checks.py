@@ -232,3 +232,85 @@ def strict_problems(config_yaml: str) -> list[str]:
 def advice_problems(config_yaml: str, words: list[str], outcome_answered: bool = False) -> list[str]:
     """L2 and L3; L3 is off when the user answered which records count (``outcome.event``)."""
     return history_at_trigger(config_yaml) + ([] if outcome_answered else died_discharge_label(config_yaml, words))
+
+
+# ---------------------------------------------------------------------------
+# L5 (r5, adaptive graph only): code settles one flag (``workflow.settle_stay_end``)
+# ---------------------------------------------------------------------------
+
+STAY_KINDS = (("HOSPITAL_ADMISSION//", "HOSPITAL_DISCHARGE//"), ("ICU_ADMISSION//", "ICU_DISCHARGE//"))
+
+
+def stay_end_windows(config_yaml: str) -> list[str]:
+    """L5: windows that run a fixed time from the trigger, include the trigger's own minute
+    (``start_inclusive: True``), carry no label or index, and forbid only the end of the trigger's own kind of stay:
+    its discharge (at least one predicate) or a death record. A discharge at the trigger's own minute can only end
+    the previous stay (the next one starts in that minute, as in a transfer), so counting that minute leaves the new
+    stay out. MEDS-DEV writes such windows start-exclusive (44 of its 45 from-trigger windows that forbid only a
+    discharge or a death), as do the dev references. A window that also forbids another event, or that shares its
+    period with another window carrying a ``has`` (L1's case), is left alone."""
+    cfg = _config(config_yaml)
+    windows = _windows(cfg)
+    groups = codesets.group_matches(config_yaml)
+    trigger = groups.get(str(cfg.get("trigger", "")), set())
+    ends = tuple(end for start, end in STAY_KINDS if any(c.startswith(start) for c in trigger))
+    if not ends:
+        return []
+    periods: dict[tuple, int] = {}
+    for name, w in windows.items():
+        if w.get("has"):
+            key = (bound(windows, name, "start"), bound(windows, name, "end"))
+            periods[key] = periods.get(key, 0) + 1
+    out = []
+    for name, w in windows.items():
+        if w.get("start_inclusive") is not True or w.get("label") is not None or w.get("index_timestamp") is not None:
+            continue
+        s, e = bound(windows, name, "start"), bound(windows, name, "end")
+        if not _at_trigger(s) or e is None or e[0] != "trigger" or e[2] or e[1] <= timedelta(0):
+            continue
+        has, forbidden = w.get("has") or {}, _forbidden(w)
+        if not has or len(forbidden) != len(has) or periods.get((s, e), 0) > 1:
+            continue
+        sets = [groups.get(p) or set() for p in forbidden]
+        if not all(sets) or not all(c.startswith(ends) or c.startswith("MEDS_DEATH") for cs in sets for c in cs):
+            continue
+        if any(c.startswith(ends) for cs in sets for c in cs):
+            out.append(name)
+    return out
+
+
+_WINDOW_NAME = re.compile(r"""(?P<name>[^:#'"\s][^:#]*?|'[^']*'|"[^"]*")\s*:\s*(#.*)?$""")
+_START_TRUE = re.compile(r"^(?P<head>\s*start_inclusive\s*:\s*)(?:true|True|TRUE)(?P<tail>\s*(?:#.*)?)$")
+
+
+def open_start(config_yaml: str, names: list[str]) -> str:
+    """The config with ``start_inclusive: False`` on the named windows. Only those lines change where the windows
+    are written as blocks (comments and the rest of the text stay as they are); otherwise the config is written
+    again from its parsed form. Either way the result parses to the config with just those flags changed."""
+    want = set(names)
+    expect = _config(config_yaml)
+    for n in want:
+        expect["windows"][n]["start_inclusive"] = False
+    lines = config_yaml.splitlines(keepends=True)
+    done, in_windows, child, current = set(), False, None, None
+    for i, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if not body.strip() or body.lstrip().startswith("#"):
+            continue
+        indent = len(body) - len(body.lstrip(" "))
+        if indent == 0:
+            in_windows, child, current = body.startswith("windows:"), None, None
+            continue
+        if not in_windows:
+            continue
+        child = indent if child is None else child
+        if indent == child:
+            m = _WINDOW_NAME.fullmatch(body.strip())
+            current = m.group("name").strip("'\"") if m else None
+        elif indent > child and current in want and (m := _START_TRUE.match(body)):
+            lines[i] = m.group("head") + "False" + m.group("tail") + line[len(body):]
+            done.add(current)
+    text = "".join(lines)
+    if done == want and _config(text) == expect:
+        return text
+    return yaml.safe_dump(expect, sort_keys=False)
