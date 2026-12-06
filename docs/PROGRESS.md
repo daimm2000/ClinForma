@@ -22,6 +22,8 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 
 ## Next
 
+**Dec 6, 17:45 (branch `adaptive-r5`, worktree `ClinForma-r5`):** adaptive r5 (the auditor's review of the spec against the request's words, L5, two token savings) scored on full MIMIC-IV: held-out adaptive 8/15 against r4's 9/15 (single 8, fixed 10; post hoc), dev 4/15 against r4's 3/15 (Decisions, "Adaptive r5"). r4 stays the reported system: nothing changes for the talk. After the talk: bring the r5 record, its results and the saved-state fix (`800b3f0`) into main (with r5 off by default, or by cherry-pick; Howie decides), and give r5 in the report as an exploratory revision that did not transfer.
+
 The order of work, the commands and the done-when checks are in `docs/ROADMAP.md` (§3 critical path, §4 work packages). **Dec 6, 11:45:** the deck shows the final systems with r4 (Decisions, "Slides on r4"). Howie: check slides 4 and 6 to 9 in the viewer (values, charts, speaker notes), export the PDF or PPTX again, rehearse with the new numbers (adaptive 9 of 15; the Q&A prep in the closing slide's notes). The demo runs on main with r4 merged: preflight `--no-llm` 8/8 (Dec 6, 11:41); the preflight with a live reply stays for Dec 7, 2:30 pm. For the report: `describe.json` still counts replayed runs in its time quantiles (Gotchas). Earlier, Next (W8): Howie checks the restyled 9-slide deck in the claude.ai viewer (the architecture arrows, the tables, the charts); gate G2 on it (ROADMAP §5; ask Howie whether a strongest-model review is wanted); the demo on the r3 code is ready (Dec 5, 21:00: preflight 9/9 with a live reply on `f40239b`; a fresh adaptive run of `hf_readmission_30d`, correct, 4 questions, 10 of 10 audit patients passed in round 1, 125,551 tokens, 75 s, saved as `demo/replays/hf_adaptive_r3`, now the runbook's fallback and preflight's replay); Howie: the backup video, two rehearsals, preflight at 2:30 pm on Dec 7, tag `demo-dec7`. Then the report (M11).
 
 ## Blockers / waiting on Howie
@@ -448,8 +450,112 @@ Answers to the M1 questions (sent Dec 3):
   time n/a, 45 rows left out). The short P line says "1 task differs". Republished as `1796575289-7346`; the
   artifact is public (anyone with the link). Analysis plan §16 has the matching entry.
 
+- **Adaptive r5: the auditor reviews the spec against the request's words (2026-12-06, about 13:00-18:30; branch
+  `adaptive-r5`, worktree `ClinForma-r5`; main, the demo and the slides unchanged until after the talk).** Howie
+  (Dec 6, afternoon): improve the auditor, on the adaptive graph only ("just try it on the adaptive system"). Seen
+  before designing: the held-out aggregates and process records of r3 and r4 (as for r4); the design and every
+  iteration ran on the 15 development tasks. The single agent and the fixed workflow are unchanged, their prompts
+  byte-identical, so their cells replay from the response cache.
+  Design (commits `ea9ca64`, `f19d530`), before the implementer and the auditor's test patients:
+  1. *Reading* (`CriteriaOut`): without the spec, the auditor lists the request's and the answers' criteria as exact
+     quotes, each with its qualifiers; code checks every quote. A criterion that quotes how a "no preference" answer
+     is shown is dropped without a retry.
+  2. *Check* (`CritiqueOut`), on the spec's values only (no source, owner, rationale or evidence): for each
+     qualifier one test patient just past its limit, with three rows: from the words, from the words without that
+     qualifier, and from the spec's fields read literally. Code writes the "without" reading itself, by deleting the
+     qualifier's words from the quote (`critique.without_qualifier`); it requires the first two rows to differ and
+     keeps the qualifier only if the spec's row is the words' row. A criterion with a qualifier not kept needs a
+     finding on its keys; a finding on a field the user or code decided is refused.
+  3. Code routes each finding to the field's owner, who revises the field or keeps it with the words that support
+     it, and may ask the user if a question slot is left.
+  4. The test patients must cover every criterion (a criterion on the input window alone is exempt; one on the
+     prediction time is covered by any patient with an expected row).
+  5. L5, code only (`team_checks.stay_end_windows`, `workflow.settle_stay_end`, switch `SETTLE_STAY_END`): a
+     window that runs a fixed time from the trigger, includes the trigger's own minute, carries no label or index
+     and forbids only the end of the trigger's own kind of stay (its discharge, at least one, or a death record)
+     gets `start_inclusive: False`. A discharge in the trigger's minute ends the previous stay (a transfer);
+     MEDS-DEV writes 44 of its 45 such windows start-exclusive, and no dev reference or alternative is flagged.
+     Code edits that one line if the config still runs and traces `stay_end_settled`.
+  Iterations (live smoke runs on `md_readm_icu_same_stay_full`, the task where r4's spec dropped "after the
+  prediction"): a yes/no `kept` per qualifier missed the drop (Gotchas); test patients inside the limit did not
+  discriminate, hence the "without" row that must differ; the model read "without" as dropping the whole
+  criterion, hence code writes that reading. The final check found the drop in 2 of 2 attempts.
+  dev-r5 (`experiments/dev_r5.yaml`; single and fixed replay dev-r4, 30 of 30 cells identical; adaptive 74 fresh
+  calls): demo + hidden patients adaptive 8/15 (r4: 7), fixed 9, single 6; full MIMIC-IV (C2B2 1980554, 1980555)
+  adaptive 4/15 (r4: 3), single 3, fixed 2. The review made 11 findings in 6 of the 15 runs, all correct; the owners
+  revised 11 fields (0 kept, 0 questions); one revision turned a run right (the dropped qualifier above), one
+  improved rows without changing the verdict, nine changed no row; no finding on the 7 tasks r4 had right.
+  Review of the 7 dev tasks still wrong (seven Opus analysts and one Fable decision, Dec 6, 16:00-16:45): a pointing
+  phrase ("those 24 hours") read as the first day by every role (md_lab_acidosis, md_lab_acidosis_full); a config
+  that differs from a correct spec, which a review of the spec cannot see (md_mort_hosp_48h, md_readm_icu_same_stay);
+  a must-ask decision left unasked under the 4-question cap (md_lab_thrombocytopenia, md_pdmort_32d); the trigger
+  convention, admission against discharge (md_pdmort_32d_full). No wrong config was caught by the audit: every
+  audit failure in the batch was the auditor's own error. Built from it: L5 and the two token savings (above).
+  Not built: a code resolver for pointing time spans with "a dropped qualifier needs its own finding" (four model
+  steps; it resamples the check on r5's one gain; no dev check before the batch); a compound-qualifier split with
+  per-qualifier audit coverage (five model steps; it resamples every audit); chart copies of lab code sets, a
+  look-back catalogue item, trigger wording in `triage.md`, settling `cohort.sampling` on "each" or "every", edits
+  to `aces_guide.md` or `implementer.md` (each fixes no dev run alone, spends a question slot, or changes what the
+  single agent or the fixed workflow also reads).
+  dev-r5b (`experiments/dev_r5b.yaml`; r5 with L5 and the savings; 9 fresh calls): demo + hidden adaptive 9/15
+  (fixed 9, single 6); full MIMIC-IV (C2B2 1980580 and 1980581; aggregates only) adaptive 4/15,
+  fixed 2, single 3. md_mort_hosp_48h is now right on the demo and the hidden patients; on the full data it still
+  differs from its reference, and its comparison is withheld (a count from 1 to 9), where r5 missed 1,929
+  reference rows. Results `results/eval/dev-r5`, `-r`, `-full`, `dev-r5b`, `-r`, `-full`.
+  Cost: on dev, r5 raises adaptive's tokens by about 35% (1.73M to 2.32M over 15 runs; median 107k to 151k; list
+  price $0.24 to $0.37 a run, fixed $0.29); adaptive's per-task token ratio to fixed goes from 0.77 to 0.98, so on
+  dev the token advantage behind H3 is gone, and the report says so. The two savings remove about 87k tokens of
+  retries and rewrites (dev-r5b: median 151k [108k-170k], $0.34 a run). Fixed has neither the review nor L5; the
+  report says so, and fixed with them can be scored as an ablation.
+  Held-out, post hoc (designed after the held-out aggregates of r3 and r4 had been seen): run once, Dec 6, 17:07 to
+  17:20, after the dev check the review had asked for (adaptive 9/15 on dev, 4/15 on the full data); the review
+  had advised waiting until after the talk, but nothing on the slides or in the demo depends on it, and Howie was
+  waiting for the answer. `experiments/rev5.yaml`, heldout-rev5: 45 of 45 cells complete; single and fixed
+  replayed heldout-rev4 from the cache (30 of 30 statuses identical); adaptive 68 fresh calls. Scored on full
+  MIMIC-IV (export 84 configs; C2B2 1980606 labels, 1980607 compare, exit 0; cluster scoring code `3556accf57`):
+  **adaptive 8/15 (30-75%; r4: 9), single 8, fixed 10**; on the demo and hidden patients adaptive 13 (r4: 13),
+  fixed 12, single 8. Paired with r4, adaptive lost 1 task and gained none. The lost run: the review raised no
+  finding in it; L5 edited its config; it is right on the demo and the hidden patients, and right under S1
+  (`heldout-rev5-r-s1`, `-full-s1`: adaptive 9/15, as r4), so it differs from its reference only in rows of stays
+  that meet at a same-minute discharge and admission: that held-out reference counts the trigger's own minute, the
+  convention MEDS-DEV uses in 1 of its 45 such windows (the regression risk the review had named). L5 edited 2 of
+  the 15 configs (the other kept its status); the review raised findings in 2 of 15 runs (1 each), and neither
+  changed a status. Adaptive's wrong runs: full_data_only 5 (r4: 4), settled_wrong 1, asked_unmatched 1. Tokens:
+  adaptive median 177k [153k-210k] (r4: 156k), list $0.46 a run (r4: $0.32), now above fixed (171k, $0.42); H3
+  ratio 1.04 (0.87-1.24; r4: 0.86); P split 1-1 (r4: 1-0), not testable; H1 not testable; H2 not rejected.
+  Outcome: r5 does not improve the held-out result. r4 stays the reported system (slides, demo and main
+  unchanged); r5 stays on its branch, and the report gives it as an exploratory revision that did not transfer:
+  the review checks the spec against the words, while adaptive's held-out failures are mostly full-data-only
+  conventions it cannot see, and a convention rule taken from public practice (L5) conflicts with one held-out
+  reference. A batch without L5 (`SETTLE_STAY_END = False`) would replay r5 except for the 2 configs L5 edited; it
+  was not run: at best it returns to r4's 9/15 at r5's token cost, and the subscription quota is kept for the live
+  demo. Results `results/eval/heldout-rev5`, `-r`, `-full`, `-r-s1`, `-full-s1` (the export stays out of git).
+  Seen in this session from the held-out set (Dec 6, about 17:35): besides aggregates and process records (event
+  kinds, verdict classes, whether L5 edited a config, how many findings the review raised), the analyse step's
+  `errors --per-run` printed its per-run table: the task pseudonyms (H01-H15), the category, the failing decision
+  points and the banded full-data row differences of every wrong run of the three systems. No task text, config or
+  reference was seen. The step no longer passes `--per-run` (that file is for Howie). One held-out saved state did
+  not load (an `expectation_error` correction that repeats a row; Gotchas): found from the pydantic field path and
+  the code path only, fixed in `800b3f0`, then rescored.
+
 ## Gotchas
 
+- An LLM's yes/no judgment of whether a spec field keeps a qualifier of the request (r5's first check, `kept`) reads
+  the request's meaning into the field: it said `kept` for a field that had dropped "after the prediction". Asking
+  for the row one test patient gets did not help while the model put the patient inside the limit, or read "without
+  the qualifier" as "without the criterion". What works: code writes the reading without the qualifier (it deletes
+  the qualifier's words from the quote), requires the patient's rows with and without it to differ, and compares the
+  spec's row with the words' row itself (`critique.py`).
+- An `expectation_error` verdict writes the auditor's corrected rows into the test patient with `model_copy`, which
+  does not validate. When the config gives one row twice (two trigger events in one minute), the corrected rows
+  repeat it, the audit (a multiset comparison) passes, and the run saves its state; `RunState.load` then refused
+  the patient ("expected rows must have distinct prediction times"), and `rescore` of a held-out batch stopped
+  with a bare `ValidationError`. `RunState.load` now validates with the context key `saved_state`, which skips that
+  check (`800b3f0`). To find such a failure in a held-out batch without reading a task: catch the exception per row
+  and print only the system label, the step, the pydantic field path and error type, and the code frames.
+- `python -m clinforma.eval.errors <held-out folder> --per-run` prints every wrong run (task pseudonym, failing
+  decision points, banded full-data row differences) as well as writing it into `logs/`. Leave `--per-run` out in a
+  session that keeps to held-out aggregates; to write the file for Howie, send its standard output to /dev/null.
 - A batch replayed from the response cache measures no model time: a run's `seconds` leave out every call it replayed from another run (`calls_cached_cross_run`), so a replayed run takes about a second. Tables built before Dec 6 counted such rows (heldout-rev3's single at 0.8 s, heldout-rev2's fixed and adaptive at about 30 s, every system of heldout-rev4 at about 1 s). `report.py` now leaves them out of the time columns (`rows_replayed`), and the slides take a replayed adaptive run's time from its source batch (`slides --seconds-from`). Rebuild a table (`evaluate.py --table`) before citing a time from an older one; `describe.json`'s time quantiles still include replayed rows.
 - `meds-extract-run` fails with `MEDS_transform-stage: command not found` unless `.venv-etl/bin` is on PATH: activate the ETL venv first (`scripts/build_demo_data.sh` does).
 - ACES Python API: `label` is the **count** of label-predicate events in the label window, not a boolean (e.g. MEDS-DEV anemia: 15 rows, label sum 50). The CLI casts it to bool; our `run_aces` does `label > 0`.
@@ -523,3 +629,5 @@ Answers to the M1 questions (sent Dec 3):
 | `single-aligned` arm (Dec 5) | 1.84 (CLI, not billed) | three live dev smoke runs (hf_readmission_30d twice, meds_dev_hyponatremia once; 39 calls, 1.09M tokens); the cache-only replay of single, fixed and adaptive made no call |
 | r4 replays and scoring (Dec 6) | 0.00 (no model call) | dev-r4 and heldout-rev4 (45 cells each) replayed dev-r3c and heldout-rev3 from the response cache; C2B2 jobs 1980354 and 1980355 |
 | `single-aligned` held-out batch (Dec 5) | 8.01 (CLI, not billed) | 15 single-aligned runs: 167 calls, 4.65M fresh tokens; the 45 single, fixed and adaptive cells replayed heldout-rev3 from the cache (no call); C2B2 jobs 1980240 and 1980241 |
+| Adaptive r5 (Dec 6) | 8.37 (CLI, not billed) | 10 live development runs outside any batch: 31 fresh calls, 375k tokens, $1.45; dev-r5: 74 calls, 915k tokens, $2.82; dev-r5b: 9 calls, 137k tokens, $0.42; heldout-rev5: 68 calls, 991k tokens, $3.68; single and fixed replayed from the cache (no call); C2B2 jobs 1980554/1980555, 1980580/1980581, 1980606/1980607 |
+| r5 review of the dev failures (Dec 6) | 0 billed | one workflow: 7 Opus analysts and 1 Fable decision (about 2.3M tokens, subscription) |
