@@ -512,9 +512,32 @@ def open_planner_keys(ctx: Context) -> list[str]:
 
 
 def _team_problems(ctx: Context, p: ProposalOut, open_keys: list[str], items: list[catalogue.Item]) -> list[str]:
-    """r2's checks of a proposal, and from r3 the checklist's draft allowance and coverage (``p`` normalized)."""
+    """r2's checks of a proposal, and from r3 the checklist's draft allowance, coverage and draft order (``p``
+    normalized)."""
     return (proposal_problems(p, _max_drafts(items)) + catalogue.draft_problems(p, items)
-            + proposal_coverage(ctx, p, open_keys, MAX_PROPOSER_QUESTIONS) + catalogue_coverage(ctx, p, items))
+            + proposal_coverage(ctx, p, open_keys, MAX_PROPOSER_QUESTIONS) + catalogue_coverage(ctx, p, items)
+            + first_draft_problems(p, items))
+
+
+def first_draft_problems(p: ProposalOut, items: list[catalogue.Item],
+                         first: int = MAX_PROPOSER_QUESTIONS) -> list[str]:
+    """r3: the tiers hold when a proposer drafts, not only when code queues the drafts. A checklist item of tier 3
+    (hospice, transfer, against-advice) may take one of the proposer's first drafts only if no open decision of a
+    higher tier is set aside for 'question budget'; otherwise it goes among the extra drafts, which code asks after
+    every proposer's first drafts. (dev-r3b, readmission_30d_plain: the planner drafted the transfer item first and
+    set aside the window's end, a must-ask decision, for the budget.)"""
+    if not items:
+        return []
+    item_keys = {i.key for i in items}
+    higher = [n.key for n in p.not_asked if "budget" in n.reason.lower()
+              and n.key not in item_keys and question_tier(n.key) < 3]
+    low = [q.key for q in p.questions[:first] if q.item and question_tier(q.key) == 3]
+    if not (higher and low):
+        return []
+    return [f"your first {first} questions are for the open decisions that change the most labels, but checklist "
+            f"item {', '.join(low)} (an exclusion of a small group of stays) is among them while "
+            f"{', '.join(higher)} is set aside for the question budget: ask the open key among your first {first} "
+            f"questions and draft the checklist item after them, as an extra question"]
 
 
 def _checklist_text(ctx: Context, items: list[catalogue.Item]) -> str:

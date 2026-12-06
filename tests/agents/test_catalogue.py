@@ -195,6 +195,28 @@ def test_a_moved_extra_draft_takes_the_proposers_field_along():
     assert normalize(d, death).questions[3].key == "cohort.exclusion.dead_at_discharge"
 
 
+def test_a_low_tier_checklist_item_does_not_take_a_first_draft_from_a_higher_open_key():
+    # dev-r3b, readmission_30d_plain: the transfer item drafted first, the window's end set aside for the budget
+    from clinforma.agents.workflow import first_draft_problems
+    p = ProposalOut.model_validate({
+        "questions": [q("outcome.event", "readmission_definition"), q("cohort.sampling"),
+                      q("cohort.exclusion.transfer", "transfer")],
+        "not_asked": [{"key": "outcome.boundary", "reason": "question budget"}]})
+    errs = first_draft_problems(normalize(p, READM), READM)
+    assert len(errs) == 1 and "cohort.exclusion.transfer" in errs[0] and "outcome.boundary" in errs[0]
+    # the item as an extra draft, after the open key: fine
+    ok = ProposalOut.model_validate({"questions": [q("outcome.event", "readmission_definition"), q("cohort.sampling"),
+                                                   q("outcome.boundary"), q("cohort.exclusion.transfer", "transfer")]})
+    assert first_draft_problems(normalize(ok, READM), READM) == []
+    # nothing of a higher tier set aside (another tier-3 item is): the item may take a first draft
+    spare = ProposalOut.model_validate({
+        "questions": [q("outcome.event", "readmission_definition"), q("cohort.exclusion.transfer", "transfer")],
+        "not_asked": [{"key": "cohort.exclusion.against_advice", "reason": "question budget"},
+                      {"key": "cohort.exclusion.in_hospital_death", "reason": "question budget"}]})
+    assert first_draft_problems(normalize(spare, READM), READM) == []
+    assert first_draft_problems(normalize(p, []), []) == []          # no checklist: r2's rules only
+
+
 def test_a_measurement_item_only_for_a_lab_outcome():
     # r3 review: for a trigger or a criterion ("a lactate above 2"), no patient's label depends on the measurement
     t = record("death", labs=["lactate", "sodium"], concepts=[("lactate", "inclusion", "lab"),

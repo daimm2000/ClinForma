@@ -87,7 +87,7 @@ W1 to W3 must be finished before the held-out freeze arrives, so that `eval-free
 | Sun Dec 6, 20:00 | slides filled and republished (G2); two rehearsals; backup video | session, Howie |
 | Mon Dec 7, 09:00 | lock of the talk data (plan §2) | fixed |
 | Mon Dec 7, 15:00 | talk and live demo; preflight at 14:30 | Howie |
-| Mon Dec 7, evening (latest Tue Dec 8, 12:00) | W9: extension to 3 runs started | session |
+| ~~Mon Dec 7, evening~~ | W9 dropped (Howie, Dec 5): no runs 1 and 2 of the frozen systems; run 0 is their only run (PROGRESS Decisions 12-05) | — |
 | Wed Dec 9, 23:59 | reference check closed (plan §13) | Howie |
 | every cell settled and the check closed (latest Sat Dec 12, 23:59) | lock of the confirmatory data; W11 | session |
 | Fri Dec 11 | W12: downstream models done, or reported as not done | session |
@@ -310,9 +310,11 @@ check_frozen = check_after: yes. Checked with git (PROGRESS, M6). The steps belo
 
 ### W9. Extension and ablation (from Dec 7, evening)
 
-- `… --name heldout --task-set heldout --runs 3` resumes the batch; started no later than Dec 8, 12:00,
-  whatever run 0 showed. Between the locks, read nothing of run index 1 or 2 and build no table that
-  includes them (plan §2). Run no full-data scoring for them before the lock.
+- **Extension dropped** (Howie, Dec 5: "与其浪费 token 跑，不如花 token 和时间在修订和项目精进与优化上"; PROGRESS
+  Decisions 12-05). Run 0 is the only run of the systems as tagged `system-freeze`, and its interim analysis
+  (`confirm --interim`, run 1 of 3) is their final analysis, reported as one run. The quota goes to the
+  revisions after run 0 (rev1, r2, r3), each run on the held-out set and scored on the full data, and labelled
+  post-hoc: a system revised on held-out results has no held-out result of its own.
 - `python experiments/evaluate.py --config experiments/ablation.yaml` after run 0. Its runs are scored on
   the full data in the same pass as W11.
 
