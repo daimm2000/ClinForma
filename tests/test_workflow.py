@@ -225,16 +225,180 @@ def test_adaptive_corrects_a_wrong_expectation_without_touching_the_config(task,
     assert review["verdicts"][0]["sent_to"] == "auditor (expectation corrected)"
 
 
+def _rows(expected):
+    return sorted((e.prediction_time, e.label) for e in expected)
+
+
+def _opened(run_dir):
+    return [r for r in read_trace(run_dir) if r["kind"] == "ambiguity_open"]
+
+
 @pytest.mark.demo_data
 def test_adaptive_sends_a_spec_ambiguity_back_to_the_owner(task, tmp_path):
     state, script = run_variant(task, "spec_ambiguity", tmp_path)
-    # outcome.boundary is a fixed key, so the planner gets the feedback; the expectation stays wrong,
-    # so the loop runs to the repair cap with a config that is still right.
-    assert len(script.feedback) == state.repair_rounds == Caps().max_repair_rounds
-    assert all("outcome.boundary (patient #0)" in p for p in script.feedback)
-    assert state.stopped == "repair_cap" and state.final_config == task.reference_yaml
+    # outcome.boundary is a fixed key, so the planner gets the feedback. It has nothing new to ask (the user
+    # answered outcome.boundary before), so r4 puts the spec back and the config stands: patient #0, which the
+    # spec does not decide, takes the config's rows and the audit passes. Before r4 the loop ran to the cap.
+    assert len(script.feedback) == state.repair_rounds == 1
+    assert "outcome.boundary (patient #0)" in script.feedback[0]
+    assert state.stopped == "audit_pass" and script.n["impl"] == 1
+    assert state.final_config == task.reference_yaml == state.pre_audit_config
+    assert _rows(state.audit_patients[0].expected) == _rows(hidden_as_audit(task)[0].expected)
+    assert score_run(task, state).status == "correct"
     sent = [r["verdicts"][0]["sent_to"] for r in read_trace(tmp_path) if r["kind"] == "review"]
-    assert sent == ["planner (owner of the field)"] * Caps().max_repair_rounds
+    assert sent == ["planner (owner of the field)"]
+    [opened] = _opened(tmp_path)
+    assert (opened["round"], opened["patients"], opened["keys"]) == (1, [0], ["outcome.boundary"])
+    assert opened["owners"] == ["planner"] and opened["asked"] == 0 and opened["not_opened"] == []
+
+
+CENSORING = {**QUESTION, "key": "outcome.censoring",
+             "question": "Does a death before the readmission end the follow-up?",
+             "alternatives": ["a death ends the follow-up", "a death does not end the follow-up"]}
+
+
+class OwnerAsks(Variant):
+    """Variant (a spec ambiguity on patient #0) whose planner, consulted after the audit, asks about
+    outcome.censoring; keeps the implementer's prompts."""
+
+    def __init__(self, task):
+        super().__init__(task, "spec_ambiguity")
+        self.impl_prompts = []
+
+    def __call__(self, system, prompt, schema):
+        title = schema.get("title")
+        if title == "ImplementerOut":
+            self.impl_prompts.append(prompt)
+        out = super().__call__(system, prompt, schema)
+        if title == "ProposalOut" and "# Audit finding for your fields" in prompt:
+            out = {**out, "questions": [CENSORING]}
+        return out
+
+
+class NoPreferenceOn(SimulatedUser):
+    """The simulated user, with no preference on one key."""
+
+    def __init__(self, hidden, key):
+        super().__init__(hidden)
+        self.no_preference_key = key
+
+    def ask(self, question):
+        from clinforma.agents.questions import NO_PREFERENCE
+
+        return NO_PREFERENCE if question.key == self.no_preference_key else super().ask(question)
+
+
+def run_adaptive_script(script, task, tmp_path, user=None, caps=None):
+    return run_system("adaptive", task.request, user=user or SimulatedUser(task.hidden_spec),
+                      llm_cfg=LLMConfig(provider="fake", model="fake"), caps=caps or Caps(), task_id=task.task_id,
+                      use_cache=False, tools_backend="local", run_dir=tmp_path, backend=FakeBackend(script))
+
+
+@pytest.mark.demo_data
+def test_an_answer_after_the_audit_revises_the_spec_and_the_config(task, tmp_path):
+    script = OwnerAsks(task)
+    state = run_adaptive_script(script, task, tmp_path)
+    assert [q.draft.key for q in state.questions] == ["outcome.boundary", "outcome.censoring"]
+    assert state.spec.get("outcome.censoring").source.value == "user"          # the answer stands
+    # round 1: the user answered, so the implementer follows the revised spec (as before r4); round 2: patient #0
+    # still fails and the planner has nothing new to ask, so it is left open.
+    assert script.n["impl"] == 2 and "The spec was revised after the audit" in script.impl_prompts[1]
+    assert [(r["round"], r["asked"], r["patients"]) for r in _opened(tmp_path)] == [(2, 0, [0])]
+    assert state.stopped == "audit_pass" and state.repair_rounds == 2 and len(script.feedback) == 2
+
+
+@pytest.mark.demo_data
+def test_a_no_preference_reply_after_the_audit_leaves_the_ambiguity_open(task, tmp_path):
+    script = OwnerAsks(task)
+    state = run_adaptive_script(script, task, tmp_path, user=NoPreferenceOn(task.hidden_spec, "outcome.censoring"))
+    assert [q.draft.key for q in state.questions] == ["outcome.boundary", "outcome.censoring"]   # asked, counted
+    f = state.spec.get("outcome.censoring")
+    assert f is None or (f.source.value != "user" and "no preference" not in (f.rationale or ""))  # put back
+    assert [(r["round"], r["asked"], r["patients"]) for r in _opened(tmp_path)] == [(1, 1, [0])]
+    assert script.n["impl"] == 1 and state.stopped == "audit_pass" and state.repair_rounds == 1
+    assert state.final_config == task.reference_yaml
+
+
+@pytest.mark.demo_data
+def test_with_no_question_left_the_ambiguity_stays_open(task, tmp_path):
+    script = OwnerAsks(task)
+    state = run_adaptive_script(script, task, tmp_path, caps=Caps(max_questions=1))
+    assert [q.draft.key for q in state.questions] == ["outcome.boundary"]
+    f = state.spec.get("outcome.censoring")
+    assert f is None or f.source.value != "user"
+    assert [(r["round"], r["asked"], r["patients"]) for r in _opened(tmp_path)] == [(1, 0, [0])]
+    assert script.n["impl"] == 1 and state.stopped == "audit_pass"
+
+
+class AmbiguityAndBug(Scripted):
+    """The first config gets day 30 wrong (patients #0 and #11 fail: config bugs); the auditor gets patient #1
+    wrong, and the review calls that a spec ambiguity. Keeps the implementer's prompts."""
+
+    def __init__(self, task, wrong):
+        super().__init__(task, wrong, task.reference_yaml)
+        self.impl_prompts = []
+
+    def __call__(self, system, prompt, schema):
+        title = schema.get("title")
+        if title == "AuditorOut":
+            ps = [p.model_dump() for p in hidden_as_audit(self.task)]
+            ps[1]["expected"][0]["label"] = not ps[1]["expected"][0]["label"]
+            return {"patients": ps}
+        if title == "AuditReviewOut":
+            idx = [int(i) for i in re.findall(r"^## Patient #(\d+)", prompt, re.M)]
+            return {"verdicts": [{"patient": i, "category": "spec_ambiguity" if i == 1 else "config_bug",
+                                  "key": "outcome.boundary", "explanation": "x"} for i in idx]}
+        if title == "ImplementerOut":
+            self.impl_prompts.append(prompt)
+        return super().__call__(system, prompt, schema)
+
+
+@pytest.mark.demo_data
+def test_a_config_bug_beside_an_open_ambiguity_reaches_the_implementer_alone(task, wrong, tmp_path):
+    script = AmbiguityAndBug(task, wrong)
+    state = run_adaptive_script(script, task, tmp_path)
+    assert state.stopped == "audit_pass" and state.repair_rounds == 1 and script.n["impl"] == 2
+    fix = script.impl_prompts[1]
+    assert "## Patient #0 (" in fix and "## Patient #11 (" in fix and "## Patient #1 (" not in fix
+    assert "The spec was revised after the audit" not in fix
+    assert [(r["round"], r["patients"]) for r in _opened(tmp_path)] == [(1, [1])]
+    assert state.final_config == task.reference_yaml and score_run(task, state).status == "correct"
+
+
+def test_r4_snapshot_restore_and_answered_keys():
+    import threading
+    from types import SimpleNamespace
+
+    from clinforma.agents.schemas import ExpectedLabel
+    from clinforma.agents.workflow import answered_since, restore_spec, rows_as_expected, spec_snapshot
+    from clinforma.spec import FieldSource, FieldStatus, TaskSpec
+
+    def put(spec, key, value, source, status=FieldStatus.CONFIRMED):
+        spec.set(key, value, status=status, source=source, decided_by="user" if source == FieldSource.USER else "planner")
+
+    spec = TaskSpec(request="predict 30-day readmission")
+    put(spec, "outcome.boundary", "day 30 counts", FieldSource.USER)
+    put(spec, "outcome.window", "30 days", FieldSource.DEFAULT)
+    meta = {"resolved_codes": {"codes.hf": ["A"]}, "catalogue_extra_asked": 1}
+    ctx = SimpleNamespace(state=SimpleNamespace(spec=spec, meta=meta), lock=threading.RLock())
+    snap = spec_snapshot(ctx)
+    # an owner's change, a no-preference keep and a re-resolved code set: no answer from the user
+    put(spec, "outcome.window", "60 days", FieldSource.DEFAULT, status=FieldStatus.PROPOSED)
+    meta["no_preference_kept"] = {"cohort.exclusion.transfer": "kept"}
+    meta["resolved_codes"]["codes.hf"].append("B")
+    meta["catalogue_extra_asked"] = 2                      # a question was asked: the counter stays
+    assert answered_since(ctx, snap) == []
+    restore_spec(ctx, snap)
+    assert ctx.state.spec is spec and spec.get("outcome.window").value == "30 days"
+    assert spec.get("outcome.window").status == FieldStatus.CONFIRMED
+    assert meta == {"resolved_codes": {"codes.hf": ["A"]}, "catalogue_extra_asked": 2}
+    put(spec, "outcome.censoring", "a death ends the follow-up", FieldSource.USER)
+    put(spec, "outcome.boundary", "day 30 does not count", FieldSource.USER)
+    assert answered_since(ctx, snap) == ["outcome.boundary", "outcome.censoring"]
+    rows = rows_as_expected([("2150-01-02 08:00", True), ("2150-01-05 08:00", False)])
+    assert rows == [ExpectedLabel(prediction_time="2150-01-02 08:00", label=True),
+                    ExpectedLabel(prediction_time="2150-01-05 08:00", label=False)]
+    assert rows_as_expected([]) == [] and rows_as_expected([("2150-01-02 08:00", True)] * 2) is None
 
 
 class Recording(Scripted):

@@ -5,7 +5,9 @@ Both use the same node functions; only the routing differs (LLMs propose, code d
 - adaptive: triage picks specialists -> planner + selected specialists propose (in parallel) -> questions
   (shared cap) -> implementer and auditor in parallel -> audit -> the auditor classifies each failure and code
   routes it: config_bug -> implementer, spec_ambiguity -> field owner (may ask the user),
-  expectation_error -> the auditor's corrected rows (once per patient) -> rerun all audit patients.
+  expectation_error -> the auditor's corrected rows (once per patient) -> rerun all audit patients. After an
+  audit the spec changes only on a user's answer (r4): when the owners' consultation brings none, code puts the
+  spec back, and the ambiguous patients take the config's rows as their expected rows.
 - fixed: triage -> planner and all specialists in a fixed order -> questions -> implementer and auditor ->
   audit -> on failure the implementer revises and every specialist reviews the config -> rerun all patients.
 
@@ -14,6 +16,7 @@ Both stop when all audit patients pass, after ``max_repair_rounds`` rounds, or a
 
 from __future__ import annotations
 
+import copy
 import re
 import time
 from collections import defaultdict
@@ -27,6 +30,7 @@ from clinforma.agents.schemas import (
     AuditPatient,
     AuditReviewOut,
     Concept,
+    ExpectedLabel,
     ImplementerOut,
     ProposalOut,
     QuestionDraft,
@@ -38,7 +42,7 @@ from clinforma.agents import catalogue, codesets, grounding, team_checks
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
 from clinforma.audit import AuditReport, run_audit
 from clinforma.llm import LLMValidationError
-from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus, match_key
+from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus, TaskSpec, match_key
 from clinforma.tools.lookup_codes import known_codes
 
 PLANNER = "planner"
@@ -994,6 +998,51 @@ def _finish(ctx: Context, config: str | None, stopped: str) -> None:
     ctx.sync()
 
 
+# The parts of ``state.meta`` that follow from the spec (code sets resolved from it, no-preference keeps). They are
+# put back with the spec (r4); question counters and records of what was asked are not.
+SPEC_META_KEYS = ("resolved_codes", "resolved_left_out", "resolve_tried", "no_preference_kept")
+
+
+def spec_snapshot(ctx: Context) -> tuple[TaskSpec, dict]:
+    """The spec and its ``SPEC_META_KEYS``, copied before the owners are consulted after an audit (r4)."""
+    with ctx.lock:
+        meta = ctx.state.meta
+        return ctx.state.spec.model_copy(deep=True), {k: copy.deepcopy(meta[k]) for k in SPEC_META_KEYS if k in meta}
+
+
+def restore_spec(ctx: Context, snap: tuple[TaskSpec, dict]) -> None:
+    """Put back the spec, in place, and its ``SPEC_META_KEYS`` as ``spec_snapshot`` copied them (r4)."""
+    spec, meta = snap
+    with ctx.lock:
+        for name in type(spec).model_fields:
+            setattr(ctx.state.spec, name, copy.deepcopy(getattr(spec, name)))
+        for k in SPEC_META_KEYS:
+            if k in meta:
+                ctx.state.meta[k] = copy.deepcopy(meta[k])
+            else:
+                ctx.state.meta.pop(k, None)
+
+
+def answered_since(ctx: Context, snap: tuple[TaskSpec, dict]) -> list[str]:
+    """The keys a user's answer has set since ``snap`` was taken: the field's source is now the user and was not, or
+    its value changed. A "no preference" reply sets none (``apply_answer``)."""
+    before = snap[0]
+    keys = []
+    for k, f in ctx.state.spec.fields.items():
+        b = before.get(k)
+        if f.source == FieldSource.USER and (b is None or b.source != FieldSource.USER or b.value != f.value):
+            keys.append(k)
+    return sorted(keys)
+
+
+def rows_as_expected(actual: list[tuple[str, bool]]) -> list[ExpectedLabel] | None:
+    """The rows a config produced for a patient (``PatientResult.actual``) as its expected rows; None when they repeat
+    a prediction time, which expected rows may not (``AuditPatient``)."""
+    if len({t for t, _ in actual}) != len(actual):
+        return None
+    return [ExpectedLabel(prediction_time=t, label=lab) for t, lab in actual]
+
+
 def run_adaptive(ctx: Context) -> None:
     profiles, concepts, _ = _initial(ctx, adaptive=True)
     config, patients = _implement_and_audit(ctx)
@@ -1013,6 +1062,7 @@ def run_adaptive(ctx: Context) -> None:
         review = node_audit_review(ctx, rep, patients)
         config_bugs: dict[int, str] = {}
         ambiguous: dict[str, list[str]] = defaultdict(list)
+        ambiguous_keys: dict[int, str] = {}  # patient -> the key of its first ambiguity verdict
         n_fixed_expect = 0
         routes = []
         for v in review.verdicts:
@@ -1024,13 +1074,17 @@ def run_adaptive(ctx: Context) -> None:
             elif v.category in ("spec_ambiguity", "expectation_error"):
                 owner = _owner(ctx, v.key)
                 ambiguous[owner].append(f"- {v.key} (patient #{v.patient}): {v.explanation}")
+                ambiguous_keys.setdefault(v.patient, v.key)
                 routes.append({**v.model_dump(), "sent_to": f"{owner} (owner of the field)"})
             else:
                 config_bugs[v.patient] = f"{v.key}: {v.explanation}"
                 routes.append({**v.model_dump(), "sent_to": "implementer"})
         ctx.trace.event("review", by="auditor", round=rnd, verdicts=routes)
         changed_keys: list[str] = []
+        answered: list[str] = []
+        opened: list[int] = []
         if ambiguous:
+            snap = spec_snapshot(ctx)
             props = []
             for by, items in ambiguous.items():
                 before = {k: f.value for k, f in ctx.state.spec.fields.items()}
@@ -1038,22 +1092,44 @@ def run_adaptive(ctx: Context) -> None:
                 apply_proposal(ctx, p, by)
                 props.append((by, p))
                 changed_keys += [k for k, f in ctx.state.spec.fields.items() if before.get(k) != f.value]
-            ask_round(ctx, props)
-            confirm_all(ctx)
-            node_resolve(ctx, profiles)
-        if config_bugs or ambiguous:
+            n_asked = ask_round(ctx, props)
+            answered = answered_since(ctx, snap)
+            if answered:  # the user answered: the revised spec stands, and the config follows it
+                confirm_all(ctx)
+                node_resolve(ctx, profiles)
+            else:
+                # r4: no answer from the user, so no new information. The spec goes back to what it was, and the
+                # config stands for these patients: the spec does not decide them, so the rows the config produced
+                # become their expected rows and they no longer count against it (nor as config bugs).
+                restore_spec(ctx, snap)
+                produced = {r.index: r.actual for r in rep.results}
+                not_opened = []
+                for i in sorted(ambiguous_keys):
+                    rows = rows_as_expected(produced[i]) if i in produced and 0 <= i < len(patients) else None
+                    if rows is None:
+                        not_opened.append(i)
+                        continue
+                    patients[i] = patients[i].model_copy(update={"expected": rows})
+                    config_bugs.pop(i, None)
+                    opened.append(i)
+                ctx.trace.event("ambiguity_open", by="code", round=rnd, owners=sorted(ambiguous), asked=n_asked,
+                                patients=opened, keys=[ambiguous_keys[i] for i in opened], not_opened=not_opened)
+                ctx.sync()
+        if config_bugs or answered:
             problem = ""
             if config_bugs:
                 problem += ("The auditor ran test patients on your config. For these patients the expected rows follow "
                             "from the spec, so the config must change:\n\n"
                             + _failures_text(rep, patients, set(config_bugs), config_bugs))
-            if ambiguous:
+            if answered:
                 problem += ("\n\nThe spec was revised after the audit" + (f" ({', '.join(sorted(set(changed_keys)))})"
                             if changed_keys else "") + "; implement the current spec.")
             config = node_implement(ctx, problem.strip(), config)
         ctx.state.repair_rounds = rnd
         ctx.node(f"repair {rnd}", f"{len(config_bugs)} config bugs, {sum(len(v) for v in ambiguous.values())} spec "
-                 f"ambiguities, {n_fixed_expect} expectations corrected", seconds=time.perf_counter() - t0)
+                 f"ambiguities, {n_fixed_expect} expectations corrected"
+                 + (f", {len(opened)} patients left open (no answer from the user)" if opened else ""),
+                 seconds=time.perf_counter() - t0)
         rep = audit_round(ctx, config, patients)
     _finish(ctx, config, "audit_pass" if rep.all_passed else "repair_cap")
 
