@@ -1226,7 +1226,9 @@ def critique_round(ctx: Context, profiles: dict[str, Profile]) -> None:
 # only; agents/config_review.py, after the teammate's B2 design)
 # ---------------------------------------------------------------------------
 
-REVIEW_CONFIG = True  # r6 step B, adaptive graph only
+REVIEW_CONFIG = False  # r6 step B, adaptive graph only; off by default: on heldout-rev6b the reviewers raised 1 issue
+# in 30 reviews, the one revision it led to turned a right run wrong on the demo and hidden patients, and the review
+# costs a median of 30k tokens a run (PROGRESS, Decisions, "Adaptive r6")
 
 
 def review_sources(ctx: Context) -> dict[str, list[str]]:

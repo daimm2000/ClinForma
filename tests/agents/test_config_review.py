@@ -96,6 +96,17 @@ def test_the_reviewer_prompt_names_its_lens_and_the_boundaries():
 # The round in the adaptive graph (live demo data, scripted model)
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def review_on(monkeypatch):
+    """Step B is off by default after heldout-rev6b; these tests switch it on."""
+    monkeypatch.setattr(workflow, "REVIEW_CONFIG", True)
+
+
+def test_step_b_is_off_by_default():
+    import importlib
+    assert importlib.reload(workflow).REVIEW_CONFIG is False
+
+
 @pytest.fixture(scope="module")
 def task():
     return load_task(HF)
