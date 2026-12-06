@@ -1,0 +1,52 @@
+name: dev-r3c
+task_set: dev
+runs: 1
+workers: 4
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+systems:
+- single
+- fixed
+- adaptive
+started: '2026-12-05T19:19:14.168599'
+sessions:
+- started: '2026-12-05T19:19:14.168599'
+  ended: '2026-12-05T19:20:55.856020'
+  runs: 1
+  workers: 4
+  queued_first: 45
+  queued_reruns: 0
+  llm:
+    single:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    fixed:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+    adaptive:
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: low
+  cli_version_start: 2.1.280 (Claude Code)
+  cli_version_end: 2.1.280 (Claude Code)
+  git_commit: 5c81942705a35b17a692b952d36ac683cd138bea
+  git_dirty: false
+  cache_dir: .cache/llm
+  cache_dir_from_env: false
+  cache_entries_start: 2970
+  heldout: false
+  stop: null
+  exit_code: 0
+  attempts:
+    complete: 45
+  first_attempts: 45
+  first_attempts_replaying_cache: 45
