@@ -1,20 +1,27 @@
 <section id="evaluation" data-transition="fade">
 <h2>Evaluation Setup</h2>
-<div class="body" style="gap:34px">
+<div class="body" style="gap:36px">
 <div class="sys3">
-<div class="sys"><div class="sysbar fill-single"></div><h3>Single agent <span class="sys-tag">(baseline)</span></h3><p class="sys-d">One agent with every tool asks its own questions, writes its own test patients and repairs its own config.</p></div>
-<div class="sys"><div class="sysbar fill-fixed"></div><h3>Fixed workflow</h3><p class="sys-d">The planner and all five specialists in a fixed order; the independent auditor; every specialist reviews each repair.</p></div>
-<div class="sys"><div class="sysbar fill-adaptive"></div><h3>Adaptive graph</h3><p class="sys-d">Triage picks the specialists; the independent auditor; code routes each repair by the kind of failure.</p></div>
+<div class="sys"><div class="sysbar fill-single"></div><h3>Single agent <span class="sys-tag">(baseline)</span></h3><p class="text">One agent does every step and checks its own config.</p></div>
+<div class="sys"><div class="sysbar fill-fixed"></div><h3>Fixed workflow</h3><p class="text">All five specialists every time, with an independent auditor.</p></div>
+<div class="sys"><div class="sysbar fill-adaptive"></div><h3>Adaptive graph</h3><p class="text">Only the specialists triage picks, with an independent auditor.</p></div>
 </div>
-<p class="budget">All three use claude-sonnet-5-5 at low effort, the same MCP tools, 600,000 tokens per task, at most 4 questions and at most 3 repair rounds.</p>
-<div class="split">
-<div class="block"><p class="label">Tasks</p><p class="note"><span data-fill="tasks.total">15</span> evaluation tasks, written separately from our development tasks. Each has a request, a reference spec and ACES config, and hidden boundary patients such as a readmission on exactly day 30. A simulated user answers questions from the reference spec.</p></div>
-<div class="block"><p class="label">Primary metric</p><h3>Whole-task correctness</h3><p class="note">A run is correct when its config gives exactly the reference’s rows on full MIMIC-IV 3.1 and the expected rows on every hidden patient. The agents see only the 100 demo patients.</p></div>
+<p class="budget">Same model (claude-sonnet-5-5), same MCP tools, same caps per task: 600k tokens, 4 questions, 3 repair rounds.</p>
+<div class="score">
+<div class="score-col" style="width:420px; flex:none">
+<p class="label">What the agents see</p>
+<div class="score-box score-seen"><div class="score-half"><p class="score-t">100 demo patients</p><p class="score-s">the public MIMIC-IV demo</p></div></div>
 </div>
-<p class="small">Also measured: must-ask answers received, the auditor’s repairs, tokens, time and cost. One run per task; Wilson 95% intervals over tasks; exact sign tests over tasks, Holm-corrected across the four hypotheses.</p>
+<div class="score-arrow"><p class="grid-lab">config</p><svg aria-hidden="true" width="96" height="16" viewBox="0 0 96 16"><path d="M2,8 H86" stroke="#60646E" stroke-width="2" fill="none"/><path d="M94,8 L82,2 V14 Z" fill="#60646E"/></svg></div>
+<div class="score-col" style="flex:1">
+<p class="label">What every run is scored on, and no agent sees</p>
+<div class="score-box score-full"><div class="score-half"><p class="score-t">Full MIMIC-IV</p><p class="score-s">exactly the reference’s rows</p></div><div class="score-half score-div"><p class="score-t">Hidden boundary patients</p><p class="score-s">such as a readmission on exactly day 30</p></div></div>
+</div>
+</div>
+<div class="spacer"></div>
+<h3 class="find">A run is correct only if every row is right on both.</h3>
+<p class="text"><span data-fill="tasks.total">15</span> tasks, each run once by each system. A simulated user answers the questions.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>We compare three systems. The single agent is the baseline: one agent with every tool, which asks its own questions, writes its own test patients and repairs its own config. The fixed workflow always calls the planner and all five specialists, uses the independent auditor, and has every specialist review each repair. The adaptive graph calls only the specialists triage picks, and code routes each repair by the kind of failure. All three get the same model, tools, token cap and question and repair caps, so a difference comes from how the work is organised, not from a bigger budget.
-
-The evaluation has 15 tasks, written separately from our development tasks. Each comes with a reference config and hidden boundary patients, such as a readmission on exactly day 30, and a simulated user answers from the reference spec. The agents only see the 100 demo patients, but we score every run on full MIMIC-IV: a run is correct only if its config gives exactly the reference’s rows there and the expected rows on every hidden patient. One differing row makes a run wrong. Each system ran once per task, so we report Wilson intervals and exact sign tests over tasks.</aside>
+<aside>The single agent is the baseline: one agent does every step and checks its own config. The fixed workflow calls all five specialists every time. The adaptive graph, the one from the demo, lets triage pick. All three get the same model, tools and caps. The agents see only 100 demo patients. We score each config on full MIMIC-IV and on hidden boundary patients like Patient A, and one wrong row makes a run wrong. Fifteen tasks, each run once by each system.</aside>
 </section>

@@ -1,31 +1,42 @@
 <section id="auditor" data-transition="fade">
-<h2>Auditor and Error Analysis</h2>
-<div class="body cols" style="gap:48px">
-<div class="col-main">
-<div class="steps">
-<div class="step"><p class="label">Before the audit</p><p class="step-val"><span data-fill="h1.before.rbw">10</span></p><p class="step-text">of <span data-fill="h1.runs">30</span> runs ran but were wrong; <span data-fill="h1.before.correct">20</span> correct, <span data-fill="h1.before.failed">0</span> failed.</p></div>
-<div class="step-gap"><x-connector class="arrow" style="width:48px"></x-connector></div>
-<div class="step"><p class="label">After the audit</p><p class="step-val"><span data-fill="h1.after.rbw">10</span></p><p class="step-text">ran but were wrong; <span data-fill="h1.after.correct">20</span> correct, <span data-fill="h1.after.failed">0</span> failed.</p></div>
+<h2>Error Analysis and the Auditor</h2>
+<div class="body" style="gap:48px">
+<h3 class="find"><span data-fill="find.errors">6 of the single agent’s 7 wrong runs were missing a must-⁠ask answer; 1 of the multi-⁠agent systems’ 10 was.</span></h3>
+<div class="chart-col chart-wide" data-fill="chart.errors">
+<div class="chart" style="width:1664px; height:292px">
+<svg aria-label="Wrong runs by cause. Missing a must-ask answer: single agent 6, fixed workflow 1, adaptive graph 0. Differs only on full MIMIC-IV: single agent 0, fixed workflow 2, adaptive graph 4. Other: single agent 1, fixed workflow 2, adaptive graph 1." style="position:absolute; left:0; top:0" width="1664" height="292" viewBox="0 0 1664 292">
+<circle cx="345.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="401.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="457.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="513.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="569.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="625.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="345.0" cy="174" r="17.5" fill="none" stroke="#F47230" stroke-width="5"/>
+<line x1="325" y1="262" x2="353" y2="262" stroke="#9C978C" stroke-width="3" stroke-linecap="round"/>
+<line x1="825" y1="86" x2="853" y2="86" stroke="#9C978C" stroke-width="3" stroke-linecap="round"/>
+<circle cx="845.0" cy="174" r="17.5" fill="none" stroke="#F47230" stroke-width="5"/>
+<circle cx="901.0" cy="174" r="17.5" fill="none" stroke="#F47230" stroke-width="5"/>
+<circle cx="845.0" cy="262" r="17.5" fill="none" stroke="#00B894" stroke-width="5"/>
+<circle cx="901.0" cy="262" r="17.5" fill="none" stroke="#00B894" stroke-width="5"/>
+<circle cx="957.0" cy="262" r="17.5" fill="none" stroke="#00B894" stroke-width="5"/>
+<circle cx="1013.0" cy="262" r="17.5" fill="none" stroke="#00B894" stroke-width="5"/>
+<circle cx="1265.0" cy="86" r="17.5" fill="none" stroke="#257DE0" stroke-width="5"/>
+<circle cx="1265.0" cy="174" r="17.5" fill="none" stroke="#F47230" stroke-width="5"/>
+<circle cx="1321.0" cy="174" r="17.5" fill="none" stroke="#F47230" stroke-width="5"/>
+<circle cx="1265.0" cy="262" r="17.5" fill="none" stroke="#00B894" stroke-width="5"/>
+</svg>
+<p class="chart-title" style="position:absolute; left:325px; top:0px; width:480px">Missing a must-⁠ask answer</p>
+<p class="chart-title" style="position:absolute; left:825px; top:0px; width:400px">Differs only on full MIMIC-⁠IV</p>
+<p class="chart-title" style="position:absolute; left:1245px; top:0px; width:399px">Other</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:65px; width:290px">Single agent</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:153px; width:290px">Fixed workflow</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:241px; width:290px">Adaptive graph</p>
+<p class="grid-lab" style="position:absolute; left:0px; top:0px; width:290px">One ring per wrong run</p>
 </div>
-<p class="lede">Repaired <span data-fill="gate.repaired">0 of 10</span>; regressed <span data-fill="gate.regressed">0 of 20</span>.</p>
-<p class="small">Fixed workflow and adaptive graph together. The config before the audit is what a run would return without an auditor.</p>
-<p class="text"><b>H1:</b> <span data-fill="say.H1">runs but wrong 10 before the audit and 10 after it, of 30 fixed and adaptive runs; 0 points on every task, split 0–0; 0 tasks with a difference, fewer than 6 cannot be tested</span>.</p>
 </div>
-<div class="col-side">
-<p class="label">Why the wrong runs are wrong</p>
-<table class="tbl" data-fill="table.errors" style="table-layout:fixed">
-<tr class="tbl-hd"><th style="width:52%; padding:8px">Why the run is wrong</th><th style="width:16%; padding:8px; text-align:right">Single</th><th style="width:16%; padding:8px; text-align:right">Fixed</th><th style="width:16%; padding:8px; text-align:right">Adaptive</th></tr>
-<tr><td class="rowh" style="padding:8px">No must-ask answer received</td><td style="padding:8px; text-align:right">6</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">0</td></tr>
-<tr><td class="rowh" style="padding:8px">Differs only on full MIMIC-IV</td><td style="padding:8px; text-align:right">0</td><td style="padding:8px; text-align:right">2</td><td style="padding:8px; text-align:right">4</td></tr>
-<tr><td class="rowh" style="padding:8px">Settled decision wrong</td><td style="padding:8px; text-align:right">0</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">1</td></tr>
-<tr><td class="rowh" style="padding:8px">Other hidden rows differ</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">1</td><td style="padding:8px; text-align:right">0</td></tr>
-<tr><td class="rowh" style="padding:8px">All wrong runs</td><td style="padding:8px; text-align:right">7</td><td style="padding:8px; text-align:right">5</td><td style="padding:8px; text-align:right">5</td></tr>
-</table>
-<p class="small">Wrong final configs that passed every audit patient: <span data-fill="gate.passed">10 of 10</span></p>
-</div>
+<div class="spacer"></div>
+<p class="text"><span data-fill="find.auditor">The auditor repaired none of the 10 wrong multi-⁠agent runs: all 10 passed every test patient it wrote.</span> <span data-fill="find.fullonly">Six of them differ from the reference only on full MIMIC-⁠IV, which no agent sees.</span></p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>The auditor tests each config on synthetic patients it wrote from the request and the user’s answers, before it saw the config. The config a run first sent to the audit is what it would have returned without an auditor, so before against after measures the auditor at no extra cost. On these tasks the audit changed no outcome: of 30 multi-agent runs, the same 10 were wrong before and after it. It repaired none of them and broke none of the 20 correct runs, so H1 cannot be tested on these runs.
-
-The table shows why. All 10 wrong final configs passed every audit patient. Most wrong multi-agent runs differ only on full MIMIC-IV: they give the expected rows on every hidden patient too, and differ only on data no agent sees. The single agent’s wrong runs are different: six of its seven are decisions it never got an answer for. An audit can only catch what its patients test.</aside>
+<aside>Why were the wrong runs wrong? For the single agent, six of seven were missing a must-ask answer. For the multi-agent systems, that was one run in ten. The auditor repaired none of those ten: every one of them passed every test patient it wrote. It also broke none of the twenty correct runs. Six of the ten differ from the reference only on full MIMIC-IV, which no agent sees. An audit catches only what its patients test.</aside>
 </section>

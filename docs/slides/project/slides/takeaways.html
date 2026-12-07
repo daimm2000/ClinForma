@@ -1,25 +1,45 @@
 <section id="takeaways" data-transition="fade">
 <h2>Conclusions</h2>
-<div class="body" style="gap:24px">
+<div class="body" style="gap:28px">
+<p class="rq-line">Does involving relevant specialty agents help us answer clinical research questions more accurately and efficiently?</p>
+<h3 class="find"><span data-fill="find.answer">On these 15 tasks, the systems with specialty agents got more tasks exactly right, 10 against 8, and used fewer tokens.</span></h3>
 <div class="take">
-<div class="take-row"><p class="take-lead">Correctness.</p><p class="take-text">By system: <span data-fill="counts.correct">single 8, fixed 10, adaptive 10 of 15 tasks correct</span>. Both multi-agent systems got two more tasks right than the single agent; P: <span data-fill="p.short">adaptive minus single +13 points (2 tasks differ, not testable, split 2–0)</span>.</p></div>
-<div class="take-row"><p class="take-lead">Questions.</p><p class="take-text">Both multi-agent systems received more must-ask answers than the single agent: <span data-fill="h2.short">fixed +28 points (p = 0.031, split 6–0), adaptive +30 points (p = 0.094, split 6–1)</span>.</p></div>
-<div class="take-row"><p class="take-lead">Cost.</p><p class="take-text">Both multi-agent systems used fewer tokens per run than the single agent. Against the fixed workflow, the adaptive graph used <span data-fill="h3.short">0.87 of the tokens (p = 0.11); correctness 0 points (−21 to +21), non-inferiority (20 points) not shown</span>.</p></div>
-<div class="take-row"><p class="take-lead">Auditor.</p><p class="take-text">It repaired <span data-fill="gate.repaired">0 of 10</span> wrong runs; <span data-fill="gate.passed">10 of 10</span> wrong final configs passed it.</p></div>
-</div>
-<div class="pair">
-<p class="note" style="width:1000px; flex:none"><b>Limits:</b> <span data-fill="tasks.total">15</span> tasks, one run each; the tasks also guided our final fixes, so fresh tasks are needed to confirm these results; strict equality on full MIMIC-IV 3.1; the agents saw only the demo’s codes; a simulated user; one model.</p>
-<p class="note" style="flex:1"><b>Next:</b> test on fresh tasks, and train XGBoost and RETAIN models on each system’s cohort from full MIMIC-IV to measure what label errors do downstream.</p>
+<div class="take-row"><p class="take-text"><span data-fill="find.asking">They asked about three questions per task and received about nine in ten of the must-⁠ask answers; the single agent asked about one and received about six in ten.</span></p></div>
+<div class="take-row"><p class="take-text"><span data-fill="find.adaptive">The adaptive graph called one to three specialists per task, not all five, and used the fewest tokens.</span></p></div>
+<div class="take-row"><p class="take-text"><span data-fill="find.auditor">The auditor repaired none of the 10 wrong multi-⁠agent runs: all 10 passed every test patient it wrote.</span></p></div>
 </div>
 <div class="spacer"></div>
-<div class="closing">
-<h3 class="thanks">Thank you</h3>
-</div>
+<p class="text"><b>Limits:</b> <span data-fill="tasks.total">15</span> tasks, one run each, so <span data-fill="find.confirmed">none of our four hypotheses is</span> statistically confirmed; the tasks also guided our final fixes, so fresh tasks are needed to confirm these results; a simulated user; one model.</p>
+<p class="text"><b>Next:</b> fresh tasks, then XGBoost and RETAIN models trained on each system’s cohort.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>To sum up. On correctness, the fixed workflow and the adaptive graph each got 10 of 15 tasks right, two more than the single agent’s 8; two tasks are too few to test, so our primary comparison shows no confirmed gain yet. Without the three tasks no run ever got right, that is 10 of 12 against 8 of 12. Where the specialists clearly help is asking: both multi-agent systems received far more of the answers that decide labels. On cost, both used fewer tokens than the single agent, and the adaptive graph fewer than the fixed workflow. The auditor repaired no run here, because what remains wrong mostly differs only on the full data.
+<aside>So, does involving specialty agents help? On these fifteen tasks, the systems that use them got more tasks exactly right, 10 against 8, and used fewer tokens. They asked about three questions a task and got about nine in ten of the must-ask answers, where the single agent got six in ten. The adaptive graph did it with one to three specialists instead of five. The auditor repaired nothing. None of this is statistically confirmed: it is fifteen tasks, one run each, and the tasks also guided our final fixes, so fresh tasks are needed to confirm these results. Thank you.
 
-The main limits: 15 tasks with one run each, so the intervals are wide; these tasks also guided our final fixes, so fresh tasks are needed to confirm the results; equality on full MIMIC-IV is strict; the agents saw only the demo’s codes; and the user was simulated. Next, for the report, we test on fresh tasks and train XGBoost and RETAIN models on each system’s cohort, to see what label errors do to a downstream model. Thank you, we are happy to take questions.
+Q&amp;A, not read aloud.
 
-Q&A prep, not for reading aloud. Tuned on these tasks? Partly: we developed on separate development tasks; the first run on these 15 tasks gave single 5, fixed 3, adaptive 2 correct; we then fixed general problems seen in those failures (an error in the shared ACES guide all systems read, facts about the full data, for the multi-agent systems the decision checklist and the step that turns answers into codes, and for the adaptive graph two rules: after the audit, only a user’s answer changes the spec, and a question about a code set that the usual definitions already settle is asked last). These numbers are the final systems on the same tasks, hence “fresh tasks needed”. Did the single agent get the fixes? It got every fix to the shared guide and one config check; the later changes (the decision checklist, shared conventions for the agents, the specialist steps) went into the multi-agent roles, where the proposal puts specialty knowledge. A single agent given those later fixes as well got 9 of 15, one fewer than the adaptive graph, with about twice its tokens (307k against 156k median). Why no repair by the auditor? All 10 wrong final configs passed every audit patient: six differ only on the full data, and the rest follow a decision the spec got wrong, which the audit patients follow too, or a case no audit patient covers. Cost: about $0.34 per adaptive run at list price, and a median of at most 91 s. The three tasks no run got right? They stay in every result; on them the multi-agent configs came closest to the reference on full MIMIC-IV (median row overlap 0.999 and 0.995, against 0.956). A single agent without its self-check? Its config before its first self-test was right on 7 of 15, and the self-check repaired one (8); before the audit the fixed workflow and the adaptive graph were already at 10 and 10.</aside>
+Significant? No. 15 tasks, one run each. Our test is an exact two-sided sign-flip permutation test over tasks, and it needs at least six tasks that differ; adaptive and single differ on two. Must-ask answers: fixed ahead on 6 tasks to 0 (p = 0.03), adaptive on 6 to 1 (p = 0.09); the hypothesis needs both. Tokens, adaptive over fixed: 0.87, fewer on 11 of 15 tasks, p = 0.11.
+
+Intervals? Correct: 30 to 75% for the single agent, 42 to 85% for the other two. Adaptive minus single: +13 points, −7 to +32.
+
+Tuned on these tasks? Partly. We developed on separate tasks. The first run on these 15 gave 5, 3 and 2 correct. We then fixed general problems seen in those failures. These numbers are the final systems on the same tasks, which is why we ask for fresh tasks.
+
+Agents or the checklist? The single agent got every fix to the shared ACES guide and one config check. The decision checklist and the specialist steps went into the multi-agent roles. A single agent given those notes as well got 9 of 15, with about twice the adaptive graph’s tokens (307k, 156k).
+
+Do they just ask more? They ask about three questions a task, the single agent about one, under the same cap of four. 12 and 13 of their 43 and 45 questions were under a key the simulated user did not recognise (1 of the single agent’s 19), and on the five tasks that leave nothing open they still asked about one question each.
+
+Why did the auditor repair nothing? All 10 wrong configs passed every test patient. Six differ only on full MIMIC-IV. Two follow a decision the spec settled wrongly, and the test patients follow the spec too. One was missing a must-ask answer, and one differs on other hidden rows.
+
+Self-check or auditor? The single agent’s own check repaired one run (7 to 8). Before the audit the two multi-agent systems were already at 10 and 10.
+
+Adaptive or fixed? Not separated: 10 and 10 with nine tasks in common, 92% and 90% of the answers. The adaptive graph called 1.4 specialists per task on average, the fixed workflow 5, for 156k tokens and 171k at the median.
+
+The 20-point margin of H3? Not shown: both got 10 of 15, and the interval on the difference is −21 to +21 points.
+
+Fewer tokens, so cheaper? Not in dollars: 36, 36 and 34 cents a run at list price. The price follows the token mix: output tokens cost several times more than input tokens, and the multi-agent systems write more output (about 18k tokens a run, the single agent 13k).
+
+Time? A typical adaptive run takes about a minute and a half.
+
+The four tasks nobody got? They stay in every result. Three of them no system got right at any point in the project; without those three it is 10 of 12 and 8 of 12.
+
+Model? claude-sonnet-5-5 at low effort for every agent.</aside>
 </section>
