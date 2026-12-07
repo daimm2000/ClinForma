@@ -828,7 +828,11 @@ Answers to the M1 questions (sent Dec 3):
   plays at 1x and stops at each question until "Show the recorded answer"; its clock, activity feed and final banner
   show agent time (the recorded waits for the answers taken out), so it ends at 1:43 like its result. The runbook has
   a "Presenting from the replay" section. 1508 passed, 3 skipped; checked in Chrome (live idle page, the replay from
-  Play through the questions to Show all).
+  Play through the questions to Show all). (4) About 14:15 (Howie: make the title look high-end): a product mark
+  beside the name, also the page icon, drawing the tool's idea (a timeline, the prediction time, the target window
+  with its end boundary in amber); the name semibold with tight spacing in the ink of the mark; a plain replay icon
+  (`572ca4e`; 1509 passed, 3 skipped). The demo servers (8501 live, 8502 replay) were restarted on it and the replay
+  checked again from Play to the end.
 
 ## Gotchas
 
