@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 PINS = {"es-aces": "0.8.2", "mcp": "2.3.0", "streamlit": "1.68.0"}
 HF_TASK = ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
-REPLAY = ROOT / "demo" / "replays" / "hf_adaptive_gemini"  # the fallback for the talk (a Gemini run of the final code, Dec 7)
+REPLAY = ROOT / "demo" / "replays" / "hf_adaptive_gemini"  # the fallback for the talk (a Gemini run through the demo page, Dec 7)
 
 results: list[tuple[str, bool, str]] = []
 PROVIDER = "gemini"  # the live call's provider; main() sets it to the demo's

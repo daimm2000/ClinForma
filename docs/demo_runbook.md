@@ -36,7 +36,7 @@ streamlit run demo/app.py
 streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptive_gemini
 ```
 
-The replay is a Gemini run of the final code made through the demo page on Dec 7 at 12:58 (4 questions, all 9
+The replay is a Gemini run of the code on main (r4) made through the demo page on Dec 7 at 12:58 (4 questions, all 9
 audit patients passed in round 1, 55 samples and 16 positive on the demo data). Its answers: any admission counts
 as a readmission, the combination heart-failure codes count, the diagnosis must be on the index stay, and every
 stay is a sample. It was not scored against a reference. Its clock includes about 5 minutes of waiting for the
