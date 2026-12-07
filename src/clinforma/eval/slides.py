@@ -155,13 +155,15 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "find.fullonly": (("auditor",), f"{ERRORS}: the wrong runs of fixed and adaptive, and those that differ only "
                                     f"on the full data; {DESCRIBE}: gate, wrong_final (the runs that find.auditor, "
                                     "the sentence before it, names)"),
-    "find.auditor": (("auditor", "takeaways"), f"{DESCRIBE}: gate of fixed and adaptive: repaired of the runs wrong "
-                                               "before, regressed, wrong_final_passed of wrong_final"),
+    "find.auditor": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive: repaired of the runs wrong before, "
+                                   "regressed, wrong_final_passed of wrong_final"),
+    "find.left": (("takeaways",), f"{DESCRIBE}: gate of fixed and adaptive, as find.auditor; {ERRORS}: the wrong runs "
+                                  "of fixed and adaptive, and those that differ only on the full data (\"most\" when "
+                                  "more than half)"),
     "find.answer": (("takeaways",), f"{CONFIRM}: n_tasks; secondary.accuracy, correct; secondary.tokens, median; "
                                     f"{DESCRIBE}: cost, tokens mean"),
     "find.asking": (("takeaways",), f"{CONFIRM}: secondary, the must-ask answers received (key-matched), mean per "
-                                    f"system, in tenths; {DESCRIBE}: clarification, questions per system, over the "
-                                    "tasks"),
+                                    "system, in tenths"),
     "find.adaptive": (("takeaways",), f"{DESCRIBE}: cost, specialists_per_task of adaptive (min, max) and of fixed, "
                                       f"and tokens mean; {CONFIRM}: secondary.tokens, median"),
     "find.confirmed": (("takeaways",), f"{CONFIRM}: hypotheses, the verdict of P, H1, H2 and H3"),
@@ -1336,9 +1338,8 @@ def find_errors(counted: dict | None, folder: Path) -> str:
     def k(n: int) -> str:                      # two counts side by side: digits, as "10 against 8" has them
         return str(n) if n else "none"
 
-    return (f"{_cap(k(ms))} of the single agent’s {ws} wrong run{'' if ws == 1 else 's'} "
-            f"{'were' if ms > 1 else 'was'} missing a must-ask answer; {k(mm)} of the {MULTI} systems’ {wm} "
-            f"{'were' if mm > 1 else 'was'}.")
+    return (f"{_cap(k(ms))} of the single agent’s {ws} wrong run{'' if ws == 1 else 's'} lacked a must-ask answer; "
+            f"{k(mm)} of the {MULTI} systems’ {wm} did.")
 
 
 def find_fullonly(inp: Inputs) -> str:
@@ -1380,14 +1381,34 @@ def find_auditor(inp: Inputs) -> str:
     if not wb and not g["wrong_final"]:
         return f"No {MULTI} run was wrong before the audit or after it."
     if _audit_changed_nothing(g):
-        passed = (f"all {_word(wb)}" if g["wrong_final_passed"] == wb else
-                  f"{_word(g['wrong_final_passed'])} of them")
-        return (f"The auditor repaired none of the {_word(wb)} wrong {MULTI} runs: {passed} passed every test "
-                "patient it wrote.")
+        caught = wb - g["wrong_final_passed"]          # wrong runs whose final config failed a test patient
+        if not caught:
+            return f"The auditor’s test patients caught none of the {_word(wb)} wrong {MULTI} runs."
+        return (f"The auditor’s test patients caught {_word(caught)} of the {_word(wb)} wrong {MULTI} runs, and it "
+                "repaired none of them.")
     passed = (f"; {g['wrong_final_passed']} of the {known} wrong final configs passed every test patient it wrote"
               if known else "")
     return (f"The auditor repaired {g['repaired']} of the {wb} {MULTI} runs that were wrong before it and broke "
             f"{g['regressed']} of the {g['right_before']} correct ones{passed}.")
+
+
+def find_left(inp: Inputs) -> str:
+    """The closing slide's line on the auditor (hypothesis H1): its test patients caught none of the errors left, and
+    most or all of those show only on the full data, which no agent sees (for a demo preview: only on the demo rows).
+    Said so only when the audit changed nothing, every wrong final config passed every test patient, and every wrong
+    run was analysed; otherwise the auditor's own sentence (``find_auditor``)."""
+    g = _pooled_gate(inp)
+    if inp.errors is None or not _audit_changed_nothing(g) or g["wrong_final_passed"] != g["wrong_before"]:
+        return find_auditor(inp)
+    per, beyond = _wrong_by_cause(inp.errors), _beyond(inp)
+    wm, f = sum(sum(per[s].values()) for s in AUDITED), sum(per[s][beyond] for s in AUDITED)
+    if wm != g["wrong_final"] or sum(per[s][NO_STATE] for s in AUDITED):
+        return find_auditor(inp)
+    head = "The auditor’s test patients caught none of the errors left"
+    if 2 * f <= wm:
+        return head + "."
+    where = "on full MIMIC-IV, which no agent sees" if beyond == FULL_ONLY else "on the demo rows"
+    return f"{head}: {'all' if f == wm else 'most'} show only {where}."
 
 
 def find_answer(conf: dict, desc: dict) -> str:
@@ -1399,15 +1420,14 @@ def find_answer(conf: dict, desc: dict) -> str:
         return counts_right(conf)
     ours = str(right["fixed"]) if right["fixed"] == right["adaptive"] else f"{right['fixed']} and {right['adaptive']}"
     fewer = _fewer_tokens(conf, desc)
-    return (f"On these {_tasks(conf['n_tasks'])}, the systems with specialty agents got more tasks exactly right, "
-            f"{ours} against {right['single']}{', and ' + fewer if fewer else ''}.")
+    return (f"The systems with specialty agents got {ours} tasks exactly right against {right['single']}"
+            f"{', and ' + fewer if fewer else ''}.")
 
 
 def find_asking(conf: dict, desc: dict) -> str:
-    """What the questions bought, for the closing slide: the questions each side asked per task
-    (``_asked_per_task``) with the must-ask answers it received, as a speaker says a share, in tenths ("about nine
-    in ten"; percentages where a share rounds to none or to all of them). Where the question counts are missing, or
-    the two multi-agent systems differ in them, the answers alone."""
+    """What the questions bought, for the closing slide (hypothesis H2): the must-ask answers each side received, as a
+    speaker says a share, in tenths ("about nine in ten"; percentages where a share rounds to none or to all of them).
+    The questions asked per task are on the questions slide (``find_asked``)."""
     rec = _received(conf)
     if any(v is None for v in rec.values()):
         return "n/a"
@@ -1420,11 +1440,7 @@ def find_asking(conf: dict, desc: dict) -> str:
         ours = "about " + (_word(ten["fixed"]) if ten["fixed"] == ten["adaptive"]
                            else f"{_word(ten['fixed'])} and {_word(ten['adaptive'])}") + " in ten"
         single = f"about {_word(ten['single'])} in ten"
-    per = _asked_per_task(conf, desc)
-    if per is None or per["fixed"] != per["adaptive"]:
-        return f"They received {ours} of the must-ask answers, the single agent {single}."
-    return (f"They asked {_per_task(per['fixed'])} per task and received {ours} of the must-ask answers; the single "
-            f"agent asked {_about(per['single'])} and received {single}.")
+    return f"They received {ours} of the must-ask answers, the single agent {single}."
 
 
 def find_adaptive(conf: dict, desc: dict) -> str:
@@ -1505,7 +1521,7 @@ def values(inp: Inputs) -> dict[str, str]:
     v["find.errors"], v["find.fullonly"] = find_errors(inp.errors, inp.folder), find_fullonly(inp)
     v["find.auditor"], v["find.answer"] = find_auditor(inp), find_answer(conf, desc)
     v["find.asking"], v["find.confirmed"] = find_asking(conf, desc), find_confirmed(conf)
-    v["find.adaptive"] = find_adaptive(conf, desc)
+    v["find.adaptive"], v["find.left"] = find_adaptive(conf, desc), find_left(inp)
     v["patterns.line"] = patterns_line(inp.patterns)
     v["counts.correct"] = counts_correct(conf)
     v["cmp.fixed"] = cmp_fixed(conf)
@@ -1580,6 +1596,7 @@ def _names(ys: list[float]) -> list[str]:
     return [_pin("grid-sys", NAMES[s], 0, y - 21, NAME_W) for s, y in zip(SYSTEMS, ys)]
 
 
+COUNT_W = 200  # the column of counts at the end of the task grid's rows: "10 of 15" at 40 px is 165 px wide
 GRID_GROUPS = (("All three systems", ((True, True, True),)),
                ("Multi-agent only", ((False, True, True), (False, True, False), (False, False, True))),
                ("Single agent, not both others", ((True, True, False), (True, False, True), (True, False, False))),
@@ -1596,7 +1613,10 @@ def chart_correctness(inp: Inputs) -> str:
     the grid shows that the single agent's tasks lie inside both other rows, and how few the tasks are."""
     pats = inp.patterns
     n = sum(pats.values())
-    r, pitch, gap, ys = 25.0, 72.0, 40.0, [86.0, 190.0, 294.0]
+    r, gap, ys = 25.0, 40.0, [86.0, 190.0, 294.0]
+    groups = sum(1 for _, group in GRID_GROUPS if any(pats[pat] for pat in group))
+    room = FULL - COUNT_W - 24 - (PLOT_X + 2 * r) - gap * (groups - 1)     # the circles end 24 px before the counts
+    pitch = min(72.0, room / max(n - 1, 1))
     x = PLOT_X + r
     marks, pins, right = [], [], Counter()
     yb = ys[-1] + r + 26
@@ -1620,8 +1640,8 @@ def chart_correctness(inp: Inputs) -> str:
     pins.append(_pin("grid-lab", "One column per task", PLOT_X, 0, 700))     # how many: at the end of each row
     pins.append(_pin("grid-lab", "Right for", 0, yb + 12, NAME_W))
     pins += _names(ys)
-    pins += [_pin("grid-n", f'{right[s_]} <span class="grid-of">of {n}</span>', FULL - 220, y - 36, 220, raw=True)
-             for s_, y in zip(SYSTEMS, ys)]
+    pins += [_pin("grid-n", f'{right[s_]} <span class="grid-of">of {n}</span>', FULL - COUNT_W, y - 24, COUNT_W,
+                  raw=True) for s_, y in zip(SYSTEMS, ys)]
     label = "Tasks right per system: " + "; ".join(f"{NAMES[s_]} {right[s_]} of {n}" for s_ in SYSTEMS) + "."
     return _host(int(yb + 46), label, marks, pins, FULL)
 

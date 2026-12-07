@@ -1,7 +1,7 @@
 <section id="auditor" data-transition="fade">
 <h2>Error Analysis and the Auditor</h2>
 <div class="body" style="gap:48px">
-<h3 class="find"><span data-fill="find.errors">6 of the single agent’s 7 wrong runs were missing a must-⁠ask answer; 1 of the multi-⁠agent systems’ 10 was.</span></h3>
+<h3 class="find"><span data-fill="find.errors">6 of the single agent’s 7 wrong runs lacked a must-⁠ask answer; 1 of the multi-⁠agent systems’ 10 did.</span></h3>
 <div class="chart-col chart-wide" data-fill="chart.errors">
 <div class="chart" style="width:1664px; height:292px">
 <svg aria-label="Wrong runs by cause. Missing a must-ask answer: single agent 6, fixed workflow 1, adaptive graph 0. Differs only on full MIMIC-IV: single agent 0, fixed workflow 2, adaptive graph 4. Other: single agent 1, fixed workflow 2, adaptive graph 1." style="position:absolute; left:0; top:0" width="1664" height="292" viewBox="0 0 1664 292">
@@ -35,8 +35,8 @@
 </div>
 </div>
 <div class="spacer"></div>
-<p class="text"><span data-fill="find.auditor">The auditor repaired none of the 10 wrong multi-⁠agent runs: all 10 passed every test patient it wrote.</span> <span data-fill="find.fullonly">Six of them differ from the reference only on full MIMIC-⁠IV, which no agent sees.</span></p>
+<p class="text"><span data-fill="find.auditor">The auditor’s test patients caught none of the 10 wrong multi-⁠agent runs.</span> <span data-fill="find.fullonly">Six of them differ from the reference only on full MIMIC-⁠IV, which no agent sees.</span></p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>Why were the wrong runs wrong? For the single agent, six of seven were missing a must-ask answer. For the multi-agent systems, that was one run in ten. The auditor repaired none of those ten: every one of them passed every test patient it wrote. It also broke none of the twenty correct runs. Six of the ten differ from the reference only on full MIMIC-IV, which no agent sees. An audit catches only what its patients test.</aside>
+<aside>Why were the wrong runs wrong? For the single agent, six of seven lacked a must-ask answer. For the multi-agent systems, that was one run in ten. The auditor’s test patients caught none of those ten, and it broke none of the twenty correct runs. Six of the ten differ from the reference only on full MIMIC-IV, which no agent sees. An audit catches only what its patients test.</aside>
 </section>

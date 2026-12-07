@@ -16,13 +16,13 @@ import pytest
 from clinforma.eval import confirm, describe, errors, fulldata
 from clinforma.eval.report import write_report
 from clinforma.eval.rows import load_rows
-from clinforma.eval.slides import (BANNED, BAR, BY_HAND, CELL_PAD, CHARTS, ERRORS_HEAD, FULL, GRID_GROUPS, KEYS,
+from clinforma.eval.slides import (COUNT_W, BANNED, BAR, BY_HAND, CELL_PAD, CHARTS, ERRORS_HEAD, FULL, GRID_GROUPS, KEYS,
                                    MAX_PINNED, SHEET_ONLY, SYSTEMS, TREND_KEYS, WORD_JOINER, Inputs, SlidesError,
                                    Version, _asked_per_task, _bar, _fewer_tokens, _trend_counts, _whole, _wrong,
                                    chart_correctness, chart_errors, chart_questions_cost, chart_trend, charts, ci,
                                    claim_row, claim_rows, clean, correctness_row, counts_right, error_causes,
                                    errors_line, errors_rows, fill_html, fill_sheet, find_adaptive, find_answer,
-                                   find_asked, find_asking, find_auditor, find_confirmed, find_correct, find_errors,
+                                   find_asked, find_asking, find_auditor, find_confirmed, find_correct, find_errors, find_left,
                                    find_fullonly, find_gap, find_questions, main, must_ask_line, ni_shown, p_short,
                                    parse_version, patterns_line, placeholders, price_line, questions_cost_rows,
                                    read_inputs, say_h1, say_h2, say_p, series, split_key, system_failures_line,
@@ -227,11 +227,11 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
                  "| find.fullonly | None of the four wrong multi-agent runs differ from the reference only on full "
                  "MIMIC-IV, which no agent sees; four were not analysed. | auditor |",
                  "| find.auditor | The auditor repaired 1 of the 5 multi-agent runs that were wrong before it and "
-                 "broke 0 of the 11 correct ones. | auditor, takeaways |",
-                 "| find.answer | On these 8 tasks, the systems with specialty agents got more tasks exactly right, 6 "
-                 "against 2. | takeaways |",
-                 "| find.asking | They asked about two questions per task and received 100% of the must-ask answers; "
-                 "the single agent asked about two and received 50%. | takeaways |",
+                 "broke 0 of the 11 correct ones. | auditor |",
+                 "| find.left | The auditor repaired 1 of the 5 multi-agent runs that were wrong before it and "
+                 "broke 0 of the 11 correct ones. | takeaways |",
+                 "| find.answer | The systems with specialty agents got 6 tasks exactly right against 2. | takeaways |",
+                 "| find.asking | They received 100% of the must-ask answers, the single agent 50%. | takeaways |",
                  "| find.adaptive | The adaptive graph called one specialist per task, and used the fewest tokens. | "
                  "takeaways |",
                  "| find.confirmed | one of our four hypotheses is | takeaways |",
@@ -570,14 +570,14 @@ TALK_ERRORS = _counted(single={"missed_question": 5, "asked_unmatched": 1, "othe
 
 
 def test_the_errors_sentence_counts_the_wrong_runs_without_a_must_ask_answer(tmp_path):
-    assert find_errors(TALK_ERRORS, tmp_path) == ("6 of the single agent’s 7 wrong runs were missing a must-ask "
-                                                  "answer; 1 of the multi-agent systems’ 10 was.")
+    assert find_errors(TALK_ERRORS, tmp_path) == ("6 of the single agent’s 7 wrong runs lacked a must-ask answer; 1 "
+                                                  "of the multi-agent systems’ 10 did.")
     none = _counted(single={"other": 7}, fixed={"missed_question": 2, "other": 3}, adaptive={"other": 5})
-    assert find_errors(none, tmp_path) == ("None of the single agent’s 7 wrong runs was missing a must-ask answer; 2 "
-                                           "of the multi-agent systems’ 10 were.")
+    assert find_errors(none, tmp_path) == ("None of the single agent’s 7 wrong runs lacked a must-ask answer; 2 of the "
+                                           "multi-agent systems’ 10 did.")
     one = _counted(single={"missed_question": 1}, fixed={"other": 1}, adaptive={})
-    assert find_errors(one, tmp_path) == ("1 of the single agent’s 1 wrong run was missing a must-ask answer; none "
-                                          "of the multi-agent systems’ 1 was.")
+    assert find_errors(one, tmp_path) == ("1 of the single agent’s 1 wrong run lacked a must-ask answer; none of the "
+                                          "multi-agent systems’ 1 did.")
     # a side with no wrong run, or a wrong run that was not analysed: the plain counts, and nothing claimed of it
     assert find_errors(_counted(fixed={"missed_question": 1, "other": 9}), tmp_path) == (
         "Wrong runs missing a must-ask answer: single agent 0 of 0, multi-agent systems 1 of 10.")
@@ -603,12 +603,11 @@ def _audited(inp, fixed: dict, adaptive: dict, **kw) -> Inputs:
 
 def test_the_auditor_sentence_names_the_wrong_runs_once_when_the_audit_changed_nothing(inp):
     talk = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5))
-    assert find_auditor(talk) == ("The auditor repaired none of the 10 wrong multi-agent runs: all 10 passed every "
-                                  "test patient it wrote.")
+    assert find_auditor(talk) == "The auditor’s test patients caught none of the 10 wrong multi-agent runs."
     assert find_auditor(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=4))) == (
-        "The auditor repaired none of the 10 wrong multi-agent runs: nine of them passed every test patient it wrote.")
+        "The auditor’s test patients caught one of the 10 wrong multi-agent runs, and it repaired none of them.")
     assert find_auditor(_audited(inp, _gate(2, 13, passed=2), _gate(1, 14, passed=1))) == (
-        "The auditor repaired none of the three wrong multi-agent runs: all three passed every test patient it wrote.")
+        "The auditor’s test patients caught none of the three wrong multi-agent runs.")
     assert find_auditor(_audited(inp, _gate(0, 15), _gate(0, 15))) == ("No multi-agent run was wrong before the "
                                                                        "audit or after it.")
     # a repair, a broken run, or a wrong final config whose audit is not known: the counts of each, in digits
@@ -645,36 +644,56 @@ def test_the_full_data_sentence_says_them_only_after_the_sentence_that_names_the
     assert find_fullonly(_with(inp, errors=None)).startswith("n/a (run python -m clinforma.eval.errors")
 
 
+def test_the_closing_line_on_the_auditor_says_where_the_errors_left_show_only_when_the_counts_hold(inp):
+    talk = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=TALK_ERRORS)
+    assert find_left(talk) == ("The auditor’s test patients caught none of the errors left: most show only on full "
+                               "MIMIC-IV, which no agent sees.")
+    every = _counted(single={"other": 2}, fixed={errors.FULL_ONLY: 5}, adaptive={errors.FULL_ONLY: 5})
+    assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=every)).endswith(
+        ": all show only on full MIMIC-IV, which no agent sees.")
+    half = _counted(fixed={errors.FULL_ONLY: 5}, adaptive={"other": 5})          # not more than half: no "most"
+    assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=half)) == (
+        "The auditor’s test patients caught none of the errors left.")
+    preview = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), stamp="DEMO PREVIEW",
+                       errors=_counted(fixed={"demo_only": 5}, adaptive={"demo_only": 4, "other": 1}))
+    assert find_left(preview).endswith(": most show only on the demo rows.")
+    # a run caught, a repair, a wrong run not analysed, or no error counts: the auditor's own sentence
+    caught = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=4), errors=TALK_ERRORS)
+    assert find_left(caught) == find_auditor(caught)
+    lost = _counted(fixed={errors.FULL_ONLY: 4, errors.NO_STATE: 1}, adaptive={errors.FULL_ONLY: 5})
+    assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=lost)) == (
+        "The auditor’s test patients caught none of the 10 wrong multi-agent runs.")
+    assert find_left(_with(talk, errors=None)) == find_auditor(talk)
+    assert find_left(inp) == find_auditor(inp)
+
+
 def test_the_answer_gives_the_counts_and_the_tokens_only_where_they_hold(inp):
     conf, desc = _talk(inp)
-    assert find_answer(conf, desc) == ("On these 15 tasks, the systems with specialty agents got more tasks exactly "
-                                       "right, 10 against 8, and used fewer tokens.")
+    assert find_answer(conf, desc) == ("The systems with specialty agents got 10 tasks exactly right against 8, and "
+                                       "used fewer tokens.")
     conf, desc = _talk(inp, right=(8, 11, 10))
-    assert find_answer(conf, desc).endswith("got more tasks exactly right, 11 and 10 against 8, and used fewer tokens.")
+    assert find_answer(conf, desc).endswith("got 11 and 10 tasks exactly right against 8, and used fewer tokens.")
     conf, desc = _talk(inp, means=(204_058, 210_000, 159_350))
-    assert find_answer(conf, desc).endswith("right, 10 against 8, and used fewer tokens in a typical run.")
+    assert find_answer(conf, desc).endswith("right against 8, and used fewer tokens in a typical run.")
     conf, desc = _talk(inp, medians=(150_000, 170_638, 156_432))
-    assert find_answer(conf, desc).endswith("got more tasks exactly right, 10 against 8.")
+    assert find_answer(conf, desc).endswith("got 10 tasks exactly right against 8.")
     conf, desc = _talk(inp, right=(8, 10, 8))                              # not both ahead: the counts
     assert find_answer(conf, desc) == "Tasks right, of 15: single agent 8, fixed workflow 10, adaptive graph 8."
 
 
-def test_what_the_questions_bought_is_said_in_tenths_with_the_questions_asked(inp):
+def test_what_the_questions_bought_is_said_in_tenths(inp):
     conf, desc = _talk(inp)
-    assert find_asking(conf, desc) == ("They asked about three questions per task and received about nine in ten of "
-                                       "the must-ask answers; the single agent asked about one and received about "
-                                       "six in ten.")
+    assert find_asking(conf, desc) == ("They received about nine in ten of the must-ask answers, the single agent "
+                                       "about six in ten.")
     conf, desc = _talk(inp, received=(0.62, 0.80, 0.92))
-    assert "received about eight and nine in ten of the must-ask answers;" in find_asking(conf, desc)
-    conf, desc = _talk(inp, questions=(19, 30, 45))                        # they did not ask alike: the answers alone
+    assert "received about eight and nine in ten of the must-ask answers," in find_asking(conf, desc)
+    conf, desc = _talk(inp, questions=(19, 30, 45))                        # the questions asked are slide 12's
     assert find_asking(conf, desc) == ("They received about nine in ten of the must-ask answers, the single agent "
                                        "about six in ten.")
     conf, desc = _talk(inp, received=(0.5, 1.0, 0.96))                     # a share that rounds to all: percentages
-    assert find_asking(conf, desc) == ("They asked about three questions per task and received 100% and 96% of the "
-                                       "must-ask answers; the single agent asked about one and received 50%.")
+    assert find_asking(conf, desc) == "They received 100% and 96% of the must-ask answers, the single agent 50%."
     conf, desc = _talk(inp, received=(0.04, 0.9, 0.9))                     # or to none
-    assert find_asking(conf, desc).endswith("received 90% of the must-ask answers; the single agent asked about one "
-                                            "and received 4%.")
+    assert find_asking(conf, desc).endswith("received 90% of the must-ask answers, the single agent 4%.")
     conf, desc = _talk(inp, received=(0.62, None, 0.92))
     assert find_asking(conf, desc) == "n/a"
 
@@ -903,7 +922,7 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
             'wrong before it and broke 0 of the 11 correct ones.</span> <span data-fill="find.fullonly">') in aud
     assert ">One ring per wrong run</p>" in aud and aud.count("<circle") == 10
     # the closing slide and the evaluation setup
-    spans(take, "find.answer", "find.asking", "find.adaptive", "find.auditor", "find.confirmed", "tasks.total")
+    spans(take, "find.answer", "find.asking", "find.adaptive", "find.left", "find.confirmed", "tasks.total")
     assert ('so <span data-fill="find.confirmed">one of our four hypotheses is</span> statistically confirmed; '
             + LIMITS) in " ".join(take.split())
     assert '<span data-fill="tasks.total">8</span> tasks, each run once by each system.' in ev
@@ -1113,7 +1132,7 @@ def test_the_task_grid_draws_a_column_per_task_in_the_order_of_the_patterns(inp)
     assert re.findall(r'class="grid-cap"[^>]*>([^<]+)<', alone) == ["All three systems",
                                                                     "Single agent, not both others"]
     assert alone.count("<circle") == 45 and alone.count('<span class="grid-of">of 15</span>') == 3
-    assert max(int(x) for x in re.findall(r'<circle cx="(\d+)"', alone)) + 25 < FULL - 220   # clear of the counts
+    assert max(int(x) for x in re.findall(r'<circle cx="(\d+)"', alone)) + 25 <= FULL - COUNT_W - 24  # clear of counts
 
 
 def test_the_answers_and_tokens_chart_writes_each_value_at_its_bar(inp):
@@ -1544,6 +1563,14 @@ def test_deck_styles_the_charts_and_keeps_text_at_24px_or_more(inp):
     assert pinned == {"grid-sys", "grid-n", "grid-of", "grid-cap", "grid-lab", "bar-n", "chart-title"}
     for cls in pinned:                                   # a label the tool pins has its style in the deck
         assert re.search(rf"^\.{cls} \{{", css, re.M), cls
+    assert not re.search(r"\b(text-wrap|word-break|hyphens|text-overflow)\s*:", css)      # dropped by the viewer
+    phrase = {c for html in charts(_with(inp, errors=_errors_counted())).values()
+              for c in re.findall(r'<span class="([^"]+)"', html)}
+    for slide in (DECK / "slides").glob("*.html"):
+        phrase |= set(re.findall(r'<span class="([^"]+)"', slide.read_text())) - {"ph"}
+    for cls in phrase:                       # a phrase inside a line: a size, face or padding would be dropped there
+        rule = re.search(rf"^\.{cls} \{{([^}}]*)\}}", css, re.M)
+        assert rule and not re.search(r"font-size|font-family|padding|background", rule.group(1)), cls
     sizes = [int(x) for x in re.findall(r"font-size: *(\d+)px", css)]
     for slide in (DECK / "slides").glob("*.html"):
         sizes += [int(x) for x in re.findall(r"font-size: *(\d+)px", slide.read_text())]

@@ -2,18 +2,18 @@
 <h2>Conclusions</h2>
 <div class="body" style="gap:28px">
 <p class="rq-line">Does involving relevant specialty agents help us answer clinical research questions more accurately and efficiently?</p>
-<h3 class="find"><span data-fill="find.answer">On these 15 tasks, the systems with specialty agents got more tasks exactly right, 10 against 8, and used fewer tokens.</span></h3>
+<h3 class="find"><span data-fill="find.answer">The systems with specialty agents got 10 tasks exactly right against 8, and used fewer tokens.</span></h3>
 <div class="take">
-<div class="take-row"><p class="take-text"><span data-fill="find.asking">They asked about three questions per task and received about nine in ten of the must-⁠ask answers; the single agent asked about one and received about six in ten.</span></p></div>
+<div class="take-row"><p class="take-text"><span data-fill="find.asking">They received about nine in ten of the must-⁠ask answers, the single agent about six in ten.</span></p></div>
 <div class="take-row"><p class="take-text"><span data-fill="find.adaptive">The adaptive graph called one to three specialists per task, not all five, and used the fewest tokens.</span></p></div>
-<div class="take-row"><p class="take-text"><span data-fill="find.auditor">The auditor repaired none of the 10 wrong multi-⁠agent runs: all 10 passed every test patient it wrote.</span></p></div>
+<div class="take-row"><p class="take-text"><span data-fill="find.left">The auditor’s test patients caught none of the errors left: most show only on full MIMIC-⁠IV, which no agent sees.</span></p></div>
 </div>
 <div class="spacer"></div>
 <p class="text"><b>Limits:</b> <span data-fill="tasks.total">15</span> tasks, one run each, so <span data-fill="find.confirmed">none of our four hypotheses is</span> statistically confirmed; the tasks also guided our final fixes, so fresh tasks are needed to confirm these results; a simulated user; one model.</p>
 <p class="text"><b>Next:</b> fresh tasks, then XGBoost and RETAIN models trained on each system’s cohort.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>So, does involving specialty agents help? On these fifteen tasks, the systems that use them got more tasks exactly right, 10 against 8, and used fewer tokens. They asked about three questions a task and got about nine in ten of the must-ask answers, where the single agent got six in ten. The adaptive graph did it with one to three specialists instead of five. The auditor repaired nothing. None of this is statistically confirmed: it is fifteen tasks, one run each, and the tasks also guided our final fixes, so fresh tasks are needed to confirm these results. Thank you.
+<aside>So, does involving specialty agents help? On these fifteen tasks, the systems that use them got more tasks exactly right, 10 against 8, and used fewer tokens. They got about nine in ten of the must-ask answers, where the single agent got six in ten. The adaptive graph did it with one to three specialists instead of five, and the fewest tokens. The auditor’s test patients caught none of the errors left: most of them show only on full MIMIC-IV, which no agent sees. None of this is statistically confirmed: it is fifteen tasks, one run each, and the tasks also guided our final fixes, so fresh tasks are needed to confirm these results. Thank you.
 
 Q&amp;A, not read aloud.
 
@@ -27,7 +27,7 @@ Agents or the checklist? The single agent got every fix to the shared ACES guide
 
 Do they just ask more? They ask about three questions a task, the single agent about one, under the same cap of four. 12 and 13 of their 43 and 45 questions were under a key the simulated user did not recognise (1 of the single agent’s 19), and on the five tasks that leave nothing open they still asked about one question each.
 
-Why did the auditor repair nothing? All 10 wrong configs passed every test patient. Six differ only on full MIMIC-IV. Two follow a decision the spec settled wrongly, and the test patients follow the spec too. One was missing a must-ask answer, and one differs on other hidden rows.
+Why did the auditor catch nothing? Its test patients are written from the spec, so they check the config against the spec. All 10 wrong configs passed them. Six differ only on full MIMIC-IV. Two follow a decision the spec settled wrongly, and the test patients follow the spec too. One was missing a must-ask answer, and one differs on other hidden rows.
 
 Self-check or auditor? The single agent’s own check repaired one run (7 to 8). Before the audit the two multi-agent systems were already at 10 and 10.
 
