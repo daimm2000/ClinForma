@@ -812,6 +812,25 @@ departs from earlier project documents.
   and so rev3, from the cache; the time of an adaptive run is at most the time of the run it replays plus its own
   (`slides --seconds-from`). Main keeps r4 until after the talk. Seen before this entry: the same aggregate outputs.
 
+- Dec 6, about 22:15 (Howie's decision: the result slides held more words and numbers than the audience can take
+  in, some of them redundant, and the main line and the conclusion were hard to see; for the talk only, this
+  supersedes §14's "The talk, Dec 7" and what the Dec 5 and Dec 6 entries put on the slides): the talk summarises,
+  and the report keeps the full statistics. Each result slide holds one sentence worded from the counts, one chart
+  and one line (`docs/slides_outline.md`): the tasks each system got right, as counts (8, 10 and 10 of 15) and as a
+  grid of tasks; the must-ask answers received as shares beside the median tokens per run and the list price of a
+  run; the wrong runs by cause, with what the auditor did. The slides give no interval, no split, no p-value and no
+  table of the four claims. In their place the correctness slide says "15 tasks, one run each: a two-task gap is too
+  small for a significance test", and the closing slide says that none of the four hypotheses is statistically
+  confirmed and keeps the clause that the tasks also guided the final fixes. The sentences are descriptive. None says
+  "significant", none uses a word §14 bans, and "more" or "fewer" is said of both multi-agent systems against the
+  single agent only where the counts say so (for tokens: where the median and the mean per run are both lower); the
+  fill tool words them by these rules (`slides.py`, the `find.*` keys) and falls back to the plain counts. The
+  estimates, intervals, splits, tests and verdicts that §5 and §6 give on these runs are unchanged: they are in the
+  fill sheet, in the closing slide's notes for questions, and in the report, worded by §14. Also off the slides and
+  in those places: the questions under an unmatched key that §14 puts beside H2, the runs before and after the
+  audit, the time of a run, and the view without the three tasks that no run got right (the Dec 6, 19:50 entry).
+  Seen before this entry: the same aggregate outputs.
+
 ## 17. Limits known in advance
 
 - Patient-grounded coverage is relative to one other answer per must-ask decision (§3).
