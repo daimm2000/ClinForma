@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end of every milestone
 **The plan for Dec 4 to Dec 15 is `docs/ROADMAP.md`** (decisions in force, critical path, work packages W1 to W14, review gates, risks); read it after this file.
 Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-07, 13:25)
+## Status (2026-12-07, 13:55)
 
 | Milestone | State |
 |---|---|
@@ -817,6 +817,18 @@ Answers to the M1 questions (sent Dec 3):
   expected rows), one stopped at the repair cap; agent time 43 to 104 s, against about 75 s of model time for the Claude replay of Dec 5 and
   224 s for Howie's Claude run with his answers. The run through the page is the fallback replay (not scored
   against a reference); `hf_adaptive_final` (Claude) stays.
+
+- **A plainer demo page and a replay to present from (Dec 7, about 13:55; Howie: the page looked too much like
+  Claude's own style, some texts overflowed their boxes, and he may present from the replay).** On main (`b33928c`,
+  runbook `db4f7b9`): (1) The look of clinical software rather than a generated page: Atkinson Hyperlegible Next
+  (a typeface designed for legibility), white and slate blue with amber for "your turn", square status marks on the
+  agent map, the model and limits in one banner bar, no cream paper, serif, gradients, grid or dots. The grid was
+  dropped on Howie's question: it measured nothing, and the timeline is not drawn to scale. (2) Shorter copy
+  (tagline, node captions, phase texts, example-request labels), so nothing is cut or overflows. (3) The replay
+  plays at 1x and stops at each question until "Show the recorded answer"; its clock, activity feed and final banner
+  show agent time (the recorded waits for the answers taken out), so it ends at 1:43 like its result. The runbook has
+  a "Presenting from the replay" section. 1508 passed, 3 skipped; checked in Chrome (live idle page, the replay from
+  Play through the questions to Show all).
 
 ## Gotchas
 
