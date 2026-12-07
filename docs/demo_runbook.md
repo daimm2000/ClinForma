@@ -39,31 +39,45 @@ streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptiv
 The replay is a Gemini run of the code on main (r4) made through the demo page on Dec 7 at 12:58 (4 questions, all 9
 audit patients passed in round 1, 55 samples and 16 positive on the demo data). Its answers: any admission counts
 as a readmission, the combination heart-failure codes count, the diagnosis must be on the index stay, and every
-stay is a sample. It was not scored against a reference. Its clock includes about 5 minutes of waiting for the
-answers; the result shows the agent time (1:43) separately. If you switch to it, read the answers on screen rather
-than the script. `demo/replays/hf_adaptive_final` (Dec 5, Claude Sonnet 5.5, correct, 4 questions, all 10 audit
+stay is a sample. It was not scored against a reference. Its clock, activity feed and final banner show agent time (the recorded
+waits for the answers are taken out), so it ends at 1:43. Its answers are its own: read them on screen rather than
+the script. `demo/replays/hf_adaptive_final` (Dec 5, Claude Sonnet 5.5, correct, 4 questions, all 10 audit
 patients passed in round 1) is the Claude replay; `demo/replays/hf_adaptive` (Dec 3) has a failed audit round and
 its repair.
 
 Keep the live app in the front browser tab and the replay in a second tab. Close other apps; turn off
 notifications.
 
+## Presenting from the replay
+
+Say first: "This is a replay of a run recorded today at 12:58; nothing on this screen is computed live." The
+yellow REPLAY banner says the same. Playback runs at 1x (about one event every 0.7 s) and stops at each question.
+
+- Press **▶ Play**. Triage and the proposals play for about 20 to 25 s; narrate from the map as in the live
+  script (0:00 to 1:00). **Pause** holds the playback; **Step** jumps to the next milestone.
+- At each question the card says "Waiting for your answer" and shows both options with the label the example
+  patient gets under each. Make the point for that card, then click **Show the recorded answer**: the card moves
+  to section 2 with "Your answer" on the recorded option, and the next question follows within a second or two.
+- After the fourth answer the rest plays in about 15 to 20 s: the codes, the config (55 samples, 16 positive),
+  the audit (9/9 in round 1) and the green banner "Done in 1:43 of agent time."
+- **Show all** jumps to the end at any time.
+
 ## The script (3:30 live, after slide 8 of 13 in Present mode, System Overview (its footer says 9): 0:15 to switch, 3:30 live, 0:15 back)
 
 The request is preloaded: "Predict 30-day readmission among adults with heart failure." The system is
-`adaptive` (the first chip at the top; the sidebar, collapsed, holds the switches) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:05:45. On Gemini the
+`adaptive` (the first cell of the bar at the top; the sidebar, collapsed, holds the switches) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:05:45. On Gemini the
 agent time was 43 to 104 s in four check runs on Dec 7: about 45 to 60 s before the first question and about
 40 s after the last answer. The run waits at each question until you click, so your answers add about a minute.
 The phase times below are estimates from the Dec 7 run (`hf_adaptive_gemini`), with about 15 s per answer.
 
-**What the page shows while you wait.** The map at the top lights the agent that is working (with "thinking"),
-ticks the ones that are done and strikes out the specialists that triage skipped. Below it, **Live activity**
-lists each model call and tool call as it happens (for example "Cardiology calls lookup_codes"), and **What is
-happening** explains the current step in two lines. The counters show elapsed time, model calls, tokens,
+**What the page shows while you wait.** The map marks the agent that is working (a blue bar, a turning ring and
+"working"), ticks the ones that are done, strikes out the specialists that triage skipped and turns amber when it
+is your turn. Below it, **Activity** lists each model call and tool call as it happens (for example "Cardiology
+calls lookup_codes"), and **Now** explains the current step in one line. The counters show elapsed time, model calls, tokens,
 questions answered and test patients passed. Narrate from the map; there is no dead screen.
 
-- **0:00–0:05, triage call.** Name the request from slide 2. Point at the chips at the top: Gemini 3.8 Flash,
-  tools over MCP, caps of 4 questions, 600,000 tokens and 3 repair rounds. Say once: "The live demo runs on
+- **0:00–0:05, triage call.** Name the request from slide 2. Point at the bar at the top: Gemini 3.8 Flash,
+  tools over an MCP server, limits of 4 questions, 600,000 tokens and 3 repair rounds. Say once: "The live demo runs on
   Gemini 3.8 Flash; the evaluation you saw used Claude Sonnet 5.5." The map lights Triage.
 - **About 0:05, section 1, Triage.** "Triage lists the decisions the request leaves open and calls the
   specialists it needs, with a reason for each one it calls or skips." (In the saved run: cardiology called;
@@ -72,8 +86,8 @@ questions answered and test patients passed. Narrate from the map; there is no d
   fields and questions one after another (the feed shows their `lookup_codes` calls), then the planner; code checks the drafts against the decision catalogue for this kind of task. Design choice 1: "Each field of the spec has one owner;
   code enforces who may write it and never overwrites the user's answers. The agents propose; code decides."
 - **About 1:00–2:00, Your turn.** The question appears right under the map, with the agent that asks it, the
-  example patient drawn on a timeline (exact gaps on the axis; a gap of a whole number of days, such as +30 d,
-  is in red) and the label that patient gets under each option. Design choice 2 on the first card (about
+  example patient drawn on a timeline (the exact gap between events is written on the axis; a gap of a whole
+  number of days, such as +30 d, is filled in amber) and the label that patient gets under each option. Design choice 2 on the first card (about
   25 s): "Two options, a concrete patient, and the label that patient gets under each. Code rejects any
   question without such a patient, and there are at most four." Then about 13 s per card. The questions vary
   from run to run; answer with the scripted story: any admission counts as a readmission; include the
@@ -112,7 +126,7 @@ started at the top of the slot. (Starting earlier saves nothing more: the run wa
 | Red box "The run stopped: …" | Press **Retry**. Completed model calls are reused, so it resumes quickly. |
 | Nothing moves for more than about 30 s | Wait once more; then press **Stop** and **Run**, or switch to the replay. |
 | Gemini fails twice (red box after Retry) | Open the sidebar, set **Model** to Claude Sonnet 5.5 (Claude CLI) and press **Run**; or switch to the replay. |
-| No network, or the model is unavailable | Switch to the replay tab and say: "This is a replay of a run recorded earlier; nothing on this screen is computed live." Press **▶ Play**. |
+| No network, or the model is unavailable | Switch to the replay tab and say: "This is a replay of a run recorded earlier; nothing on this screen is computed live." Press **▶ Play**; at each question click **Show the recorded answer**. |
 | The browser or the app crashes | Play the backup recording and say that it is a recording. |
 
 The replay shows a yellow **REPLAY** banner; leave it visible.
