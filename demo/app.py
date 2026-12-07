@@ -3,7 +3,12 @@
     streamlit run demo/app.py                                       # live
     streamlit run demo/app.py -- --replay demo/replays/hf_adaptive_final  # play back a saved run (labelled REPLAY)
 
-Options after ``--``: ``--system {adaptive,fixed,single}``, ``--tools {mcp,local}``.
+Options after ``--``: ``--system {adaptive,fixed,single}``, ``--tools {mcp,local}``,
+``--provider {gemini,claude_code}`` (default ``CLINFORMA_DEMO_PROVIDER`` or gemini: the demo then draws on the
+Google Cloud project, not on the Claude subscription; the sidebar switches it).
+
+While the model works, the page shows the team at work (``clinforma.demo_ui``): a map of the agents with the one
+working now pulsing, a feed of what each agent just did, and a card on what the current step is for.
 """
 
 from __future__ import annotations
@@ -20,17 +25,15 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from clinforma import demo_ui as ui  # noqa: E402
 from clinforma.agents.questions import NO_PREFERENCE  # noqa: E402
 from clinforma.live import (LiveRun, Replay, audit_rows, cohort_summary, cost_summary, load_replay,  # noqa: E402
-                            progress, review_rows, spec_rows, state_at, triage_rows)
+                            review_rows, spec_rows, state_at, triage_rows)
 from clinforma.llm import LLMConfig  # noqa: E402
 from clinforma.state import SYSTEMS, Caps, RunState  # noqa: E402
 
 SAMPLES = json.loads((ROOT / "demo" / "sample_inputs.json").read_text())
-STEP_LABEL = {"triage": "Triage", "proposals": "Specialists propose", "questions": "Questions",
-              "resolve": "Codes for your answers",
-              "implement+audit": "Config + audit", "repair": "Repair", "done": "Done", "agent": "Single agent"}
-MARK = {"done": "✅", "active": "⏳", "todo": "▫️"}
+PROVIDERS = {"gemini": "Gemini 3.8 Flash (Vertex AI)", "claude_code": "Claude Sonnet 5.5 (Claude CLI)"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -38,24 +41,18 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--replay", default=os.environ.get("CLINFORMA_REPLAY"))
     ap.add_argument("--system", default=os.environ.get("CLINFORMA_DEMO_SYSTEM", "adaptive"), choices=SYSTEMS)
     ap.add_argument("--tools", default=os.environ.get("TOOLS_BACKEND", "mcp"), choices=["mcp", "local"])
+    ap.add_argument("--provider", default=ui.demo_provider(), choices=list(PROVIDERS))
     a, _ = ap.parse_known_args(sys.argv[1:])
     return a
+
+
+def html(s: str) -> None:
+    st.markdown(s, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
 # Panels (shared by live and replay)
 # ---------------------------------------------------------------------------
-
-def show_progress(events: list[dict], system: str) -> None:
-    steps = progress(events, system)
-    cols = st.columns(len(steps))
-    for col, (step, status) in zip(cols, steps):
-        col.markdown(f"{MARK[status]} **{STEP_LABEL.get(step, step)}**" if status != "todo"
-                     else f"{MARK[status]} {STEP_LABEL.get(step, step)}")
-    last = [e for e in events if e.get("kind") in ("llm_call", "tool_step", "node", "audit", "question", "config")]
-    if last and not any(e.get("kind") == "run_end" for e in events):
-        st.caption("Now: " + describe(last[-1]))
-
 
 def describe(e: dict) -> str:
     k = e.get("kind")
@@ -84,61 +81,55 @@ def describe(e: dict) -> str:
     return str(k)
 
 
+def show_live(state: RunState | None, events: list[dict], system: str, run: LiveRun | None, elapsed: float,
+              model: str) -> None:
+    """The live view: numbers, the agent map, the question waiting for you, the feed and the step card."""
+    pending = run is not None and run.pending is not None and not run.pending.event.is_set()
+    html(ui.stats_html(events, elapsed, Caps().max_questions))
+    html(ui.agent_map_html(events, system, state, pending=pending, model=model))
+    if pending:
+        asker = next((e.get("asked_by") for e in reversed(events) if e.get("kind") == "question"), None)
+        show_pending(run, len(state.questions) if state is not None else 0, asker)
+    p = ui.map_progress(events, system, list(((state.triage or {}).get("called") or []) if state else []), pending)
+    phase = "idle" if not events else ("questions" if p["turn"] else p["phase"])
+    html(f'<div class="cf-row2">{ui.feed_html(events)}{ui.explain_html(phase, system)}</div>')
+    if p["ended"] and state is not None:
+        cost = cost_summary(state, events)
+        html(ui.done_banner_html(state, events, cohort_summary(state), cost["seconds"]))
+
+
+def show_pending(run: LiveRun, n_asked: int, asked_by: str | None = None) -> None:
+    draft, idx = run.pending.draft, n_asked
+    html(ui.question_html(draft, ui.pretty(asked_by) if asked_by else "the team", idx + 1, pending=True))
+    cols = st.columns(2, gap="medium")
+    for i, (alt, out) in enumerate(zip(draft.alternatives, draft.outcomes)):
+        with cols[i]:
+            html(ui.option_html(i, alt, out))
+            if st.button(f"Option {i + 1}: {alt[:60]}", key=f"a{i + 1}-{idx}", type="primary", width="stretch"):
+                run.answer(alt)
+                st.rerun(scope="fragment")
+    if st.button("No preference", key=f"np-{idx}"):
+        run.answer(NO_PREFERENCE)
+        st.rerun(scope="fragment")
+
+
 def show_triage(state: RunState) -> None:
     if not state.triage:
         return
     st.subheader("1 · Triage")
     called, skipped = triage_rows(state)
-    c1, c2 = st.columns(2)
-    c1.markdown("**Specialists called**")
-    c1.dataframe(called, hide_index=True, width="stretch")
-    c2.markdown("**Specialists skipped**")
-    c2.dataframe(skipped or [{"specialist": "(none)", "reason": "the fixed workflow calls every specialist"}],
-                 hide_index=True, width="stretch")
     open_keys = [k["key"] for k in state.triage.get("keys", []) if not k.get("settled")]
-    st.caption("Open decisions after reading the request: " + (", ".join(open_keys) or "none"))
-
-
-def show_patient(draft) -> None:
-    st.dataframe([{"time": e.time or "(static)", "code": e.code, "value": e.value} for e in draft.patient.events],
-                 hide_index=True, width="stretch")
-
-
-def show_question_card(draft, asked_by: str, answer: str | None = None, run: LiveRun | None = None,
-                       idx: int = 0) -> None:
-    with st.container(border=True):
-        st.markdown(f"**{draft.question}**  \n`{draft.key}` · asked by {asked_by}")
-        st.caption(f"Example patient: {draft.patient.note}")
-        show_patient(draft)
-        cols = st.columns(2)
-        for i, (alt, out) in enumerate(zip(draft.alternatives, draft.outcomes)):
-            cols[i].markdown(f"**Option {i + 1}:** {alt}  \n→ this patient is **{out}**")
-        if answer is not None:
-            st.success(f"Answer: {answer}")
-        elif run is not None:
-            b = st.columns(3)
-            if b[0].button(f"Option 1: {draft.alternatives[0][:60]}", key=f"a1-{idx}", type="primary"):
-                run.answer(draft.alternatives[0])
-                st.rerun(scope="fragment")
-            if b[1].button(f"Option 2: {draft.alternatives[1][:60]}", key=f"a2-{idx}", type="primary"):
-                run.answer(draft.alternatives[1])
-                st.rerun(scope="fragment")
-            if b[2].button("No preference", key=f"np-{idx}"):
-                run.answer(NO_PREFERENCE)
-                st.rerun(scope="fragment")
+    html(ui.triage_html(called, skipped, open_keys))
 
 
 def show_questions(state: RunState, n_answered: int | None = None, run: LiveRun | None = None) -> None:
     asked = state.questions if n_answered is None else state.questions[:n_answered]
-    pending = run.pending if run is not None else None
-    if not asked and pending is None:
+    if not asked:
         return
     st.subheader("2 · Questions for you")
     st.caption("Only decisions that change some patient's label are asked; each comes with a concrete patient.")
     for i, q in enumerate(asked):
-        show_question_card(q.draft, q.asked_by, q.answer, idx=i)
-    if pending is not None and not pending.event.is_set():
-        show_question_card(pending.draft, "the team", None, run=run, idx=len(asked))
+        html(ui.question_html(q.draft, q.asked_by, i + 1, answer=q.answer or ""))
 
 
 def show_spec(state: RunState) -> None:
@@ -146,8 +137,7 @@ def show_spec(state: RunState) -> None:
     if not rows:
         return
     st.subheader("3 · Task spec: who decided what")
-    st.dataframe(rows, hide_index=True, width="stretch",
-                 column_config={"value": st.column_config.TextColumn(width="large")})
+    html(ui.spec_html(rows))
 
 
 def show_config(state: RunState, n_configs: int | None = None) -> None:
@@ -156,11 +146,8 @@ def show_config(state: RunState, n_configs: int | None = None) -> None:
         return
     st.subheader("4 · ACES config")
     cv = configs[-1]
-    demo = cv.demo or {}
-    status = (f"runs on the demo data: {demo.get('rows')} samples, {demo.get('positive')} positive"
-              if demo.get("ok") else f"ACES error: {demo.get('error')}")
-    st.caption(f"Version {cv.version} by {cv.by} ({cv.reason}); {status}. {len(configs)} version(s) so far.")
-    st.code(cv.yaml, language="yaml")
+    html(ui.config_html(cv.version, cv.by, cv.reason, cv.demo or {}, len(configs)))
+    st.code(cv.yaml, language="yaml", height=420)
 
 
 def show_audit(state: RunState, n_rounds: int | None = None, events: list[dict] | None = None) -> None:
@@ -176,33 +163,28 @@ def show_audit(state: RunState, n_rounds: int | None = None, events: list[dict] 
                  else f"Round {i + 1}: not run ({rep.error})")
         with st.expander(title, expanded=(i == n - 1)):
             if rep.ok:
-                st.dataframe(audit_rows(state, i), hide_index=True, width="stretch")
+                html(ui.audit_tiles_html(rep))
             routed = review_rows(events or [], i + 1)
             if routed:
-                st.markdown("**Failure review: what went wrong, and where code sent it**")
-                st.dataframe(routed, hide_index=True, width="stretch")
+                html('<div class="cf-sub">Failure review: what went wrong, and where code sent it</div>')
+                html(ui.table_html(routed, {"#": "5%", "verdict": "14%", "key": "18%", "sent to": "14%"}))
+            if rep.ok:
+                html('<details><summary class="cf-sub" style="cursor:pointer">Every patient: expected and produced '
+                     'rows</summary>' + ui.table_html(audit_rows(state, i), {"#": "4%", "pass": "6%"}) + "</details>")
 
 
 def show_result(state: RunState, events: list[dict]) -> None:
     st.subheader("6 · Result")
-    coh = cohort_summary(state)
     cost = cost_summary(state, events)
-    c = st.columns(6)
-    if coh:
-        c[0].metric("Samples (demo data)", f"{coh['samples']:,}")
-        c[1].metric("Positive", f"{coh['positive']:,}")
-        c[2].metric("Prevalence", f"{100 * coh['prevalence']:.1f}%" if coh["prevalence"] is not None else "–")
-    c[3].metric("LLM calls", cost["llm calls"], help=f"{cost['cached calls']} served from the response cache")
-    c[4].metric("Tokens", f"{cost['tokens'] / 1000:.0f}k")
-    c[5].metric("Time", f"{cost['seconds']:.0f} s")
+    html(ui.result_html(cohort_summary(state), cost, ui.answer_wait(events)))
     if state.stopped:
-        st.caption(f"Stopped: {state.stopped}" + (f" · cached LLM replies: {cost['cached calls']}"
-                                                   if cost["cached calls"] else ""))
+        st.caption(f"Stopped: {state.stopped} ({ui.STOP_TEXT.get(state.stopped, state.stopped)})"
+                   + (f" · cached LLM replies: {cost['cached calls']}" if cost["cached calls"] else ""))
 
 
 def show_all(state: RunState | None, events: list[dict], system: str, run: LiveRun | None = None,
-             reveal: dict | None = None) -> None:
-    show_progress(events, system)
+             reveal: dict | None = None, elapsed: float = 0.0, model: str = "the model") -> None:
+    show_live(state, events, system, run, elapsed, model)
     if state is None:
         return
     r = reveal or {}
@@ -222,26 +204,37 @@ def show_all(state: RunState | None, events: list[dict], system: str, run: LiveR
 # ---------------------------------------------------------------------------
 
 def live_page(args: argparse.Namespace) -> None:
-    cfg = LLMConfig.from_env()
     with st.sidebar:
         st.markdown("### Settings")
-        system = st.selectbox("System", SYSTEMS, index=SYSTEMS.index(args.system))
+        system = st.selectbox("System", SYSTEMS, index=SYSTEMS.index(args.system),
+                              format_func=lambda s: ui.SYSTEM_NAME.get(s, s))
+        provider = st.selectbox("Model", list(PROVIDERS), index=list(PROVIDERS).index(args.provider),
+                                format_func=PROVIDERS.get,
+                                help="Gemini runs on the Google Cloud project; Claude uses the Claude subscription.")
         reuse = st.checkbox("Reuse cached LLM replies (rehearsal)", value=False,
                             help="Off: every call goes to the model. On: identical calls replay from the cache.")
+    cfg = LLMConfig.from_env(provider=provider)
+    with st.sidebar:
         st.caption(f"Model: {cfg.provider} / {cfg.model} (effort {cfg.effort}) · tools over {args.tools.upper()}")
         st.caption(f"Caps: {Caps().max_questions} questions, {Caps().token_cap:,} tokens, "
                    f"{Caps().max_repair_rounds} repair rounds")
 
-    st.title("ClinForma")
-    st.caption("From a clinician's request to a tested ACES task config over MIMIC-IV demo data (MEDS).")
-    pick = st.selectbox("Example request", [s["label"] for s in SAMPLES])
+    html(ui.THEME_CSS)
+    top = st.columns([1, 2.7], vertical_alignment="bottom")
+    with top[0]:
+        st.title("ClinForma")
+    with top[1]:
+        html(ui.hero_html(cfg.provider, cfg.model, cfg.effort, system, Caps(), args.tools, live=True))
+    html(ui.TAGLINE)
+    row = st.columns([2.3, 4.6, 1, 1], vertical_alignment="bottom")
+    pick = row[0].selectbox("Example request", [s["label"] for s in SAMPLES])
     sample = next(s for s in SAMPLES if s["label"] == pick)
-    request = st.text_area("Request", value=sample["request"], height=80)
-    c1, c2, _ = st.columns([1, 1, 4])
-    if c1.button("Run", type="primary", disabled=_running()):
-        start_run(system, request, args.tools, reuse)
-    if c2.button("Stop", disabled=not _running()):
+    request = row[1].text_area("Request", value=sample["request"], height=68)
+    if row[2].button("Run", type="primary", disabled=_running(), width="stretch"):
+        start_run(system, request, args.tools, reuse, cfg)
+    if row[3].button("Stop", disabled=not _running(), width="stretch"):
         st.session_state["run"].cancel()
+    st.session_state["system_idle"] = system
     run_panel()
 
 
@@ -250,11 +243,13 @@ def _running() -> bool:
     return bool(run and run.running)
 
 
-def start_run(system: str, request: str, tools: str, reuse: bool, run_index: int | None = None) -> None:
+def start_run(system: str, request: str, tools: str, reuse: bool, cfg: LLMConfig,
+              run_index: int | None = None) -> None:
     idx = 0 if reuse else (run_index if run_index is not None else int(time.time()) % 1_000_000)
-    run = LiveRun(system, request, caps=Caps(), use_cache=True, tools_backend=tools, run_index=idx)
+    run = LiveRun(system, request, llm_cfg=cfg, caps=Caps(), use_cache=True, tools_backend=tools, run_index=idx)
     st.session_state["run"] = run
-    st.session_state["run_args"] = (system, request, tools, reuse, idx)
+    st.session_state["run_args"] = (system, request, tools, reuse, cfg, idx)
+    st.session_state["t0"] = time.time()
     run.start()
 
 
@@ -263,17 +258,23 @@ def run_panel() -> None:
     run: LiveRun | None = st.session_state.get("run")
     if run is None:
         st.info("Pick or type a request and press Run.")
+        show_live(None, [], st.session_state.get("system_idle", "adaptive"), None, 0.0, "the model")
         return
     if run.error:
         st.error(f"The run stopped: {run.error}")
         if st.button("Retry", type="primary"):
-            system, request, tools, reuse, idx = st.session_state["run_args"]
-            start_run(system, request, tools, reuse, run_index=idx)  # completed calls replay from the cache
+            system, request, tools, reuse, cfg, idx = st.session_state["run_args"]
+            start_run(system, request, tools, reuse, cfg, run_index=idx)  # completed calls replay from the cache
             st.rerun()
         if run.error_detail:
             with st.expander("Details"):
                 st.code(run.error_detail)
-    show_all(run.snapshot(), list(run.events), run.system, run=run)
+    events = list(run.events)
+    state = run.snapshot()
+    ended = [e for e in events if e.get("kind") == "run_end"]
+    elapsed = (ended[-1].get("elapsed_s") or 0) if ended else time.time() - st.session_state.get("t0", time.time())
+    cfg = st.session_state["run_args"][4]
+    show_all(state, events, run.system, run=run, elapsed=elapsed, model=ui.model_label(cfg.provider, cfg.model))
 
 
 # ---------------------------------------------------------------------------
@@ -282,22 +283,29 @@ def run_panel() -> None:
 
 def replay_page(rep: Replay) -> None:
     st.set_page_config(page_title="ClinForma — REPLAY", layout="wide")
-    st.title("ClinForma")
+    html(ui.THEME_CSS)
+    llm = rep.state.meta.get("llm", {})
+    top = st.columns([1, 2.7], vertical_alignment="bottom")
+    with top[0]:
+        st.title("ClinForma")
     st.warning(f"**REPLAY** — playing back a saved run recorded {rep.recorded} "
-               f"({rep.state.system} system, model {rep.state.meta.get('llm', {}).get('model', '?')}). "
+               f"({rep.state.system} system, model {llm.get('model', '?')}). "
                "Nothing on this screen is computed live.", icon="⏯️")
-    st.text_area("Request", value=rep.state.request, height=80, disabled=True)
+    with top[1]:
+        html(ui.hero_html(llm.get("provider", "?"), llm.get("model", "?"), llm.get("effort", "?"),
+                          rep.state.system, Caps(), rep.state.meta.get("tools_backend", "mcp"), live=False))
+    st.text_area("Request", value=rep.state.request, height=68, disabled=True)
     ss = st.session_state
     ss.setdefault("pos", 0)
     ss.setdefault("playing", False)
     c = st.columns([1, 1, 1, 1, 3])
-    if c[0].button("▶ Play", type="primary"):
+    if c[0].button("▶ Play", type="primary", width="stretch"):
         ss["playing"] = True
-    if c[1].button("⏸ Pause"):
+    if c[1].button("⏸ Pause", width="stretch"):
         ss["playing"] = False
-    if c[2].button("Step"):
+    if c[2].button("Step", width="stretch"):
         ss["pos"] = _next_stop(rep, ss["pos"])
-    if c[3].button("Show all"):
+    if c[3].button("Show all", width="stretch"):
         ss["pos"], ss["playing"] = len(rep.events), False
     ss["speed"] = c[4].select_slider("Speed", options=[1, 2, 4, 8], value=ss.get("speed", 2),
                                      format_func=lambda x: f"{x}x")
@@ -323,7 +331,11 @@ def replay_panel(rep: Replay) -> None:
         ss["playing"] = False
     pos = ss["pos"]
     st.progress(pos / max(1, len(rep.events)), text=f"replay: event {pos} of {len(rep.events)}")
-    show_all(rep.state, rep.events[:pos], rep.state.system, reveal=state_at(rep, pos))
+    shown = rep.events[:pos]
+    elapsed = (shown[-1].get("elapsed_s") or 0) if shown else 0.0
+    llm = rep.state.meta.get("llm", {})
+    show_all(rep.state, shown, rep.state.system, reveal=state_at(rep, pos), elapsed=elapsed,
+             model=ui.model_label(llm.get("provider", ""), llm.get("model", "")))
 
 
 def main() -> None:
@@ -331,7 +343,7 @@ def main() -> None:
     if args.replay:
         replay_page(load_replay(args.replay if Path(args.replay).is_absolute() else ROOT / args.replay))
     else:
-        st.set_page_config(page_title="ClinForma", layout="wide")
+        st.set_page_config(page_title="ClinForma", layout="wide", initial_sidebar_state="collapsed")
         live_page(args)
 
 

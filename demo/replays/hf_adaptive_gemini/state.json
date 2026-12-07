@@ -1,0 +1,1430 @@
+{
+ "run_id": "20261207-125806-adaptive-adhoc-r666286-f39e",
+ "system": "adaptive",
+ "request": "Predict 30-day readmission among adults with heart failure.",
+ "task_id": null,
+ "run_index": 666286,
+ "status": "done",
+ "stopped": "audit_pass",
+ "error": null,
+ "spec": {
+  "version": "1.0",
+  "request": "Predict 30-day readmission among adults with heart failure.",
+  "fields": {
+   "cohort.trigger": {
+    "key": "cohort.trigger",
+    "value": "Hospital admission (code prefix HOSPITAL_ADMISSION//)",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Index stay begins at hospital admission.",
+    "evidence": []
+   },
+   "cohort.sampling": {
+    "key": "cohort.sampling",
+    "value": "Include every qualifying admission for a patient as a separate prediction sample",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Should the model predict readmission after every qualifying hospital admission, or only the first admission per patient?",
+    "evidence": []
+   },
+   "timing.prediction_time": {
+    "key": "timing.prediction_time",
+    "value": "At hospital discharge of the index stay",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Readmission risk is predicted at discharge.",
+    "evidence": []
+   },
+   "timing.input_window": {
+    "key": "timing.input_window",
+    "value": "From start of patient record (null) to index stay discharge",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Standard EHR prediction uses all available history up to prediction time.",
+    "evidence": []
+   },
+   "timing.gap": {
+    "key": "timing.gap",
+    "value": "No gap between prediction time and target window",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Outcome monitoring begins immediately upon discharge.",
+    "evidence": []
+   },
+   "outcome.event": {
+    "key": "outcome.event",
+    "value": "Any hospital admission counts, including elective or planned admissions",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Which subsequent hospital admissions count as a readmission?",
+    "evidence": []
+   },
+   "outcome.window": {
+    "key": "outcome.window",
+    "value": "start: index_stay.end, end: start + 30d, start_inclusive: False, end_inclusive: True",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Request specifies 30 days.",
+    "evidence": []
+   },
+   "outcome.boundary": {
+    "key": "outcome.boundary",
+    "value": "End inclusive (an admission occurring exactly at start + 30d counts)",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Standard ACES convention includes events exactly at day 30.",
+    "evidence": []
+   },
+   "outcome.censoring": {
+    "key": "outcome.censoring",
+    "value": "Negative label if patient dies or record ends within 30 days without readmission",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Standard convention retains censored cases as negative unless specified.",
+    "evidence": []
+   },
+   "codes.heart_failure": {
+    "key": "codes.heart_failure",
+    "value": "Include hypertensive heart disease with heart failure codes (e.g., I11.0, I13.0, I13.2, 402.x1, 404.x1/3)",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "cardiology",
+    "decided_by": "user",
+    "rationale": "answer to: Should heart failure be defined strictly by primary heart failure diagnosis codes (ICD-9 428, ICD-10 I50), or should it also include combination codes for hypertensive heart disease with heart failure (e.g. ICD-10 I11.0, I13.0, I13.2)?",
+    "evidence": [
+     "DIAGNOSIS//ICD//9CM//4280 (Congestive heart failure, unspecified: 25 events, 13 patients)",
+     "DIAGNOSIS//ICD//10CM//I110 (Hypertensive heart disease with heart failure: 12 events, 4 patients)",
+     "DIAGNOSIS//ICD//10CM//I130 (Hypertensive heart and CKD with heart failure: 9 events, 4 patients)",
+     "DIAGNOSIS//ICD//10CM//I5032 (Chronic diastolic heart failure: 9 events, 4 patients)",
+     "DIAGNOSIS//ICD//10CM//I5023 (Acute on chronic systolic heart failure: 7 events, 5 patients)",
+     "DIAGNOSIS//ICD//10CM//I509 (Heart failure, unspecified: 5 events, 5 patients)"
+    ]
+   },
+   "cohort.inclusion.adult": {
+    "key": "cohort.inclusion.adult",
+    "value": "Age 18 or older at admission: no MEDS_BIRTH in [admission - 6570d, admission]",
+    "status": "confirmed",
+    "source": "request",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "The request explicitly restricts the cohort to adults.",
+    "evidence": []
+   },
+   "cohort.inclusion.heart_failure": {
+    "key": "cohort.inclusion.heart_failure",
+    "value": "Require heart failure diagnosed specifically on the index hospital stay",
+    "status": "confirmed",
+    "source": "user",
+    "owner": "planner",
+    "decided_by": "user",
+    "rationale": "answer to: Should the heart failure diagnosis be required on the index hospital stay itself, or does a documented history of heart failure from an earlier admission also qualify the index stay?",
+    "evidence": []
+   },
+   "cohort.exclusion.in_hospital_death": {
+    "key": "cohort.exclusion.in_hospital_death",
+    "value": "Index stay discharge disposition is not died (no HOSPITAL_DISCHARGE//DIED)",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Patients dying in the hospital cannot be readmitted post-discharge.",
+    "evidence": []
+   },
+   "cohort.exclusion.transfer": {
+    "key": "cohort.exclusion.transfer",
+    "value": "Retain transfers to acute care hospitals in cohort",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Default team convention keeps transfers unless excluded.",
+    "evidence": []
+   },
+   "cohort.exclusion.hospice": {
+    "key": "cohort.exclusion.hospice",
+    "value": "Retain hospice discharges in cohort",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Default team convention keeps hospice discharges unless excluded.",
+    "evidence": []
+   },
+   "cohort.exclusion.against_advice": {
+    "key": "cohort.exclusion.against_advice",
+    "value": "Retain against-medical-advice discharges in cohort",
+    "status": "confirmed",
+    "source": "default",
+    "owner": "planner",
+    "decided_by": "planner",
+    "rationale": "Default team convention keeps against-advice discharges unless excluded.",
+    "evidence": []
+   }
+  }
+ },
+ "questions": [
+  {
+   "draft": {
+    "key": "outcome.event",
+    "question": "Which subsequent hospital admissions count as a readmission?",
+    "alternatives": [
+     "Any hospital admission counts, including elective or planned admissions",
+     "Only urgent or unplanned admissions count (excluding elective admissions)"
+    ],
+    "patient": {
+     "note": "A patient with heart failure has an elective hospital admission scheduled 10 days after discharge.",
+     "events": [
+      {
+       "time": "1970-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-01-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-01-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I509",
+       "value": null
+      },
+      {
+       "time": "2020-01-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-01-15 08:00",
+       "code": "HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL",
+       "value": null
+      },
+      {
+       "time": "2020-01-18 10:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "positive",
+     "negative"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Any hospital admission counts, including elective or planned admissions"
+  },
+  {
+   "draft": {
+    "key": "codes.heart_failure",
+    "question": "Should heart failure be defined strictly by primary heart failure diagnosis codes (ICD-9 428, ICD-10 I50), or should it also include combination codes for hypertensive heart disease with heart failure (e.g. ICD-10 I11.0, I13.0, I13.2)?",
+    "alternatives": [
+     "Include hypertensive heart disease with heart failure codes (e.g., I11.0, I13.0, I13.2, 402.x1, 404.x1/3)",
+     "Restrict strictly to primary heart failure diagnosis codes (ICD-9 428 and ICD-10 I50)"
+    ],
+    "patient": {
+     "note": "A 65-year-old patient admitted and discharged with hypertensive heart disease with heart failure (I11.0) and no code in the I50 category.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//M",
+       "value": null
+      },
+      {
+       "time": "1955-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-05-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-05-05 14:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-05-05 14:00",
+       "code": "DIAGNOSIS//ICD//10CM//I110",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "cardiology",
+   "answer": "Include hypertensive heart disease with heart failure codes (e.g., I11.0, I13.0, I13.2, 402.x1, 404.x1/3)"
+  },
+  {
+   "draft": {
+    "key": "cohort.inclusion.heart_failure",
+    "question": "Should the heart failure diagnosis be required on the index hospital stay itself, or does a documented history of heart failure from an earlier admission also qualify the index stay?",
+    "alternatives": [
+     "Allow heart failure diagnosed either on the index stay or on any prior stay",
+     "Require heart failure diagnosed specifically on the index hospital stay"
+    ],
+    "patient": {
+     "note": "A patient with a documented heart failure diagnosis during a stay last year, admitted now for pneumonia without any heart failure code on the current stay.",
+     "events": [
+      {
+       "time": null,
+       "code": "GENDER//F",
+       "value": null
+      },
+      {
+       "time": "1950-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2019-01-01 08:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2019-01-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2019-01-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I509",
+       "value": null
+      },
+      {
+       "time": "2020-05-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-05-06 14:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-05-06 14:00",
+       "code": "DIAGNOSIS//ICD//10CM//J189",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "cardiology",
+   "answer": "Require heart failure diagnosed specifically on the index hospital stay"
+  },
+  {
+   "draft": {
+    "key": "cohort.sampling",
+    "question": "Should the model predict readmission after every qualifying hospital admission, or only the first admission per patient?",
+    "alternatives": [
+     "Include every qualifying admission for a patient as a separate prediction sample",
+     "Include only the patient's first qualifying admission"
+    ],
+    "patient": {
+     "note": "A patient has two separate heart failure admissions separated by several months, both followed by discharge home without readmission within 30 days.",
+     "events": [
+      {
+       "time": "1970-01-01 00:00",
+       "code": "MEDS_BIRTH",
+       "value": null
+      },
+      {
+       "time": "2020-01-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-01-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I509",
+       "value": null
+      },
+      {
+       "time": "2020-01-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      },
+      {
+       "time": "2020-06-01 10:00",
+       "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+       "value": null
+      },
+      {
+       "time": "2020-06-05 12:00",
+       "code": "DIAGNOSIS//ICD//10CM//I509",
+       "value": null
+      },
+      {
+       "time": "2020-06-05 12:00",
+       "code": "HOSPITAL_DISCHARGE//HOME",
+       "value": null
+      }
+     ]
+    },
+    "outcomes": [
+     "negative",
+     "excluded"
+    ]
+   },
+   "asked_by": "planner",
+   "answer": "Include every qualifying admission for a patient as a separate prediction sample"
+  }
+ ],
+ "rejected_questions": [],
+ "configs": [
+  {
+   "version": 1,
+   "yaml": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}\n  birth: {code: MEDS_BIRTH}\n  heart_failure: {code: {regex: \"^DIAGNOSIS//ICD//(9CM//(428|402[0-9]1|404[0-9][13])|10CM//(I50|I110|I130|I132))\"}}\ntrigger: admission\nwindows:\n  index_stay:\n    start: trigger\n    end: start -> discharge\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      died_in_hospital: (None, 0)\n      heart_failure: (1, None)\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  target:\n    start: index_stay.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: True\n    label: admission\n",
+   "by": "implementer",
+   "reason": "draft",
+   "demo": {
+    "ok": true,
+    "rows": 55,
+    "positive": 16,
+    "patients": 23,
+    "first_rows": []
+   },
+   "audit": {
+    "ok": true,
+    "error": null,
+    "n_patients": 9,
+    "n_passed": 9,
+    "results": [
+     {
+      "index": 0,
+      "subject_id": 9800001,
+      "probes": [
+       "outcome.event"
+      ],
+      "note": "Question 1 example patient: Elective readmission within 30 days counts as positive per the user's answer to outcome.event.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-01-05 12:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-01-05 12:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 1,
+      "subject_id": 9800002,
+      "probes": [
+       "codes.heart_failure"
+      ],
+      "note": "Question 2 example patient: Hypertensive heart disease code I110 qualifies for heart failure per user's answer, resulting in a negative prediction at discharge.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-05-05 14:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-05-05 14:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 2,
+      "subject_id": 9800003,
+      "probes": [
+       "cohort.inclusion.heart_failure"
+      ],
+      "note": "Question 3 example patient: Heart failure is required specifically on the index stay; the first stay had HF but had no outcome, while the second stay lacks HF so it is excluded, leaving only the first stay evaluated.",
+      "passed": true,
+      "expected": [
+       [
+        "2019-01-05 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2019-01-05 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 3,
+      "subject_id": 9800004,
+      "probes": [
+       "cohort.sampling"
+      ],
+      "note": "Question 4 example patient: All qualifying stays are included per user's answer to cohort.sampling, generating two predictions.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-01-05 12:00",
+        false
+       ],
+       [
+        "2020-06-05 12:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-01-05 12:00",
+        false
+       ],
+       [
+        "2020-06-05 12:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 4,
+      "subject_id": 9800005,
+      "probes": [
+       "outcome.boundary",
+       "outcome.window"
+      ],
+      "note": "Readmission occurs exactly 30 days after discharge (index_stay.end + 30d); end_inclusive: True marks it as positive.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-05 10:00",
+        true
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-05 10:00",
+        true
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 5,
+      "subject_id": 9800006,
+      "probes": [
+       "outcome.boundary",
+       "outcome.window"
+      ],
+      "note": "Readmission occurs exactly 30 days plus one minute after discharge; falling outside the window results in a negative label.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-05 10:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-05 10:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 6,
+      "subject_id": 9800007,
+      "probes": [
+       "cohort.exclusion.in_hospital_death"
+      ],
+      "note": "Patient dies in hospital at discharge of the index stay, so they are excluded per cohort.exclusion.in_hospital_death.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     },
+     {
+      "index": 7,
+      "subject_id": 9800008,
+      "probes": [
+       "outcome.censoring"
+      ],
+      "note": "Patient dies after discharge within the 30-day window without readmission, yielding a negative label per outcome.censoring default.",
+      "passed": true,
+      "expected": [
+       [
+        "2020-03-05 10:00",
+        false
+       ]
+      ],
+      "actual": [
+       [
+        "2020-03-05 10:00",
+        false
+       ]
+      ],
+      "diff": ""
+     },
+     {
+      "index": 8,
+      "subject_id": 9800009,
+      "probes": [
+       "cohort.inclusion.adult"
+      ],
+      "note": "Patient is under 18 years of age at admission and is excluded by cohort.inclusion.adult.",
+      "passed": true,
+      "expected": [],
+      "actual": [],
+      "diff": ""
+     }
+    ]
+   }
+  }
+ ],
+ "final_config": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}\n  birth: {code: MEDS_BIRTH}\n  heart_failure: {code: {regex: \"^DIAGNOSIS//ICD//(9CM//(428|402[0-9]1|404[0-9][13])|10CM//(I50|I110|I130|I132))\"}}\ntrigger: admission\nwindows:\n  index_stay:\n    start: trigger\n    end: start -> discharge\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      died_in_hospital: (None, 0)\n      heart_failure: (1, None)\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  target:\n    start: index_stay.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: True\n    label: admission\n",
+ "pre_audit_config": "predicates:\n  admission: {code: {regex: \"^HOSPITAL_ADMISSION//.*\"}}\n  discharge: {code: {regex: \"^HOSPITAL_DISCHARGE//.*\"}}\n  died_in_hospital: {code: HOSPITAL_DISCHARGE//DIED}\n  birth: {code: MEDS_BIRTH}\n  heart_failure: {code: {regex: \"^DIAGNOSIS//ICD//(9CM//(428|402[0-9]1|404[0-9][13])|10CM//(I50|I110|I130|I132))\"}}\ntrigger: admission\nwindows:\n  index_stay:\n    start: trigger\n    end: start -> discharge\n    start_inclusive: True\n    end_inclusive: True\n    index_timestamp: end\n    has:\n      died_in_hospital: (None, 0)\n      heart_failure: (1, None)\n  adult:\n    start: end - 6570d\n    end: trigger\n    start_inclusive: True\n    end_inclusive: True\n    has:\n      birth: (None, 0)\n  target:\n    start: index_stay.end\n    end: start + 30d\n    start_inclusive: False\n    end_inclusive: True\n    label: admission\n",
+ "audit_patients": [
+  {
+   "probes": [
+    "outcome.event"
+   ],
+   "note": "Question 1 example patient: Elective readmission within 30 days counts as positive per the user's answer to outcome.event.",
+   "events": [
+    {
+     "time": "1970-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-01-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-01-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-01-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-01-15 08:00",
+     "code": "HOSPITAL_ADMISSION//ELECTIVE//PHYSICIAN REFERRAL",
+     "value": null
+    },
+    {
+     "time": "2020-01-18 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-01-05 12:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "codes.heart_failure"
+   ],
+   "note": "Question 2 example patient: Hypertensive heart disease code I110 qualifies for heart failure per user's answer, resulting in a negative prediction at discharge.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//M",
+     "value": null
+    },
+    {
+     "time": "1955-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-05-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-05-05 14:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-05-05 14:00",
+     "code": "DIAGNOSIS//ICD//10CM//I110",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-05-05 14:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.inclusion.heart_failure"
+   ],
+   "note": "Question 3 example patient: Heart failure is required specifically on the index stay; the first stay had HF but had no outcome, while the second stay lacks HF so it is excluded, leaving only the first stay evaluated.",
+   "events": [
+    {
+     "time": null,
+     "code": "GENDER//F",
+     "value": null
+    },
+    {
+     "time": "1950-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2019-01-01 08:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2019-01-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2019-01-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-05-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-05-06 14:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-05-06 14:00",
+     "code": "DIAGNOSIS//ICD//10CM//J189",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2019-01-05 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.sampling"
+   ],
+   "note": "Question 4 example patient: All qualifying stays are included per user's answer to cohort.sampling, generating two predictions.",
+   "events": [
+    {
+     "time": "1970-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-01-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-01-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-01-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-06-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-06-05 12:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-06-05 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-01-05 12:00",
+     "label": false
+    },
+    {
+     "prediction_time": "2020-06-05 12:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary",
+    "outcome.window"
+   ],
+   "note": "Readmission occurs exactly 30 days after discharge (index_stay.end + 30d); end_inclusive: True marks it as positive.",
+   "events": [
+    {
+     "time": "1960-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-04-04 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-04-08 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-05 10:00",
+     "label": true
+    }
+   ]
+  },
+  {
+   "probes": [
+    "outcome.boundary",
+    "outcome.window"
+   ],
+   "note": "Readmission occurs exactly 30 days plus one minute after discharge; falling outside the window results in a negative label.",
+   "events": [
+    {
+     "time": "1960-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-04-04 10:01",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-04-08 12:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-05 10:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.exclusion.in_hospital_death"
+   ],
+   "note": "Patient dies in hospital at discharge of the index stay, so they are excluded per cohort.exclusion.in_hospital_death.",
+   "events": [
+    {
+     "time": "1960-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//DIED",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": []
+  },
+  {
+   "probes": [
+    "outcome.censoring"
+   ],
+   "note": "Patient dies after discharge within the 30-day window without readmission, yielding a negative label per outcome.censoring default.",
+   "events": [
+    {
+     "time": "1960-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    },
+    {
+     "time": "2020-03-15 00:00",
+     "code": "MEDS_DEATH",
+     "value": null
+    }
+   ],
+   "expected": [
+    {
+     "prediction_time": "2020-03-05 10:00",
+     "label": false
+    }
+   ]
+  },
+  {
+   "probes": [
+    "cohort.inclusion.adult"
+   ],
+   "note": "Patient is under 18 years of age at admission and is excluded by cohort.inclusion.adult.",
+   "events": [
+    {
+     "time": "2005-01-01 00:00",
+     "code": "MEDS_BIRTH",
+     "value": null
+    },
+    {
+     "time": "2020-03-01 10:00",
+     "code": "HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "DIAGNOSIS//ICD//10CM//I509",
+     "value": null
+    },
+    {
+     "time": "2020-03-05 10:00",
+     "code": "HOSPITAL_DISCHARGE//HOME",
+     "value": null
+    }
+   ],
+   "expected": []
+  }
+ ],
+ "audit_reports": [
+  {
+   "ok": true,
+   "error": null,
+   "n_patients": 9,
+   "n_passed": 9,
+   "results": [
+    {
+     "index": 0,
+     "subject_id": 9800001,
+     "probes": [
+      "outcome.event"
+     ],
+     "note": "Question 1 example patient: Elective readmission within 30 days counts as positive per the user's answer to outcome.event.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-01-05 12:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2020-01-05 12:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 1,
+     "subject_id": 9800002,
+     "probes": [
+      "codes.heart_failure"
+     ],
+     "note": "Question 2 example patient: Hypertensive heart disease code I110 qualifies for heart failure per user's answer, resulting in a negative prediction at discharge.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-05-05 14:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-05-05 14:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 2,
+     "subject_id": 9800003,
+     "probes": [
+      "cohort.inclusion.heart_failure"
+     ],
+     "note": "Question 3 example patient: Heart failure is required specifically on the index stay; the first stay had HF but had no outcome, while the second stay lacks HF so it is excluded, leaving only the first stay evaluated.",
+     "passed": true,
+     "expected": [
+      [
+       "2019-01-05 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2019-01-05 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 3,
+     "subject_id": 9800004,
+     "probes": [
+      "cohort.sampling"
+     ],
+     "note": "Question 4 example patient: All qualifying stays are included per user's answer to cohort.sampling, generating two predictions.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-01-05 12:00",
+       false
+      ],
+      [
+       "2020-06-05 12:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-01-05 12:00",
+       false
+      ],
+      [
+       "2020-06-05 12:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 4,
+     "subject_id": 9800005,
+     "probes": [
+      "outcome.boundary",
+      "outcome.window"
+     ],
+     "note": "Readmission occurs exactly 30 days after discharge (index_stay.end + 30d); end_inclusive: True marks it as positive.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-05 10:00",
+       true
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-05 10:00",
+       true
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 5,
+     "subject_id": 9800006,
+     "probes": [
+      "outcome.boundary",
+      "outcome.window"
+     ],
+     "note": "Readmission occurs exactly 30 days plus one minute after discharge; falling outside the window results in a negative label.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-05 10:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-05 10:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 6,
+     "subject_id": 9800007,
+     "probes": [
+      "cohort.exclusion.in_hospital_death"
+     ],
+     "note": "Patient dies in hospital at discharge of the index stay, so they are excluded per cohort.exclusion.in_hospital_death.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    },
+    {
+     "index": 7,
+     "subject_id": 9800008,
+     "probes": [
+      "outcome.censoring"
+     ],
+     "note": "Patient dies after discharge within the 30-day window without readmission, yielding a negative label per outcome.censoring default.",
+     "passed": true,
+     "expected": [
+      [
+       "2020-03-05 10:00",
+       false
+      ]
+     ],
+     "actual": [
+      [
+       "2020-03-05 10:00",
+       false
+      ]
+     ],
+     "diff": ""
+    },
+    {
+     "index": 8,
+     "subject_id": 9800009,
+     "probes": [
+      "cohort.inclusion.adult"
+     ],
+     "note": "Patient is under 18 years of age at admission and is excluded by cohort.inclusion.adult.",
+     "passed": true,
+     "expected": [],
+     "actual": [],
+     "diff": ""
+    }
+   ]
+  }
+ ],
+ "repair_rounds": 0,
+ "triage": {
+  "selected": [
+   {
+    "specialist": "cardiology",
+    "reason": "Defines diagnosis codes for heart failure cohort inclusion"
+   }
+  ],
+  "skipped": [
+   {
+    "specialist": "critical_care",
+    "reason": "Task does not involve ICU-specific admissions, devices, or critical care interventions"
+   },
+   {
+    "specialist": "lab",
+    "reason": "No laboratory test criteria or outcomes are specified"
+   },
+   {
+    "specialist": "nephrology",
+    "reason": "No kidney disease or dialysis concepts are specified in the request"
+   },
+   {
+    "specialist": "pharmacy",
+    "reason": "No medication exposures or pharmacy concepts are specified"
+   }
+  ],
+  "concepts": [
+   {
+    "name": "heart_failure",
+    "description": "ICD-9 and ICD-10 diagnosis codes defining heart failure",
+    "role": "inclusion",
+    "owner": "cardiology"
+   }
+  ],
+  "keys": [
+   {
+    "key": "cohort.trigger",
+    "settled": true,
+    "stated": "Hospital admission of index stay"
+   },
+   {
+    "key": "cohort.sampling",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.prediction_time",
+    "settled": true,
+    "stated": "Index hospital discharge"
+   },
+   {
+    "key": "timing.input_window",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "timing.gap",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.event",
+    "settled": true,
+    "stated": "Hospital readmission"
+   },
+   {
+    "key": "outcome.window",
+    "settled": true,
+    "stated": "Within 30 days of discharge"
+   },
+   {
+    "key": "outcome.boundary",
+    "settled": false,
+    "stated": ""
+   },
+   {
+    "key": "outcome.censoring",
+    "settled": false,
+    "stated": ""
+   }
+  ],
+  "called": [
+   "cardiology"
+  ],
+  "policy": "adaptive",
+  "outcome_kind": "readmission",
+  "predicts_at_discharge": true,
+  "lab_value_concepts": []
+ },
+ "nodes": [
+  {
+   "node": "triage",
+   "status": "done",
+   "summary": "open: cohort.sampling, timing.input_window, timing.gap, outcome.boundary, outcome.censoring; specialists called: cardiology",
+   "seconds": 5.47
+  },
+  {
+   "node": "proposals",
+   "status": "done",
+   "summary": "2 proposers, 17 fields, 8 candidate questions",
+   "seconds": 55.52
+  },
+  {
+   "node": "questions",
+   "status": "done",
+   "summary": "4 asked (0 left)",
+   "seconds": 313.97
+  },
+  {
+   "node": "resolve",
+   "status": "done",
+   "summary": "1 answered code sets turned into codes",
+   "seconds": 7.67
+  },
+  {
+   "node": "implement+audit",
+   "status": "done",
+   "summary": "config runs on the demo data; 9 audit patients",
+   "seconds": 34.41
+  }
+ ],
+ "usage": {
+  "token_cap": 600000,
+  "total": {
+   "input_tokens": 99750,
+   "output_tokens": 20668,
+   "calls": 13,
+   "seconds": 135.442,
+   "usd_list": 0.304635,
+   "usd_billed": 0.304635,
+   "tokens": 120418
+  },
+  "by_role": {
+   "auditor": {
+    "input_tokens": 20164,
+    "output_tokens": 5782,
+    "calls": 2,
+    "seconds": 34.402,
+    "usd_list": 0.073611,
+    "usd_billed": 0.073611,
+    "tokens": 25946
+   },
+   "implementer": {
+    "input_tokens": 7400,
+    "output_tokens": 718,
+    "calls": 1,
+    "seconds": 4.969,
+    "usd_list": 0.016485,
+    "usd_billed": 0.016485,
+    "tokens": 8118
+   },
+   "planner": {
+    "input_tokens": 29123,
+    "output_tokens": 9249,
+    "calls": 3,
+    "seconds": 55.507,
+    "usd_list": 0.113052,
+    "usd_billed": 0.113052,
+    "tokens": 38372
+   },
+   "specialist:cardiology": {
+    "input_tokens": 38806,
+    "output_tokens": 4364,
+    "calls": 6,
+    "seconds": 35.205,
+    "usd_list": 0.090939,
+    "usd_billed": 0.090939,
+    "tokens": 43170
+   },
+   "triage": {
+    "input_tokens": 4257,
+    "output_tokens": 555,
+    "calls": 1,
+    "seconds": 5.359,
+    "usd_list": 0.010548,
+    "usd_billed": 0.010548,
+    "tokens": 4812
+   }
+  }
+ },
+ "meta": {
+  "llm": {
+   "provider": "gemini",
+   "model": "gemini-3.8-flash",
+   "effort": "low",
+   "max_validation_retries": 2,
+   "run_index": 666286,
+   "cache": true,
+   "cache_scope": "adaptive",
+   "token_cap": 600000
+  },
+  "caps": {
+   "token_cap": 600000,
+   "max_questions": 4,
+   "max_repair_rounds": 3,
+   "max_tool_steps": 24
+  },
+  "tools_backend": "mcp",
+  "prompts": {
+   "team": "24c62506fd9d",
+   "triage": "d291dfa2fb94",
+   "planner": "e92979a0b9fb",
+   "specialist": "ed18f940b5e8",
+   "resolve": "0a1666d396db",
+   "implementer": "f963a885258b",
+   "implementer_fix": "af471308d8bc",
+   "auditor": "0bcaeaf50454",
+   "auditor_review": "623ba081076a",
+   "reviewer": "5f287a3c25e1",
+   "data_guide": "5ad291dd6cf6",
+   "aces_guide": "418f30a948ff",
+   "profiles/cardiology": "5aeaae0a3e4c",
+   "profiles/critical_care": "48e7b3b48b73",
+   "profiles/lab": "af7f2c8212e8",
+   "profiles/nephrology": "c517df8a3b62",
+   "profiles/pharmacy": "6f7ff8c7dd59"
+  },
+  "git_commit": "e96a308-dirty",
+  "started": "2026-12-07T12:58:06",
+  "run_dir": "demo/replays/hf_adaptive_gemini",
+  "resolved_codes": {
+   "codes.heart_failure": [
+    "^DIAGNOSIS//ICD//(9CM//(428|402[0-9]1|404[0-9][13])|10CM//(I50|I110|I130|I132))"
+   ]
+  },
+  "resolved_left_out": {
+   "codes.heart_failure": []
+  },
+  "resolve_tried": {
+   "codes.heart_failure": "Include hypertensive heart disease with heart failure codes (e.g., I11.0, I13.0, I13.2, 402.x1, 404.x1/3)"
+  },
+  "lint_shown": [],
+  "lint_reshown": []
+ },
+ "seconds": 417.0930314161815
+}

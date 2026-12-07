@@ -2,9 +2,11 @@
 
     python scripts/preflight.py              # everything, including one tiny live LLM call
     python scripts/preflight.py --no-llm     # offline checks only
+    python scripts/preflight.py --provider claude_code   # the live call on Claude instead of the demo's Gemini
 
 Checks Python and the pinned packages, the demo data and vocabulary, ACES on the heart-failure reference
-config, the MCP server and its three tools, the LLM provider and model (one tiny structured call), the
+config, the MCP server and its three tools, the demo's LLM provider and model (one tiny structured call; the
+demo runs on Gemini unless CLINFORMA_DEMO_PROVIDER says otherwise), the
 Streamlit app and the saved replay. Prints one line per check; exits 1 if any check fails.
 """
 
@@ -23,9 +25,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 PINS = {"es-aces": "0.8.2", "mcp": "2.3.0", "streamlit": "1.68.0"}
 HF_TASK = ROOT / "eval" / "tasks" / "dev" / "hf_readmission_30d"
-REPLAY = ROOT / "demo" / "replays" / "hf_adaptive_final"   # the fallback for the talk (the final code, Dec 5)
+REPLAY = ROOT / "demo" / "replays" / "hf_adaptive_gemini"  # the fallback for the talk (a Gemini run of the final code, Dec 7)
 
 results: list[tuple[str, bool, str]] = []
+PROVIDER = "gemini"  # the live call's provider; main() sets it to the demo's
 
 
 def check(name: str):
@@ -103,7 +106,7 @@ def c_llm():
     from clinforma.llm import Budget, LLMClient, LLMConfig
     from clinforma.trace import Trace
 
-    cfg = LLMConfig.from_env()
+    cfg = LLMConfig.from_env(provider=PROVIDER)
     if cfg.provider == "claude_code" and not shutil.which(cfg.claude_cli or "claude"):
         return False, f"claude CLI not found ({cfg.claude_cli})"
 
@@ -147,7 +150,13 @@ def c_git():
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--no-llm", action="store_true", help="skip the live LLM call")
+    ap.add_argument("--provider", choices=["gemini", "claude_code"], default=None,
+                    help="the provider of the live call (default: the demo's, CLINFORMA_DEMO_PROVIDER or gemini)")
     a = ap.parse_args()
+    global PROVIDER
+    from clinforma.demo_ui import demo_provider
+
+    PROVIDER = a.provider or demo_provider()
     c_python()
     c_packages()
     c_data()
