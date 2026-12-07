@@ -1,22 +1,38 @@
 {
   "v": 5,
+  "attachments": {},
+  "cover": "cover",
   "createdOnFiles": {
-    "v": 1,
-    "at": "2026-12-03T19:03:14Z"
+    "at": "2026-12-03T19:03:14Z",
+    "v": 1
   },
-  "lists": "css",
+  "designSystems": [],
+  "faces": {
+    "inter": {
+      "family": "Inter",
+      "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap"
+    },
+    "newsreader": {
+      "family": "Newsreader",
+      "href": "https://fonts.googleapis.com/css2?family=Newsreader:wght@400..700&display=swap"
+    }
+  },
   "format": {
-    "v": 1,
     "shared": [
       "project/deck.css"
-    ]
+    ],
+    "v": 1
   },
-  "title": "ClinForma: Dec 7 presentation",
-  "cover": "cover",
+  "lists": "css",
   "order": [
     "cover",
     "patients",
     "question",
+    "f01cdc5b",
+    "49059c5a",
+    "7471a5e6",
+    "be184f37",
+    "c514aa1b",
     "architecture",
     "evaluation",
     "correctness",
@@ -25,10 +41,6 @@
     "takeaways"
   ],
   "sections": {
-    "problem": {
-      "description": "Why a one-sentence request is not yet a prediction task, and the question and hypotheses we test.",
-      "start": "cover"
-    },
     "contributions": {
       "description": "How ClinForma turns a request into a tested ACES config, followed by the live demo.",
       "start": "architecture"
@@ -36,17 +48,11 @@
     "evaluation": {
       "description": "How we compared the three systems, what we found, and the limits of the results.",
       "start": "evaluation"
-    }
-  },
-  "faces": {
-    "newsreader": {
-      "family": "Newsreader",
-      "href": "https://fonts.googleapis.com/css2?family=Newsreader:wght@400..700&display=swap"
     },
-    "inter": {
-      "family": "Inter",
-      "href": "https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap"
+    "problem": {
+      "description": "Why a one-sentence request is not yet a prediction task, and the question and hypotheses we test.",
+      "start": "cover"
     }
   },
-  "designSystems": []
+  "title": "ClinForma: Dec 7 presentation"
 }

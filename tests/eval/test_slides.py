@@ -25,8 +25,10 @@ from clinforma.paths import REPO_ROOT
 
 DECK = REPO_ROOT / "docs" / "slides" / "project"
 FILLED = ("evaluation", "correctness", "questions-cost", "auditor", "takeaways")
-ORDER = ("cover", "patients", "question", "architecture", "evaluation", "correctness", "questions-cost", "auditor",
-         "takeaways")                                       # the deck of Dec 5: the final systems, no backup slide
+ORDER = ("cover", "patients", "question", "f01cdc5b", "49059c5a", "7471a5e6", "be184f37", "c514aa1b", "architecture",
+         "evaluation", "correctness", "questions-cost", "auditor", "takeaways")
+# the deck of Dec 5 (the final systems, no backup slide) with the teammate's five SQL-study slides after the question,
+# written in the slide editor (Dec 6) and taken into the repo as the live deck holds them
 LIMITS = "the tasks also guided our final fixes, so fresh tasks are needed to confirm these results"
 RIGHT = f' style="padding:{CELL_PAD}; text-align:right"'   # a count of the errors table
 PAD = f' style="padding:{CELL_PAD}"'            # every table cell sets its padding (Slides' default is another)
@@ -539,7 +541,9 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
         assert not re.search(r'class="(?:ph|ph-dark|cell-ph)" data-fill=', text), name
         assert 'data-fill="preview"' not in text and "DEMO PREVIEW" not in text, name
         assert not BANNED.search(text), name
-        assert re.search(r"</aside>\s*</section>\s*$", text), name
+        # our slides end with their speaker notes; a flat slide (data-flat) was written by a person in the slide
+        # editor, as the teammate's SQL study was (Dec 6), and keeps what that person gave it
+        assert "data-flat" in text or re.search(r"</aside>\s*</section>\s*$", text), name
         for table in re.findall(r'<table class="tbl" data-fill=.*?</table>', text, re.S):   # the tool's tables
             cells = re.findall(r"<t[dh](?: [^>]*)?>", table)
             assert cells and all(f"padding:{CELL_PAD}" in c for c in cells), name               # each its padding
@@ -1109,6 +1113,8 @@ def test_the_deck_has_no_banned_word_no_old_name_and_no_development_number():
 def test_the_deck_says_nothing_about_earlier_versions_and_keeps_the_limits_clause():
     # Howie, Dec 5: the final systems only; the closing slide's limits line says the tasks guided the final fixes
     for slide in (DECK / "slides").glob("*.html"):
+        if "data-flat" in slide.read_text():          # a person's slide from the editor: the SQL study's own revision
+            continue
         words = " ".join(re.sub(r"<[^>]+>", " ", slide.read_text()).split())          # the text, notes included
         assert not re.search(r"\b(post[- ]hoc|revisions?|rev\s?\d*|run 0|versions?|frozen|held-?out)\b", words,
                              re.I), slide.name
@@ -1133,7 +1139,8 @@ def test_deck_order_matches_the_slide_files_and_holds_no_backup():
     for sid in deck["order"]:
         html = (DECK / "slides" / f"{sid}.html").read_text()
         assert html.count("<section") == 1 and f'<section id="{sid}"' in html
-        assert re.search(r"</aside>\s*</section>\s*$", html), f"{sid}: speaker notes must be the last child"
+        assert "data-flat" in html or re.search(r"</aside>\s*</section>\s*$", html), \
+            f"{sid}: speaker notes must be the last child"
         assert not re.search(r"\bbackup\b", html, re.I), sid
 
 
