@@ -802,6 +802,16 @@ departs from earlier project documents.
   is descriptive, and its p-values decide nothing. Seen before this entry: the aggregate outputs of `confirm --interim`
   on the eight folders and the counts of right and wrong runs by task group.
 
+- Dec 6, about 20:45 (Howie's decision; supersedes the Dec 6, evening entry where they differ): the talk shows the
+  final systems with r6a (the adaptive graph's step A: a question about a code set that the usual definitions settle
+  is asked last; post hoc, with no held-out result of its own), from `results/eval/heldout-rev6a-full`, with no
+  version label. On the slides P is adaptive minus single +13 points (2 tasks differ, split 2-0, not testable), H1 0
+  points (no task differs), H2 not rejected (fixed p = 0.031, adaptive p = 0.094) and H3 0.87 of the tokens with
+  correctness 0 points (non-inferiority not shown). The correctness slide adds the view without the tasks that no run
+  got right (the previous entry), and its notes say that it was added after the results. Single and fixed replayed r4,
+  and so rev3, from the cache; the time of an adaptive run is at most the time of the run it replays plus its own
+  (`slides --seconds-from`). Main keeps r4 until after the talk. Seen before this entry: the same aggregate outputs.
+
 ## 17. Limits known in advance
 
 - Patient-grounded coverage is relative to one other answer per must-ask decision (§3).

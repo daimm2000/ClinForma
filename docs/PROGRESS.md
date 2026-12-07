@@ -22,6 +22,15 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 
 ## Next
 
+**Dec 6, about 20:45 (branch `adaptive-r6b`):** at Howie's request the deck shows r6a's numbers (Decisions, "Slides on
+r6a"): the four result slides (correctness, questions and cost, auditor, closing) went live as version
+`1796607732-4418` while the teammate was editing, and nothing of hers was overwritten; her edits are in the repo
+(`cf6eef6`). Howie: check the four slides in the viewer (values, charts, notes); ask the teammate to reload the page
+before she edits again; export the PDF or PPTX once she is done; rehearse with the new numbers (fixed and adaptive 10
+of 15, single 8; the Q&A prep in the closing slide's notes). Main and the demo stay on r4 until after the talk, then
+`adaptive-r6b` goes into main (Howie decides; the demo task asks no `codes.icu` question, so step A leaves the demo as
+it is). Open: the teammate's merge problem on GitHub (the exact error message is needed).
+
 **Dec 6, 19:50 (branch `adaptive-r6b`):** Howie's question on the three tasks that no system ever got right: they stay
 in the primary tables and get a post hoc view beside them (`unsolved.md`; Decisions, "The tasks that no arm got
 right"). Still waiting on Howie: whether the deck shows r6a's numbers, and whether r6a goes into main before or after
@@ -645,6 +654,30 @@ Answers to the M1 questions (sent Dec 3):
   plan §16 entry. A reference that Howie judges wrong goes through the reference check by Dec 9 (§13, S3), not through
   deletion. Seen: the aggregates above only (no task text, reference, per-run record or task id).
 
+- **Slides on r6a (2026-12-06, about 20:45; branch `adaptive-r6b`; for the four result slides it supersedes "Slides on
+  r4").** At Howie's request the deck shows r6a, the adaptive graph's last revision (post hoc), with no version label,
+  as the Dec 6, 11:40 entry did for r4. The values of the correctness, questions-and-cost, auditor and closing slides
+  come from `slides --into` on `results/eval/heldout-rev6a-full` with `--seconds-from results/eval/heldout-rev3-full`:
+  correct single 8, fixed 10, adaptive 10 of 15; P +13 points (split 2-0, not testable); H2 fixed +28 points (p =
+  0.031), adaptive +30 (p = 0.094), not rejected; H3 0.87 of the tokens with correctness 0 points, non-inferiority not
+  shown; H1 10 runs but wrong before and after the audit, none repaired, none of the 20 correct regressed; must-ask
+  answers received 62, 90 and 92%; $0.36, $0.36 and $0.34 a run. The hand-written sentences and notes that the new
+  numbers contradicted were rewritten, each replaced only where its old text occurs exactly once, so that an edit by
+  the teammate stops the change instead of being overwritten. Added: on the correctness slide one line, the post hoc
+  view without the three tasks no run ever got right (adaptive and fixed 10 of 12, single 8 of 12), with notes that
+  say it was added after the results and that on those tasks the multi-agent configs came closest on full MIMIC-IV
+  (median row Jaccard 0.999 and 0.995 against 0.956); in the closing slide's Q&A, adaptive's second rule, the single
+  agent without its self-check (7 of 15 before its first self-test, 8 after; fixed and adaptive 10 and 10 before the
+  audit), and the knowledge-matched single agent now one fewer than the adaptive graph. Left out at Howie's word: the
+  demo-data and hidden-patient measure (14, 12 and 8; the demo has only 100 patients) and the AI-use line the teammate
+  deleted. The time: an r6a adaptive run that changed made calls of its own and replayed the rest, so the slide gives
+  the median as an upper bound, "at most 91 s" (`75697e4`). Published: only those four files, in patch mode against
+  the version read; the first try was refused because the teammate had saved meanwhile (`1796607561-2ccb`, her edit of
+  the research-question slide); the four files were unchanged in her version (sha256), so the same four went over it,
+  live `1796607732-4418`. The repo's deck equals that version file for file (16 files, sha256): the teammate's five
+  SQL-study slides and her edits to the motivation and research-question slides in `cf6eef6`, with slide tests that
+  accept her flat slides; the four result slides in `ceeb458`. Main and the demo stay on r4 until after the talk.
+
 ## Gotchas
 
 - An LLM's yes/no judgment of whether a spec field keeps a qualifier of the request (r5's first check, `kept`) reads
@@ -729,6 +762,18 @@ Answers to the M1 questions (sent Dec 3):
   gitignored, so a fresh worktree fails every demo-data test with "Vocabulary not found". Link them from the main
   checkout, as `ClinForma-r5` does: `data/meds`, `data/raw`, `data/etl_demo.log` (to `../../ClinForma/data/...`)
   and `third_party` (to `../ClinForma/third_party`).
+
+- **The live deck is co-edited (Dec 6).** A save in the slide editor makes a new live version at once. `publish_files`
+  with an older `base_version` is refused (HTTP 409, with the live version) and publishes nothing: list the files
+  again, compare the sha256 of each file you send with the copy you edited from, and resend only those files, in patch
+  mode, with the new version; never send the whole deck. Ask the editor to reload the page after your save. The repo's
+  deck is a snapshot: before a commit that touches it, take the editor's changes in (read each changed file, check its
+  sha256).
+
+- **A partly replayed run has no time of its own for the calls it replays (Dec 6, r6a).** An r6a adaptive run that
+  changed made calls of its own and replayed the others, so its `seconds` cover its own calls only. `slides
+  --seconds-from` gives such a run the time of the run it replays plus its own and writes the median as "at most N s";
+  a run with calls of its own but no time, or a source run with fewer calls than were replayed, is refused.
 
 ## Spend (API-list-price equivalent)
 
