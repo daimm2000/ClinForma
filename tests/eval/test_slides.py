@@ -199,7 +199,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
                  "| acc.adaptive | 75% |", "| acc.adaptive.interval | 41–93% |",
                  "| use.tokens | 124k | (fill sheet only) |", "| use.usd | $0.12 | questions-cost | describe.json:",
                  "| use.seconds | 64 s | questions-cost | summary.json: adaptive seconds_p50 (first attempts; a run "
-                 "replayed from the cache takes the time of the run it replays, --seconds-from) |",
+                 "replayed from the cache takes the time of the run it replays, --seconds-from; one that also made "
+                 "calls of its own, at most that time plus its own) |",
                  "| tasks.counting | 8 tasks count | (fill sheet only) |"):
         assert line in md, line
     # H3 as plan §14 words it for the talk
@@ -469,11 +470,27 @@ def test_adaptive_runs_that_replay_another_batch_are_timed_by_its_runs(full, tmp
     short = [dict(r, calls=1) if (r["label"], r["task_id"]) == ("adaptive", "h01") else r for r in src]
     with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
         read_inputs(d, load_rows(d), None, heldout=True, seconds_from=(full.name, short))
-    mixed = [dict(r, calls_cached=r["calls"] - 1) if (r["label"], r["task_id"]) == ("adaptive", "h02") else r
-             for r in replay]                         # one call of its own: neither measured nor its source's time
+    # a run that left the replayed path part of the way (heldout-rev6a, Dec 6): it replayed 9 of the source run's
+    # calls and made 3 of its own in 20 s, so it takes at most the source run's time plus its own, 61 + 20 = 81 s
+    mixed = [dict(r, calls=12, calls_cached=9, calls_cached_cross_run=9, seconds=20.0)
+             if (r["label"], r["task_id"]) == ("adaptive", "h02") else r for r in replay]
     m = analysed(tmp_path / "heldout-rev8-full", mixed)
+    inp_m = read_inputs(m, load_rows(m), None, heldout=True, seconds_from=(full.name, src))
+    assert values(inp_m)["use.seconds"] == "at most 64 s"     # 60, 62 to 67 and 81 s: median 64.5, an upper bound
+    assert inp_m.seconds_bounded == 1 and values(inp)["use.seconds"] == "64 s" and inp.seconds_bounded == 0
+    assert ("1 makes fewer calls than the run it replays and takes at most that long. 1 of them also made calls of "
+            "their own: each takes at most the time of the run it replays plus its own, so the median is an upper "
+            "bound.") in inp_m.notes[-1]
+    untimed = [dict(r, seconds=None) if (r["label"], r["task_id"]) == ("adaptive", "h02") else r for r in mixed]
+    u = analysed(tmp_path / "heldout-rev7-full", untimed)     # calls of its own and no time of its own: refused
     with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
-        read_inputs(m, load_rows(m), None, heldout=True, seconds_from=(full.name, src))
+        read_inputs(u, load_rows(u), None, heldout=True, seconds_from=(full.name, src))
+    more = [dict(r, calls=10, calls_cached=9) if (r["label"], r["task_id"]) == ("adaptive", "h01") else r
+            for r in src]                             # the replayed path made fewer calls than the run replays
+    with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
+        read_inputs(m, load_rows(m), None, heldout=True,
+                    seconds_from=(full.name, [dict(r, calls=8) if (r["label"], r["task_id"]) == ("adaptive", "h02")
+                                              else r for r in src]))
     assert main([str(d), "--seconds-from", str(full)]) == 0
     printed = capsys.readouterr()
     assert "| use.seconds | 64 s |" in printed.out and "use.seconds: 8 of the adaptive runs" in printed.out

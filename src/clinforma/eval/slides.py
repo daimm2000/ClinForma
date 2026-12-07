@@ -160,7 +160,8 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "use.tokens": ((), f"{CONFIRM}: secondary.tokens, adaptive median"),
     "use.usd": (("questions-cost",), f"{DESCRIBE}: cost, adaptive usd_list mean"),
     "use.seconds": (("questions-cost",), f"{SUMMARY}: adaptive seconds_p50 (first attempts; a run replayed from "
-                                         "the cache takes the time of the run it replays, --seconds-from)"),
+                                         "the cache takes the time of the run it replays, --seconds-from; one "
+                                         "that also made calls of its own, at most that time plus its own)"),
     "table.claims": ((), f"{CONFIRM}: hypotheses, and unmatched_questions per system (H2)"),
     "table.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy"),
     "chart.correctness": (("correctness",), f"{CONFIRM}: secondary.accuracy, mean, low and high"),
@@ -289,6 +290,7 @@ class Inputs:
     warnings: list[str] = field(default_factory=list)   # printed to stderr; those of the inputs in the sheet too
     seconds_p50: float | None = None    # the adaptive graph's median time, when its runs are timed by another batch
     seconds_from: str | None = None     # that batch (``run_seconds``)
+    seconds_bounded: int = 0            # runs that also made calls of their own: the median is an upper bound
 
     def label(self, system: str) -> str:
         return self.conf["labels"].get(system, system)
@@ -312,40 +314,49 @@ def _first_runs(rows: list[dict], label: str) -> dict[str, dict]:
             and (r.get("run_index") or 0) == 0 and (r.get("attempt") or 1) == 1}
 
 
-def run_seconds(rows: list[dict], label: str, source: list[dict], source_name: str) -> tuple[float, int, int]:
+def run_seconds(rows: list[dict], label: str, source: list[dict],
+                source_name: str) -> tuple[float, int, int, int]:
     """The median time of ``label``'s first attempts of run 0, when some of them replay calls another run made.
 
     A run measured its own time when it replayed nothing that another run's calls got (``replays_another_run``).
     A run that did, and took every reply from the cache, takes the time of the same task's run in ``source``, the
     batch whose calls it replays: that run made every call itself and at least as many as the replay (a replay makes
-    the same calls or skips some, so it takes at most that long). Returns the median, the number of runs timed by
-    ``source`` and how many of those make fewer calls than their source run. SlidesError, by counts only (nothing
-    names a task), for a run that also made calls of its own (its time is neither measured nor its source's) or
-    whose task has no such run in ``source``."""
+    the same calls or skips some, so it takes at most that long). A run that replayed some of those calls and made
+    the others itself (a revision that leaves the replayed path part of the way, Dec 6) takes at most the source
+    run's time plus its own: its replayed calls are some of the source run's, and its own seconds timed the rest; the
+    median is then an upper bound. Returns the median, the number of runs timed by ``source``, how many of those
+    make fewer calls than their source run, and how many take the bound. SlidesError, by counts only (nothing names
+    a task), for a run whose task has no such run in ``source``, or that replays more calls than that run made."""
     src = _first_runs(source, label)
-    times, borrowed, fewer, unfit = [], 0, 0, 0
+    times, borrowed, fewer, bounded, unfit = [], 0, 0, 0, 0
     for task, r in _first_runs(rows, label).items():
         if not replays_another_run(r):
             times.append(r.get("seconds"))
             continue
         s = src.get(task)
+        n = r.get("calls")
+        cached = r.get("calls_cached") or 0
         if (s is None or replays_another_run(s) or s.get("seconds") is None
-                or not isinstance(r.get("calls"), int) or not isinstance(s.get("calls"), int)
-                or r["calls"] > s["calls"] or (r.get("calls_cached") or 0) < r["calls"]):
+                or not isinstance(n, int) or not isinstance(s.get("calls"), int) or min(cached, n) > s["calls"]
+                or (cached < n and r.get("seconds") is None)):
             unfit += 1
             continue
-        times.append(s["seconds"])
+        if cached < n:                           # calls of its own as well: at most the source's time plus its own
+            times.append(s["seconds"] + r["seconds"])
+            bounded += 1
+        else:
+            times.append(s["seconds"])
+            fewer += n < s["calls"]
         borrowed += 1
-        fewer += r["calls"] < s["calls"]
     if unfit:
         raise SlidesError(f"--seconds-from {source_name}: {unfit} of the {label} runs that replay calls another run "
-                          f"made cannot take a time from it: such a run must take every reply from the cache, and "
-                          f"{source_name} must hold a first attempt of run 0 of the same task that made every call "
-                          "itself, with a time and at least as many calls")
+                          f"made cannot take a time from it: {source_name} must hold a first attempt of run 0 of the "
+                          "same task that made every call itself, with a time and at least as many calls as the run "
+                          "replays, and a run that also made calls of its own must have its own time")
     p50 = _num(quantile(times, 0.5))
     if p50 is None:
         raise SlidesError(f"no {label} run of run 0 has a time")
-    return p50, borrowed, fewer
+    return p50, borrowed, fewer, bounded
 
 
 def _wrong(row: dict) -> bool:
@@ -567,13 +578,18 @@ def read_inputs(folder: str | Path, rows: list[dict], stamp: str | None, *, held
                               "run made, so their time is not measured: give --seconds-from with the batch whose "
                               "calls they replay")
         source = seconds_from[0]
-        seconds, borrowed, fewer = run_seconds(rows, ad, seconds_from[1], source)
+        seconds, borrowed, fewer, bounded = run_seconds(rows, ad, seconds_from[1], source)
         few = ("none makes fewer calls than the run it replays" if fewer == 0 else
                "1 makes fewer calls than the run it replays and takes at most that long" if fewer == 1 else
                f"{fewer} make fewer calls than the runs they replay and take at most that long")
+        own = ("" if bounded == 0 else
+               f" {bounded} of them also made calls of their own: each takes at most the time of the run it replays "
+               "plus its own, so the median is an upper bound.")
         notes.append(f"use.seconds: {borrowed} of the {ad} runs replay model calls that the runs of {source} made, "
-                     f"so each takes the measured time of the same task's run there; {few}.")
-    return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes, warnings, seconds, source)
+                     f"so each takes the measured time of the same task's run there; {few}.{own}")
+    else:
+        bounded = 0
+    return Inputs(folder, conf, desc, summary, errors, stamp, dev, notes, warnings, seconds, source, bounded)
 
 
 # -- what the talk says about each claim ----------------------------------------------------------------------
@@ -1137,7 +1153,8 @@ def values(inp: Inputs) -> dict[str, str]:
     v["use.usd"] = _usd(desc.get("cost", {}).get(ad))
     sec_p50 = (inp.seconds_p50 if inp.seconds_from else
                _num((inp.summary.get("systems", {}).get(ad) or {}).get("seconds_p50")))
-    v["use.seconds"] = "n/a" if sec_p50 is None else f"{sec_p50:.0f} s"
+    at_most = "at most " if inp.seconds_from and inp.seconds_bounded else ""   # the bound of ``run_seconds``
+    v["use.seconds"] = "n/a" if sec_p50 is None else f"{at_most}{sec_p50:.0f} s"
     return v
 
 

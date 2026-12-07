@@ -105,7 +105,7 @@ defines this table (`KEYS`, `TREND_KEYS`), and a test checks that this file give
 | `acc.adaptive.interval` | (fill sheet only) | confirm_interim.json: secondary.accuracy, adaptive low and high |
 | `use.tokens` | (fill sheet only) | confirm_interim.json: secondary.tokens, adaptive median |
 | `use.usd` | questions-cost | describe.json: cost, adaptive usd_list mean |
-| `use.seconds` | questions-cost | summary.json: adaptive seconds_p50 (first attempts; a run replayed from the cache takes the time of the run it replays, --seconds-from) |
+| `use.seconds` | questions-cost | summary.json: adaptive seconds_p50 (first attempts; a run replayed from the cache takes the time of the run it replays, --seconds-from; one that also made calls of its own, at most that time plus its own) |
 | `table.claims` | (fill sheet only) | confirm_interim.json: hypotheses, and unmatched_questions per system (H2) |
 | `table.correctness` | correctness | confirm_interim.json: secondary.accuracy |
 | `chart.correctness` | correctness | confirm_interim.json: secondary.accuracy, mean, low and high |
