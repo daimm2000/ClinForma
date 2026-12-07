@@ -38,10 +38,10 @@ replay; it has a failed audit round and its repair.
 Keep the live app in the front browser tab and the replay in a second tab. Close other apps; turn off
 notifications.
 
-## The script (3:30 live, inside a 4-minute block after slide 4)
+## The script (3:30 live, after slide 9, System Overview: 0:15 to switch, 3:30 live, 0:15 back)
 
 The request is preloaded: "Predict 30-day readmission among adults with heart failure." The system is
-`adaptive` (sidebar) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:04. Model time
+`adaptive` (sidebar) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:05:45. Model time
 is about 75 s on the r3 code (the Dec 5 check run: 8 calls, 75 s); the run waits at each question until you
 click, so the human answers add about a minute. Phase times below come from that run (`hf_adaptive_final`).
 
@@ -73,12 +73,12 @@ click, so the human answers add about a minute. Phase times below come from that
   round that passed. Result: samples, positives, prevalence, calls, tokens and time.
 - **2:40–3:30, walkthrough.** Scroll back to one question card and to the spec's "decided by" column. Close
   with "one request, four questions, a little over a minute of model time, and a config tested on synthetic
-  boundary patients". If round 1 passed, say: "All the audit patients passed the first time." (Slide 8 says
-  plainly that on the held-out tasks the audit repaired no run; do not claim more.) Never quote the replay's
+  boundary patients". If round 1 passed, say: "All the audit patients passed the first time." (Slide 13 says
+  plainly that on the evaluation tasks the audit caught none of the wrong multi-agent runs; do not claim more.) Never quote the replay's
   numbers during a live run.
 
-**Time box.** If no audit round is on screen by 3:06:50, switch to the replay, press **Show all**, narrate
-sections 5 and 6 in 30 s, and be back on the slides by 3:07:50.
+**Time box.** If no audit round is on screen by 3:08:35, switch to the replay, press **Show all**, narrate
+sections 5 and 6 in 30 s, and be back on the slides by 3:09:25.
 
 **Only if the 2:35 pm check run took over 2 minutes of model time:** press **Run** at about 2:59 during
 setup and let it wait at the first question, then start the demo at section 1 and say that the run was
