@@ -46,8 +46,8 @@ def test_replay_is_labelled_and_shows_every_panel(replay_dir, monkeypatch):
     next(b for b in at.button if b.label == "Show all").click().run()
     assert not at.exception, at.exception
     heads = [s.value for s in at.subheader]
-    for h in ("1 · Triage", "2 · Questions for you", "3 · Task spec: who decided what", "4 · ACES config",
-              "5 · Audit on synthetic boundary patients", "6 · Result"):
+    for h in ("1 Triage", "2 Questions for you", "3 Task spec: who decided what", "4 ACES config",
+              "5 Audit on synthetic boundary patients", "6 Result"):
         assert h in heads, heads
     assert any("Round 1: " in e.label for e in at.expander) and any("Round 2: " in e.label for e in at.expander)
     next(b for b in at.button if b.label == "Step")  # the step control exists
@@ -80,10 +80,10 @@ def test_live_heart_failure_example_end_to_end(monkeypatch):
             first[0].click().run()
             answered += 1
             continue
-        if any(s.value == "6 · Result" for s in at.subheader):
+        if any(s.value == "6 Result" for s in at.subheader):
             break
     heads = [s.value for s in at.subheader]
-    assert "6 · Result" in heads and "5 · Audit on synthetic boundary patients" in heads, heads
+    assert "6 Result" in heads and "5 Audit on synthetic boundary patients" in heads, heads
     run = at.session_state["run"]
     assert run.state.status == "done" and run.state.final_config and answered == len(run.state.questions)
     print(f"\nlive demo run: {run.run_dir} stopped {run.state.stopped}, {answered} questions, "

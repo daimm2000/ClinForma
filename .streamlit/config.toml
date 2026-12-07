@@ -1,0 +1,3 @@
+[theme]
+# The demo's accent (src/clinforma/demo_ui.py): sliders, checkboxes and focus rings.
+primaryColor = "#0B69A3"

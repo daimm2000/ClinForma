@@ -16,7 +16,7 @@ def test_labels():
 
 def test_short_code():
     assert ui.short_code("HOSPITAL_ADMISSION//EW EMER.//EMERGENCY ROOM", None) == "Admission"
-    assert ui.short_code("HOSPITAL_DISCHARGE//HOME", None) == "Discharge · Home"
+    assert ui.short_code("HOSPITAL_DISCHARGE//HOME", None) == "Discharge (Home)"
     assert ui.short_code("DIAGNOSIS//ICD//10CM//I5023", None) == "Dx I5023 (ICD-10CM)"
     assert ui.short_code("MEDS_DEATH", None) == "Death"
     assert ui.short_code("GENDER//F", None) == "Female"
@@ -45,7 +45,7 @@ def test_timeline_marks_exact_day_gaps():
     svg = ui.timeline_svg(ev)
     assert svg.count("<circle") == 3  # one marker per timestamp; the static code is a chip
     assert "Female" in svg
-    assert _chip_fill(svg, "+30 d") == "#8C1D40"  # an exact number of days: the boundary case, accented
+    assert _chip_fill(svg, "+30 d") == "#B86E00"  # an exact number of days: the boundary case, accented
     assert _chip_fill(svg, "+4 d 2 h") == "#fff"
     long = ui.timeline_svg([{"time": "1970-01-01T00:00:00", "code": "MEDS_BIRTH"},
                             {"time": "2020-01-01T00:00:00", "code": "HOSPITAL_ADMISSION//X"}])
@@ -120,3 +120,12 @@ def test_agent_time_split():
     assert ">0:40<" in ui.result_html(None, {"llm calls": 6, "tokens": 42000, "seconds": 70}, 30)
     stats = ui.stats_html(ev, 70, 4)
     assert "1/4" in stats and "9/9" in stats and "42.0k" in stats
+
+
+def test_agent_clock():
+    src = _events()
+    ev = ui.agent_clock(src)
+    assert [e["elapsed_s"] for e in ev if e["kind"] in ("question", "answer")] == [20, 20]  # the answer arrives at once
+    assert ev[-1]["elapsed_s"] == 40  # 70 s recorded, 30 of them waiting for the answer
+    assert src[-1]["elapsed_s"] == 70  # the recorded events are not changed
+    assert ui.agent_clock([]) == []
