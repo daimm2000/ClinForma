@@ -22,12 +22,12 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 
 ## Next
 
-**Dec 6, 20:30 (branch `adaptive-r6b`):** Howie's question on the three tasks that no system ever got right: they stay
+**Dec 6, 19:50 (branch `adaptive-r6b`):** Howie's question on the three tasks that no system ever got right: they stay
 in the primary tables and get a post hoc view beside them (`unsolved.md`; Decisions, "The tasks that no arm got
 right"). Still waiting on Howie: whether the deck shows r6a's numbers, and whether r6a goes into main before or after
 the talk.
 
-**Dec 6, 19:45 (branch `adaptive-r6b`, worktree `ClinForma-r6b`):** adaptive r6 (two lessons from the teammate's
+**Dec 6, 18:20 (branch `adaptive-r6b`, worktree `ClinForma-r6b`):** adaptive r6 (two lessons from the teammate's
 SQL multi-agent workflow) scored on full MIMIC-IV, post hoc: step A (a code set that the usual definitions settle
 is asked last) gives adaptive 10/15 against r4's 9 (fixed 10, single 8; paired with fixed 1-1, with single 2-0);
 step B (two quote-bound config reviewers and a judged revision) adds nothing (10/15) and is switched off
@@ -553,7 +553,7 @@ Answers to the M1 questions (sent Dec 3):
   the code path only, fixed in `800b3f0`, then rescored.
 
 - **Adaptive r6: two lessons from the teammate's SQL multi-agent workflow, run on the held-out set directly
-  (2026-12-06, about 18:00-19:30; branch `adaptive-r6b`: step A `18ac503`, step B `a90c382`; main, the demo and
+  (2026-12-06, about 17:35-18:20; branch `adaptive-r6b`: step A `18ac503`, step B `a90c382`; main, the demo and
   the slides unchanged until after the talk).** Howie (Dec 6, evening): r5 did not improve the result, which he
   does not accept; find a way to improve it, learn the essence of the teammate's pushed code (`SQL_multiagent/` on
   origin/main, v0.7.4, the SCARE SQL-correction workflow, arms B0-B3) without copying it, and run experiments on the
@@ -616,7 +616,7 @@ Answers to the M1 questions (sent Dec 3):
   statuses changed, the review's counts by lens, source, verdict and decision, and the gate's verdict); no per-run
   table, task text, quote, answer, config or reference.
 
-- **The tasks that no arm got right: kept, and analysed apart (post hoc; 2026-12-06, about 20:30; branch
+- **The tasks that no arm got right: kept, and analysed apart (post hoc; 2026-12-06, about 19:50; branch
   `adaptive-r6b`).** Howie suggested deleting the held-out tasks that no system had ever got right, or analysing them
   apart, since they cannot tell the systems apart. Three tasks qualify: no row of the eight versions (run 0 to r6b) or
   of the two ablation arms (single-notes, single-aligned) got them right; all three are among the four flagged on Dec 5

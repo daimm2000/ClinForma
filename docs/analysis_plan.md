@@ -793,7 +793,7 @@ departs from earlier project documents.
   rev3's measured runs, whose calls r4's runs replay (`slides --seconds-from`); the batch tables now leave runs
   that replay another run's calls out of their time columns. Seen before this entry: the same aggregate outputs.
 
-- Dec 6, about 20:30, after the eight versions (run 0 to r6b) and the two ablation arms had been scored on the full
+- Dec 6, about 19:50, after the eight versions (run 0 to r6b) and the two ablation arms had been scored on the full
   data (Howie's suggestion: delete the tasks that no system has got right, or analyse them apart): no task is removed
   (§13). Beside the tables on every task the report gives a post hoc view without the tasks that no row of those ten
   folders got right (three tasks), and a profile of the runs on them (`python -m clinforma.eval.unsolved`, aggregates
