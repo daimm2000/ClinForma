@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end of every milestone
 **The plan for Dec 4 to Dec 15 is `docs/ROADMAP.md`** (decisions in force, critical path, work packages W1 to W14, review gates, risks); read it after this file.
 Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-07, 11:20)
+## Status (2026-12-07, 13:25)
 
 | Milestone | State |
 |---|---|
@@ -33,6 +33,10 @@ were sent, and her five files in the repo stay the Dec 6 copies until her last e
 **About 11:20:** Howie confirmed a human review of the 15 tasks; slide 9 now says they were written by a separate
 Claude session "and reviewed by hand before any system ran on them" (Decisions, Dec 7, about 11:20). Live version
 `1796660343-221d`.
+**About 13:25 (main, commit `aab5af2`):** the demo has a new page and runs on Gemini 3.8 Flash by default (Decisions,
+"Demo on Gemini and a new demo page"). Preflight passes 9/9 on Gemini; one live run through the page passed all 9
+audit patients in round 1 and is the new fallback replay `demo/replays/hf_adaptive_gemini`. The runbook on main
+(`docs/demo_runbook.md`) has the new script. Howie rehearses once before 2:30.
 
 **Dec 6, 23:20 (branch `adaptive-r6b`):** Howie found the counts of the task grid (slide 11) drawn over its circles in
 the viewer, and the closing slide's line on the auditor odd. Both fixed and checked in the viewer itself (Decisions,
@@ -799,6 +803,21 @@ Answers to the M1 questions (sent Dec 3):
     the render (two lines, nothing over) and the viewer; only `evaluation.html` was sent, over the teammate's save
     `1796658855-ea05`, which had left our files as they were. 701 spoken words.
 
+- **Demo on Gemini and a new demo page (Dec 7, about 13:25; Howie: the page looked dated, the wait for the agents
+  was long, and the demo should not draw on the Claude subscription).** On main (`aab5af2`, branch `demo-polish`
+  fast-forwarded): (1) The demo's model is chosen in the sidebar; the default is Gemini 3.8 Flash on Vertex AI
+  (thinking low), billed to the education credit, and Claude Sonnet 5.5 through the Claude CLI is one click away
+  (`--provider`, `CLINFORMA_DEMO_PROVIDER`; preflight takes `--provider` too). The evaluation stays on Claude Sonnet
+  5.5, and the runbook has Howie say so once. (2) The waiting is shown, not hidden: a map of the agents lights the
+  one at work and strikes out the specialists triage skipped, a feed lists each model and tool call, a card explains
+  the step, and counters run; the pending question sits under the map with its example patient on a timeline
+  (exact gaps; whole-day gaps in red). (3) The finished run's time is split into agent time and the wait for the
+  answers. The HTML builders are in `src/clinforma/demo_ui.py` (tests `tests/test_demo_ui.py`). Four Gemini runs of
+  the heart-failure request on Dec 7: three passed the audit (two in round 1, one in round 2 after the auditor corrected two of its
+  expected rows), one stopped at the repair cap; agent time 43 to 104 s, against about 75 s of model time for the Claude replay of Dec 5 and
+  224 s for Howie's Claude run with his answers. The run through the page is the fallback replay (not scored
+  against a reference); `hf_adaptive_final` (Claude) stays.
+
 ## Gotchas
 
 - An LLM's yes/no judgment of whether a spec field keeps a qualifier of the request (r5's first check, `kept`) reads
@@ -937,3 +956,4 @@ Answers to the M1 questions (sent Dec 3):
 | Adaptive r5 (Dec 6) | 8.37 (CLI, not billed) | 10 live development runs outside any batch: 31 fresh calls, 375k tokens, $1.45; dev-r5: 74 calls, 915k tokens, $2.82; dev-r5b: 9 calls, 137k tokens, $0.42; heldout-rev5: 68 calls, 991k tokens, $3.68; single and fixed replayed from the cache (no call); C2B2 jobs 1980554/1980555, 1980580/1980581, 1980606/1980607 |
 | r5 review of the dev failures (Dec 6) | 0 billed | one workflow: 7 Opus analysts and 1 Fable decision (about 2.3M tokens, subscription) |
 | Adaptive r6 (Dec 6) | 1.72 (CLI, not billed) | no development run; heldout-rev6a: adaptive 17 fresh calls, 243k tokens, $0.75; heldout-rev6b: adaptive 31 calls, 530k tokens, $0.97; single and fixed replayed from the cache (no call); C2B2 jobs 1980634/1980635 and 1980653/1980654 |
+| Demo on Gemini (Dec 7) | about 0.96 billed (Gemini) | four live heart-failure runs (three from the CLI, one through the page) and the preflight calls; the ledger `.cache/spend.json` reads 9.79 in all, against a $15 budget |
