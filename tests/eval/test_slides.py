@@ -940,8 +940,9 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
     assert ('one run each: <span data-fill="find.confirmed">one of our four hypotheses statistically confirmed</span>; '
             + LIMITS + ".</p>") in " ".join(take.split())
     assert "<b>Next:</b>" not in take
-    assert ('<span data-fill="tasks.total">8</span> tasks, written by a separate Claude session before any system ran '
-            'on them; Gemini wrote each reference a second time as a check.') in ev      # Howie, Dec 7: where they come from
+    assert ('<span data-fill="tasks.total">8</span> tasks, written by a separate Claude session and reviewed by hand '
+            'before any system ran on them; Gemini wrote each reference a second time as a check.') in ev  # Howie, Dec 7
+    assert 'and they were reviewed by hand before any system ran on them. Gemini also wrote every reference' in ev
     assert '<span data-fill="tasks.total">8</span> tasks, one run each' in take
     # a hyphenated word is not broken at its hyphen (a sentence at 38 px must not end a line on "must-")
     assert "must-" + WORD_JOINER + "ask answers" in first["questions-cost.html"]

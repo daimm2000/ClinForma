@@ -33,7 +33,7 @@ on correctness 43 times in 45.
 **Estimand.** For each system: the expected share of correct runs on a task, averaged over the tasks that
 this authoring procedure produces (five task types, three variants each, written against the public
 MIMIC-IV demo vocabulary by one authoring model that follows `docs/task_authoring.md`, reviewed before the
-freeze by three independent reviewer agents of that model in fresh contexts; no person read them). The held-out tasks are treated as a sample of such tasks.
+freeze by three independent reviewer agents of that model in fresh contexts and by hand; §16, Dec 7). The held-out tasks are treated as a sample of such tasks.
 
 **Scope.** Every result is conditional on one model (`claude-sonnet-5-5`, effort low), one rule-based
 simulated user, the shared caps (600,000 tokens, 4 questions, 3 repair rounds) and this data. Nothing is
@@ -830,6 +830,11 @@ departs from earlier project documents.
   in those places: the questions under an unmatched key that §14 puts beside H2, the runs before and after the
   audit, the time of a run, and the view without the three tasks that no run got right (the Dec 6, 19:50 entry).
   Seen before this entry: the same aggregate outputs.
+
+- Dec 7, about 11:20, a correction of the record (Howie): asked whether he had reviewed the 15 tasks himself before
+  the freeze, Howie answered that the tasks had been reviewed by hand. The Dec 4 entry above ("Howie did not read the
+  held-out tasks") and §1 ("no person read them") had recorded otherwise; §1 now says "and by hand". No rule,
+  analysis or result changes.
 
 ## 17. Limits known in advance
 

@@ -20,8 +20,8 @@ the fill tool from one folder, `results/eval/heldout-rev6a-full`, as aggregates 
 other folder and nothing about earlier versions of the systems (Howie's decision, Dec 5): no first run, no
 revisions, no trend, no backup slides. The closing slide's limits line keeps the clause "the tasks guided our final
 fixes", and the Evaluation Setup slide says where the 15 tasks come from (Howie, Dec 7: a separate Claude session wrote
-them before any system ran on them; Gemini wrote each reference a second time as a check); nothing else on the slides
-is about process.
+them and they were reviewed by hand before any system ran on them; Gemini wrote each reference a second time as a
+check); nothing else on the slides is about process.
 
 **The result slides say less (Howie, Dec 6 and 7).** Each of the three result slides holds one sentence at 38 px, one
 chart across the slide with its values written at the marks, and at most one line under it:
@@ -83,7 +83,7 @@ this deck.)
 
 ## Order and timing (Mon Dec 7, 3:00–3:15 pm, Chen Wang's session)
 
-15 minutes for talk and demo together. Our nine slides are 695 spoken words (Dec 7), about 5:20 at 130 words a
+15 minutes for talk and demo together. Our nine slides are 701 spoken words (Dec 7), about 5:25 at 130 words a
 minute; the table gives them 6:05 with pauses. That leaves 3:00 for the SQL study, 4:00 for the demo block (3:30 live plus
 switching) and 1:55 for questions.
 
@@ -215,7 +215,7 @@ The closing slide's notes keep short answers (Dec 7). The full ones, from the no
 
 - Model? claude-sonnet-5-5 at low effort for every agent.
 
-Where do the tasks come from? A separate Claude Code session wrote them in its own workspace, which development sessions never open, before any system ran on them: per task a request, a hidden definition, the decisions that must be asked, a reference config written by a fresh subagent from the definition alone, and hidden test patients whose expected labels were written without the reference. Gemini wrote every reference a second time; each difference was settled against the definition and recorded. Three fresh reviewer agents checked the requests, the references and the hidden patients, and the set was fixed before the first run (PROGRESS, Dec 3–4). No person read the tasks before the runs.
+Where do the tasks come from? A separate Claude Code session wrote them in its own workspace, which development sessions never open, before any system ran on them: per task a request, a hidden definition, the decisions that must be asked, a reference config written by a fresh subagent from the definition alone, and hidden test patients whose expected labels were written without the reference. Gemini wrote every reference a second time; each difference was settled against the definition and recorded. Three fresh reviewer agents checked the requests, the references and the hidden patients, the tasks were also reviewed by hand, and the set was fixed before the first run (PROGRESS, Dec 3–4; the review by hand: Howie, Dec 7).
 
 ## Before the slot
 

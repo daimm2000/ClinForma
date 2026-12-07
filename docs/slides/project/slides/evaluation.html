@@ -20,8 +20,8 @@
 </div>
 <div class="spacer"></div>
 <h3 class="find">A run is correct only if every row is right on both.</h3>
-<p class="text"><span data-fill="tasks.total">15</span> tasks, written by a separate Claude session before any system ran on them; Gemini wrote each reference a second time as a check. Each system ran each task once, with a simulated user.</p>
+<p class="text"><span data-fill="tasks.total">15</span> tasks, written by a separate Claude session and reviewed by hand before any system ran on them; Gemini wrote each reference a second time as a check. Each system ran each task once, with a simulated user.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>The single agent is the baseline: one agent does every step and checks its own config. The fixed workflow calls all five specialists every time. The adaptive graph, the one from the demo, lets triage pick. All three get the same model, tools and caps. The agents see only 100 demo patients. We score each config on full MIMIC-IV and on hidden boundary patients like Patient A, and one wrong row makes a run wrong. A separate Claude session wrote the fifteen tasks before any system ran on them, and Gemini wrote every reference a second time as a check. Each system ran each task once, with a simulated user answering its questions.</aside>
+<aside>The single agent is the baseline: one agent does every step and checks its own config. The fixed workflow calls all five specialists every time. The adaptive graph, the one from the demo, lets triage pick. All three get the same model, tools and caps. The agents see only 100 demo patients. We score each config on full MIMIC-IV and on hidden boundary patients like Patient A, and one wrong row makes a run wrong. A separate Claude session wrote the fifteen tasks, and they were reviewed by hand before any system ran on them. Gemini also wrote every reference a second time as a check. Each system ran each task once, with a simulated user answering its questions.</aside>
 </section>
