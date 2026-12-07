@@ -156,8 +156,8 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
                                     f"on the full data; {DESCRIBE}: gate, wrong_final (the runs that find.auditor, "
                                     "the sentence before it, names)"),
     "find.auditor": (("auditor",), f"{DESCRIBE}: gate of fixed and adaptive: repaired of the runs wrong before, "
-                                   "regressed, wrong_final_passed of wrong_final"),
-    "find.left": (("takeaways",), f"{DESCRIBE}: gate of fixed and adaptive, as find.auditor; {ERRORS}: the wrong runs "
+                                   "regressed of right_before, wrong_final_passed of wrong_final"),
+    "find.left": ((), f"{DESCRIBE}: gate of fixed and adaptive, as find.auditor; {ERRORS}: the wrong runs "
                                   "of fixed and adaptive, and those that differ only on the full data (\"most\" when "
                                   "more than half)"),
     "find.answer": (("takeaways",), f"{CONFIRM}: n_tasks; secondary.accuracy, correct; secondary.tokens, median; "
@@ -1382,10 +1382,12 @@ def find_auditor(inp: Inputs) -> str:
         return f"No {MULTI} run was wrong before the audit or after it."
     if _audit_changed_nothing(g):
         caught = wb - g["wrong_final_passed"]          # wrong runs whose final config failed a test patient
-        if not caught:
-            return f"The auditor’s test patients caught none of the {_word(wb)} wrong {MULTI} runs."
-        return (f"The auditor’s test patients caught {_word(caught)} of the {_word(wb)} wrong {MULTI} runs, and it "
-                "repaired none of them.")
+        what = (f"caught none of the {_word(wb)} wrong {{}}" if not caught else
+                f"caught {_word(caught)} of the {_word(wb)} wrong {{}}, but it repaired none of them")
+        if not g["right_before"]:
+            return "The auditor’s test patients " + what.format(f"{MULTI} runs") + "."
+        return (f"The auditor broke none of the {_word(g['right_before'])} correct {MULTI} runs, and its test "
+                "patients " + what.format("ones") + ".")
     passed = (f"; {g['wrong_final_passed']} of the {known} wrong final configs passed every test patient it wrote"
               if known else "")
     return (f"The auditor repaired {g['repaired']} of the {wb} {MULTI} runs that were wrong before it and broke "

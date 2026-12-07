@@ -26,8 +26,8 @@ chart across the slide with its values written at the marks, and one line under 
 | `auditor` | `find.errors` | the wrong runs by cause, one ring per wrong run | `find.auditor`, `find.fullonly` |
 
 The closing slide answers the research question in one sentence (`find.answer`), then three rows: what the
-questions bought (`find.asking`), what the adaptive graph's routing did (`find.adaptive`) and what the auditor's test
-patients caught of the errors left (`find.left`); then the limits and the next step. Each sentence is worded by the tool from the numbers: it says
+questions bought (`find.asking`) and what the adaptive graph's routing did (`find.adaptive`); the auditor's result
+is slide 13's (Howie, Dec 6: not on the closing slide); then the limits and the next step. Each sentence is worded by the tool from the numbers: it says
 "every task", "more", "fewer" or "none" only when the counts say so, and gives the plain counts otherwise.
 
 What left the slides and where it is now:
@@ -118,8 +118,8 @@ every row.
 | `find.asked` | questions-cost | describe.json: clarification, questions per system, over the tasks of confirm_interim.json (n_tasks) |
 | `find.errors` | auditor | error_counts.json: the wrong runs of run 0 per system, and those without a must-ask answer (with those that asked under an unmatched key) |
 | `find.fullonly` | auditor | error_counts.json: the wrong runs of fixed and adaptive, and those that differ only on the full data; describe.json: gate, wrong_final (the runs that find.auditor, the sentence before it, names) |
-| `find.auditor` | auditor | describe.json: gate of fixed and adaptive: repaired of the runs wrong before, regressed, wrong_final_passed of wrong_final |
-| `find.left` | takeaways | describe.json: gate of fixed and adaptive, as find.auditor; error_counts.json: the wrong runs of fixed and adaptive, and those that differ only on the full data ("most" when more than half) |
+| `find.auditor` | auditor | describe.json: gate of fixed and adaptive: repaired of the runs wrong before, regressed of right_before, wrong_final_passed of wrong_final |
+| `find.left` | (fill sheet only) | describe.json: gate of fixed and adaptive, as find.auditor; error_counts.json: the wrong runs of fixed and adaptive, and those that differ only on the full data ("most" when more than half) |
 | `find.answer` | takeaways | confirm_interim.json: n_tasks; secondary.accuracy, correct; secondary.tokens, median; describe.json: cost, tokens mean |
 | `find.asking` | takeaways | confirm_interim.json: secondary, the must-ask answers received (key-matched), mean per system, in tenths |
 | `find.adaptive` | takeaways | describe.json: cost, specialists_per_task of adaptive (min, max) and of fixed, and tokens mean; confirm_interim.json: secondary.tokens, median |

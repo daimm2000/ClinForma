@@ -228,8 +228,6 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
                  "MIMIC-IV, which no agent sees; four were not analysed. | auditor |",
                  "| find.auditor | The auditor repaired 1 of the 5 multi-agent runs that were wrong before it and "
                  "broke 0 of the 11 correct ones. | auditor |",
-                 "| find.left | The auditor repaired 1 of the 5 multi-agent runs that were wrong before it and "
-                 "broke 0 of the 11 correct ones. | takeaways |",
                  "| find.answer | The systems with specialty agents got 6 tasks exactly right against 2. | takeaways |",
                  "| find.asking | They received 100% of the must-ask answers, the single agent 50%. | takeaways |",
                  "| find.adaptive | The adaptive graph called one specialist per task, and used the fewest tokens. | "
@@ -603,11 +601,16 @@ def _audited(inp, fixed: dict, adaptive: dict, **kw) -> Inputs:
 
 def test_the_auditor_sentence_names_the_wrong_runs_once_when_the_audit_changed_nothing(inp):
     talk = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5))
-    assert find_auditor(talk) == "The auditor’s test patients caught none of the 10 wrong multi-agent runs."
+    assert find_auditor(talk) == ("The auditor broke none of the 20 correct multi-agent runs, and its test patients "
+                                  "caught none of the 10 wrong ones.")
     assert find_auditor(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=4))) == (
-        "The auditor’s test patients caught one of the 10 wrong multi-agent runs, and it repaired none of them.")
+        "The auditor broke none of the 20 correct multi-agent runs, and its test patients caught one of the 10 wrong "
+        "ones, but it repaired none of them.")
     assert find_auditor(_audited(inp, _gate(2, 13, passed=2), _gate(1, 14, passed=1))) == (
-        "The auditor’s test patients caught none of the three wrong multi-agent runs.")
+        "The auditor broke none of the 27 correct multi-agent runs, and its test patients caught none of the three "
+        "wrong ones.")
+    assert find_auditor(_audited(inp, _gate(5, 0, passed=5), _gate(5, 0, passed=5))) == (   # no correct run to break
+        "The auditor’s test patients caught none of the 10 wrong multi-agent runs.")
     assert find_auditor(_audited(inp, _gate(0, 15), _gate(0, 15))) == ("No multi-agent run was wrong before the "
                                                                        "audit or after it.")
     # a repair, a broken run, or a wrong final config whose audit is not known: the counts of each, in digits
@@ -662,7 +665,8 @@ def test_the_closing_line_on_the_auditor_says_where_the_errors_left_show_only_wh
     assert find_left(caught) == find_auditor(caught)
     lost = _counted(fixed={errors.FULL_ONLY: 4, errors.NO_STATE: 1}, adaptive={errors.FULL_ONLY: 5})
     assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=lost)) == (
-        "The auditor’s test patients caught none of the 10 wrong multi-agent runs.")
+        "The auditor broke none of the 20 correct multi-agent runs, and its test patients caught none of the 10 wrong "
+        "ones.")
     assert find_left(_with(talk, errors=None)) == find_auditor(talk)
     assert find_left(inp) == find_auditor(inp)
 
@@ -922,7 +926,8 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
             'wrong before it and broke 0 of the 11 correct ones.</span> <span data-fill="find.fullonly">') in aud
     assert ">One ring per wrong run</p>" in aud and aud.count("<circle") == 10
     # the closing slide and the evaluation setup
-    spans(take, "find.answer", "find.asking", "find.adaptive", "find.left", "find.confirmed", "tasks.total")
+    spans(take, "find.answer", "find.asking", "find.adaptive", "find.confirmed", "tasks.total")
+    assert "find.left" not in take and take.count('class="take-row"') == 2      # the auditor is slide 13's
     assert ('so <span data-fill="find.confirmed">one of our four hypotheses is</span> statistically confirmed; '
             + LIMITS) in " ".join(take.split())
     assert '<span data-fill="tasks.total">8</span> tasks, each run once by each system.' in ev
@@ -1604,7 +1609,7 @@ def test_each_result_slide_of_the_deck_holds_one_sentence_one_chart_and_one_line
     body = " ".join(closing[:closing.index("<aside>")].split())
     assert ('<p class="rq-line">Does involving relevant specialty agents help us answer clinical research questions '
             'more accurately and efficiently?</p>') in body
-    assert body.count('<h3 class="find">') == 1 and body.count('<div class="take-row">') == 3
+    assert body.count('<h3 class="find">') == 1 and body.count('<div class="take-row">') == 2   # H2, H3
     assert "<b>Limits:</b>" in body and "statistically confirmed; " + LIMITS in body and "<b>Next:</b>" in body
 
 
