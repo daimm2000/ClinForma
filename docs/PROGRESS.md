@@ -576,7 +576,10 @@ Answers to the M1 questions (sent Dec 3):
   against single 2-0; on the demo and hidden patients 14 (r4: 13), 12 and 8. Adaptive's wrong runs: full_data_only
   4, settled_wrong 1 (asked_unmatched 0; r4: 1). Confirm, interim: P not testable (k = 2, +13.3 points), H1 not
   testable, H2 not rejected (k = 6, +28.3 points, p = 0.094), H3 not rejected (adaptive/fixed tokens 0.87, p =
-  0.108). S1 unchanged (10, 10, 8). Median tokens unchanged (adaptive 156k, $0.34 a run; fixed 171k, $0.42).
+  0.108). S1 unchanged (10, 10, 8). Cost (the plan's measure, without replays within a run; list-price equivalent
+  of claude-sonnet-5-5 through the CLI, not billed): adaptive a median of 156k tokens a run (r4: 156k), $0.34 a run
+  (r4: $0.32), $5.03 for the 15 runs, $0.50 per correct task (r4: $0.54); fixed 171k, $0.36, $5.35, $0.53; single
+  212k, $0.36, $5.45, $0.68; calls a run 10.0, 13.3, 7.3; model time a run (median) 116 s, 108 s, 81 s.
   *Step B* (`a90c382`; `workflow.config_review_round`, `agents/config_review.py`, prompts `config_review.md` and
   `implementer_review.md`, switch `REVIEW_CONFIG`, adaptive graph only): after the audit loop, two reviewers (the
   config's meaning; how ACES evaluates it) review the config the audit leaves, in parallel and independently, with at
@@ -588,7 +591,8 @@ Answers to the M1 questions (sent Dec 3):
   current config passes, and gives the quoted rows to the patient of an applied issue. Tests: 10 new
   (`tests/agents/test_config_review.py`); 1544 passed, 6 skipped. heldout-rev6b (`experiments/rev6b.yaml`): 45 of 45
   cells; single and fixed replayed (no call); adaptive 31 fresh calls (530k tokens, $0.97 list; the review costs a
-  median of 30k tokens a run: adaptive's median goes from 156k to 195k, above fixed's 171k). The reviewers raised 1
+  median of 30k tokens a run: adaptive's median goes from 156k to 195k, above fixed's 171k; $0.40 a run, $0.60 per
+  correct task). The reviewers raised 1
   issue in 30 reviews (the ACES lens, quoting a user's answer); code found it shown on its patient; the implementer
   applied it; the gate kept the revision; that run went from right to wrong on the demo and hidden patients (adaptive
   13/15 there; r6a 14). Full MIMIC-IV (C2B2 1980653 labels, 1980654 compare): adaptive 10/15 (r6a: 10), fixed 10, single 8; the
@@ -680,6 +684,12 @@ Answers to the M1 questions (sent Dec 3):
 - `slides` fills a chart slot by a regular expression. Once the trend chart's legend went into flow, the pattern
   no longer took the filled slot, and a refill kept the old chart without a word (found by a test with other
   numbers). `fill_html` now refuses a slot it cannot take, by key.
+
+- **A cache-only replay can take another cached path (Dec 6, r6).** heldout-rev6a made no call for the single
+  agent, yet one single run replayed 14 cached calls along a path that leaves heldout-rev4's at its 9th step
+  (metered tokens 457k against 389k; same status; the replies came from an earlier batch). So "replayed from the
+  cache" means no new call, not the same run: compare statuses (here 30 of 30 identical for single and fixed),
+  and expect a single agent's cost to move a little between replays.
 
 - **A new git worktree has no demo data (Dec 6, r6).** `data/` (except `data/README.md`) and `third_party/` are
   gitignored, so a fresh worktree fails every demo-data test with "Vocabulary not found". Link them from the main
