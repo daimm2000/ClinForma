@@ -36,7 +36,7 @@ ORDER = ("cover", "patients", "question", "f01cdc5b", "49059c5a", "7471a5e6", "b
          "evaluation", "correctness", "questions-cost", "auditor", "takeaways")
 # the deck of Dec 5 (the final systems, no backup slide) with the teammate's five SQL-study slides after the question,
 # written in the slide editor (Dec 6) and taken into the repo as the live deck holds them
-LIMITS = "the tasks also guided our final fixes, so fresh tasks are needed to confirm these results"
+LIMITS = "the tasks guided our final fixes"
 RIGHT = f' style="padding:{CELL_PAD}; text-align:right"'   # a count of the errors table
 PAD = f' style="padding:{CELL_PAD}"'            # every table cell sets its padding (Slides' default is another)
 
@@ -219,7 +219,7 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     for line in ("| find.correct | Both multi-agent systems got every task the single agent got right, and four more "
                  "each. | correctness |",
                  "| find.gap | 8 tasks, one run each: a four-task gap is too small for a significance test. | "
-                 "correctness |",
+                 "(fill sheet only) |",
                  "| find.questions | The multi-agent systems received more of the must-ask answers. | questions-cost |",
                  "| find.asked | Each system asked about two questions per task. | questions-cost |",
                  "| find.errors | Wrong runs missing a must-ask answer: single agent 0 of 6, multi-agent systems 0 of "
@@ -232,7 +232,7 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
                  "| find.asking | They received 100% of the must-ask answers, the single agent 50%. | takeaways |",
                  "| find.adaptive | The adaptive graph called one specialist per task, and used the fewest tokens. | "
                  "takeaways |",
-                 "| find.confirmed | one of our four hypotheses is | takeaways |",
+                 "| find.confirmed | one of our four hypotheses statistically confirmed | takeaways |",
                  "| patterns.line | all three 2 · fixed and adaptive only 3 · fixed only 1 · adaptive only 1 · none 1 "
                  "| (fill sheet only) |"):
         assert line in md, line
@@ -727,11 +727,19 @@ def test_the_limits_line_counts_the_claims_the_tests_bear_out(inp):
         return {"hypotheses": {m: {"verdict": "rejected in the claimed direction" if m in borne_out else
                                    "not testable"} for m in ("P", "H1", "H2", "H3")}}
 
-    assert find_confirmed(conf()) == "none of our four hypotheses is"
-    assert find_confirmed(conf("H3")) == "one of our four hypotheses is"
-    assert find_confirmed(conf("H2", "H3")) == "two of our four hypotheses are"
-    assert find_confirmed(conf("P", "H1", "H2", "H3")) == "all four of our hypotheses are"
-    assert find_confirmed(inp.conf) == "one of our four hypotheses is"     # the fixture: H3's token test
+    # Howie, Dec 7: when the tests only fell short, the limits line says so plainly
+    assert find_confirmed(conf()) == "too few for statistical confirmation"
+    short = conf()
+    short["hypotheses"]["H2"]["verdict"] = "not rejected"
+    assert find_confirmed(short) == "too few for statistical confirmation"
+    for verdict in ("contradicted", "rejected, condition not met", "rejected, condition not computed"):
+        against = conf()                      # a test that went against a claim is no shortage of tasks
+        against["hypotheses"]["H3"]["verdict"] = verdict
+        assert find_confirmed(against) == "none of our four hypotheses statistically confirmed", verdict
+    assert find_confirmed(conf("H3")) == "one of our four hypotheses statistically confirmed"
+    assert find_confirmed(conf("H2", "H3")) == "two of our four hypotheses statistically confirmed"
+    assert find_confirmed(conf("P", "H1", "H2", "H3")) == "all four of our hypotheses statistically confirmed"
+    assert find_confirmed(inp.conf) == "one of our four hypotheses statistically confirmed"     # the fixture: H3
 
 
 def test_the_task_patterns_count_tasks_by_which_systems_are_right():
@@ -911,7 +919,8 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
         assert text.count('<div class="chart"') == 1 and text.count("<svg") == 1 and "<table" not in text, sid
         assert f'<div class="chart-col chart-wide" data-fill="{key}">\n<div class="chart" style="width:1664px; ' in text
     # correctness: the sentence, the task grid with each system's count at the end of its row, the line on the gap
-    spans(cor, "find.correct", "find.gap")
+    spans(cor, "find.correct")
+    assert 'data-fill="find.gap"' not in cor          # Howie, Dec 7: the limits are said once, on the closing slide
     assert ('<span data-fill="find.correct">Both multi-agent systems got every task the single agent got right, and '
             'four more each.</span>') in cor
     assert '>6 <span class="grid-of">of 8</span></p>' in cor and ">One column per task</p>" in cor
@@ -928,9 +937,11 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
     # the closing slide and the evaluation setup
     spans(take, "find.answer", "find.asking", "find.adaptive", "find.confirmed", "tasks.total")
     assert "find.left" not in take and take.count('class="take-row"') == 2      # the auditor is slide 13's
-    assert ('so <span data-fill="find.confirmed">one of our four hypotheses is</span> statistically confirmed; '
-            + LIMITS) in " ".join(take.split())
-    assert '<span data-fill="tasks.total">8</span> tasks, each run once by each system.' in ev
+    assert ('one run each: <span data-fill="find.confirmed">one of our four hypotheses statistically confirmed</span>; '
+            + LIMITS + ".</p>") in " ".join(take.split())
+    assert "<b>Next:</b>" not in take
+    assert ('<span data-fill="tasks.total">8</span> tasks, written by a separate Claude session before any system ran '
+            'on them; Gemini wrote each reference a second time as a check.') in ev      # Howie, Dec 7: where they come from
     assert '<span data-fill="tasks.total">8</span> tasks, one run each' in take
     # a hyphenated word is not broken at its hyphen (a sentence at 38 px must not end a line on "must-")
     assert "must-" + WORD_JOINER + "ask answers" in first["questions-cost.html"]
@@ -1603,14 +1614,17 @@ def test_each_result_slide_of_the_deck_holds_one_sentence_one_chart_and_one_line
         body = text[:text.index("<aside>")]
         assert body.count('<h3 class="find">') == 1 and body.count("<svg") == 1, sid
         assert f'<div class="chart-col chart-wide" data-fill="{chart}">' in body, sid
-        assert "<table" not in body and body.count('<p class="text">') == 1, sid
+        lines = 0 if sid == "correctness" else 1       # Howie, Dec 7: no line under the task grid
+        assert "<table" not in body and body.count('<p class="text">') == lines, sid
         assert not re.search(r"\d+(?:\.\d+)?–\d+(?:\.\d+)?%|p = 0\.\d|95% interval|split \d", body), sid   # sheet only
     closing = (DECK / "slides" / "takeaways.html").read_text()
     body = " ".join(closing[:closing.index("<aside>")].split())
     assert ('<p class="rq-line">Does involving relevant specialty agents help us answer clinical research questions '
             'more accurately and efficiently?</p>') in body
     assert body.count('<h3 class="find">') == 1 and body.count('<div class="take-row">') == 2   # H2, H3
-    assert "<b>Limits:</b>" in body and "statistically confirmed; " + LIMITS in body and "<b>Next:</b>" in body
+    # Howie, Dec 7: only what is needed: the answer, two rows and one short limits line, no next step
+    assert "<b>Limits:</b>" in body and "; " + LIMITS + ".</p>" in body and "<b>Next:</b>" not in body
+    assert body.count('<p class="text">') == 1
 
 
 def test_the_notes_of_every_slide_fit_the_slides_limit():

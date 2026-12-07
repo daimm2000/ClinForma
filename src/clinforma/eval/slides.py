@@ -143,7 +143,7 @@ KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "tasks.counting": ((), f"{CONFIRM}: n_tasks, n_left_out"),
     "find.correct": (("correctness",), f"{CONFIRM}: secondary.differences, the splits of fixed and of adaptive "
                                        "against single; secondary.accuracy, correct"),
-    "find.gap": (("correctness",), f"{CONFIRM}: n_tasks; secondary.accuracy, correct of adaptive and single; "
+    "find.gap": ((), f"{CONFIRM}: n_tasks; secondary.accuracy, correct of adaptive and single; "
                                    "hypotheses.P.k (fewer than 6 tasks differ: no test, plan §5)"),
     "find.questions": (("questions-cost",), f"{CONFIRM}: secondary, the must-ask answers received (key-matched), "
                                             f"mean, and the tokens, median, per system; {DESCRIBE}: cost, tokens "
@@ -1235,8 +1235,9 @@ def find_correct(conf: dict) -> str:
 
 
 def find_gap(conf: dict) -> str:
-    """The line under the correctness chart: the tasks, one run each, and, where the adaptive graph is ahead of the
-    single agent on fewer tasks than a test needs (P's k below 6, plan §5), that the gap is too small for one."""
+    """The tasks, one run each, and, where the adaptive graph is ahead of the single agent on fewer tasks than a test
+    needs (P's k below 6, plan §5), that the gap is too small for one. Fill sheet only since Dec 7 (Howie: the limits
+    are said once, on the closing slide); it was the line under the correctness chart."""
     right, p = _right(conf), conf["hypotheses"]["P"]
     gap, k = right["adaptive"] - right["single"], p.get("k")
     base = f"{_tasks(conf['n_tasks'])}, one run each"
@@ -1476,13 +1477,21 @@ def find_adaptive(conf: dict, desc: dict) -> str:
 CONFIRMED = "rejected in the claimed direction"  # confirm's verdict for a claim the data bear out
 
 
+SHORT_OF = ("not testable", "not rejected")  # verdicts of a test that only fell short: too few tasks differ, or p too high
+
+
 def find_confirmed(conf: dict) -> str:
-    """How many of the four claims the tests bear out, for the limits line: "none of our four hypotheses is"."""
-    k = sum(1 for name in MEMBERS if conf["hypotheses"][name].get("verdict") == CONFIRMED)
-    n = _word(len(MEMBERS))
+    """How many of the four claims the tests bear out, for the closing slide's limits line after "15 tasks, one run
+    each:". When none is and every test only fell short (``SHORT_OF``), "too few for statistical confirmation";
+    otherwise the count ("none of our four hypotheses statistically confirmed" when one was contradicted or missed
+    its condition)."""
+    verdicts = [conf["hypotheses"][name].get("verdict") for name in MEMBERS]
+    k, n = sum(1 for v in verdicts if v == CONFIRMED), _word(len(MEMBERS))
+    if k == 0 and all(v in SHORT_OF for v in verdicts):
+        return "too few for statistical confirmation"
     if k == len(MEMBERS):
-        return f"all {n} of our hypotheses are"
-    return f"{_word(k)} of our {n} hypotheses {'is' if k <= 1 else 'are'}"
+        return f"all {n} of our hypotheses statistically confirmed"
+    return f"{_word(k)} of our {n} hypotheses statistically confirmed"
 
 
 PATTERN_WORDS = {(True, True, True): "all three", (False, True, True): "fixed and adaptive only",

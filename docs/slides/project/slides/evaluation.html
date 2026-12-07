@@ -1,6 +1,6 @@
 <section id="evaluation" data-transition="fade">
 <h2>Evaluation Setup</h2>
-<div class="body" style="gap:36px">
+<div class="body" style="gap:30px">
 <div class="sys3">
 <div class="sys"><div class="sysbar fill-single"></div><h3>Single agent <span class="sys-tag">(baseline)</span></h3><p class="text">One agent does every step and checks its own config.</p></div>
 <div class="sys"><div class="sysbar fill-fixed"></div><h3>Fixed workflow</h3><p class="text">All five specialists every time, with an independent auditor.</p></div>
@@ -20,8 +20,8 @@
 </div>
 <div class="spacer"></div>
 <h3 class="find">A run is correct only if every row is right on both.</h3>
-<p class="text"><span data-fill="tasks.total">15</span> tasks, each run once by each system. A simulated user answers the questions.</p>
+<p class="text"><span data-fill="tasks.total">15</span> tasks, written by a separate Claude session before any system ran on them; Gemini wrote each reference a second time as a check. Each system ran each task once, with a simulated user.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>The single agent is the baseline: one agent does every step and checks its own config. The fixed workflow calls all five specialists every time. The adaptive graph, the one from the demo, lets triage pick. All three get the same model, tools and caps. The agents see only 100 demo patients. We score each config on full MIMIC-IV and on hidden boundary patients like Patient A, and one wrong row makes a run wrong. Fifteen tasks, each run once by each system.</aside>
+<aside>The single agent is the baseline: one agent does every step and checks its own config. The fixed workflow calls all five specialists every time. The adaptive graph, the one from the demo, lets triage pick. All three get the same model, tools and caps. The agents see only 100 demo patients. We score each config on full MIMIC-IV and on hidden boundary patients like Patient A, and one wrong row makes a run wrong. A separate Claude session wrote the fifteen tasks before any system ran on them, and Gemini wrote every reference a second time as a check. Each system ran each task once, with a simulated user answering its questions.</aside>
 </section>

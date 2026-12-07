@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end of every milestone
 **The plan for Dec 4 to Dec 15 is `docs/ROADMAP.md`** (decisions in force, critical path, work packages W1 to W14, review gates, risks); read it after this file.
 Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-06, 23:20)
+## Status (2026-12-07, 11:00)
 
 | Milestone | State |
 |---|---|
@@ -21,6 +21,15 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 | M11 After Dec 7 | started early (Dec 3): report outline with evidence map (`docs/report/outline.md`) and the LaTeX skeleton (`docs/report/main.tex`, ACM `acmart` sigconf, builds with `tectonic main.tex`); downstream pipeline `python -m clinforma.downstream export / labels / summarize` + `scripts/downstream/run_meds_tab.sh` (meds-tab 0.4.3 in `.venv-tab`), instructions in `scripts/downstream/README.md`; ran end to end on the public demo with a dev task. Error analysis `python -m clinforma.eval.errors` (Dec 3). Ablation harness: no-answers user, paired with the formal run through the cache (`experiments/ablation.yaml`; dev smoke run done). Report references verified (`docs/report/refs_verification.md`). Simulated-user spot-check on dev (20/20 answers settle the question; `results/eval/dev-m8f/simulated_user_spotcheck.md`). README tested on a clean clone (Dec 3): setup as written, demo data in 58 s, preflight 9/9, `pytest -q` 156 passed / 3 skipped (after the fix below), one live adaptive dev run CORRECT in 65 s. Waiting for the formal run (task choice). The full MIMIC-IV build exists since Dec 4 (`$C/data/mimiciv_full` on C2B2) |
 
 ## Next
+
+**Dec 7, about 11:00 (branch `adaptive-r6b`):** Howie: the closing slide has too much text; the notes of slides 8
+and 10 (Present mode's numbers: System Overview and Task Correctness) carry sentences he does not want; and the deck
+never says where the 15 tasks come from. Done and checked in the viewer (Decisions, "The lean result slides", Dec 7):
+the closing slide keeps the answer, two rows and one short limits line, its notes a short close and short prepared
+answers (the full ones are in `docs/slides_outline.md`, "Prepared answers"); the stage direction left slide 8's
+notes; the gap sentence left slide 10's notes and the line under its grid; slide 9 says where the tasks come from.
+The teammate hid her slide `7471a5e6` on Dec 7 and was editing her slides while we published: only our four files
+were sent, and her five files in the repo stay the Dec 6 copies until her last edit. Live version `1796658250-4d86`.
 
 **Dec 6, 23:20 (branch `adaptive-r6b`):** Howie found the counts of the task grid (slide 11) drawn over its circles in
 the viewer, and the closing slide's line on the auditor odd. Both fixed and checked in the viewer itself (Decisions,
@@ -64,6 +73,10 @@ The order of work, the commands and the done-when checks are in `docs/ROADMAP.md
 
 ## Blockers / waiting on Howie
 
+- **Open with Howie (Dec 7):** (1) did he review the 15 tasks himself? PROGRESS (12-04) says the review was done by
+  three reviewer agents and that he did not read the tasks; slide 9 names no person until he says otherwise. (2)
+  The teammate's slides: her footers are typed by hand and jump from 5 to 7 since she hid `7471a5e6`; her five
+  files are taken into the repo after her last edit.
 - **Until the Dec 12 lock (Howie):** no `claude` in a terminal (it may update itself; Howie declined a settings change, Dec 4); runs 1 and 2 (W9) need the laptop plugged in and this session open, like run 0.
 - **Held-out set: frozen again** (Dec 4, 19:34, `heldout-freeze-2`; M6) after W5's correction; nothing waits on Howie for it.
 - **Answered Dec 4 (Howie):** (1) yes: close the two leftover channels through which a count from 1 to 9 could be worked out from the full-data scores (package A's review, A-1); in progress on `w2c-int` (item 14), with a plan §16 entry written in this session; (2) yes: deny rules for `results/eval/heldout-refs/` (W5's per-task table for Howie) are in `.claude/settings.json`, to be removed after run 0 is scored; (3) gate G1: the strongest model has no quota today, so Howie asked for an Opus review now (running since 13:00; six reviewers by code area, findings verified before they are acted on); Fable may review again on Dec 5. G1 no longer blocks anything (Decisions, "No rigid freeze").
@@ -759,6 +772,20 @@ Answers to the M1 questions (sent Dec 3):
     the auditor did invites the question with no slide to answer it. Slide 13 now gives both halves, in this order:
     "The auditor broke none of the 20 correct multi-agent runs, and its test patients caught none of the 10 wrong
     ones." `find.left` stays in the fill sheet for the report. About 700 spoken words now.
+  - **Dec 7, about 11:00 (Howie: "only what is needed"; the 15 tasks are never explained), live `1796658250-4d86`.**
+    (1) Closing slide: the next step left it (the report gives it); the limits line is one clause, "15 tasks, one
+    run each: too few for statistical confirmation; the tasks guided our final fixes". `find_confirmed` says "too
+    few for statistical confirmation" only when every test fell short (not testable or not rejected) and counts
+    otherwise, so a test that went against a claim is never called a shortage of tasks. Its notes keep an 82-word
+    close and seven one-line prepared answers; the full answers moved to the outline. (2) The limits are said once:
+    the line under the task grid (`find.gap`, now fill sheet only) and the matching sentence of slide 10's notes
+    are gone. (3) Slide 8's notes lose the stage direction on what not to say in the demo (the runbook and the
+    outline keep it). (4) Slide 9 says where the tasks come from: "15 tasks, written by a separate Claude session
+    before any system ran on them; Gemini wrote each reference a second time as a check." Howie remembered a human
+    review step; this file records none (12-04, "Held-out set reviewed independently": three reviewer agents, and
+    Howie did not read the tasks), so the slide names no person: to change if he did review them. The deck's word
+    ban keeps "frozen" and "held-out" off our slides, hence "before any system ran on them". Slide 9's gap went from
+    36 to 30 px so that the two-line sentence fits. 695 spoken words (slide 9's notes grew by one sentence).
 
 ## Gotchas
 
@@ -852,6 +879,10 @@ Answers to the M1 questions (sent Dec 3):
   deck is a snapshot: before a commit that touches it, take the editor's changes in (read each changed file, check its
   sha256).
 
+- **A hidden slide in the Slides viewer (Dec 7).** Present mode skips it: its counter and the speaker notes
+  window count the visible slides only (System Overview is 8 / 13), but the page number a slide's footer shows
+  (`.pn`) still counts the hidden one (9), and the editor's thumbnails show it numbered. Slide numbers in the
+  runbook and the outline follow Present mode's counter.
 - **The Slides viewer's text rules (Dec 6, 23:10; the type's `reference/format.md`).** The viewer, not the browser,
   lays out a slide's text: a phrase inside a line (`<span>`) keeps only colour, bold, italic and underline, so a
   size, face or padding there is dropped; `text-wrap`, `word-break`, `hyphens` and `text-overflow` are dropped; text

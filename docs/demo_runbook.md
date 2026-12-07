@@ -38,7 +38,7 @@ replay; it has a failed audit round and its repair.
 Keep the live app in the front browser tab and the replay in a second tab. Close other apps; turn off
 notifications.
 
-## The script (3:30 live, after slide 9, System Overview: 0:15 to switch, 3:30 live, 0:15 back)
+## The script (3:30 live, after slide 8 of 13 in Present mode, System Overview (its footer says 9): 0:15 to switch, 3:30 live, 0:15 back)
 
 The request is preloaded: "Predict 30-day readmission among adults with heart failure." The system is
 `adaptive` (sidebar) and **Reuse cached LLM replies** is unticked. Press **Run** at about 3:05:45. Model time
@@ -73,7 +73,7 @@ click, so the human answers add about a minute. Phase times below come from that
   round that passed. Result: samples, positives, prevalence, calls, tokens and time.
 - **2:40–3:30, walkthrough.** Scroll back to one question card and to the spec's "decided by" column. Close
   with "one request, four questions, a little over a minute of model time, and a config tested on synthetic
-  boundary patients". If round 1 passed, say: "All the audit patients passed the first time." (Slide 13 says
+  boundary patients". If round 1 passed, say: "All the audit patients passed the first time." (Slide 12 says
   plainly that on the evaluation tasks the audit caught none of the wrong multi-agent runs; do not claim more.) Never quote the replay's
   numbers during a live run.
 
