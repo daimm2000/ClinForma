@@ -22,6 +22,11 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 
 ## Next
 
+**Dec 6, 20:30 (branch `adaptive-r6b`):** Howie's question on the three tasks that no system ever got right: they stay
+in the primary tables and get a post hoc view beside them (`unsolved.md`; Decisions, "The tasks that no arm got
+right"). Still waiting on Howie: whether the deck shows r6a's numbers, and whether r6a goes into main before or after
+the talk.
+
 **Dec 6, 19:45 (branch `adaptive-r6b`, worktree `ClinForma-r6b`):** adaptive r6 (two lessons from the teammate's
 SQL multi-agent workflow) scored on full MIMIC-IV, post hoc: step A (a code set that the usual definitions settle
 is asked last) gives adaptive 10/15 against r4's 9 (fixed 10, single 8; paired with fixed 1-1, with single 2-0);
@@ -610,6 +615,35 @@ Answers to the M1 questions (sent Dec 3):
   Seen in this session from the held-out set for r6: aggregates and process records only (fresh calls, how many
   statuses changed, the review's counts by lens, source, verdict and decision, and the gate's verdict); no per-run
   table, task text, quote, answer, config or reference.
+
+- **The tasks that no arm got right: kept, and analysed apart (post hoc; 2026-12-06, about 20:30; branch
+  `adaptive-r6b`).** Howie suggested deleting the held-out tasks that no system had ever got right, or analysing them
+  apart, since they cannot tell the systems apart. Three tasks qualify: no row of the eight versions (run 0 to r6b) or
+  of the two ablation arms (single-notes, single-aligned) got them right; all three are among the four flagged on Dec 5
+  for the reference check (12-05 row, knowledge-matched baseline). Decision (his second option): they stay in every
+  primary table (plan §13: once the batch has started no task is removed), and a view without them is reported beside,
+  labelled post hoc. Leaving them out changes no comparison of correctness: they are wrong for all three systems, so
+  they drop out of every sign test (§5) and the paired splits stay (r6a: adaptive against single 2-0, against fixed 1-1;
+  fixed against single 2-0); only the shares grow (r6a: single 8/15 = 53% to 8/12 = 67%, fixed and adaptive 10/15 = 67%
+  to 10/12 = 83%). Recall and tokens are not correctness, and there leaving them out costs information: H2 goes from k =
+  6 (+28.3 points, p = 0.094, not rejected) to k = 4 (+26.2 points), not testable, on r6a and likewise on r4 (k = 6, p =
+  0.109, to 4); H3 from a ratio of 0.87 (p = 0.108) to 0.86 (p = 0.158); on run 0 H3 stays rejected (p = 0.0002, then
+  0.002). The runs on the three tasks (eight versions x three systems, 72 runs): every one ran and was wrong; none gave
+  the rows of a must-ask alternative (all three tasks are underspecified; the wrong runs on the other 12 tasks: 36 of
+  100) and none is right under S1 (10 of 100); median row Jaccard 0.992 and label agreement 0.999; 25 gave the
+  reference's rows on the demo data and passed every hidden patient (adaptive 14 of 24, fixed 9, single 2), so they
+  differ on the full data only. They are near misses, not missed or misapplied questions: material for the report's
+  failure analysis and for the limit of an audit on synthetic patients. On them the multi-agent systems come closer
+  than the single agent (median row Jaccard adaptive 0.996, fixed 0.995, single 0.956; demo data and every hidden
+  patient right in 14, 9 and 2 of 24 runs), and on two of the three both have a higher key-matched recall than the
+  single agent in r6a (H2's k is 6 with them, 4 without): they carry part of the evidence for H2 (Howie: so they
+  support the conclusion that the multi-agent systems are better instead of being useless). Single spends more
+  tokens on them (r6a, median
+  257k against 193k on the other tasks; fixed 159k against 176k, adaptive 146k against 157k). New: `python -m
+  clinforma.eval.unsolved` (aggregates only, no task named; 10 tests in `tests/eval/test_unsolved.py`), its
+  `unsolved.md` and `unsolved.json` in `results/eval/heldout-full`, `heldout-rev4-full` and `heldout-rev6a-full`, and a
+  plan §16 entry. A reference that Howie judges wrong goes through the reference check by Dec 9 (§13, S3), not through
+  deletion. Seen: the aggregates above only (no task text, reference, per-run record or task id).
 
 ## Gotchas
 
