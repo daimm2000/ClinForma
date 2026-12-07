@@ -237,11 +237,7 @@ def live_page(args: argparse.Namespace) -> None:
                    f"{Caps().max_repair_rounds} repair rounds")
 
     html(ui.THEME_CSS)
-    top = st.columns([1, 2.7], vertical_alignment="center")
-    with top[0]:
-        st.title("ClinForma")
-    with top[1]:
-        html(ui.TAGLINE)
+    html(ui.brand_html())
     html(ui.hero_html(cfg.provider, cfg.model, cfg.effort, system, Caps(), args.tools, live=True))
     row = st.columns([2.3, 4.6, 1, 1], vertical_alignment="bottom")
     pick = row[0].selectbox("Example request", [s["label"] for s in SAMPLES])
@@ -299,21 +295,17 @@ def run_panel() -> None:
 # ---------------------------------------------------------------------------
 
 def replay_page(rep: Replay) -> None:
-    st.set_page_config(page_title="ClinForma (replay)", layout="wide")
+    st.set_page_config(page_title="ClinForma (replay)", page_icon=ui.BRAND_MARK, layout="wide")
     html(ui.THEME_CSS)
     llm = rep.state.meta.get("llm", {})
-    top = st.columns([1, 2.7], vertical_alignment="center")
-    with top[0]:
-        st.title("ClinForma")
-    with top[1]:
-        html(ui.TAGLINE)
+    html(ui.brand_html())
     try:
         rec = datetime.fromisoformat(str(rep.recorded))
         when = f"{rec:%b} {rec.day}, {rec:%Y} at {rec:%H:%M}"
     except ValueError:
         when = str(rep.recorded)
     st.warning(f"**REPLAY.** A run recorded on {when}; nothing here is computed live. Playback stops at each "
-               "question.", icon="⏯️")
+               "question.", icon=":material/replay:")
     html(ui.hero_html(llm.get("provider", "?"), llm.get("model", "?"), llm.get("effort", "?"),
                       rep.state.system, Caps(), rep.state.meta.get("tools_backend", "mcp"), live=False))
     st.text_area("Request", value=rep.state.request, height=68, disabled=True)
@@ -376,7 +368,8 @@ def main() -> None:
     if args.replay:
         replay_page(load_replay(args.replay if Path(args.replay).is_absolute() else ROOT / args.replay))
     else:
-        st.set_page_config(page_title="ClinForma", layout="wide", initial_sidebar_state="collapsed")
+        st.set_page_config(page_title="ClinForma", page_icon=ui.BRAND_MARK, layout="wide",
+                           initial_sidebar_state="collapsed")
         live_page(args)
 
 

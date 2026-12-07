@@ -129,3 +129,10 @@ def test_agent_clock():
     assert ev[-1]["elapsed_s"] == 40  # 70 s recorded, 30 of them waiting for the answer
     assert src[-1]["elapsed_s"] == 70  # the recorded events are not changed
     assert ui.agent_clock([]) == []
+
+
+def test_brand():
+    h = ui.brand_html()
+    assert 'role="heading"' in h and ">ClinForma<" in h and "a tested ACES task config" in h
+    assert "\n" not in h  # st.markdown renders the HTML only without line breaks
+    assert ui.BRAND_MARK.startswith("<svg ") and 'aria-hidden="true"' in ui.BRAND_MARK  # Streamlit takes it as the page icon

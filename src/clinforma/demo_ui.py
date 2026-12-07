@@ -136,6 +136,11 @@ THEME_CSS = """<style>
 .cf-hero b{display:block;font-size:15.5px;font-weight:700;color:var(--cf-ink);white-space:nowrap;line-height:1.35;overflow:hidden;text-overflow:ellipsis;}
 .cf-hero b small{font-weight:400;color:var(--cf-text);font-size:13.5px;}
 .cf-tagline{font-size:19px;color:var(--cf-text);margin:0;line-height:1.4;}
+.cf-brand{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:6px 0 16px;}
+.cf-mark{width:46px;height:46px;flex:0 0 46px;display:block;}
+.cf-wordmark{font-family:var(--cf-sans);font-weight:600;font-size:42px;line-height:1;letter-spacing:-.028em;color:var(--cf-ink);}
+.cf-brand-rule{width:1px;height:32px;background:var(--cf-line);margin:0 4px;}
+.cf-brand .cf-tagline{font-size:18px;}
 .cf-key{font-family:var(--cf-mono);font-size:13.5px;background:#EDF2F7;border-radius:3px;padding:1px 7px;color:var(--cf-ink);white-space:nowrap;}
 .cf-stats{display:grid;grid-template-columns:repeat(5,1fr);margin:4px 0 10px;border:1px solid var(--cf-line);border-radius:6px;background:#fff;}
 .cf-stat{display:flex;flex-direction:column-reverse;justify-content:flex-end;padding:6px 16px 7px;border-left:1px solid var(--cf-line2);min-width:0;}
@@ -255,7 +260,23 @@ def hero_html(provider: str, model: str, effort: str, system: str, caps, tools: 
             + "".join(f"<div><span>{k}</span><b>{v}</b></div>" for k, v in cells) + "</div></div>")
 
 
-TAGLINE = '<div class="cf-tagline">Turns a clinician\'s request into a tested ACES task config.</div>'
+# The product mark, also the page icon: a patient timeline with the prediction time (the white dot) and the target
+# window, whose end boundary (amber) decides the label, as the day-30 example patients show.
+BRAND_MARK = ('<svg class="cf-mark" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+              '<rect width="48" height="48" rx="11" fill="#102A43"/>'
+              '<rect x="23" y="15" width="12" height="18" fill="#FFFFFF" fill-opacity=".16"/>'
+              '<line x1="9" y1="24" x2="39" y2="24" stroke="#829AB1" stroke-width="2.4" stroke-linecap="round"/>'
+              '<circle cx="14.5" cy="24" r="4.2" fill="#FFFFFF"/>'
+              '<line x1="23" y1="15" x2="23" y2="33" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>'
+              '<line x1="35" y1="12" x2="35" y2="36" stroke="#F5A524" stroke-width="3.2" stroke-linecap="round"/>'
+              '</svg>')
+TAGLINE = "Turns a clinician's request into a tested ACES task config."
+
+
+def brand_html() -> str:
+    """The page header on one line: the mark, the name and what the tool does."""
+    return (f'<div class="cf-brand">{BRAND_MARK}<div class="cf-wordmark" role="heading" aria-level="1">ClinForma</div>'
+            f'<span class="cf-brand-rule"></span><div class="cf-tagline">{esc(TAGLINE)}</div></div>')
 
 
 def run_numbers(events: list[dict]) -> dict:

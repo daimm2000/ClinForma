@@ -57,7 +57,7 @@ def test_live_page_loads_without_running(monkeypatch):
     monkeypatch.delenv("CLINFORMA_REPLAY", raising=False)
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception, at.exception
-    assert at.title[0].value == "ClinForma"
+    assert any("cf-wordmark" in m.value and ">ClinForma<" in m.value for m in at.markdown)  # the header
     assert any(b.label == "Run" for b in at.button)
     assert "Predict 30-day readmission among adults with heart failure." in at.text_area[0].value
     assert any("Pick or type a request" in i.value for i in at.info)
