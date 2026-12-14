@@ -41,13 +41,12 @@ def test_report_figures_render_at_the_paper_widths(tmp_path):
 def test_report_error_counts_fill_every_task():
     """Each system's wrong runs by cause and its correct runs make the 15 tasks; answer_not_applied counts as other."""
     mod = _report_figures()
-    for scores, errors, wrong in ((mod.RUN0, mod.RUN0_ERRORS, [10, 12, 13]), (mod.FINAL, mod.FINAL_ERRORS, [7, 5, 5])):
-        data, counts = mod.load(scores), mod.load_errors(errors)
-        assert [sum(counts[k].values()) for k in ("single", "fixed", "adaptive")] == wrong
-        assert all(data[k]["correct"] + sum(counts[k].values()) == data[k]["n_tasks"] == 15 for k in counts)
-    run0 = mod.load_errors(mod.RUN0_ERRORS)
-    assert run0["adaptive"]["other"] == 1 and run0["fixed"]["missed_question"] == 3
-    assert sum(run0[k]["missed_question"] for k in run0) == 13 and sum(run0[k]["settled_wrong"] for k in run0) == 9
+    data, counts = mod.load(mod.FINAL), mod.load_errors(mod.FINAL_ERRORS)
+    assert [sum(counts[k].values()) for k in ("single", "fixed", "adaptive")] == [7, 5, 5]
+    assert all(data[k]["correct"] + sum(counts[k].values()) == data[k]["n_tasks"] == 15 for k in counts)
+    assert counts["single"]["missed_question"] == 6 and counts["single"]["other"] == 1
+    assert counts["fixed"]["full_data_only"] + counts["adaptive"]["full_data_only"] == 6
+    assert sum(counts[k]["settled_wrong"] for k in ("fixed", "adaptive")) == 2
 
 
 def test_report_fonts_fall_back_without_biolinum(tmp_path, monkeypatch):
@@ -74,12 +73,11 @@ def test_report_fonts_convert_to_truetype(tmp_path):
 
 
 def test_report_table_matches_the_aggregate_files():
-    """The rows of the paper's value table come from the two batches' aggregate files (run 0 and r6)."""
+    """The rows of the paper's value table come from the final batch's aggregate files."""
     mod = _report_figures()
-    run0, final = mod.load(mod.RUN0), mod.load(mod.FINAL)
-    assert [run0[k]["correct"] for k in ("single", "fixed", "adaptive")] == [5, 3, 2]
+    final = mod.load(mod.FINAL)
     assert [final[k]["correct"] for k in ("single", "fixed", "adaptive")] == [8, 10, 10]
-    rows = mod.table_rows(run0, final).splitlines()
-    assert rows[1] == r"Single & 5 & 15--58 & 67 & 37--87 & 119 & 103--184 \\"
-    assert rows[7] == r"Adaptive & 10 & 42--85 & 92 & 62--99 & 156 & 126--175 \\"
-    assert rows[0].startswith(r"\multicolumn{7}") and "Run 0" in rows[0] and "post hoc" in rows[4]
+    rows = mod.table_rows(final).splitlines()
+    assert rows == [r"Single & 8 & 30--75 & 62 & 33--84 & 212 & 135--250 \\",
+                    r"Fixed & 10 & 42--85 & 90 & 60--98 & 171 & 156--219 \\",
+                    r"Adaptive & 10 & 42--85 & 92 & 62--99 & 156 & 126--175 \\"]

@@ -2,13 +2,12 @@
 
     python scripts/make_report_figures.py [--out DIR] [--font-dir DIR] [--table]   # writes results.pdf, errors.pdf
 
-``results.pdf`` (text width): the held-out results of the clean first run (run 0, the systems as frozen) beside the
-final systems (r6, revised after run 0, post hoc), read from the aggregate files of the two batches: tasks solved
-and must-ask answers received with their 95% Wilson intervals over tasks, and tokens per run as median and
-interquartile range. Each row is named and the appendix table of the report gives the exact values, so colour never
-carries identity alone; the three system colours pass the colour-vision checks of the data-visualisation guide.
-``errors.pdf`` (one column): every held-out run of run 0 and of the final systems as one square per task, grey when
-the run was correct and coloured by the cause of its error otherwise, from the batches' ``error_counts.json``.
+``results.pdf`` (text width): the held-out results of the final systems, read from the batch's aggregate files:
+tasks solved and must-ask answers received with their 95% Wilson intervals over tasks, and tokens per run as median
+and interquartile range. Each row is named and the appendix table of the report gives the exact values, so colour
+never carries identity alone; the three system colours pass the colour-vision checks of the data-visualisation guide.
+``errors.pdf`` (one column): every held-out run of the final systems as one square per task, grey when the run was
+correct and coloured by the cause of its error otherwise, from the batch's ``error_counts.json``.
 
 The figure is set in Linux Biolinum, the paper's sans-serif face, when its OpenType files are found (``--font-dir``,
 ``CLINFORMA_FONT_DIR``, or a TeX installation's copy of the libertine package); matplotlib gets them converted to
@@ -33,9 +32,7 @@ from matplotlib import font_manager  # noqa: E402
 from matplotlib.patches import FancyBboxPatch  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN0 = ROOT / "results" / "eval" / "heldout-full" / "confirm_interim.json"
 FINAL = ROOT / "results" / "eval" / "heldout-rev6a-full" / "confirm_interim.json"
-RUN0_ERRORS = RUN0.with_name("error_counts.json")
 FINAL_ERRORS = FINAL.with_name("error_counts.json")
 
 COLUMN, TEXT = 241.14749 / 72.27, 506.295 / 72.27  # acmart sigconf \columnwidth and \textwidth, in inches
@@ -170,7 +167,7 @@ def load(path: Path) -> dict:
 
 
 def load_errors(path: Path) -> dict:
-    """Per system, the wrong runs of run index 0 by cause (every cause of CAUSES, zero when absent)."""
+    """Per system, the wrong runs (run index 0 of the batch) by cause (every cause of CAUSES, zero when absent)."""
     counts = json.loads(Path(path).read_text())["counts"]["0"]
     known = [key for key, _, _ in CAUSES]
     out = {}
@@ -182,35 +179,32 @@ def load_errors(path: Path) -> dict:
     return out
 
 
-def _errors(versions: list[tuple[str, dict, dict]], path: Path) -> Path:
-    """One row of squares per system and version, one square per task: grey when the run was correct, else the
-    colour of its cause; data coordinates are inches, so the layout is exact."""
-    w, h = COLUMN, 1.56
+def _errors(scores: dict, errors: dict, path: Path) -> Path:
+    """One row of squares per system, one square per task: grey when the run was correct, else the colour of its
+    cause; data coordinates are inches, so the layout is exact."""
+    w, h = COLUMN, 0.98
     fig = plt.figure(figsize=(w, h))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, w)
     ax.set_ylim(0, h)
     ax.axis("off")
-    x0, size, step = 1.24, 0.11, 0.1375
+    x0, size, step = 0.86, 0.128, 0.158
 
     def square(x: float, y: float, color: str, side: float = size) -> None:
         ax.add_patch(FancyBboxPatch((x, y - side / 2), side, side, facecolor=color, edgecolor="none",
                                     boxstyle=f"round,pad=0,rounding_size={side * 0.16:.4f}"))
 
-    y = h - 0.1
+    y = h - 0.11
     for key, name, _ in SYSTEMS:
-        ax.text(0, y, name, fontsize=7.5, fontweight="bold", va="center", ha="left")
-        for label, scores, errors in versions:
-            wrong = [color for cause, _, color in CAUSES for _ in range(errors[key][cause])]
-            units = [CORRECT] * scores[key]["correct"] + wrong
-            if len(units) != scores[key]["n_tasks"]:
-                raise ValueError(f"{label}, {key}: {scores[key]['correct']} correct and {len(wrong)} wrong runs "
-                                 f"do not make {scores[key]['n_tasks']} tasks")
-            ax.text(x0 - 0.07, y, label, fontsize=7, color=INK2, va="center", ha="right")
-            for u, color in enumerate(units):
-                square(x0 + u * step, y, color)
-            y -= 0.158
-        y -= 0.07
+        wrong = [color for cause, _, color in CAUSES for _ in range(errors[key][cause])]
+        units = [CORRECT] * scores[key]["correct"] + wrong
+        if len(units) != scores[key]["n_tasks"]:
+            raise ValueError(f"{key}: {scores[key]['correct']} correct and {len(wrong)} wrong runs "
+                             f"do not make {scores[key]['n_tasks']} tasks")
+        ax.text(0, y, name, fontsize=7.5, va="center", ha="left")
+        for u, color in enumerate(units):
+            square(x0 + u * step, y, color)
+        y -= 0.19
     legend = [("correct", CORRECT)] + [(words, color) for _, words, color in CAUSES]
     for i, (words, color) in enumerate(legend):
         lx, ly = (0, 1.03, 2.21)[i % 3], 0.2 - (i // 3) * 0.15
@@ -221,11 +215,13 @@ def _errors(versions: list[tuple[str, dict, dict]], path: Path) -> Path:
     return path
 
 
-def _results(run0: dict, final: dict, path: Path) -> Path:
-    """Three panels side by side; per system a light band holds run 0 above (open circle, pale line) and the final
-    systems below (filled circle), named once beside the first row of the first panel."""
-    fig = plt.figure(figsize=(TEXT, 1.06))
-    left, gap, width, bottom, height = 0.112, 0.042, 0.268, 0.19, 0.64
+def _results(final: dict, path: Path) -> Path:
+    """Three panels side by side; per system a light band holds a filled circle and its interval line, and the rows
+    are named beside the first panel."""
+    h = 0.84
+    fig = plt.figure(figsize=(TEXT, h))
+    left, gap, width = 0.112, 0.042, 0.268
+    bottom, height = 0.2 / h, 0.46 / h  # inches: tick labels below, the panels' titles above
     panels = [("solved", "Tasks solved (%)", (0, 100), [0, 25, 50, 75, 100]),
               ("received", "Must-ask answers received (%)", (0, 100), [0, 25, 50, 75, 100]),
               ("tokens", "Tokens per run (thousands)", (0, 320), [0, 100, 200, 300])]
@@ -233,14 +229,10 @@ def _results(run0: dict, final: dict, path: Path) -> Path:
         ax = fig.add_axes([left + j * (width + gap), bottom, width, height])
         for i, (sys_key, _, color) in enumerate(SYSTEMS):
             y = len(SYSTEMS) - 1 - i
-            ax.axhspan(y - 0.43, y + 0.43, color=BAND, linewidth=0, zorder=0)
-            for data, dy, face, line in ((run0, 0.17, "white", tint(color, 0.55)), (final, -0.17, color, color)):
-                mid, lo, hi = data[sys_key][key]
-                ax.plot([lo, hi], [y + dy, y + dy], color=line, linewidth=1.4, solid_capstyle="round", zorder=2)
-                ax.scatter([mid], [y + dy], s=20, facecolor=face, edgecolor=color, linewidth=1.2, zorder=3)
-                if j == 0 and i == 0:  # name the two versions once, beside the first row's marks
-                    ax.annotate("run 0" if data is run0 else "final", (hi, y + dy), xytext=(4, 0),
-                                textcoords="offset points", va="center", fontsize=7, color=INK2)
+            ax.axhspan(y - 0.4, y + 0.4, color=BAND, linewidth=0, zorder=0)
+            mid, lo, hi = final[sys_key][key]
+            ax.plot([lo, hi], [y, y], color=color, linewidth=1.4, solid_capstyle="round", zorder=2)
+            ax.scatter([mid], [y], s=22, facecolor=color, edgecolor="white", linewidth=0.8, zorder=3)
         ax.set_xlim(*xlim)
         ax.set_xticks(ticks)
         ax.set_ylim(-0.5, len(SYSTEMS) - 0.5)
@@ -256,47 +248,43 @@ def _results(run0: dict, final: dict, path: Path) -> Path:
     return path
 
 
-def fig_results(run0: dict, final: dict, path: Path, family: str | None = None) -> Path:
+def fig_results(final: dict, path: Path, family: str | None = None) -> Path:
     with plt.rc_context(style(family)):
-        return _results(run0, final, path)
+        return _results(final, path)
 
 
-def fig_errors(run0: dict, final: dict, err0: dict, err1: dict, path: Path, family: str | None = None) -> Path:
+def fig_errors(final: dict, errors: dict, path: Path, family: str | None = None) -> Path:
     with plt.rc_context(style(family)):
-        return _errors([("run 0", run0, err0), ("final", final, err1)], path)
+        return _errors(final, errors, path)
 
 
-def table_rows(run0: dict, final: dict) -> str:
+def table_rows(final: dict) -> str:
     """The rows of the report's table of exact values behind the results figure (LaTeX, booktabs)."""
     out = []
-    for title, data in (("Run 0, systems as frozen", run0), ("Final systems (r6), post hoc", final)):
-        out.append(rf"\multicolumn{{7}}{{@{{}}l}}{{\emph{{{title}}}}} \\")
-        for key, name, _ in SYSTEMS:
-            d = data[key]
-            (_, slo, shi), (rmid, rlo, rhi), (tmid, tlo, thi) = d["solved"], d["received"], d["tokens"]
-            out.append(f"{name.split()[0]} & {d['correct']} & {slo:.0f}--{shi:.0f} & {rmid:.0f} & {rlo:.0f}--{rhi:.0f}"
-                       f" & {tmid:.0f} & {tlo:.0f}--{thi:.0f} \\\\")
+    for key, name, _ in SYSTEMS:
+        d = final[key]
+        (_, slo, shi), (rmid, rlo, rhi), (tmid, tlo, thi) = d["solved"], d["received"], d["tokens"]
+        out.append(f"{name.split()[0]} & {d['correct']} & {slo:.0f}--{shi:.0f} & {rmid:.0f} & {rlo:.0f}--{rhi:.0f}"
+                   f" & {tmid:.0f} & {tlo:.0f}--{thi:.0f} \\\\")
     return "\n".join(out)
 
 
 def main(argv: list[str] | None = None) -> list[Path]:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, default=ROOT / "docs" / "figures")
-    p.add_argument("--run0", type=Path, default=RUN0)
     p.add_argument("--final", type=Path, default=FINAL)
     p.add_argument("--font-dir", type=Path, default=None, help="folder with LinBiolinum_R/RB/RI.otf")
     p.add_argument("--table", action="store_true", help="also print the rows of the table of exact values")
     a = p.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
-    run0, final = load(a.run0), load(a.final)
+    final = load(a.final)
     if a.table:
-        print(table_rows(run0, final))
+        print(table_rows(final))
     family = paper_font(a.font_dir)
     if family is None:
         print("Linux Biolinum not found (--font-dir); the figure falls back to Helvetica")
-    return [fig_results(run0, final, a.out / "results.pdf", family),
-            fig_errors(run0, final, load_errors(a.run0.with_name("error_counts.json")),
-                       load_errors(a.final.with_name("error_counts.json")), a.out / "errors.pdf", family)]
+    return [fig_results(final, a.out / "results.pdf", family),
+            fig_errors(final, load_errors(a.final.with_name("error_counts.json")), a.out / "errors.pdf", family)]
 
 
 if __name__ == "__main__":
