@@ -1,4 +1,4 @@
-"""Verify pinned SCARE and install its separately distributed SQLite databases."""
+"""Verify pinned SCARE and install the MIMIC-IV benchmark SQLite database."""
 import argparse
 import hashlib
 import shutil
@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 COMMIT='ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b'
-DATABASES=('mimic_iv','eicu','mimicsql')
+DATABASES=('mimic_iv',)
 ARCHIVE_ID='1k_k8CGV2zMdbaeYcTWdJwbF4yfC2AXat'
 
 def install_archive(archive,force=False):

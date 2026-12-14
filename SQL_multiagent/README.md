@@ -1,188 +1,223 @@
-# SQL_multiagent · 0.7.4
+# Clinical SQL multi-agent workflows
 
-SCARE clinical SQL correction with a shared B0–B3 interface. This subproject preserves the pruned **0.7.4-review-boundaries** B2/B3 workflow and adapts B0/B1 to the same backend, evidence tools, budgets, output contract and diagnostic scorer. The repository's MEDS/ACES application remains a separate system.
+Compare four ways to check a clinical question and its candidate SQL against MIMIC-IV: a direct answer, one agent with tools, fixed multi-agent review, and selective multi-agent review. All roles use the same configured Gemini model.
 
-There is **no LoRA or training**. Agent names describe roles calling the same configured Gemini model, not separately trained models. Calls carry explicit task/state/evidence JSON; B1 is one logical agent across stages, rather than a persistent SDK chat session. Earlier experiments are not relabeled as results of this unified implementation.
+## Data and task
 
-## B0–B3 at a glance
+We use the **MIMIC-IV portion of [SCARE](https://github.com/glee4810/SCARE)**. Each task supplies a clinical question and candidate SQL; the environment supplies the local database schema, released relationships, and benchmark conventions. The system returns SQL for an answerable question, asks for clarification for an ambiguous question, or explains why the database cannot answer it.
 
-| Method | Roles and review | Main calls for an answerable task, without tools/retries | Revision |
-|---|---|---:|---|
-| B0 | Direct single agent | 1 | No automatic execution-feedback repair |
-| B1 | Single agent plans, drafts and self-reviews | 3; 4 if revised | At most once |
-| B2 | Coordinator + SQL agent + fixed semantic and SQL reviewers | 4; 5 if revised | At most once |
-| B3 | Coordinator + SQL agent + 0–2 selected reviewers | 2–4; one more if revised | At most once |
+The default selection is `manifests/mimic_iv_followup_seed20261206_n40.json`:
 
-Ambiguous/unanswerable B1–B3 plans stop after planning, before drafting or reviewing. Tool requests and format retries add model calls. Each answerable draft/final SQL receives programmatic read-only validation and execution; successful execution does not prove semantic correctness.
+| Input category | Expected action | Tasks |
+|---|---|---:|
+| Answerable, correct candidate SQL | Preserve a correct result | 10 |
+| Answerable, incorrect candidate SQL | Correct the query | 10 |
+| Ambiguous question | Identify missing context and request clarification | 10 |
+| Unanswerable question | Explain the unavailable information or unsupported request | 10 |
 
-### B0 · Direct agent
+These 40 examples are development cases, not a held-out test set. A second manifest, `mimic_iv_pilot_seed42_n8.json`, contains a balanced eight-task smoke selection. `--limit` selects the first N task IDs in a manifest; increasing it does not create additional tasks. The runner rejects limits larger than the selection or batches larger than 100 tasks.
 
-```mermaid
-flowchart TD
-    Q["Question + candidate SQL"] --> A["Single agent"]
-    A --> T["Shared evidence tools"]
-    T --> A
-    A --> O{"Answerability"}
-    O -->|answerable| E["Read-only validation + execution"]
-    O -->|ambiguous / unanswerable| N["Abstain with explanation"]
-    E --> F["Final result or execution error"]
-```
+**Data access:** full [MIMIC-IV](https://physionet.org/content/mimiciv/) requires a credentialed PhysioNet account, the required training, and a signed data-use agreement. This implementation reproduces SCARE using its separately distributed benchmark SQLite database, based on the MIMIC-IV demo data. Obtain that file through SCARE's documented distribution and follow its terms. PhysioNet credentials are not entered into this runner. Google Cloud credentials, configured below, are separate and authorize model calls. Queries execute locally in SQLite; this package does not query MIMIC through BigQuery.
 
-### B1 · Single agent with self-review
+SCARE question/candidate files and evaluation helpers come from the pinned `vendor/SCARE` Git submodule (`ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b`). Gold SQL and labels are used only after inference, never in agent prompts or review feedback. SQLite databases, credentials, caches, and run output are not committed.
 
-```mermaid
-flowchart TD
-    P["Question-first plan"] --> D{"Answerable?"}
-    D -->|no| N["Abstain"]
-    D -->|yes| S["Draft SQL + execution feedback"]
-    S --> R["Same agent: semantic + SQL self-review"]
-    R --> G{"Concrete issue or execution error?"}
-    G -->|no| K["Keep draft"]
-    G -->|yes| V["Same agent: optional revision once"]
-    V --> E["Final read-only check"]
-```
+## Workflows
 
-### B2 · Fixed multi-agent review
+| Method | Process | Agent-requested tools | Review |
+|---|---|---|---|
+| **B0: Direct answer** | Reads question, candidate SQL, schema, and conventions; submits an answer | None | None |
+| **B1: Single agent with tools** | One agent retrieves evidence or validates SQL as needed, then submits an answer | Available | No separate planner or reviewer |
+| **B2: Fixed multi-agent** | Coordinator → SQL agent → both reviewers → SQL agent considers feedback | Available before final revision | Semantic and SQL reviewers |
+| **B3: Selective multi-agent** | Coordinator selects 0–2 reviewers; otherwise follows B2 | Available before final revision | Selected semantic and/or SQL reviewers |
+
+For B2/B3, the coordinator first determines whether the question is answerable and extracts its requirements. Ambiguous or unanswerable requests stop there. For answerable requests, the SQL agent checks the supplied candidate and prepares a draft, which may preserve the original query. The program validates and executes that draft. Reviewers receive the requirements, draft, and execution status/errors, without patient-level result rows.
 
 ```mermaid
 flowchart TD
-    P["Coordinator: question-first plan"] --> D{"Answerable?"}
-    D -->|no| N["Abstain"]
-    D -->|yes| S["SQL agent: draft + execution"]
-    S --> M["Semantic reviewer"]
-    S --> R["SQL reviewer"]
-    M --> G["Deduplicate cited issues + execution error"]
-    R --> G
-    G --> V{"Actionable defect?"}
-    V -->|no| K["Keep draft"]
-    V -->|yes| F["SQL agent: revise once + final check"]
+    C["Coordinator: classify question and extract requirements"] --> A{"Answerable?"}
+    A -->|No| N["Clarification or explanation"]
+    A -->|Yes| S["SQL agent: check candidate and prepare draft"]
+    S --> E["Program: validate and execute"]
+    E --> R["B2: both reviewers; B3: selected 0–2 reviewers"]
+    R --> D{"Cited issue or execution error?"}
+    D -->|No| K["Keep draft"]
+    D -->|Yes| V["Same SQL agent: judge feedback and revise at most once"]
+    V --> F["Program: final validation and execution"]
 ```
 
-### B3 · Selective multi-agent review
+The semantic reviewer checks the population, requested measure, and clinical meaning. The SQL reviewer checks joins, counting level, aggregation, and temporal conditions. Reviewers propose changes supported by requirement quotes and evidence IDs; the SQL agent can accept or reject them. Quote/source checks verify references mechanically, not whether the proposal is true. Successful SQL execution does not establish that the query answers the intended question.
 
-```mermaid
-flowchart TD
-    P["Coordinator: question-first plan"] --> D{"Answerable?"}
-    D -->|no| N["Abstain"]
-    D -->|yes| S["SQL agent: draft + execution"]
-    S --> C{"Planned reviewer selection"}
-    C -->|0| G["Collect issues + execution error"]
-    C -->|semantic| M["Semantic reviewer"]
-    C -->|SQL| R["SQL reviewer"]
-    C -->|both| B["Both reviewers"]
-    M --> G
-    R --> G
-    B --> G
-    G --> V{"Actionable defect?"}
-    V -->|no| K["Keep draft"]
-    V -->|yes| F["SQL agent: revise once + final check"]
-```
+B3 chooses reviewers during planning, before inspecting the candidate SQL. Reviewers run sequentially and do not see each other's reports, though retrieved evidence is shared. B0/B1 receive a final programmatic SQL check, but do not get an automatic review or repair stage after submission. B1 can change its SQL while interacting with tools before submitting.
 
-Reviewers are invoked sequentially in code. The B2 branches show two distinct opinions, not concurrent execution: neither reviewer receives the other's report, although retrieved tool observations are shared. B3's coordinator selects reviewers during planning, before seeing candidate SQL or the draft. The SQL agent sees the original candidate; planning and review hide that original candidate to limit anchoring. Reviewers see the new draft and execution status/error, without result rows.
+### Agent environment
 
-## Shared evidence and revision rules
+All methods receive the same supplied schema, relationships, and conventions. B1–B3 can request:
 
-Every method receives the original question, actual SQLite schema, released table relationships and database assumptions. `knowledge/` exports schema-only snapshots; the runtime adapter reads the actual local database.
+| Tool | Purpose |
+|---|---|
+| `schema` | Inspect the actual local schema and released relationships |
+| `code_lookup` | Retrieve local diagnosis, procedure, laboratory, chart-item, or medication dictionary entries when present |
+| `search_pubmed` | Retrieve general clinical literature through NCBI PubMed |
+| `validate_sql` | Check read-only SQL and whether SQLite can resolve it |
 
-| Tool | Purpose | Boundary |
-|---|---|---|
-| `schema` | Inspect the actual schema and released relationships | Cannot supply an absent clinical variable |
-| `code_lookup` | Query local diagnosis/procedure/lab/chart/medication dictionaries | Exact labels preferred per term; substring fallback only if no exact match; keep full code strings |
-| `search_pubmed` | Retrieve general clinical literature through NCBI ESearch/EFetch | Cannot establish patient identity, local codes, schema availability or the question's intended proxy |
-| `validate_sql` | Read-only SQL checks / SQLite query validation | Syntax and execution feasibility do not establish meaning |
+Actual query execution is controlled by the program. PubMed uses direct HTTP, not a separate MCP server, and needs no extra credentials in this implementation. Literature cannot establish which fields exist locally or supply missing patient facts. Use general clinical search terms without patient identifiers.
 
-PubMed uses direct HTTP through `pubmed_search.py`; an MCP server is not required. Searches are cached locally and can be disabled or run cache-only. The agent is instructed to send general clinical concepts, never patient identifiers, into literature queries. The implementation does not use an automated patient-data redactor.
+Defaults: `gemini-3-flash-preview`, Vertex AI location `global`, high thinking for answer generation, low thinking for planning/review. Each method/task has caps of 16 model calls, 6 requested tools, 2 PubMed searches, 65,536 generated-plus-thinking tokens, and 8,192 output tokens per call. B1 may use its six-tool allowance within one answer stage; B2/B3 allow two tool rounds per stage. Format/truncation retries can add calls. Equal caps do not mean equal actual cost.
 
-Source IDs are `question`, `schema`, `definitions`, and retrieved observations `e1`, `e2`, etc. Review issues must give an issue, a verbatim requirement quote, existing evidence IDs and a proposed action. Code checks that the quote exists in cited content; this is **not** an entailment test or a numerical credibility score. Role instructions are policies, not citable database facts. A malformed review becomes `unavailable`; a budget-skipped review is recorded separately from a successful review with no issues.
+## 1. Install
 
-The SQL agent judges proposals against the original request and evidence, preserving supported mappings and correct clauses. Concrete issues or execution errors trigger at most one revision. Unsupported reinterpretations may be rejected. Final revision cannot retrieve new tools. There is no extra conclusion model, independent final adjudicator or final model audit in 0.7.4. The last check is deterministic SQL validation/execution.
-
-Default per-task, per-method caps: 16 model calls, 6 agent-requested tools, 2 PubMed searches, 65,536 generated/thinking tokens, and 8,192 output tokens per call. Two tool rounds and one format retry are allowed per stage; the final revision has reserved call/token budget. Controlled validation/execution is metered separately from requested tools. Equal caps do not imply equal actual cost. SQLite execution timeout is 60 seconds; runs contain at most 100 tasks per batch.
-
-## Setup
-
-Python 3.11 was used for offline verification. From a new checkout:
+Use Python 3.11 or later. From a fresh checkout:
 
 ```bash
 git clone --recurse-submodules https://github.com/daimm2000/ClinForma.git
-cd ClinForma
-git checkout sql-multiagent-0.7.4
-git submodule update --init --recursive
-cd SQL_multiagent
-python -m venv .venv
+cd ClinForma/SQL_multiagent
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-SCARE is a pinned git submodule at `ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b`. Its question/correction files are available through the submodule. The separately distributed SQLite databases stay local rather than being duplicated in this Git repository. Released catalogs, relationships, assumptions and schema snapshots are committed.
-
-Use the database archive linked by the [upstream SCARE README](https://github.com/glee4810/SCARE/tree/ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b), or the optional downloader:
+For an existing checkout, initialize the submodule from the repository root before continuing:
 
 ```bash
-python scripts/setup_data.py --database-archive /path/to/databases.zip
-# Alternative: download the public archive referenced by upstream.
-pip install -r requirements-data.txt
+git submodule update --init --recursive
+```
+
+Optional notebook interface:
+
+```bash
+python -m pip install -r requirements-notebook.txt
+python -m ipykernel install --user --name clinforma-sql --display-name "ClinForma SQL"
+```
+
+## 2. Prepare the MIMIC-IV benchmark database
+
+Download the database archive linked by the [pinned SCARE README](https://github.com/glee4810/SCARE/tree/ee26606edb32b1a8fe3ef1603b8d1dc78e024e3b), then run from `SQL_multiagent/`:
+
+```bash
+python scripts/setup_data.py --database-archive /absolute/path/to/databases.zip
+```
+
+Alternatively, use the optional archive downloader:
+
+```bash
+python -m pip install -r requirements-data.txt
 python scripts/setup_data.py --download-databases
-# Verification only; prints revision checks, sizes and SHA-256 hashes.
+```
+
+Only `mimic_iv.sqlite` is installed from the archive. The required local layout is `data/databases/mimic_iv/mimic_iv.sqlite`; released metadata and conventions are already included. Verify the submodule revision and database checksum without downloading anything:
+
+```bash
 python scripts/setup_data.py
 ```
 
-Set up Vertex AI credentials in your own environment; no credentials or personal cloud project are committed:
+Do not replace this benchmark database with an arbitrary full MIMIC export: SCARE references depend on the distributed database and preprocessing.
+
+## 3. Connect your Google Cloud project
+
+Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install). Use a project with billing enabled, model access, and permission to make Vertex AI requests (typically the Vertex AI User role). Configure your own project ID and Application Default Credentials:
 
 ```bash
+export GOOGLE_CLOUD_PROJECT="your-project-id"
+gcloud auth login
+gcloud config set project "$GOOGLE_CLOUD_PROJECT"
+gcloud services enable aiplatform.googleapis.com --project "$GOOGLE_CLOUD_PROJECT"
 gcloud auth application-default login
-export GOOGLE_CLOUD_PROJECT=your-project-id
 gcloud auth application-default set-quota-project "$GOOGLE_CLOUD_PROJECT"
 ```
 
-Enable the necessary Vertex AI service and model access in that project. The default model is `gemini-3-flash-preview`, location `global`; deployment access and model availability depend on your account. Override with `--model` if needed.
+`gcloud auth login` alone does not configure the Python SDK's Application Default Credentials. The environment variable selects the project; it is not a credential. The runner also accepts `--project your-project-id`. Model requests use Vertex AI, so a Gemini API key alone is not the configured authentication path. See [Google's authentication guide](https://cloud.google.com/docs/authentication/provide-credentials-adc).
 
-## Run
+If you set the environment variable after starting Jupyter, restart Jupyter or assign `PROJECT` explicitly in the notebook. If the default model is unavailable in your project, use `--model MODEL_ID` or change `MODEL` in the notebook.
 
-Open **[SQL_multiagent.ipynb](SQL_multiagent.ipynb)** and confirm `PROJECT`, `METHODS`, `MANIFEST`, `N_TASKS` and `RUN_EXPERIMENTS`. The execution flag defaults to `False`; notebook outputs are cleared.
+## 4. Preview and run
+
+All commands below run inside `SQL_multiagent/` with the virtual environment active.
 
 ```bash
-# Offline tests; no cloud or literature requests.
+# Check code using synthetic model responses; no cloud calls.
 python -m unittest discover -s tests -q
 
-# Preview only: no model calls or literature searches.
-python run.py --manifest manifests/mimic_iv_pilot_seed42_n8.json --limit 8 --methods b0 b1 b2 b3
+# Preview the default 40 tasks across all four methods; no model calls.
+python run.py
 
-# Paid execution, with three synthetic provider/schema preflight calls.
+# Run B0/B1 on the same 40 examples.
+python run.py --methods b0 b1 --execute
+
+# Run all four methods on the same 40 examples.
+python run.py --methods b0 b1 b2 b3 --execute
+
+# Smaller balanced smoke run.
 python run.py --manifest manifests/mimic_iv_pilot_seed42_n8.json --limit 8 --methods b0 b1 b2 b3 --execute
+```
 
-# Score only after inference. Replace the path with "Run saved:" output.
+`--execute` starts paid model calls. Before tasks begin, the runner makes one synthetic provider/schema check for a B0/B1-only run, or three checks when B2/B3 are included. `--preflight-only` runs those checks without starting dataset tasks; it still calls the model.
+
+The default PubMed mode is `live`. Add `--pubmed off` to disable literature requests, or `--pubmed cache-only` to use only existing cached observations. B0 never requests tools, regardless of this setting. Keep the evidence mode consistent across methods you intend to compare.
+
+Progress includes task/method starts, completions, and detailed B0/B1 call/tool events. Methods are shuffled within each task, so B1 may appear before B0. Results checkpoint after each task/method. Repeating an identical configuration reuses existing checkpoints, including recorded failures; changed code, settings, or data produce a new fingerprint.
+
+### Notebook
+
+Open **[SQL_multiagent.ipynb](SQL_multiagent.ipynb)** with the `ClinForma SQL` kernel and run cells in order. It uses the same scripts as the command line.
+
+| Variable | Setting |
+|---|---|
+| `PROJECT` | Your Google Cloud project ID; defaults to `GOOGLE_CLOUD_PROJECT` |
+| `MODEL` | Vertex AI model ID |
+| `METHODS` | `["b0", "b1"]` for baselines, or all four methods |
+| `MANIFEST` | Task selection JSON |
+| `N_TASKS` | Default 40; cannot exceed the manifest size |
+| `PUBMED` | `live`, `off`, or `cache-only` |
+| `RUN_EXPERIMENTS` | Defaults to `False`; set `True` to execute |
+| `RUN_DIR` | Filled automatically after execution; set it manually to evaluate an existing run |
+
+The number of unit tests is unrelated to `N_TASKS`. Forty tasks with four methods yield 160 task-method outcomes, plus provider preflight calls.
+
+## 5. Evaluate results
+
+Execution prints `Run saved: /absolute/path/to/runs/RUN_ID`. Use that directory in the following commands; evaluation/reporting do not call the model:
+
+```bash
 python evaluate.py --run runs/RUN_ID
 python report.py --run runs/RUN_ID
 ```
 
-Use `--pubmed off` or `--pubmed cache-only` for other evidence modes. A preflight verifies JSON parsing and provider compatibility, not exact reproduction of a synthetic answer or clinical quality. Runs checkpoint per task/method and resume under an identical fingerprint. Changing code/settings/data produces a different fingerprint. Run artifacts, diagnostic output, literature caches, SQLite databases and credentials are ignored by Git.
-
-### Included selections and evaluation limits
-
-| Manifest | Purpose |
+| Output | Contents |
 |---|---|
-| `mimic_iv_pilot_seed42_n8.json` | Previously inspected exploratory pilot: 2 per category, including correct SQL to monitor harmful changes |
-| `diagnostic_errors_n8.json` | Outcome-selected development set: 3 incorrect answerable SQL, 3 ambiguous, 2 unanswerable |
-| `diagnostic_flow_n2.json` | Two previously observed abstention/workflow failures |
+| `runs/RUN_ID/b0/` through `b3/` | Per-task responses, tool traces, execution status, and usage |
+| `scare_provenance.json` | Task selection, settings, preflight, and source/database hashes |
+| `evaluation_v2/metrics.json` | Classification, SQL repair/preservation, failures, latency, and tokens |
+| `evaluation_v2/details.json` | Per-task scores |
+| `evaluation_v2/official_export/` | Records for use with upstream evaluation tooling |
+| `lite_report.json` | Draft-to-final transitions and reviewer availability |
 
-`run.py` defaults to the diagnostic error set; the notebook defaults to the balanced pilot so that correct-SQL preservation is visible too. These sets are **not held-out validation**. To evaluate a larger frozen selection, supply a manifest with dataset, source SHA-256 and task IDs, and keep each batch within 100 tasks; increasing `--limit` cannot add tasks beyond that manifest.
+SQL diagnostics compare complete result-row multisets with original column order, including numeric tolerance and a separate symmetric three-decimal comparison. Classification reports precision, recall, and F1. Failures remain in denominators; reference errors and truncated results are tracked separately. These diagnostics are not the official SCARE score. The `lite_report.json` filename is retained for compatibility; for B0/B1, the recorded draft is already the submitted answer, so draft-to-final transitions do not measure a separate review benefit.
 
-Gold labels/SQL/results are used only in post-inference evaluation, not agent prompts or revision feedback. `evaluate.py` compares complete result row multisets in original column order with numeric tolerance for up to 1,000 rows (larger sets use stringified row counts), and also reports a symmetric three-decimal diagnostic. Failures remain in denominators; unknown references/truncation are tracked. It exports upstream-compatible records but does not claim the official SCARE score. The gold preprocessing comes from the pinned upstream helper functions and can disagree with released conventions; a match is not universal semantic proof.
+## Troubleshooting
 
-`report.py` writes `lite_report.json`, including improved/regressed/unchanged draft-to-final transitions and review availability. The filename is retained for continuity. No new B0/B1 clinical performance claim is made by this release: they have been verified offline and need fresh runs for comparable numbers.
+| Symptom | What to check |
+|---|---|
+| Missing `correction-data` or upstream helpers | Run `git submodule update --init --recursive` from the repository root |
+| Missing SQLite database | Run the database setup step above |
+| `Set PROJECT` or `YOUR_GCP_PROJECT` assertion | Set `GOOGLE_CLOUD_PROJECT` before starting Jupyter, or edit notebook `PROJECT` |
+| Missing/default credentials or 401 | Run `gcloud auth application-default login` |
+| 403 | Check billing, enabled API, project IAM, quota-project permission, and model access |
+| 404 / unavailable model | Choose a model ID available in your project and the configured `global` location |
+| Requested 40 tasks but manifest has 8 | Select the 40-task manifest, rather than only changing `N_TASKS` |
+| 504 or truncated model response | Inspect the saved trace and recorded failure; increasing task count does not fix provider errors |
 
-## Files and provenance
+## Code map
 
-- `workflow.py`: active B0–B3 control flow, schemas, source boundaries and budgets.
-- `common.py`: SCARE adapter, pinned selections, dictionaries and local definitions.
-- `engine/`: shared provider, read-only backend and scoring primitives; archived orchestration is removed.
-- `pubmed_search.py`: cached direct NCBI retrieval.
-- `run.py`, `evaluate.py`, `report.py`: inference / post-inference diagnostics.
-- `knowledge/`, `data/databases/`: schema-only knowledge and released metadata.
-- `manifests/`: explicit historical diagnostic/pilot selections, without gold answers.
-- `tests/`: synthetic-model and SQLite tests, without network/model calls.
-- `SOURCE_PROVENANCE.json`: original 0.7.4 source hashes and adaptation scope.
-- `docs/VALIDATION.md`: release verification record and practical limits.
+- `workflow.py`: B0–B3 roles, prompts, review/revision rules, and tool budgets.
+- `engine/clinforma_sql.py`: Gemini client, local read-only SQL backend, and shared result helpers.
+- `common.py`: SCARE adapter, task manifests, local dictionaries, and conventions.
+- `pubmed_search.py`: PubMed retrieval and cache.
+- `run.py`, `evaluate.py`, `report.py`: execution and post-inference analysis.
+- `scripts/setup_data.py`: pinned upstream and MIMIC-IV database setup.
+- `manifests/`: balanced 8- and 40-task selections.
+- `knowledge/`: schema reference; runtime reads the actual local database.
+- `tests/`: offline workflow and baseline checks.
 
-This work is part of the ClinForma course project. SCARE data and helpers remain attributed to [the upstream project](https://github.com/glee4810/SCARE); consult its distribution terms for reuse. The upstream submodule is not relicensed here.
+## References
+
+Lee, G., Chay, W., & Choi, E. (2026). [SCARE: A Benchmark for SQL Correction and Question Answerability Classification for Reliable EHR Question Answering](https://proceedings.mlr.press/v297/lee26b.html). PMLR, 297, 1446–1466. See the [upstream repository](https://github.com/glee4810/SCARE) for data/code terms.

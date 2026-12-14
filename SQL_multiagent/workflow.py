@@ -9,6 +9,7 @@ from clinforma_sql import (Settings, Task, Meter, GeminiModel, QueryResult, Budg
                            OutputTruncated, parse_object, validate_answer, digest, dump)
 
 VERSION = '0.7.4-review-boundaries'
+BASELINE_VARIANT = 'simple_baselines_v2'
 REVIEWERS = ('semantic', 'sql')
 STATUSES = ['answerable', 'ambiguous', 'unanswerable']
 STRINGS = {'type':'array','items':{'type':'string'}}
@@ -135,9 +136,10 @@ class StageBudgetUnavailable(RuntimeError):
     """Optional review exhausted its allocation; final revision stays reserved."""
 
 class Experiment:
-    def __init__(self, cfg, backends, *, model=None, codebooks=None, pubmed_search=None):
+    def __init__(self, cfg, backends, *, model=None, codebooks=None, pubmed_search=None, progress=None):
         self.cfg, self.backends, self.model = cfg, backends, model
         self.codebooks, self.pubmed = codebooks or {}, pubmed_search
+        self.progress=progress
 
     def run_one(self, task, method):
         if method not in ('b0','b1','b2','b3'): raise ValueError('Use b0, b1, b2 or b3')
@@ -147,6 +149,10 @@ class Experiment:
         if self.model is None:self.model=GeminiModel(cfg)
         meter=Meter();trace=[];sources={};cache={};calls_pubmed=0;start=time.monotonic()
         plan=None;current=None;draft=None;execution=None;attempts=[];reports={};changes=[];outcome='not_started'
+
+        def progress(event,**fields):
+            if self.progress is not None and method in ('b0','b1'):
+                self.progress({'event':event,'method':method,**fields})
 
         def source_catalog():
             definitions=self.codebooks.get(task.db_id,{})
@@ -211,7 +217,8 @@ class Experiment:
             sources[eid]=record;cache[key]=record;trace.append({'kind':'tool',**record})
             return record
 
-        def ask(role,phase,instruction,state,*,reserve_calls=0,reserve_tokens=0,allow_tools=True):
+        def ask(role,phase,instruction,state,*,reserve_calls=0,reserve_tokens=0,allow_tools=True,max_tool_rounds=None):
+            tool_round_limit=cfg.max_tool_rounds_per_stage if max_tool_rounds is None else max_tool_rounds
             retries=0;rounds=0;feedback=[];thinking_override=None
             while True:
                 if meter.calls>=cfg.max_calls:raise BudgetExceeded('Model call cap reached')
@@ -219,7 +226,7 @@ class Experiment:
                 if remaining<512:raise BudgetExceeded('Generated token cap reached')
                 if phase=='review' and (cfg.max_calls-meter.calls<=reserve_calls or remaining-reserve_tokens<512):
                     raise StageBudgetUnavailable('Review allocation ended; reserved final revision budget preserved')
-                tools=(allow_tools and rounds<cfg.max_tool_rounds_per_stage and meter.tools<cfg.max_tools
+                tools=(allow_tools and rounds<tool_round_limit and meter.tools<cfg.max_tools
                        and cfg.max_calls-meter.calls>reserve_calls+1 and remaining-reserve_tokens>=1024)
                 public=task.public()
                 if phase=='plan' or phase=='review':public.pop('candidate_sql',None)
@@ -231,6 +238,7 @@ class Experiment:
                 cap=min(cfg.max_output_tokens_per_call,remaining-(reserve_tokens if phase=='review' else 0))
                 meter.calls+=1;t0=time.monotonic()
                 thinking=thinking_override or (cfg.thinking if phase=='answer' else cfg.review_thinking)
+                progress('CALL',call=meter.calls,phase=phase,thinking=thinking,tools_available=tools)
                 try:
                     self.model.last_finish_reason=None
                     text,usage=self.model.generate(prompt,cap,{'schema':schema(phase,tools,catalog),
@@ -238,6 +246,8 @@ class Experiment:
                 except Exception as exc:
                     meter.generated_charged+=cap
                     trace.append({'kind':'model_error','role':role,'error':str(exc)});raise
+                progress('RETURN',call=meter.calls,seconds=round(time.monotonic()-t0,2),
+                         finish=getattr(self.model,'last_finish_reason',None),usage=usage)
                 meter.input_tokens+=usage.get('input_tokens',0);meter.candidate_tokens+=usage.get('candidate_tokens',0)
                 meter.thinking_tokens+=usage.get('thinking_tokens',0)
                 meter.generated_charged+=usage.get('candidate_tokens',0)+usage.get('thinking_tokens',0) or cap
@@ -253,9 +263,30 @@ class Experiment:
                     value=parse_object(text)
                     requests=value.get('tool_requests')
                     if requests:
+                        # A repeated observation cannot justify another retrieval turn.
+                        # Only the new single-agent baseline uses this stop rule.
+                        repeated=(method=='b1' and phase=='answer' and isinstance(requests,list)
+                                  and 1<=len(requests)<=2 and all(isinstance(r,dict) for r in requests)
+                                  and all(digest(normalize_request(r)) in cache for r in requests))
+                        if repeated:
+                            trace.append({'kind':'duplicate_tools_blocked','role':role,'requests':requests})
+                            progress('DUPLICATE_TOOLS_BLOCKED',call=meter.calls)
+                            final={k:v for k,v in value.items() if k!='tool_requests'}
+                            try:validate_answer(final)
+                            except ValueError:
+                                # No usable final answer yet. Force a final-only response
+                                # using existing observations, without lowering thinking.
+                                if not tools:
+                                    raise ValueError('Repeated tool request after final-only instruction')
+                                allow_tools=False
+                                feedback.append({'tool_error':'These requests already have observations in sources/feedback. '
+                                                 'Do not repeat retrieval. Submit final answer JSON now.'})
+                                continue
+                            return final
                         if not tools or not isinstance(requests,list) or len(requests)>2:raise ValueError('Invalid/budget-exhausted tool request')
                         for request in requests:
                             if not isinstance(request,dict):raise ValueError('Tool request must be an object')
+                            progress('TOOL',name=request.get('name'))
                             feedback.append(retrieve(request))
                         rounds+=1;continue
                     if phase=='plan':
@@ -288,30 +319,43 @@ class Experiment:
                     trace.append({'kind':'format_retry','role':role,'reason':str(exc)})
 
         try:
-            if method=='b0':
-                current=ask('baseline','answer',
-                    'Solve the correction task directly using the original question, candidate SQL and shared tools. '
+            if method in ('b0','b1'):
+                instruction=(
+                    'Solve the correction task using the original question, candidate SQL, schema and conventions. '
                     'Return status, sql, assumptions, clarification_questions, explanation, change_summary. '
-                    'There is no separate planner, self-review or automatic execution repair.',{})
+                    'There are no separate planning, reviewer or self-review stages. ')
+                if method=='b0':
+                    instruction+='No tools are available. Submit your answer directly from the supplied information.'
+                else:
+                    instruction+=(
+                        'You are the sole agent. Choose whether to use the available tools to resolve uncertainty. '
+                        'Use schema, code_lookup, search_pubmed or validate_sql as needed, learn from tool feedback, '
+                        'then submit your final answer. Do not request reviewers. '
+                        'Respond with tool_requests OR a final answer, never both. '
+                        'Once an observation is available, use it rather than repeating that request. '
+                        'code_lookup takes short clinical terms, not SQL. '
+                        'The program will not start a separate review or execution-feedback repair after submission.')
+                current=ask('baseline' if method=='b0' else 'single_agent','answer',instruction,{},
+                            allow_tools=method=='b1',max_tool_rounds=cfg.max_tools)
                 draft=dict(current);execution=execute(current)
                 outcome='completed' if execution is None or execution.status=='executed' else 'execution_error'
             else:
-                plan=ask('single_agent' if method=='b1' else 'coordinator','plan',
-                    PLAN+(' B1: use your own later self-review; return reviewers:[] without selecting specialists.' if method=='b1' else ''),{})
+                plan=ask('coordinator','plan',
+                    PLAN,{})
                 if plan['status']!='answerable':
                     current={'status':plan['status'],'sql':None,'assumptions':[],
                              'clarification_questions':plan['blockers'] if plan['status']=='ambiguous' else [],
                              'explanation':plan['reason']};draft=dict(current);outcome='completed'
                 else:
                     requirements=plan['requirements']
-                    current=ask('single_agent' if method=='b1' else 'sql_agent','answer','Correct the candidate SQL against the question and requirements. Return status, sql, assumptions, clarification_questions, explanation, change_summary.',{'requirements':requirements})
+                    current=ask('sql_agent','answer','Correct the candidate SQL against the question and requirements. Return status, sql, assumptions, clarification_questions, explanation, change_summary.',{'requirements':requirements})
                     draft=dict(current);execution=execute(current)
-                    names=['self'] if method=='b1' else list(REVIEWERS) if method=='b2' else plan['reviewers']
+                    names=list(REVIEWERS) if method=='b2' else plan['reviewers']
                     final_tokens=min(2*cfg.max_output_tokens_per_call,cfg.max_generated_tokens//2)
                     for position,name in enumerate(names):
                         try:
-                            reports[name]=ask('single_agent' if method=='b1' else name,'review',
-                                ((REVIEW['semantic']+' '+REVIEW['sql']) if method=='b1' else REVIEW[name])+'\n'+REVIEW_END,
+                            reports[name]=ask(name,'review',
+                                REVIEW[name]+'\n'+REVIEW_END,
                                 {'requirements':requirements,'candidate':current,'execution':execution.feedback() if execution else None},
                                 reserve_calls=len(names)-position-1+2,
                                 reserve_tokens=final_tokens+512*(len(names)-position-1))
@@ -330,7 +374,7 @@ class Experiment:
                             if key not in seen:issues.append({'reviewer':name,**issue});seen.add(key)
                     db_error=execution is not None and execution.status!='executed'
                     if issues or db_error:
-                        current=ask('single_agent' if method=='b1' else 'sql_agent','answer','Revise once using concrete review defects and database errors. '
+                        current=ask('sql_agent','answer','Revise once using concrete review defects and database errors. '
                             'Judge suggestions against the original question and evidence; do not apply unsupported proxies. '
                             'Reviewer reports are fallible proposals, not authoritative facts. Apply only a demonstrated '
                             'violation of the original requirement; reject speculative reinterpretations and preserve '
@@ -346,7 +390,7 @@ class Experiment:
                     outcome='completed' if execution is None or execution.status=='executed' else 'execution_error'
         except BudgetExceeded as exc:outcome='budget_exhausted';trace.append({'kind':'stop','reason':str(exc)})
         except Exception as exc:outcome='infrastructure_or_format_error';trace.append({'kind':'error','type':type(exc).__name__,'message':str(exc)})
-        return {'version':VERSION,'workflow_variant':method+'_sql_multiagent_0.7.4','task_id':task.id,'dataset':task.dataset,
+        return {'version':VERSION,'workflow_variant':method+'_'+BASELINE_VARIANT if method in ('b0','b1') else method+'_sql_multiagent_0.7.4','task_id':task.id,'dataset':task.dataset,
                 'split':task.split,'db_id':task.db_id,'method':method,'outcome':outcome,'answer':current,
                 'draft_answer':draft,'task_spec':plan,'consulted_specialists':list(reports) if method in ('b2','b3') else [],'reviews':reports,
                 'change_summary':changes,'execution':asdict(execution) if execution else None,
@@ -354,7 +398,8 @@ class Experiment:
                 'review_quality':{status:sum(r.get('review_status','available')==status for r in reports.values())
                                   for status in ('available','unavailable','skipped_budget')},
                 'latency_seconds':time.monotonic()-start,'trace':trace,
-                'semantic_verification':'Model review only; final execution is not semantic proof.'}
+                'semantic_verification':('No model reviewer; final execution is not semantic proof.' if method in ('b0','b1')
+                                         else 'Model review only; final execution is not semantic proof.')}
 
     def run(self,tasks,methods,output_root):
         tasks=list(tasks)
@@ -381,6 +426,8 @@ class Experiment:
                     print('RUN',method,task.id,flush=True);result=self.run_one(task,method)
                     result['fingerprint']=fingerprint;dump(path,result)
                 rows.append(result)
+                print('DONE',method,task.id,result['outcome'],
+                      f"{result['latency_seconds']:.1f}s",f"calls={result['usage']['calls']}",flush=True)
                 if any(t['kind']=='model_error' and '400' in t.get('error','') and 'INVALID_ARGUMENT' in t.get('error','') for t in result['trace']):
                     dump(root/'batch_stop.json',{'reason':'provider_invalid_argument','task_id':task.id,'method':method})
                     dump(root/'summary.json',rows);return rows,root

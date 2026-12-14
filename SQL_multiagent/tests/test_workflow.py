@@ -318,10 +318,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result['answer']['sql'],GOOD)
         self.assertLessEqual(result['usage']['generated_charged'],4096)
 
-    def test_eight_case_manifest_has_mixed_categories(self):
-        manifest,tasks,_=load_manifest(ROOT/'manifests/diagnostic_errors_n8.json')
-        self.assertEqual(len(tasks),8)
-        self.assertEqual(manifest['categories'],{'answerable_incorrect':3,'ambiguous':3,'unanswerable':2})
+    def test_forty_case_manifest_has_balanced_categories(self):
+        manifest,tasks,_=load_manifest(ROOT/'manifests/mimic_iv_followup_seed20261206_n40.json')
+        self.assertEqual(len(tasks),40)
+        self.assertEqual(manifest['categories'],{'answerable_correct':10,'answerable_incorrect':10,'ambiguous':10,'unanswerable':10})
     def test_report_imports_and_keeps_both_methods(self):
         import report
         self.assertTrue(callable(report.report))
