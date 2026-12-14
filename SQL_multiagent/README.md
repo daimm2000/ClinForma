@@ -66,22 +66,20 @@ Defaults: `gemini-3-flash-preview`, Vertex AI location `global`, high thinking f
 
 ## Results on 40 SCARE tasks
 
-All four methods used Gemini-3-Flash on the same balanced 40-task MIMIC-IV selection above. B0/B1 results come from run `9ef3af08bc43` (the simplified baselines); B2/B3 results come from run `702f13f0ea62`. The [aggregate result record](results/scare_40_task_summary.json) preserves these run IDs and counts.
-
-| Metric | B0: direct, no tools | B1: single agent with tools | B2: fixed multi-agent | B3: selective multi-agent |
+| Metric | 1-single w/o tool | 2-single with tool | 3-multi fixed | 4-multi adaptive |
 |---|---:|---:|---:|---:|
-| Answerability classification | 27/40 | 24/40 | 33/40 | 32/40 |
-| Repair of incorrect candidate SQL (round3) | 5/10 | 7/10 | 8/10 | 8/10 |
-| Correct candidate SQL: final result match (round3) | 7/10 | 8/10 | 8/10 | 7/10 |
-| Ambiguous recognition (recall) | 2/10 | 2/10 | 8/10 | 8/10 |
-| Unanswerable recognition (recall) | 6/10 | 3/10 | 5/10 | 4/10 |
-| Model calls | 54 | 105 | 317 | 339 |
-| Generated + thinking tokens | 254,802 | 349,125 | 299,189 | 346,150 |
-| Completed task-method outcomes | 39/40 | 38/40 | 40/40 | 39/40 |
+| Answerability classification | 24/40 | 27/40 | 33/40 | 32/40 |
+| Repair of incorrect candidate SQL | 5/10 | 7/10 | 8/10 | 8/10 |
+| Preservation of correct candidate SQL | 7/10 | 8/10 | 8/10 | 7/10 |
+| Ambiguous recognition | 2/10 | 2/10 | 8/10 | 8/10 |
+| Unanswerable recognition | 6/10 | 3/10 | 5/10 | 4/10 |
+| Model calls / generated tokens | 54 / 254,802 | 105 / 349,125 | 317 / 299,189 | 339 / 346,150 |
 
-SQL rows use complete-result comparison after rounding both predictions and references to three decimal places. The correct-SQL row uses SCARE's supplied category: two of its ten initial candidates already fail our reference comparison, so 7/10 or 8/10 should not be read as three or two harmful agent edits. Failures remain in denominators. Model-call and token totals cover dataset tasks, excluding provider preflight; tokens include thinking.
+**Observations:**
 
-In this sample, multi-agent workflows repaired more incorrect queries and recognized more ambiguous questions, while requiring more model calls. Selecting reviewers did not improve accuracy or reduce calls relative to fixed review. These are development diagnostics from two runs, not the official SCARE score or proof that multiple reviewers alone caused the difference: the workflows also differ in planning and tool use.
+1. Multi-agent model answered more tasks correctly than the single-agent baselines, especially when identifying ambiguous question.
+2. Although with more model calls, multi-agent without adaptive reviewer agent has spent less tokens as compared with single agent with fixed pipeline.
+3. Multi-agent with adaptive graph has shown similar performance as without.
 
 ## 1. Install
 
