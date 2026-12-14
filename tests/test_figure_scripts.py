@@ -28,14 +28,49 @@ def _report_figures():
 
 
 def test_report_figures_render_at_the_paper_widths(tmp_path):
-    """Both PDFs are written, one column and one text width wide, so they go into the paper at 100%."""
+    """Both PDFs are written, one text width and one column wide, so they go into the paper at 100%."""
     mod = _report_figures()
-    patients, results = mod.main(["--out", str(tmp_path)])
-    for path, width in ((patients, mod.COLUMN), (results, mod.TEXT)):
+    results, errors = mod.main(["--out", str(tmp_path)])
+    for path, width in ((results, mod.TEXT), (errors, mod.COLUMN)):
         data = path.read_bytes()
         assert data.startswith(b"%PDF") and len(data) > 5_000
         box = data.split(b"/MediaBox")[1].split(b"]")[0].strip(b" [").split()
         assert abs(float(box[2]) - width * 72) < 1.0
+
+
+def test_report_error_counts_fill_every_task():
+    """Each system's wrong runs by cause and its correct runs make the 15 tasks; answer_not_applied counts as other."""
+    mod = _report_figures()
+    for scores, errors, wrong in ((mod.RUN0, mod.RUN0_ERRORS, [10, 12, 13]), (mod.FINAL, mod.FINAL_ERRORS, [7, 5, 5])):
+        data, counts = mod.load(scores), mod.load_errors(errors)
+        assert [sum(counts[k].values()) for k in ("single", "fixed", "adaptive")] == wrong
+        assert all(data[k]["correct"] + sum(counts[k].values()) == data[k]["n_tasks"] == 15 for k in counts)
+    run0 = mod.load_errors(mod.RUN0_ERRORS)
+    assert run0["adaptive"]["other"] == 1 and run0["fixed"]["missed_question"] == 3
+    assert sum(run0[k]["missed_question"] for k in run0) == 13 and sum(run0[k]["settled_wrong"] for k in run0) == 9
+
+
+def test_report_fonts_fall_back_without_biolinum(tmp_path, monkeypatch):
+    """No Biolinum files anywhere: no family, so the figure keeps the Helvetica fallback."""
+    mod = _report_figures()
+    monkeypatch.setattr(mod, "FONT_SEARCH", ())
+    monkeypatch.delenv("CLINFORMA_FONT_DIR", raising=False)
+    assert mod.find_font_dir(tmp_path) is None and mod.paper_font(tmp_path) is None
+    assert mod.style(None)["font.sans-serif"] == mod.FALLBACK
+
+
+def test_report_fonts_convert_to_truetype(tmp_path):
+    """Where a TeX installation has Biolinum, the OpenType (CFF) file becomes a TrueType font with the same glyphs."""
+    from fontTools.ttLib import TTFont
+
+    mod = _report_figures()
+    folder = mod.find_font_dir()
+    if folder is None:
+        pytest.skip("Linux Biolinum not installed")
+    src = folder / mod.FONT_FILES[0]
+    font = TTFont(str(mod.otf_to_ttf(src, tmp_path / "biolinum.ttf")))
+    assert font.sfntVersion == "\x00\x01\x00\x00" and "glyf" in font and "CFF " not in font
+    assert font.getGlyphOrder() == TTFont(str(src)).getGlyphOrder()
 
 
 def test_report_table_matches_the_aggregate_files():
