@@ -207,7 +207,7 @@ def triage_rows(state: RunState) -> tuple[list[dict], list[dict]]:
 
 def audit_rows(state: RunState, round_index: int) -> list[dict]:
     rep = state.audit_reports[round_index]
-    return [{"#": r.index, "tests": ", ".join(r.probes), "patient": r.note,
+    return [{"#": r.index + 1, "tests": ", ".join(r.probes), "patient": r.note,
              "expected": _rows_text(r.expected), "config produced": _rows_text(r.actual),
              "pass": "PASS" if r.passed else "FAIL"} for r in rep.results]
 
@@ -218,13 +218,15 @@ VERDICT_LABEL = {"config_bug": "config bug", "spec_ambiguity": "spec ambiguity",
 
 def review_rows(events: list[dict], round_no: int) -> list[dict]:
     """The failure review of audit round ``round_no``: each verdict and where code sent it (adaptive), or the
-    specialists' review issues (fixed)."""
+    specialists' review issues (fixed). Patients are numbered from 1 on screen, as in the audit tiles (the run
+    keeps their 0-based index)."""
     out = []
     for e in events:
         if e.get("kind") != "review" or e.get("round") != round_no:
             continue
         for v in e.get("verdicts") or []:
-            out.append({"#": v.get("patient"), "verdict": VERDICT_LABEL.get(v.get("category"), v.get("category")),
+            p = v.get("patient")
+            out.append({"#": p + 1 if isinstance(p, int) else p, "verdict": VERDICT_LABEL.get(v.get("category"), v.get("category")),
                         "key": v.get("key"), "why": v.get("explanation"), "sent to": v.get("sent_to")})
         for i in e.get("issues") or []:
             out.append({"#": None, "verdict": f"review by {i.get('by')}", "key": i.get("key") or "general",

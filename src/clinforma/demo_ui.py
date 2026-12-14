@@ -831,7 +831,7 @@ def audit_tiles_html(report) -> str:
         detail = ("" if r.passed else
                   f'<div class="s"><b>expected</b> {esc(rows_text(r.expected))}<br><b>produced</b> '
                   f'{esc(rows_text(r.actual))}</div>')
-        tiles.append(f'<div class="cf-tile" style="--c:{col}"><div class="h"><span>Patient {esc(r.index)}</span>'
+        tiles.append(f'<div class="cf-tile" style="--c:{col}"><div class="h"><span>Patient {esc(r.index + 1)}</span>'
                      f'<span class="b">{"Pass" if r.passed else "Fail"}</span></div><div class="s">{probes}</div>'
                      f'<div class="s">{esc(_short(r.note, 120))}</div>{detail}</div>')
     return f'<div class="cf-tiles">{"".join(tiles)}</div>'

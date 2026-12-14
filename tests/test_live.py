@@ -91,12 +91,28 @@ def test_review_rows_show_each_verdict_and_its_route():
         {"kind": "audit", "round": 1},
     ]
     assert review_rows(events, 1) == [
-        {"#": 4, "verdict": "expectation error", "key": "cohort.inclusion.adult", "why": "born 6571 days before",
+        {"#": 5, "verdict": "expectation error", "key": "cohort.inclusion.adult", "why": "born 6571 days before",
          "sent to": "auditor"},
-        {"#": 5, "verdict": "spec ambiguity", "key": "outcome.censoring", "why": "unclear", "sent to": "planner"}]
+        {"#": 6, "verdict": "spec ambiguity", "key": "outcome.censoring", "why": "unclear", "sent to": "planner"}]
     assert review_rows(events, 2) == [{"#": None, "verdict": "review by cardiology", "key": "general",
                                        "why": "I11.0 missing", "sent to": "implementer"}]
     assert review_rows(events, 3) == []
+
+
+def test_audit_patients_are_numbered_from_1_on_screen():
+    """The tiles, the table of every patient and the failure review all count from 1, so Patient 1 is the
+    first question's patient (Question 1); the run itself keeps the 0-based index."""
+    from types import SimpleNamespace as NS
+
+    from clinforma.demo_ui import audit_tiles_html
+
+    res = [NS(index=i, passed=True, probes=["outcome.boundary"], note=f"note {i}", expected=[], actual=[])
+           for i in range(2)]
+    rep = NS(results=res, n_passed=2, n_patients=2, ok=True)
+    html = audit_tiles_html(rep)
+    assert "<span>Patient 1</span>" in html and "<span>Patient 2</span>" in html and "Patient 0" not in html
+    st = NS(audit_reports=[rep])
+    assert [r["#"] for r in audit_rows(st, 0)] == [1, 2]
 
 
 def test_the_tracker_shows_the_resolve_step_only_when_it_ran():
