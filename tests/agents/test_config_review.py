@@ -221,6 +221,7 @@ def test_the_fixed_workflow_and_the_switch_off_run_no_review(task, wrong, tmp_pa
     assert "config review" not in [n.node for n in state.nodes]
 
 
+@pytest.mark.demo_data  # looks codes up in the demo vocabulary
 def test_a_review_that_never_parses_leaves_no_issue(monkeypatch):
     class LLM:
         def structured(self, *a, **k):

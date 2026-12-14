@@ -5,9 +5,13 @@ that plan §6 does not use, a data statement that says a person scored the runs 
 Dec 4 Claude Code submits the full-data jobs and reads only their status files and aggregate outputs), and a code
 count that does not belong with the 96 codes of plan §17.
 """
+import pytest
+
 from clinforma.paths import REPO_ROOT
 
 REPORT = REPO_ROOT / "docs" / "report"
+pytestmark = pytest.mark.skipif(not (REPORT / "sections").is_dir(),
+                                reason="the report draft is a working file, not part of the repository")
 
 
 def _text(path) -> str:

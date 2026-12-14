@@ -158,10 +158,10 @@ src/clinforma/   spec.py (TaskSpec, decision-point keys), llm.py, tools/, mcp_se
 demo/            app.py (Streamlit), sample_inputs.json, replays/
 experiments/     evaluate.py, config.yaml
 eval/tasks/      dev/ and heldout/ task folders
-results/eval/    scores, tables and figures per batch
+results/eval/    scores, tables and figures per batch (index: results/README.md)
 scripts/         build_demo_data.sh, preflight.py, figure scripts, downstream/
-docs/            PROJECT_BRIEF.md, PROGRESS.md, decision_point_keys.md, demo_vocab.md, task_authoring.md,
-                 slides_outline.md, slides/ (the Dec 7 deck, one HTML file per slide), demo_runbook.md, figures/
+docs/            architecture.md, analysis_plan.md, decision_point_keys.md, task_authoring.md, demo_vocab.md,
+                 demo_runbook.md, slides/ (the Dec 7 deck, one HTML file per slide), figures/, proposal.pdf
 tests/           unit, integration and demo smoke tests
 ```
 
@@ -169,7 +169,11 @@ tests/           unit, integration and demo smoke tests
 
 Claude Code helped write the code, tests and documentation of this project, and a person reviewed every change.
 Commits made with its help keep their co-author lines. The agents inside ClinForma call a pretrained LLM
-(Claude Sonnet via the Claude Code CLI by default); no model was fine-tuned.
+(Claude Sonnet via the Claude Code CLI by default); no model was fine-tuned. Comments in the code cite the
+project's rules for that assistant as "CLAUDE.md hard rule N": 1, credentialed data never reaches an LLM; 2, the
+held-out tasks stay unseen during development and are reported in aggregate only; 4, the three systems get the
+same model, tools and caps; 6, no full-data outputs in git. Citations of PROGRESS.md or ROADMAP.md refer to the
+development log, which is not part of this repository.
 
 ## References
 

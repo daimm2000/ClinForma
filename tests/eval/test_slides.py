@@ -1646,6 +1646,8 @@ def test_values_cover_every_value_key(inp):
 
 
 
+@pytest.mark.skipif(not (REPO_ROOT / "docs" / "slides_outline.md").exists(),
+                    reason="the slide plan is a working file, not part of the repository")
 def test_the_outline_gives_every_key_its_slides_and_source_and_the_command():
     outline = (REPO_ROOT / "docs" / "slides_outline.md").read_text()
     for key, (slides, source) in {**KEYS, **TREND_KEYS}.items():

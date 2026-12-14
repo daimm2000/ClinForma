@@ -88,6 +88,7 @@ def test_ask_round_asks_by_tier_skips_answered_keys_and_stops_at_the_cap():
     assert all(f.status == FieldStatus.CONFIRMED for f in c.state.spec.fields.values())
 
 
+@pytest.mark.demo_data  # looks codes up in the demo vocabulary
 def test_planner_must_ask_or_explain_every_open_key():
     from clinforma.agents.workflow import node_planner, open_planner_keys
     from clinforma.llm import FakeBackend, LLMClient, LLMConfig, LLMValidationError
@@ -143,6 +144,7 @@ def test_question_budget_is_a_reason_only_once_the_questions_are_used():
     assert coverage_problems([], [], ["timing.gap", "timing.gap"], 3)[0].startswith("open keys timing.gap: for each")
 
 
+@pytest.mark.demo_data  # looks codes up in the demo vocabulary
 def test_planner_budget_claim_counts_what_the_shared_cap_has_left():
     from clinforma.agents.workflow import node_planner
     from clinforma.llm import LLMValidationError
@@ -159,6 +161,7 @@ def test_planner_budget_claim_counts_what_the_shared_cap_has_left():
     assert node_planner(c).not_asked[0].reason == "question budget" and len(seen) == 1
 
 
+@pytest.mark.demo_data  # looks codes up in the demo vocabulary
 def test_proposal_fallback_drops_only_the_invalid_questions():
     from clinforma.agents.workflow import node_planner
 
@@ -174,6 +177,7 @@ def test_proposal_fallback_drops_only_the_invalid_questions():
     assert [r["n"] for r in c.trace.records if r["kind"] == "questions_dropped"] == [1]
 
 
+@pytest.mark.demo_data  # looks codes up in the demo vocabulary
 def test_specialist_must_ask_or_explain_its_defaults():
     from clinforma.agents.profiles import load_profiles
     from clinforma.agents.workflow import node_specialist
@@ -210,6 +214,7 @@ def test_single_agent_finish_needs_its_defaults_covered():
     assert final_coverage(c, claimed) == []
 
 
+@pytest.mark.demo_data  # looks codes up in the demo vocabulary
 def test_only_answers_carry_the_users_authority():
     from clinforma.agents.questions import user_source_problems
     from clinforma.agents.schemas import FieldValue
