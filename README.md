@@ -185,3 +185,8 @@ development log, which is not part of this repository.
 ## SQL correction experiments (0.7.4)
 
 [SQL_multiagent](SQL_multiagent/README.md) contains the SCARE SQL correction subproject, unified B0–B3 workflows, local schema knowledge, a runnable notebook and diagnostic evaluation. Its SQLite workflow is separate from the MEDS/ACES application above.
+
+
+## Naive benchmarking
+
+[Naive_benchmarking](Naive_benchmarking/README.md) groups the initial [ClinSQL experiments](Naive_benchmarking/ClinSQL_benchmarking/) and [SM3 benchmark reproduction](Naive_benchmarking/SM3_benchmarking/README.md). The SCARE multi-agent workflows and their [40-task results](SQL_multiagent/README.md#results-on-40-scare-tasks) remain in `SQL_multiagent/`.

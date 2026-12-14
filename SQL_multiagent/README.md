@@ -64,6 +64,23 @@ Actual query execution is controlled by the program. PubMed uses direct HTTP, no
 
 Defaults: `gemini-3-flash-preview`, Vertex AI location `global`, high thinking for answer generation, low thinking for planning/review. Each method/task has caps of 16 model calls, 6 requested tools, 2 PubMed searches, 65,536 generated-plus-thinking tokens, and 8,192 output tokens per call. B1 may use its six-tool allowance within one answer stage; B2/B3 allow two tool rounds per stage. Format/truncation retries can add calls. Equal caps do not mean equal actual cost.
 
+## Results on 40 SCARE tasks
+
+| Metric | 1-single w/o tool | 2-single with tool | 3-multi fixed | 4-multi adaptive |
+|---|---:|---:|---:|---:|
+| Answerability classification | 24/40 | 27/40 | 33/40 | 32/40 |
+| Repair of incorrect candidate SQL | 5/10 | 7/10 | 8/10 | 8/10 |
+| Preservation of correct candidate SQL | 7/10 | 8/10 | 8/10 | 7/10 |
+| Ambiguous recognition | 2/10 | 2/10 | 8/10 | 8/10 |
+| Unanswerable recognition | 6/10 | 3/10 | 5/10 | 4/10 |
+| Model calls / generated tokens | 54 / 254,802 | 105 / 349,125 | 317 / 299,189 | 339 / 346,150 |
+
+**Observations:**
+
+1. Multi-agent model answered more tasks correctly than the single-agent baselines, especially when identifying ambiguous question.
+2. Although with more model calls, multi-agent without adaptive reviewer agent has spent less tokens as compared with single agent with fixed pipeline.
+3. Multi-agent with adaptive graph has shown similar performance as without.
+
 ## 1. Install
 
 Use Python 3.11 or later. From a fresh checkout:
