@@ -64,6 +64,25 @@ Actual query execution is controlled by the program. PubMed uses direct HTTP, no
 
 Defaults: `gemini-3-flash-preview`, Vertex AI location `global`, high thinking for answer generation, low thinking for planning/review. Each method/task has caps of 16 model calls, 6 requested tools, 2 PubMed searches, 65,536 generated-plus-thinking tokens, and 8,192 output tokens per call. B1 may use its six-tool allowance within one answer stage; B2/B3 allow two tool rounds per stage. Format/truncation retries can add calls. Equal caps do not mean equal actual cost.
 
+## Results on 40 SCARE tasks
+
+All four methods used Gemini-3-Flash on the same balanced 40-task MIMIC-IV selection above. B0/B1 results come from run `9ef3af08bc43` (the simplified baselines); B2/B3 results come from run `702f13f0ea62`. The [aggregate result record](results/scare_40_task_summary.json) preserves these run IDs and counts.
+
+| Metric | B0: direct, no tools | B1: single agent with tools | B2: fixed multi-agent | B3: selective multi-agent |
+|---|---:|---:|---:|---:|
+| Answerability classification | 27/40 | 24/40 | 33/40 | 32/40 |
+| Repair of incorrect candidate SQL (round3) | 5/10 | 7/10 | 8/10 | 8/10 |
+| Correct candidate SQL: final result match (round3) | 7/10 | 8/10 | 8/10 | 7/10 |
+| Ambiguous recognition (recall) | 2/10 | 2/10 | 8/10 | 8/10 |
+| Unanswerable recognition (recall) | 6/10 | 3/10 | 5/10 | 4/10 |
+| Model calls | 54 | 105 | 317 | 339 |
+| Generated + thinking tokens | 254,802 | 349,125 | 299,189 | 346,150 |
+| Completed task-method outcomes | 39/40 | 38/40 | 40/40 | 39/40 |
+
+SQL rows use complete-result comparison after rounding both predictions and references to three decimal places. The correct-SQL row uses SCARE's supplied category: two of its ten initial candidates already fail our reference comparison, so 7/10 or 8/10 should not be read as three or two harmful agent edits. Failures remain in denominators. Model-call and token totals cover dataset tasks, excluding provider preflight; tokens include thinking.
+
+In this sample, multi-agent workflows repaired more incorrect queries and recognized more ambiguous questions, while requiring more model calls. Selecting reviewers did not improve accuracy or reduce calls relative to fixed review. These are development diagnostics from two runs, not the official SCARE score or proof that multiple reviewers alone caused the difference: the workflows also differ in planning and tool use.
+
 ## 1. Install
 
 Use Python 3.11 or later. From a fresh checkout:

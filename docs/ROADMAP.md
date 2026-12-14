@@ -353,7 +353,7 @@ task (brief §6); if nothing is done by Dec 11 the report says "not done".
 
 README tutorial on a clean clone again; `docs/` (architecture, task authoring, TA feedback response,
 AI-use statement); `CLAUDE.md` commands accurate; stale branches deleted locally and on origin; `pytest -q`
-green; remind Howie about the outputs stored in `ClinSQL_benchmarking/data_test.ipynb` (never open it);
+green; remind Howie about the outputs stored in `Naive_benchmarking/ClinSQL_benchmarking/data_test.ipynb` (never open it);
 after his go, delete `$C/work/fullscore/*/` row files and `$C/tmp` on the cluster.
 
 ## 5. Review gates
@@ -442,7 +442,7 @@ report's results, discussion and limits.
 6. Sun Dec 6: backup video, two rehearsals. Mon Dec 7: preflight at 14:30, the talk.
 7. By Dec 8: ask Florent about citing. By Dec 9: the reference-check items, if any.
 8. Before Dec 14: the contributions statement question; the stored outputs in
-   `ClinSQL_benchmarking/data_test.ipynb`; read the report; submit.
+   `Naive_benchmarking/ClinSQL_benchmarking/data_test.ipynb`; read the report; submit.
 
 ## 9. Models and tokens
 
