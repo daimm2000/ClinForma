@@ -30,7 +30,7 @@ All three get the same model, tools (over MCP), token cap (600,000 per run), que
 |---|---|
 | `single` | One agent with all tools: asks, writes the config, writes its own test patients and repairs. |
 | `fixed` | Triage, the planner and all five specialists in a fixed order; implementer and auditor; on a failed audit the implementer revises and every specialist reviews. |
-| `adaptive` | Triage calls only the specialists the request needs; the auditor labels each failure and code routes it (config bug → implementer, spec ambiguity → the field's owner, who may ask the user, expectation error → auditor). After the audit the spec changes only on a user's answer (r4): without one, the spec is put back and the config stands for that patient. |
+| `adaptive` | Triage calls only the specialists the request needs; the auditor labels each failure and code routes it (config bug → implementer, spec ambiguity → the field's owner, who may ask the user, expectation error → auditor). After the audit the spec changes only on a user's answer: without one, the spec is put back and the config stands for that patient. A question about a code set that the usual definitions already settle is asked last, only if a question slot is left (r6, taken from the SQL multi-agent study in `SQL_multiagent/`). |
 
 ## Setup
 
@@ -63,10 +63,10 @@ pytest -q
 ## Usage
 
 ```bash
-# the demo app (one screen, live; http://localhost:8501)
+# the demo app (one screen, live; http://localhost:8501): pick one of the examples or type your own request
 streamlit run demo/app.py
-# offline replay of a saved run, labelled REPLAY on screen
-streamlit run demo/app.py -- --replay demo/replays/hf_adaptive_final
+# offline replay of a saved run (the heart-failure example of the Dec 7 demo), labelled REPLAY on screen
+streamlit run demo/app.py --server.port 8502 -- --replay demo/replays/hf_adaptive_gemini
 
 # one system on one task folder (the simulated user answers; prints the score)
 python -m clinforma.run --system adaptive --task eval/tasks/dev/hf_readmission_30d
@@ -103,28 +103,41 @@ python -m clinforma.eval.check_task eval/tasks/dev/hf_readmission_30d
 - Task folders (`eval/tasks/<set>/<id>/`): the request, a reference spec and ACES config, hidden synthetic
   boundary patients with expected rows, the decisions a good system should ask about, and a mutation check
   showing that the hidden patients detect small config changes (`docs/task_authoring.md`).
-- Dev tasks (`eval/tasks/dev/`) were used for development. Held-out tasks were drafted in a separate, isolated
-  Claude Code session, reviewed, and frozen (git tag `heldout-freeze`) before any system ran on them; the system
-  was frozen (`system-freeze`) before the formal run.
+- Dev tasks (`eval/tasks/dev/`) were used for development. The 15 held-out tasks (`eval/tasks/heldout/`) were
+  drafted in a separate, isolated Claude Code session, reviewed, and frozen (git tag `heldout-freeze`, and
+  `heldout-freeze-2` after one correction) before any system ran on them; the systems were frozen
+  (`system-freeze`) before the first held-out run.
 - A simulated user answers each question from the reference spec only.
 - Primary metric: whole-task correctness, i.e. the same rows (patient, prediction time, label) as the reference
-  on the MIMIC-IV demo and on every hidden patient. Secondary: clarification recall and precision, configs
-  repaired or broken by the audit, tokens, calls and time. Intervals are Wilson 95%; systems are compared with
+  on full MIMIC-IV and on every hidden boundary patient. Secondary: must-ask answers received, questions,
+  configs repaired or broken by the audit, tokens and time. Intervals are Wilson 95%; systems are compared with
   an exact sign test on tasks where exactly one system is correct.
-- Results: `results/eval/<name>/table.md` and figures next to it; dev batches are in `results/eval/dev*`.
+
+**Results** (15 held-out tasks, one run per system and task, claude-sonnet-5-5; `results/eval/heldout-rev6a-full/`):
+
+| System | Exactly right | Must-ask answers received | Median tokens per run |
+|---|---|---|---|
+| single | 8/15 | 62% | 212k |
+| fixed | 10/15 | 90% | 171k |
+| adaptive | 10/15 | 92% | 156k |
+
+These numbers come from the final revision. The first held-out run used the code at `system-freeze` (5, 3 and
+2 of 15; `results/eval/heldout-full/`); all three systems were then revised with those results in view (r1 to
+r3), and the adaptive graph twice more (r4, r6). Every revision's batch is kept and labelled in
+`results/eval/` (see `results/README.md`), so the final numbers are not a clean held-out estimate.
 
 ## Cost
 
-On the dev tasks a run used about 50k–130k tokens and 30–70 s (median per system in
-`results/eval/<name>/table.md`), roughly $0.20–0.30 per run at API list price. With `LLM_PROVIDER=claude_code`
-the calls run on the Claude subscription and are not billed; Gemini calls are billed and metered against
-`MAX_USD`.
+On the held-out tasks a run's median was 156k–212k tokens (table above). With `LLM_PROVIDER=claude_code` the
+calls run on the Claude subscription and are not billed; Gemini calls are billed and metered against `MAX_USD`
+(a run of the heart-failure example costs about $0.30).
 
 ## Data and privacy
 
 The system, the agents and the tests use only the public MIMIC-IV demo and synthetic patients. Credentialed
-MIMIC-IV data never reaches an LLM: the downstream scripts (`scripts/downstream/`) are run by a credentialed
-person outside Claude Code and print aggregate numbers only. See `data/README.md`.
+MIMIC-IV data never reaches an LLM: scoring on full MIMIC-IV runs as batch jobs on a credentialed cluster
+(`scripts/downstream/`), which write only status files and aggregate outputs, never patient-level data. See
+`data/README.md`.
 
 ## Troubleshooting
 
