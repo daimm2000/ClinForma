@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end of every milestone
 **The plan for Dec 4 to Dec 15 is `docs/ROADMAP.md`** (decisions in force, critical path, work packages W1 to W14, review gates, risks); read it after this file.
 Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF.md`.
 
-## Status (2026-12-06, 11:45)
+## Status (2026-12-07, 13:55)
 
 | Milestone | State |
 |---|---|
@@ -17,15 +17,72 @@ Older plans: `docs/superpowers/plans/`. Design and schedule: `docs/PROJECT_BRIEF
 | M7 Single-agent baseline | done: `llm.py` (claude CLI / Gemini / fake backends, validation retries, JSON-action tool loop, cache, per-role metering, token cap, spend ledger), `trace.py`, question desk + simulated user, `audit.py`, `RunState`, scorer, single agent, `python -m clinforma.run`; third dev task `readmission_30d_plain` (PASS). Live dev runs (single, claude-sonnet-5-5, effort low): HF correct, ICU and plain readmission runs-but-wrong; 94k-134k tokens, 5-9 calls, 36-61 s per run. Token cap set to 600k. 103 tests |
 | M8 ClinForma (fixed + adaptive) | done: triage, planner, 5 specialist profiles, implementer, auditor (`agents/workflow.py`); fixed and adaptive routing, question queue, repair loop; `experiments/evaluate.py` + `config.yaml` + results table and figures (`eval/report.py`, `eval/figures.py`). All three systems finish every dev task without crashing (batches `dev`, `dev-m8b`, `dev-m8c`, `dev-m8d` in `results/eval/`). Fourth dev task `meds_dev_hyponatremia` (abnormal lab) |
 | M9 Demo | done: `demo/app.py` (one screen; live with Run/Stop/Retry; `--replay` labelled REPLAY), `clinforma/live.py`, `demo/sample_inputs.json`, `scripts/preflight.py` (8/8 offline), smoke tests; the heart-failure example ran end to end live through the UI (76 s, 4 questions, 2 audit rounds), saved as `demo/replays/hf_adaptive` |
-| M10 Formal run + slides material | in progress. **System frozen** (tag `system-freeze`, Dec 3) after dev-m8f (single 4/8, fixed 6/8, adaptive 6/8) and a fresh-cache check (dev-scope: 3/3 correct, 0 cached calls); preflight 9/9. Done: the Dec 7 deck, 9 slides plus 8 backup slides with the held-out numbers as placeholders: source in `docs/slides/project/`, published as a private claude.ai Slides artifact (https://claude.ai/artifact/WfGAChSv9eDkV8HWoz6hRn, slug `f030a051-e215-4c4a-9167-1c21ccd45995`; live version `1796527101-51f3` of Dec 5, 22:18: the 11 deck files of `da862a2` (9 slides), sent from disk with `publish_files`, the 11 deleted slides removed); `docs/slides_outline.md` (order, timing, where each placeholder's number comes from); `docs/figures/architecture.png` and `day30_patients.png` for the report (scripts in `scripts/`); `docs/demo_runbook.md`, README, case-study renderer (`python -m clinforma.eval.case_study <run_dir>`); dev candidates for the case studies chosen. Dec 3–4: review of the evaluation method before the held-out freeze (Decisions). Done from it: the analysis plan, revised after its review (`docs/analysis_plan.md` on branch `analysis-plan`; amended on Dec 4 for scoring on full MIMIC-IV, now commit `954fb91`, sha256 `eca7008c953445489b2e0456a39c78bc3d0faed37fe790540d6759a1e31bdd21`; not in the main tree yet); the evaluation code merged into one branch `eval-int` (pushed; 770 tests), with ROADMAP W2c running on it as one workflow; **full MIMIC-IV 3.1 built with ETL 0.5.0 on C2B2 and accepted** (Dec 4, 02:11; ROADMAP W1). W3 passed (Dec 4, 05:35): the full-data scoring rehearsed end to end on the cluster with dev-m8f (Decisions). W2 done: `eval-int` `0981408` holds W2c and its 13 cross-package follow-ups (997 tests); W3 passed again on it (Dec 4, 08:10), with a rehearsal of W5's references-only mode; W6's merges tried on a copy of main (no conflict, the plan's hash, 997 passed). W4 done (`heldout-freeze`, Dec 4, about 17:20). G1 (the Opus review of the evaluation code): item 15 (full-data scoring) done on branch `g1-fullscore` (`65fbe50`, 8 commits; 1060 passed, 3 skipped, from a neutral path); round 2 of the fixes for `g1-runner`, `g1-analysis`, `g1-refcheck` and `adaptivity` running. **Auditor v2 benched (Dec 4, 18:03-18:15): I1-I5 hold**, tag `audit-v2-freeze` (`e59aa69`) pushed at 18:24, before run 0; the arm joins after the talk (Decisions; W7a step 4). Analysis plan amended at the freeze (the independent review; the v2 arm and its inclusion rule, §12 and §16), then with the v2 verdict (§16, Dec 4, 18:25), the held-out correction and Howie's choice A (§16, Dec 4, 19:35 and 19:45): sha256 `b1d347d2db8f25a0472f9298adfca55eb7dd3f14de93f5209555557d75832c1f`, in main. **W6.1 and W6.2 done:** main `8a31eb8` (merges of `analysis-plan` and `eval-int` `7032266`), 1202 passed, 3 skipped; dry run of the held-out batch (45 runs, manifest verified); preflight 9/9 with a live reply; one live dev batch `dev-w6` (hf_readmission_30d, 3 systems, fresh cache: 3/3 complete and correct on the demo preview, 96k-105k tokens, 49-69 s). **W5 ran** (Dec 4, 17:47-18:05): every reference ran, none has no rows or one label only; **one task's two references differ on the full data** (also under S1), a defect of the task by plan §11 and §13: corrected by the authoring session and frozen again (`heldout-freeze-2`, 19:34; M6); W5 again: the 15 references, 15 second references and 24 alternatives all ran, no reference has no rows or one label only, and only that task's two references still differ (also under S1), as expected: neither reference changed, and the difference is now settled for the reference and recorded. **W6.4 done (Dec 4, 19:49): tag `eval-freeze` on `435aaf0`**, pushed; before it the dry run (45 runs, manifest `f2241e5054fb` verified, kit unchanged; the expected warning that `run.py` and `simulated_user.py` differ from `system-freeze`, the opt-in no-answers user of `0dd634b`, Decisions) and, after it, preflight 9/9 with a live reply (`claude` 2.1.280). **W7 done (Dec 4, 22:52-23:38): run 0** (3 systems x 15 held-out tasks x run 0, `workers: 2`): 45 of 45 cells complete, 0 failed, 0 reruns, exit 0, 31 min; scored on full MIMIC-IV (export 89 configs; C2B2 jobs 1972766 (labels, 8 tasks, 1-4 min each) and 1972767 (compare, 2:41), code `273f413`; references and alternatives reused from W5 by sha). Interim, run 1 of 3, strict, over 15 tasks: single 5/15 = 33% (15%-58%), fixed 3/15 = 20% (7%-45%), adaptive 2/15 = 13% (4%-38%); on the demo and hidden patients (plan §11, the proposal's measure) 8, 6 and 4; P not testable (split 0-3, -20.0 points, -43.4 to +5.0); H1 not testable (no task where the audit changed the verdict: 25 runs but wrong before and after, of 30 fixed and adaptive runs); H2 not testable (splits 2-0 and 2-1); H3 rejected in the claimed direction (adaptive/fixed tokens 0.66, 0.55-0.79, p = 0.0002, split 13-2; non-inferiority on the confirmatory data). S1: 6/15, 3/15, 2/15. Wrong runs are mostly near misses (median Jaccard of the rows 0.974-0.978). Causes (one per wrong run): single missed_question 6, full_data_only 3, settled_wrong 1; fixed settled_wrong 4, missed_question 3, full_data_only 3, asked_unmatched 2; adaptive settled_wrong 4, missed_question 4, full_data_only 2, asked_unmatched 2, answer_not_applied 1; the most frequent decision point `cohort.inclusion.adult` (settled_wrong in 11 runs) goes to the reference check (plan §13, S3). Folders: `results/eval/heldout` (the batch), `heldout-r`, `heldout-full` (with confirm_interim, describe, errors, adaptivity), `heldout-r-s1`, `heldout-full-s1`; the export and the scores file stay out of git (`results/fullscore/heldout-r/`). **W8 started (Dec 4, 23:40):** `slides --into` wrote run 0's values into 9 slides of `docs/slides/project/slides`; left by hand (plan §13): the auditor slide's case (no run was repaired, 0 of 25, so the first silent failure) and the success and failure on the cases slide; then speaker notes (scenario C), G2, the republish. **W8, Dec 5 (night):** the deck redone for run 0 and the three revisions, one run per task, the revisions labelled post-hoc, every value written by `slides --version` (Decisions, "Slides after r3"); no held-out case, so nothing by hand; republished (`1796522331-bd11`). **Dec 5, 22:30 (Howie's decision): the deck shows the final systems only** (9 slides, light academic style, all backup slides deleted, every number from `heldout-rev3-full`; Decisions). Open: the look in the real viewer, G2, the demo. Dec 5, 23:59: the exploratory ablation `single-aligned` (Howie's request) on the held-out set, scored on full MIMIC-IV: 9/15 beside single 8, fixed 10, adaptive 8, at about 1.5 to 2 times their tokens (Decisions); the deck is unchanged. Dec 6: Howie asked whether adaptive can be improved further with task-agnostic changes; dev-r3c scored on full MIMIC-IV (C2B2 1980300-1980343) and each full-data-only failure attributed by single-difference reference copies: the causes are conventions on rare record structures (trigger anchoring, death, same-minute bounds), not code sets; the first recommendation was to build nothing. Dec 6, review with two more held-out checks (aggregates and process records only): fixed's correct set contains the other systems' (ceiling 10/15), and adaptive is right on 9 tasks before the audit and on 8 after, because an owner settled an audit-declared ambiguity without asking the user. Decision (Decisions; `docs/superpowers/specs/2026-12-06-adaptive-optimization.md` §2, §6 and §8): one change, r4, "after the audit, the spec changes only on a user's answer", implemented Dec 6 at Howie's request on branch `adaptive-rev4` (main, the demo and the slides unchanged until after the talk). heldout-rev4 on full MIMIC-IV, post hoc: adaptive 9/15 (36-80%), single 8/15, fixed 10/15; paired, adaptive against single 1-0 and against fixed 0-1; regressed runs 0 (rev3: 1), repaired 0; adaptive's wrong runs: full_data_only 4 (rev3: 5), settled_wrong 1, asked_unmatched 1; must-ask answers received, questions and median tokens unchanged (87%, 3.0 a run, 156k); confirm's verdicts unchanged (P and H1 not testable, H2 and H3 not rejected); under S1 adaptive is 9/15 in rev3 and r4 alike. **Dec 6, 11:40 (Howie's decision): the deck shows the final systems with r4 as the evaluation's result**, with no version label: every value from `heldout-rev4-full`, the time of a run from the rev3 runs it replays; the hand-written sentences and notes that the new numbers contradicted rewritten; the limits clause kept; r4 merged into main (fast-forward) before the talk; republished as `1796575289-7346` (Decisions, "Slides on r4") |
+| M10 Formal run + slides material | in progress. **System frozen** (tag `system-freeze`, Dec 3) after dev-m8f (single 4/8, fixed 6/8, adaptive 6/8) and a fresh-cache check (dev-scope: 3/3 correct, 0 cached calls); preflight 9/9. Done: the Dec 7 deck, 9 slides plus 8 backup slides with the held-out numbers as placeholders: source in `docs/slides/project/`, published as a private claude.ai Slides artifact (https://claude.ai/artifact/WfGAChSv9eDkV8HWoz6hRn, slug `f030a051-e215-4c4a-9167-1c21ccd45995`; live version `1796527101-51f3` of Dec 5, 22:18: the 11 deck files of `da862a2` (9 slides), sent from disk with `publish_files`, the 11 deleted slides removed); `docs/slides_outline.md` (order, timing, where each placeholder's number comes from); `docs/figures/architecture.png` and `day30_patients.png` for the report (scripts in `scripts/`); `docs/demo_runbook.md`, README, case-study renderer (`python -m clinforma.eval.case_study <run_dir>`); dev candidates for the case studies chosen. Dec 3–4: review of the evaluation method before the held-out freeze (Decisions). Done from it: the analysis plan, revised after its review (`docs/analysis_plan.md` on branch `analysis-plan`; amended on Dec 4 for scoring on full MIMIC-IV, now commit `954fb91`, sha256 `eca7008c953445489b2e0456a39c78bc3d0faed37fe790540d6759a1e31bdd21`; not in the main tree yet); the evaluation code merged into one branch `eval-int` (pushed; 770 tests), with ROADMAP W2c running on it as one workflow; **full MIMIC-IV 3.1 built with ETL 0.5.0 on C2B2 and accepted** (Dec 4, 02:11; ROADMAP W1). W3 passed (Dec 4, 05:35): the full-data scoring rehearsed end to end on the cluster with dev-m8f (Decisions). W2 done: `eval-int` `0981408` holds W2c and its 13 cross-package follow-ups (997 tests); W3 passed again on it (Dec 4, 08:10), with a rehearsal of W5's references-only mode; W6's merges tried on a copy of main (no conflict, the plan's hash, 997 passed). W4 done (`heldout-freeze`, Dec 4, about 17:20). G1 (the Opus review of the evaluation code): item 15 (full-data scoring) done on branch `g1-fullscore` (`65fbe50`, 8 commits; 1060 passed, 3 skipped, from a neutral path); round 2 of the fixes for `g1-runner`, `g1-analysis`, `g1-refcheck` and `adaptivity` running. **Auditor v2 benched (Dec 4, 18:03-18:15): I1-I5 hold**, tag `audit-v2-freeze` (`e59aa69`) pushed at 18:24, before run 0; the arm joins after the talk (Decisions; W7a step 4). Analysis plan amended at the freeze (the independent review; the v2 arm and its inclusion rule, §12 and §16), then with the v2 verdict (§16, Dec 4, 18:25), the held-out correction and Howie's choice A (§16, Dec 4, 19:35 and 19:45): sha256 `b1d347d2db8f25a0472f9298adfca55eb7dd3f14de93f5209555557d75832c1f`, in main. **W6.1 and W6.2 done:** main `8a31eb8` (merges of `analysis-plan` and `eval-int` `7032266`), 1202 passed, 3 skipped; dry run of the held-out batch (45 runs, manifest verified); preflight 9/9 with a live reply; one live dev batch `dev-w6` (hf_readmission_30d, 3 systems, fresh cache: 3/3 complete and correct on the demo preview, 96k-105k tokens, 49-69 s). **W5 ran** (Dec 4, 17:47-18:05): every reference ran, none has no rows or one label only; **one task's two references differ on the full data** (also under S1), a defect of the task by plan §11 and §13: corrected by the authoring session and frozen again (`heldout-freeze-2`, 19:34; M6); W5 again: the 15 references, 15 second references and 24 alternatives all ran, no reference has no rows or one label only, and only that task's two references still differ (also under S1), as expected: neither reference changed, and the difference is now settled for the reference and recorded. **W6.4 done (Dec 4, 19:49): tag `eval-freeze` on `435aaf0`**, pushed; before it the dry run (45 runs, manifest `f2241e5054fb` verified, kit unchanged; the expected warning that `run.py` and `simulated_user.py` differ from `system-freeze`, the opt-in no-answers user of `0dd634b`, Decisions) and, after it, preflight 9/9 with a live reply (`claude` 2.1.280). **W7 done (Dec 4, 22:52-23:38): run 0** (3 systems x 15 held-out tasks x run 0, `workers: 2`): 45 of 45 cells complete, 0 failed, 0 reruns, exit 0, 31 min; scored on full MIMIC-IV (export 89 configs; C2B2 jobs 1972766 (labels, 8 tasks, 1-4 min each) and 1972767 (compare, 2:41), code `273f413`; references and alternatives reused from W5 by sha). Interim, run 1 of 3, strict, over 15 tasks: single 5/15 = 33% (15%-58%), fixed 3/15 = 20% (7%-45%), adaptive 2/15 = 13% (4%-38%); on the demo and hidden patients (plan §11, the proposal's measure) 8, 6 and 4; P not testable (split 0-3, -20.0 points, -43.4 to +5.0); H1 not testable (no task where the audit changed the verdict: 25 runs but wrong before and after, of 30 fixed and adaptive runs); H2 not testable (splits 2-0 and 2-1); H3 rejected in the claimed direction (adaptive/fixed tokens 0.66, 0.55-0.79, p = 0.0002, split 13-2; non-inferiority on the confirmatory data). S1: 6/15, 3/15, 2/15. Wrong runs are mostly near misses (median Jaccard of the rows 0.974-0.978). Causes (one per wrong run): single missed_question 6, full_data_only 3, settled_wrong 1; fixed settled_wrong 4, missed_question 3, full_data_only 3, asked_unmatched 2; adaptive settled_wrong 4, missed_question 4, full_data_only 2, asked_unmatched 2, answer_not_applied 1; the most frequent decision point `cohort.inclusion.adult` (settled_wrong in 11 runs) goes to the reference check (plan §13, S3). Folders: `results/eval/heldout` (the batch), `heldout-r`, `heldout-full` (with confirm_interim, describe, errors, adaptivity), `heldout-r-s1`, `heldout-full-s1`; the export and the scores file stay out of git (`results/fullscore/heldout-r/`). **W8 started (Dec 4, 23:40):** `slides --into` wrote run 0's values into 9 slides of `docs/slides/project/slides`; left by hand (plan §13): the auditor slide's case (no run was repaired, 0 of 25, so the first silent failure) and the success and failure on the cases slide; then speaker notes (scenario C), G2, the republish. **W8, Dec 5 (night):** the deck redone for run 0 and the three revisions, one run per task, the revisions labelled post-hoc, every value written by `slides --version` (Decisions, "Slides after r3"); no held-out case, so nothing by hand; republished (`1796522331-bd11`). **Dec 5, 22:30 (Howie's decision): the deck shows the final systems only** (9 slides, light academic style, all backup slides deleted, every number from `heldout-rev3-full`; Decisions). Open: the look in the real viewer, G2, the demo. Dec 5, 23:59: the exploratory ablation `single-aligned` (Howie's request) on the held-out set, scored on full MIMIC-IV: 9/15 beside single 8, fixed 10, adaptive 8, at about 1.5 to 2 times their tokens (Decisions); the deck is unchanged. Dec 6: Howie asked whether adaptive can be improved further with task-agnostic changes; dev-r3c scored on full MIMIC-IV (C2B2 1980300-1980343) and each full-data-only failure attributed by single-difference reference copies: the causes are conventions on rare record structures (trigger anchoring, death, same-minute bounds), not code sets; the first recommendation was to build nothing. Dec 6, review with two more held-out checks (aggregates and process records only): fixed's correct set contains the other systems' (ceiling 10/15), and adaptive is right on 9 tasks before the audit and on 8 after, because an owner settled an audit-declared ambiguity without asking the user. Decision (Decisions; `docs/superpowers/specs/2026-12-06-adaptive-optimization.md` §2, §6 and §8): one change, r4, "after the audit, the spec changes only on a user's answer", implemented Dec 6 at Howie's request on branch `adaptive-rev4` (main, the demo and the slides unchanged until after the talk). heldout-rev4 on full MIMIC-IV, post hoc: adaptive 9/15 (36-80%), single 8/15, fixed 10/15; paired, adaptive against single 1-0 and against fixed 0-1; regressed runs 0 (rev3: 1), repaired 0; adaptive's wrong runs: full_data_only 4 (rev3: 5), settled_wrong 1, asked_unmatched 1; must-ask answers received, questions and median tokens unchanged (87%, 3.0 a run, 156k); confirm's verdicts unchanged (P and H1 not testable, H2 and H3 not rejected); under S1 adaptive is 9/15 in rev3 and r4 alike. **Dec 6, 11:40 (Howie's decision): the deck shows the final systems with r4 as the evaluation's result**, with no version label: every value from `heldout-rev4-full`, the time of a run from the rev3 runs it replays; the hand-written sentences and notes that the new numbers contradicted rewritten; the limits clause kept; r4 merged into main (fast-forward) before the talk; republished as `1796575289-7346` (Decisions, "Slides on r4"). **Dec 6, about 20:45: the deck shows r6a's numbers** (single 8, fixed 10, adaptive 10 of 15; Decisions, "Slides on r6a"). **Dec 6, about 22:20 (Howie's request): the result slides say less**: each holds one sentence, one chart and one line, the closing slide answers the research question in one sentence with three rows under it, and the intervals, splits and tests are in the fill sheet and the closing slide's notes (Decisions, "The lean result slides"); live version `1796617570-9754` (Dec 6, 23:26: the viewer's text rules, and the auditor's result on slide 13 only) |
 | M11 After Dec 7 | started early (Dec 3): report outline with evidence map (`docs/report/outline.md`) and the LaTeX skeleton (`docs/report/main.tex`, ACM `acmart` sigconf, builds with `tectonic main.tex`); downstream pipeline `python -m clinforma.downstream export / labels / summarize` + `scripts/downstream/run_meds_tab.sh` (meds-tab 0.4.3 in `.venv-tab`), instructions in `scripts/downstream/README.md`; ran end to end on the public demo with a dev task. Error analysis `python -m clinforma.eval.errors` (Dec 3). Ablation harness: no-answers user, paired with the formal run through the cache (`experiments/ablation.yaml`; dev smoke run done). Report references verified (`docs/report/refs_verification.md`). Simulated-user spot-check on dev (20/20 answers settle the question; `results/eval/dev-m8f/simulated_user_spotcheck.md`). README tested on a clean clone (Dec 3): setup as written, demo data in 58 s, preflight 9/9, `pytest -q` 156 passed / 3 skipped (after the fix below), one live adaptive dev run CORRECT in 65 s. Waiting for the formal run (task choice). The full MIMIC-IV build exists since Dec 4 (`$C/data/mimiciv_full` on C2B2) |
 
 ## Next
+
+**Dec 7, about 11:00 (branch `adaptive-r6b`):** Howie: the closing slide has too much text; the notes of slides 8
+and 10 (Present mode's numbers: System Overview and Task Correctness) carry sentences he does not want; and the deck
+never says where the 15 tasks come from. Done and checked in the viewer (Decisions, "The lean result slides", Dec 7):
+the closing slide keeps the answer, two rows and one short limits line, its notes a short close and short prepared
+answers (the full ones are in `docs/slides_outline.md`, "Prepared answers"); the stage direction left slide 8's
+notes; the gap sentence left slide 10's notes and the line under its grid; slide 9 says where the tasks come from.
+The teammate hid her slide `7471a5e6` on Dec 7 and was editing her slides while we published: only our four files
+were sent, and her five files in the repo stay the Dec 6 copies until her last edit. Live version `1796658250-4d86`.
+**About 11:20:** Howie confirmed a human review of the 15 tasks; slide 9 now says they were written by a separate
+Claude session "and reviewed by hand before any system ran on them" (Decisions, Dec 7, about 11:20). Live version
+`1796660343-221d`.
+**About 13:25 (main, commit `aab5af2`):** the demo has a new page and runs on Gemini 3.8 Flash by default (Decisions,
+"Demo on Gemini and a new demo page"). Preflight passes 9/9 on Gemini; one live run through the page passed all 9
+audit patients in round 1 and is the new fallback replay `demo/replays/hf_adaptive_gemini`. The runbook on main
+(`docs/demo_runbook.md`) has the new script. Howie rehearses once before 2:30.
+
+**Dec 6, 23:20 (branch `adaptive-r6b`):** Howie found the counts of the task grid (slide 11) drawn over its circles in
+the viewer, and the closing slide's line on the auditor odd. Both fixed and checked in the viewer itself (Decisions,
+"The lean result slides", last two items; Gotchas, "The Slides viewer's text rules"). Live version `1796617570-9754`.
+
+**Dec 6, about 22:30 (branch `adaptive-r6b`):** the result slides were cut down at Howie's request (Decisions, "The
+lean result slides"). Live version `1796613750-a205`; the repo's deck equals it file for file. Howie: look through
+slides 10 to 14 in the viewer and rehearse with the new notes (our nine slides are 721 spoken words, about 5:30;
+`docs/slides_outline.md` has the clock and the cut rules). The 15 minutes hold only if the SQL study takes 3:00 at
+most: agree that with the teammate, and ask her to reload the page before she edits again. Her slide "Evaluation on
+40 SCARE Tasks" still shows an empty table (B0 to B3). Export the PDF or PPTX after her last edit. Still open:
+`adaptive-r6b` into main after the talk (Howie decides); the teammate's merge problem on GitHub (the exact error
+message is needed).
+
+**Dec 6, about 20:45 (branch `adaptive-r6b`):** at Howie's request the deck shows r6a's numbers (Decisions, "Slides on
+r6a"): the four result slides (correctness, questions and cost, auditor, closing) went live as version
+`1796607732-4418` while the teammate was editing, and nothing of hers was overwritten; her edits are in the repo
+(`cf6eef6`). Howie: check the four slides in the viewer (values, charts, notes); ask the teammate to reload the page
+before she edits again; export the PDF or PPTX once she is done; rehearse with the new numbers (fixed and adaptive 10
+of 15, single 8; the Q&A prep in the closing slide's notes). Main and the demo stay on r4 until after the talk, then
+`adaptive-r6b` goes into main (Howie decides; the demo task asks no `codes.icu` question, so step A leaves the demo as
+it is). Open: the teammate's merge problem on GitHub (the exact error message is needed).
+
+**Dec 6, 19:50 (branch `adaptive-r6b`):** Howie's question on the three tasks that no system ever got right: they stay
+in the primary tables and get a post hoc view beside them (`unsolved.md`; Decisions, "The tasks that no arm got
+right"). Still waiting on Howie: whether the deck shows r6a's numbers, and whether r6a goes into main before or after
+the talk.
+
+**Dec 6, 18:20 (branch `adaptive-r6b`, worktree `ClinForma-r6b`):** adaptive r6 (two lessons from the teammate's
+SQL multi-agent workflow) scored on full MIMIC-IV, post hoc: step A (a code set that the usual definitions settle
+is asked last) gives adaptive 10/15 against r4's 9 (fixed 10, single 8; paired with fixed 1-1, with single 2-0);
+step B (two quote-bound config reviewers and a judged revision) adds nothing (10/15) and is switched off
+(Decisions, "Adaptive r6"). Waiting on Howie: whether the deck shows r6a's numbers (adaptive 10 of 15, level with
+fixed); the teammate edits the live deck, so pull it first. Whether r6a goes into main before or after the talk:
+the saved heart-failure demo runs ask no `codes.icu` question, so step A leaves the demo's question order as it
+is.
+
+**Dec 6, 17:45 (branch `adaptive-r5`, worktree `ClinForma-r5`):** adaptive r5 (the auditor's review of the spec against the request's words, L5, two token savings) scored on full MIMIC-IV: held-out adaptive 8/15 against r4's 9/15 (single 8, fixed 10; post hoc), dev 4/15 against r4's 3/15 (Decisions, "Adaptive r5"). r4 stays the reported system: nothing changes for the talk. After the talk: bring the r5 record, its results and the saved-state fix (`800b3f0`) into main (with r5 off by default, or by cherry-pick; Howie decides), and give r5 in the report as an exploratory revision that did not transfer.
 
 The order of work, the commands and the done-when checks are in `docs/ROADMAP.md` (§3 critical path, §4 work packages). **Dec 6, 11:45:** the deck shows the final systems with r4 (Decisions, "Slides on r4"). Howie: check slides 4 and 6 to 9 in the viewer (values, charts, speaker notes), export the PDF or PPTX again, rehearse with the new numbers (adaptive 9 of 15; the Q&A prep in the closing slide's notes). The demo runs on main with r4 merged: preflight `--no-llm` 8/8 (Dec 6, 11:41); the preflight with a live reply stays for Dec 7, 2:30 pm. For the report: `describe.json` still counts replayed runs in its time quantiles (Gotchas). Earlier, Next (W8): Howie checks the restyled 9-slide deck in the claude.ai viewer (the architecture arrows, the tables, the charts); gate G2 on it (ROADMAP §5; ask Howie whether a strongest-model review is wanted); the demo on the r3 code is ready (Dec 5, 21:00: preflight 9/9 with a live reply on `f40239b`; a fresh adaptive run of `hf_readmission_30d`, correct, 4 questions, 10 of 10 audit patients passed in round 1, 125,551 tokens, 75 s, saved as `demo/replays/hf_adaptive_r3`, now the runbook's fallback and preflight's replay); Howie: the backup video, two rehearsals, preflight at 2:30 pm on Dec 7, tag `demo-dec7`. Then the report (M11).
 
 ## Blockers / waiting on Howie
 
+- **Open with Howie (Dec 7):** the teammate's slides: her footers are typed by hand and jump from 5 to 7 since she
+  hid `7471a5e6`; her five files are taken into the repo after her last edit. (Settled the same day: the 15 tasks
+  were reviewed by hand; Decisions, Dec 7, about 11:20.)
 - **Until the Dec 12 lock (Howie):** no `claude` in a terminal (it may update itself; Howie declined a settings change, Dec 4); runs 1 and 2 (W9) need the laptop plugged in and this session open, like run 0.
 - **Held-out set: frozen again** (Dec 4, 19:34, `heldout-freeze-2`; M6) after W5's correction; nothing waits on Howie for it.
 - **Answered Dec 4 (Howie):** (1) yes: close the two leftover channels through which a count from 1 to 9 could be worked out from the full-data scores (package A's review, A-1); in progress on `w2c-int` (item 14), with a plan §16 entry written in this session; (2) yes: deny rules for `results/eval/heldout-refs/` (W5's per-task table for Howie) are in `.claude/settings.json`, to be removed after run 0 is scored; (3) gate G1: the strongest model has no quota today, so Howie asked for an Opus review now (running since 13:00; six reviewers by code area, findings verified before they are acted on); Fable may review again on Dec 5. G1 no longer blocks anything (Decisions, "No rigid freeze").
@@ -150,7 +207,7 @@ Answers to the M1 questions (sent Dec 3):
 | 12-04 | **No rigid freeze (Howie).** Howie has not reviewed the evaluation code yet and expects revisions and exploration once results come in; good results and sound conclusions come first, and rules of the kind "frozen, never change" bind the project for nothing. So: `eval-freeze` only records the code that scores run 0 first; the evaluation code may change at any time, and the systems after run 0. Each change is logged (date, reason, which results had been seen), saved runs are rescored, and the report labels each number by the version that produced it (CLAUDE.md, ROADMAP §1 item 9; plan §2, §13 and §16 amended on `analysis-plan`, commit `b0dd0b6`, pushed, sha256 `c44fc0b9399d9f7d75ee1a57b8607a6b10991b199a5b84b3b767acaf70883b9a`). G1 blocks nothing: it finds problems early, and only a finding that rescoring cannot repair (what the batch runner records) must be fixed before run 0. The code's refusals that enforce process rules (the lock, the Dec 12 cutoff) are to become warnings that stamp their output; the G1 reviewers list them. Kept: hard rule 1, and run 0 as a clean first look (this session reads no held-out task or reference output before run 0 is scored), because a system revised on held-out results has no held-out result of its own; if a revised system needs a held-out claim, the authoring session can write a few new tasks. |
 | 12-04 | **Check against the proposal** (two independent Opus reviewers: a ledger of every commitment, and a grader's view; no held-out result existed). Kept: three systems under the same model, tools, token cap and question cap; an independent auditor; hidden boundary patients; a simulated user; MCP tools; no fine-tuning. Changes already logged: second-teammate check replaced (isolated authoring session plus a second reference by another model family), correctness on full MIMIC-IV, XGBoost and RETAIN downstream. Newly logged here: (1) the proposal's "temporal windows" are scored through rows only (prediction times and labels); a window that changes no row, such as the input window, is not scored (plan §17); (2) the downstream experiment covers one task per type by the plan's rule, up to five tasks, not two; (3) the two "if time permits" items (majority-voting baseline, SCARE) are not done; (4) the schedule slipped by about two and a half weeks against the proposal's dates, within the course deadlines. Actions: the research question is answered in two halves (involving specialists: correctness against the single agent; selecting them: tokens and correctness against the fixed workflow), and adaptive versus fixed is called a test of the whole adaptive design (plan §4, §14); a descriptive analysis of when the adaptive graph helps is built (`adaptivity`, plan §11); no new evaluation rules or features beyond that and the G1 fixes. Plan `f3a9e1d`. |
 | 12-04 | **No TA feedback** on the proposal (Howie: the TA gave none). `docs/ta_feedback.md` records this; the report outline and `sections/backmatter.tex` no longer plan a response to it in the acknowledgments. | Brief §3 asks for the file; it now says there is nothing to address. |
-| 12-04 | **Held-out set reviewed independently, then frozen (ROADMAP W4 changed).** Howie did not read the tasks himself, and they must not reach this session. Instead, inside the authoring session: three fresh-context reviewer subagents with a fixed brief (requests and decisions; references; hidden patients and checks), each blocker checked by one more fresh subagent, confirmed blockers fixed, `check_task` and the kit check run again, then the freeze. Message `../heldout_review_and_freeze_message.md` (129 lines, sha256 `a0a1f2d1256f934239f72bc57d367ff84b1839a259683da1264142fd54fe12fd`), pasted by Howie into the same session. Its report had two blocks; Howie relayed only block 2 (five lines, no task content). Frozen as M6 says. A check of the files against the manifest from this session is refused by the deny rules, as intended; git shows the committed manifest and a clean tree. | Howie's time is the bottleneck, and no task content may reach this session before run 0 is scored. A deviation from W4 (Howie's own reading of `review.md`); the proposal's second-teammate check had already been replaced (report: the test-set separation note). The review's records are in `eval/tasks/heldout/_authoring/`, to be read after run 0 is scored. |
+| 12-04 | **Held-out set reviewed independently, then frozen (ROADMAP W4 changed).** Howie did not read the tasks himself (Dec 7: Howie says there was a human review; Decisions, Dec 7, about 11:20), and they must not reach this session. Instead, inside the authoring session: three fresh-context reviewer subagents with a fixed brief (requests and decisions; references; hidden patients and checks), each blocker checked by one more fresh subagent, confirmed blockers fixed, `check_task` and the kit check run again, then the freeze. Message `../heldout_review_and_freeze_message.md` (129 lines, sha256 `a0a1f2d1256f934239f72bc57d367ff84b1839a259683da1264142fd54fe12fd`), pasted by Howie into the same session. Its report had two blocks; Howie relayed only block 2 (five lines, no task content). Frozen as M6 says. A check of the files against the manifest from this session is refused by the deny rules, as intended; git shows the committed manifest and a clean tree. | Howie's time is the bottleneck, and no task content may reach this session before run 0 is scored. A deviation from W4 (Howie's own reading of `review.md`); the proposal's second-teammate check had already been replaced (report: the test-set separation note). The review's records are in `eval/tasks/heldout/_authoring/`, to be read after run 0 is scored. |
 | 12-04 | **Run 0 runs the three systems as tagged** (`system-freeze`, v1); it stays the primary result. | Howie, Dec 4, after the W3 findings (next rows): nothing in the systems is revised before run 0; an auditor revision is built beside them as a separate arm. |
 | 12-04 | **Auditor v2: a flagged, exploratory extra arm `adaptive-audit-v2`** (Howie approved, Dec 4 afternoon). Designed by one workflow from dev evidence only (a code map, a diagnosis, three designs, three judges, all "go"): after v1's adaptive loop ends with `audit_pass`, one more auditor call, blind to the config, writes at most 8 irregular-record patients under three record rules (A: death ends a stay; B: a new admission ends a stay that must continue; C: the first stay keeps one sample). Code checks their structure, runs them on the config and checks only whether samples exist at the times they state; one review labels each failure a config bug or drops the patient; the unchanged implementer repairs; a repair is kept only if every first-wave patient still passes, the demo rows are identical and every record patient passes. It asks nothing and writes no spec field; off by default and byte-identical when off. **Inclusion rule, fixed before any validation result (I0-I5):** the tag `audit-v2-freeze` exists before run 0's formal batch; pairing (no fresh call before the wave; v1's final config, stop reason and questions unchanged); no crash or cap; no harm (no repair accepted on the 3 dev runs v1 got right on the full data, demo rows and hidden-patient passes kept); mechanism (the intended path in at least 2 of 3 samples of `readmission_30d_plain` r1, with the reference's rows on its separator patients); tokens (at most 150k per wave, mean at most 50k). If all hold, the arm runs after the talk, paired with run 0's adaptive runs through run 0's cache, before the Dec 12 lock; if not, W3 is reported as a limitation, and v2 can only come back as a labelled revision after run 0. Expected in-sample effect: adaptive full-data correct 3/8 to 4/8, possibly 5/8. Built and benched on branch `audit-v2` by one Opus agent from Dec 4, 17:00 (hard stop Dec 5, 12:00); its PROGRESS and plan §16 entries follow from the bench. Run 0 never waits for v2, except that if the bench is running when run 0 is otherwise ready and needs at most about one more hour, run 0 starts after it (this session's rule; the two must not run at once). | W3 (next row but one): on the full data, fixed and adaptive fell from 6/8 to 3/8 through near-miss definition choices, and the auditor sent a config back in 1 of 24 dev runs; H1 cannot show an effect if the auditor never acts. Framing agreed with Howie: not chasing data quirks (his advisor's advice: reproducibility first) but making the label-changing record decisions explicit and tested, which a reproducible task definition needs. The open questions of the design were answered with their defaults (spend before run 0: go ahead, Howie said the quota is fine; the full-data job for changed configs is submitted by this session after W5's, never during run 0; pairing with run index 0 only). |
 | 12-04 | **Michelle's knowledge graph is not part of run 0.** The proposal promises no knowledge graph: its "adaptive communication graph" is the adaptive system, and the nearest item is the code-lookup MCP tool (done). Order, as Howie proposed it: Michelle builds the graph and an offline check (Dec 5-7) and may present it as future work on Dec 7; integration behind a flag from Dec 8, evaluated on fresh tasks. | The graph would change the tools all three systems share, so every system, test and the demo would need a new check before run 0; the dev errors were definitional, not missing codes; and two changes at once could not be told apart. Hard rule 1 applies to it: public sources or the demo only, never credentialed MIMIC-IV (its dictionary tables included) sent to an LLM or API. |
@@ -448,8 +505,353 @@ Answers to the M1 questions (sent Dec 3):
   time n/a, 45 rows left out). The short P line says "1 task differs". Republished as `1796575289-7346`; the
   artifact is public (anyone with the link). Analysis plan §16 has the matching entry.
 
+- **Adaptive r5: the auditor reviews the spec against the request's words (2026-12-06, about 13:00-18:30; branch
+  `adaptive-r5`, worktree `ClinForma-r5`; main, the demo and the slides unchanged until after the talk).** Howie
+  (Dec 6, afternoon): improve the auditor, on the adaptive graph only ("just try it on the adaptive system"). Seen
+  before designing: the held-out aggregates and process records of r3 and r4 (as for r4); the design and every
+  iteration ran on the 15 development tasks. The single agent and the fixed workflow are unchanged, their prompts
+  byte-identical, so their cells replay from the response cache.
+  Design (commits `ea9ca64`, `f19d530`), before the implementer and the auditor's test patients:
+  1. *Reading* (`CriteriaOut`): without the spec, the auditor lists the request's and the answers' criteria as exact
+     quotes, each with its qualifiers; code checks every quote. A criterion that quotes how a "no preference" answer
+     is shown is dropped without a retry.
+  2. *Check* (`CritiqueOut`), on the spec's values only (no source, owner, rationale or evidence): for each
+     qualifier one test patient just past its limit, with three rows: from the words, from the words without that
+     qualifier, and from the spec's fields read literally. Code writes the "without" reading itself, by deleting the
+     qualifier's words from the quote (`critique.without_qualifier`); it requires the first two rows to differ and
+     keeps the qualifier only if the spec's row is the words' row. A criterion with a qualifier not kept needs a
+     finding on its keys; a finding on a field the user or code decided is refused.
+  3. Code routes each finding to the field's owner, who revises the field or keeps it with the words that support
+     it, and may ask the user if a question slot is left.
+  4. The test patients must cover every criterion (a criterion on the input window alone is exempt; one on the
+     prediction time is covered by any patient with an expected row).
+  5. L5, code only (`team_checks.stay_end_windows`, `workflow.settle_stay_end`, switch `SETTLE_STAY_END`): a
+     window that runs a fixed time from the trigger, includes the trigger's own minute, carries no label or index
+     and forbids only the end of the trigger's own kind of stay (its discharge, at least one, or a death record)
+     gets `start_inclusive: False`. A discharge in the trigger's minute ends the previous stay (a transfer);
+     MEDS-DEV writes 44 of its 45 such windows start-exclusive, and no dev reference or alternative is flagged.
+     Code edits that one line if the config still runs and traces `stay_end_settled`.
+  Iterations (live smoke runs on `md_readm_icu_same_stay_full`, the task where r4's spec dropped "after the
+  prediction"): a yes/no `kept` per qualifier missed the drop (Gotchas); test patients inside the limit did not
+  discriminate, hence the "without" row that must differ; the model read "without" as dropping the whole
+  criterion, hence code writes that reading. The final check found the drop in 2 of 2 attempts.
+  dev-r5 (`experiments/dev_r5.yaml`; single and fixed replay dev-r4, 30 of 30 cells identical; adaptive 74 fresh
+  calls): demo + hidden patients adaptive 8/15 (r4: 7), fixed 9, single 6; full MIMIC-IV (C2B2 1980554, 1980555)
+  adaptive 4/15 (r4: 3), single 3, fixed 2. The review made 11 findings in 6 of the 15 runs, all correct; the owners
+  revised 11 fields (0 kept, 0 questions); one revision turned a run right (the dropped qualifier above), one
+  improved rows without changing the verdict, nine changed no row; no finding on the 7 tasks r4 had right.
+  Review of the 7 dev tasks still wrong (seven Opus analysts and one Fable decision, Dec 6, 16:00-16:45): a pointing
+  phrase ("those 24 hours") read as the first day by every role (md_lab_acidosis, md_lab_acidosis_full); a config
+  that differs from a correct spec, which a review of the spec cannot see (md_mort_hosp_48h, md_readm_icu_same_stay);
+  a must-ask decision left unasked under the 4-question cap (md_lab_thrombocytopenia, md_pdmort_32d); the trigger
+  convention, admission against discharge (md_pdmort_32d_full). No wrong config was caught by the audit: every
+  audit failure in the batch was the auditor's own error. Built from it: L5 and the two token savings (above).
+  Not built: a code resolver for pointing time spans with "a dropped qualifier needs its own finding" (four model
+  steps; it resamples the check on r5's one gain; no dev check before the batch); a compound-qualifier split with
+  per-qualifier audit coverage (five model steps; it resamples every audit); chart copies of lab code sets, a
+  look-back catalogue item, trigger wording in `triage.md`, settling `cohort.sampling` on "each" or "every", edits
+  to `aces_guide.md` or `implementer.md` (each fixes no dev run alone, spends a question slot, or changes what the
+  single agent or the fixed workflow also reads).
+  dev-r5b (`experiments/dev_r5b.yaml`; r5 with L5 and the savings; 9 fresh calls): demo + hidden adaptive 9/15
+  (fixed 9, single 6); full MIMIC-IV (C2B2 1980580 and 1980581; aggregates only) adaptive 4/15,
+  fixed 2, single 3. md_mort_hosp_48h is now right on the demo and the hidden patients; on the full data it still
+  differs from its reference, and its comparison is withheld (a count from 1 to 9), where r5 missed 1,929
+  reference rows. Results `results/eval/dev-r5`, `-r`, `-full`, `dev-r5b`, `-r`, `-full`.
+  Cost: on dev, r5 raises adaptive's tokens by about 35% (1.73M to 2.32M over 15 runs; median 107k to 151k; list
+  price $0.24 to $0.37 a run, fixed $0.29); adaptive's per-task token ratio to fixed goes from 0.77 to 0.98, so on
+  dev the token advantage behind H3 is gone, and the report says so. The two savings remove about 87k tokens of
+  retries and rewrites (dev-r5b: median 151k [108k-170k], $0.34 a run). Fixed has neither the review nor L5; the
+  report says so, and fixed with them can be scored as an ablation.
+  Held-out, post hoc (designed after the held-out aggregates of r3 and r4 had been seen): run once, Dec 6, 17:07 to
+  17:20, after the dev check the review had asked for (adaptive 9/15 on dev, 4/15 on the full data); the review
+  had advised waiting until after the talk, but nothing on the slides or in the demo depends on it, and Howie was
+  waiting for the answer. `experiments/rev5.yaml`, heldout-rev5: 45 of 45 cells complete; single and fixed
+  replayed heldout-rev4 from the cache (30 of 30 statuses identical); adaptive 68 fresh calls. Scored on full
+  MIMIC-IV (export 84 configs; C2B2 1980606 labels, 1980607 compare, exit 0; cluster scoring code `3556accf57`):
+  **adaptive 8/15 (30-75%; r4: 9), single 8, fixed 10**; on the demo and hidden patients adaptive 13 (r4: 13),
+  fixed 12, single 8. Paired with r4, adaptive lost 1 task and gained none. The lost run: the review raised no
+  finding in it; L5 edited its config; it is right on the demo and the hidden patients, and right under S1
+  (`heldout-rev5-r-s1`, `-full-s1`: adaptive 9/15, as r4), so it differs from its reference only in rows of stays
+  that meet at a same-minute discharge and admission: that held-out reference counts the trigger's own minute, the
+  convention MEDS-DEV uses in 1 of its 45 such windows (the regression risk the review had named). L5 edited 2 of
+  the 15 configs (the other kept its status); the review raised findings in 2 of 15 runs (1 each), and neither
+  changed a status. Adaptive's wrong runs: full_data_only 5 (r4: 4), settled_wrong 1, asked_unmatched 1. Tokens:
+  adaptive median 177k [153k-210k] (r4: 156k), list $0.46 a run (r4: $0.32), now above fixed (171k, $0.42); H3
+  ratio 1.04 (0.87-1.24; r4: 0.86); P split 1-1 (r4: 1-0), not testable; H1 not testable; H2 not rejected.
+  Outcome: r5 does not improve the held-out result. r4 stays the reported system (slides, demo and main
+  unchanged); r5 stays on its branch, and the report gives it as an exploratory revision that did not transfer:
+  the review checks the spec against the words, while adaptive's held-out failures are mostly full-data-only
+  conventions it cannot see, and a convention rule taken from public practice (L5) conflicts with one held-out
+  reference. A batch without L5 (`SETTLE_STAY_END = False`) would replay r5 except for the 2 configs L5 edited; it
+  was not run: at best it returns to r4's 9/15 at r5's token cost, and the subscription quota is kept for the live
+  demo. Results `results/eval/heldout-rev5`, `-r`, `-full`, `-r-s1`, `-full-s1` (the export stays out of git).
+  Seen in this session from the held-out set (Dec 6, about 17:35): besides aggregates and process records (event
+  kinds, verdict classes, whether L5 edited a config, how many findings the review raised), the analyse step's
+  `errors --per-run` printed its per-run table: the task pseudonyms (H01-H15), the category, the failing decision
+  points and the banded full-data row differences of every wrong run of the three systems. No task text, config or
+  reference was seen. The step no longer passes `--per-run` (that file is for Howie). One held-out saved state did
+  not load (an `expectation_error` correction that repeats a row; Gotchas): found from the pydantic field path and
+  the code path only, fixed in `800b3f0`, then rescored.
+
+- **Adaptive r6: two lessons from the teammate's SQL multi-agent workflow, run on the held-out set directly
+  (2026-12-06, about 17:35-18:20; branch `adaptive-r6b`: step A `18ac503`, step B `a90c382`; main, the demo and
+  the slides unchanged until after the talk).** Howie (Dec 6, evening): r5 did not improve the result, which he
+  does not accept; find a way to improve it, learn the essence of the teammate's pushed code (`SQL_multiagent/` on
+  origin/main, v0.7.4, the SCARE SQL-correction workflow, arms B0-B3) without copying it, and run experiments on the
+  held-out set directly, not on dev, unless a dev run is a necessary step (none was run). Seen before designing: the
+  held-out aggregates and process records of r3 to r5 and r5's per-run error table (above); read of the teammate's
+  code: README.md and workflow.py (code and prompts only). Its B2 arm: a question-first plan written before any
+  candidate is seen (requirements kept in the question's words; blockers only for consequential unanswered
+  requirements); two reviewers with distinct lenses (semantic; SQL), each with at most three issues that quote a
+  citable source verbatim (the question, the schema, the released definitions, tool observations), which code
+  checks; review boundaries (ties, event grain, no strict-to-inclusive change without an explicit task word or an
+  applicable convention); one revision in which the writer judges the reports as "fallible proposals" and rejects
+  speculative readings; execution feedback without rows. ClinForma already had the first part (the spec comes
+  before the config, and the auditor writes its patients from the spec before it sees the config); r6 took two
+  others, each a post hoc revision on the held-out set (designed after its results had been seen), so neither has a
+  held-out result of its own.
+  *Step A* (`18ac503`; `REVIEW_SPEC` and `SETTLE_STAY_END` off, so r4's graph again, plus `ASK_SETTLED_LAST`): in the
+  adaptive graph's question round a question about a code set that the usual definitions settle (`codes.icu`:
+  "every ICU care unit counts", aces_guide §5) goes after every other question, so that it is asked only when a
+  slot is left (the teammate's rule that a clarification is for a consequential decision nothing settles). On
+  heldout-rev4 `codes.icu` had been asked in 11 runs and answered "no preference" in 9, and in one run it took the
+  slot of a must-ask exclusion. heldout-rev6a (`experiments/rev6a.yaml`): 45 of 45 cells; single and fixed replayed
+  heldout-rev4 from the cache (no call); adaptive 17 fresh calls (243k tokens, $0.75 list); 14 of 15 adaptive
+  statuses as in r4. Full MIMIC-IV (C2B2 1980634 labels, 1980635 compare; scoring code `3556accf57`): **adaptive
+  10/15 (r4: 9), fixed 10, single 8**; paired, adaptive against r4 gained 1 task and lost none, against fixed 1-1,
+  against single 2-0; on the demo and hidden patients 14 (r4: 13), 12 and 8. Adaptive's wrong runs: full_data_only
+  4, settled_wrong 1 (asked_unmatched 0; r4: 1). Confirm, interim: P not testable (k = 2, +13.3 points), H1 not
+  testable, H2 not rejected (k = 6, +28.3 points, p = 0.094), H3 not rejected (adaptive/fixed tokens 0.87, p =
+  0.108). S1 unchanged (10, 10, 8). Cost (the plan's measure, without replays within a run; list-price equivalent
+  of claude-sonnet-5-5 through the CLI, not billed): adaptive a median of 156k tokens a run (r4: 156k), $0.34 a run
+  (r4: $0.32), $5.03 for the 15 runs, $0.50 per correct task (r4: $0.54); fixed 171k, $0.36, $5.35, $0.53; single
+  212k, $0.36, $5.45, $0.68; calls a run 10.0, 13.3, 7.3; model time a run (median) 116 s, 108 s, 81 s.
+  *Step B* (`a90c382`; `workflow.config_review_round`, `agents/config_review.py`, prompts `config_review.md` and
+  `implementer_review.md`, switch `REVIEW_CONFIG`, adaptive graph only): after the audit loop, two reviewers (the
+  config's meaning; how ACES evaluates it) review the config the audit leaves, in parallel and independently, with at
+  most three issues each; an issue quotes a citable source verbatim (request, answer, spec, team conventions,
+  guides; at least three words, found by `grounding.quote_found`) and carries a synthetic patient with the rows the
+  quoted words imply. Added by ClinForma (code decides): code runs the current config on each issue's patient and
+  drops an issue the config already gets right; the implementer judges the rest as fallible proposals and revises
+  once; code keeps the revision only if it runs on the demo data, loses no test patient of the auditor's that the
+  current config passes, and gives the quoted rows to the patient of an applied issue. Tests: 10 new
+  (`tests/agents/test_config_review.py`); 1544 passed, 6 skipped. heldout-rev6b (`experiments/rev6b.yaml`): 45 of 45
+  cells; single and fixed replayed (no call); adaptive 31 fresh calls (530k tokens, $0.97 list; the review costs a
+  median of 30k tokens a run: adaptive's median goes from 156k to 195k, above fixed's 171k; $0.40 a run, $0.60 per
+  correct task). The reviewers raised 1
+  issue in 30 reviews (the ACES lens, quoting a user's answer); code found it shown on its patient; the implementer
+  applied it; the gate kept the revision; that run went from right to wrong on the demo and hidden patients (adaptive
+  13/15 there; r6a 14). Full MIMIC-IV (C2B2 1980653 labels, 1980654 compare): adaptive 10/15 (r6a: 10), fixed 10, single 8; the
+  revised run was already wrong on the full data in r6a (full_data_only there, `other` now); P, H1 and H2 as in
+  r6a; H3's ratio 1.06 (p = 0.46; r6a: 0.87); S1 unchanged.
+  Outcome: step A stays: adaptive 10/15 on full MIMIC-IV against r4's 9, level with fixed and 2 above single, with
+  13% fewer tokens than fixed; it changes the question order only in runs where a proposer asks about
+  `codes.icu`. Step B is switched off (`REVIEW_CONFIG = False`, `c95a6dc`; the code and its tests stay): under the
+  review boundaries the reviewers almost never find a citable defect in a config the audit has passed, the one
+  revision they led to was wrong, and four of adaptive's five wrong runs are wrong in fixed too: conventions on
+  rare record structures (dev-r3c's attribution, above) that no citable source settles, which a quote-bound review
+  cannot reach. The report gives r6a as the adaptive graph's last revision (post hoc) and r6b as an exploratory
+  negative result; the deck and main stay on r4 until Howie decides (Next). Results `results/eval/heldout-rev6a`,
+  `-r`, `-full`, `-r-s1`, `-full-s1` and the same for `heldout-rev6b` (the exports stay out of git).
+  Seen in this session from the held-out set for r6: aggregates and process records only (fresh calls, how many
+  statuses changed, the review's counts by lens, source, verdict and decision, and the gate's verdict); no per-run
+  table, task text, quote, answer, config or reference.
+
+- **The tasks that no arm got right: kept, and analysed apart (post hoc; 2026-12-06, about 19:50; branch
+  `adaptive-r6b`).** Howie suggested deleting the held-out tasks that no system had ever got right, or analysing them
+  apart, since they cannot tell the systems apart. Three tasks qualify: no row of the eight versions (run 0 to r6b) or
+  of the two ablation arms (single-notes, single-aligned) got them right; all three are among the four flagged on Dec 5
+  for the reference check (12-05 row, knowledge-matched baseline). Decision (his second option): they stay in every
+  primary table (plan §13: once the batch has started no task is removed), and a view without them is reported beside,
+  labelled post hoc. Leaving them out changes no comparison of correctness: they are wrong for all three systems, so
+  they drop out of every sign test (§5) and the paired splits stay (r6a: adaptive against single 2-0, against fixed 1-1;
+  fixed against single 2-0); only the shares grow (r6a: single 8/15 = 53% to 8/12 = 67%, fixed and adaptive 10/15 = 67%
+  to 10/12 = 83%). Recall and tokens are not correctness, and there leaving them out costs information: H2 goes from k =
+  6 (+28.3 points, p = 0.094, not rejected) to k = 4 (+26.2 points), not testable, on r6a and likewise on r4 (k = 6, p =
+  0.109, to 4); H3 from a ratio of 0.87 (p = 0.108) to 0.86 (p = 0.158); on run 0 H3 stays rejected (p = 0.0002, then
+  0.002). The runs on the three tasks (eight versions x three systems, 72 runs): every one ran and was wrong; none gave
+  the rows of a must-ask alternative (all three tasks are underspecified; the wrong runs on the other 12 tasks: 36 of
+  100) and none is right under S1 (10 of 100); median row Jaccard 0.992 and label agreement 0.999; 25 gave the
+  reference's rows on the demo data and passed every hidden patient (adaptive 14 of 24, fixed 9, single 2), so they
+  differ on the full data only. They are near misses, not missed or misapplied questions: material for the report's
+  failure analysis and for the limit of an audit on synthetic patients. On them the multi-agent systems come closer
+  than the single agent (median row Jaccard adaptive 0.996, fixed 0.995, single 0.956; demo data and every hidden
+  patient right in 14, 9 and 2 of 24 runs), and on two of the three both have a higher key-matched recall than the
+  single agent in r6a (H2's k is 6 with them, 4 without): they carry part of the evidence for H2 (Howie: so they
+  support the conclusion that the multi-agent systems are better instead of being useless). Single spends more
+  tokens on them (r6a, median
+  257k against 193k on the other tasks; fixed 159k against 176k, adaptive 146k against 157k). New: `python -m
+  clinforma.eval.unsolved` (aggregates only, no task named; 10 tests in `tests/eval/test_unsolved.py`), its
+  `unsolved.md` and `unsolved.json` in `results/eval/heldout-full`, `heldout-rev4-full` and `heldout-rev6a-full`, and a
+  plan §16 entry. A reference that Howie judges wrong goes through the reference check by Dec 9 (§13, S3), not through
+  deletion. Seen: the aggregates above only (no task text, reference, per-run record or task id).
+
+- **Slides on r6a (2026-12-06, about 20:45; branch `adaptive-r6b`; for the four result slides it supersedes "Slides on
+  r4").** At Howie's request the deck shows r6a, the adaptive graph's last revision (post hoc), with no version label,
+  as the Dec 6, 11:40 entry did for r4. The values of the correctness, questions-and-cost, auditor and closing slides
+  come from `slides --into` on `results/eval/heldout-rev6a-full` with `--seconds-from results/eval/heldout-rev3-full`:
+  correct single 8, fixed 10, adaptive 10 of 15; P +13 points (split 2-0, not testable); H2 fixed +28 points (p =
+  0.031), adaptive +30 (p = 0.094), not rejected; H3 0.87 of the tokens with correctness 0 points, non-inferiority not
+  shown; H1 10 runs but wrong before and after the audit, none repaired, none of the 20 correct regressed; must-ask
+  answers received 62, 90 and 92%; $0.36, $0.36 and $0.34 a run. The hand-written sentences and notes that the new
+  numbers contradicted were rewritten, each replaced only where its old text occurs exactly once, so that an edit by
+  the teammate stops the change instead of being overwritten. Added: on the correctness slide one line, the post hoc
+  view without the three tasks no run ever got right (adaptive and fixed 10 of 12, single 8 of 12), with notes that
+  say it was added after the results and that on those tasks the multi-agent configs came closest on full MIMIC-IV
+  (median row Jaccard 0.999 and 0.995 against 0.956); in the closing slide's Q&A, adaptive's second rule, the single
+  agent without its self-check (7 of 15 before its first self-test, 8 after; fixed and adaptive 10 and 10 before the
+  audit), and the knowledge-matched single agent now one fewer than the adaptive graph. Left out at Howie's word: the
+  demo-data and hidden-patient measure (14, 12 and 8; the demo has only 100 patients) and the AI-use line the teammate
+  deleted. The time: an r6a adaptive run that changed made calls of its own and replayed the rest, so the slide gives
+  the median as an upper bound, "at most 91 s" (`75697e4`). Published: only those four files, in patch mode against
+  the version read; the first try was refused because the teammate had saved meanwhile (`1796607561-2ccb`, her edit of
+  the research-question slide); the four files were unchanged in her version (sha256), so the same four went over it,
+  live `1796607732-4418`. The repo's deck equals that version file for file (16 files, sha256): the teammate's five
+  SQL-study slides and her edits to the motivation and research-question slides in `cf6eef6`, with slide tests that
+  accept her flat slides; the four result slides in `ceeb458`. Main and the demo stay on r4 until after the talk.
+
+- **The lean result slides (2026-12-06, between about 21:00 and 22:25; Howie's request; branch `adaptive-r6b`; it
+  supersedes the layout of "Slides on r6a" for the result slides, and keeps its numbers).** Howie: our part of the
+  deck is complete, so now subtract, above all on the result slides: they held too many words, some results that need
+  no report, a main line and a conclusion that were hard to see, and a mass of numbers that reads as machine-written.
+  - **What each result slide holds now:** a topic title, one sentence at 38 px, one chart across the slide with its
+    values written at the marks, and one line under it. Correctness: the task grid (a column per task, grouped by
+    which systems got it right; 8, 10 and 10 of 15) and "15 tasks, one run each: a two-task gap is too small for a
+    significance test". Questions and cost: must-ask answers received (62, 90 and 92%) beside median tokens per run
+    (212k, 171k, 156k), what a must-ask answer is, the list price (about 35 cents a run for each system) and the
+    questions asked per task (about three against about one; the cap is four). Auditor: the wrong runs by cause as
+    rings, then "The auditor repaired none of the 10 wrong multi-agent runs: all 10 passed every test patient it
+    wrote" and the six that differ only on full MIMIC-IV. Closing: the research question, its answer in one sentence
+    (10 against 8, and fewer tokens), three rows (what the questions bought, what the routing did, what the auditor
+    did), the limits and the next step.
+  - **What left the slides, and where it is:** the accuracy table with its intervals; the estimates, intervals,
+    splits and p-values of P and H1 to H3; the questions under an unmatched key; the runs before and after the
+    audit; the table of error categories; the time of a run; the line on the three tasks no run got right. All of it
+    is in the fill sheet for the report and, as 13 prepared answers, in the closing slide's notes
+    (`docs/slides_outline.md` has the table). Nothing left the analysis. The talk's departure from plan §14 is
+    recorded in plan §16 (Dec 6, about 22:15).
+  - **The other slides:** Evaluation Setup is three cards, one line with the shared caps and a drawing of what the
+    agents see (100 demo patients) against what a run is scored on (full MIMIC-IV and the hidden boundary patients).
+    System Overview lost words in four places of its drawing. Cover, motivation and research question got new notes
+    only; the research-question slide keeps the teammate's wording of P.
+  - **Notes:** rewritten for all nine slides, 715 spoken words (about 5:30). One unspoken line under the System
+    Overview: in the demo, never say that a passed audit means the config is right.
+  - **Wording:** the auditor's patients are "test patients" (the System Overview's word) and the evaluation's are
+    "hidden boundary patients"; "must-ask answers" throughout; one to nine in words, two counts side by side in
+    digits. The fill tool writes the sentences from the numbers (the `find.*` keys): it says "every task", "more",
+    "fewer" or "none" only when the counts say so ("fewer tokens" only when the median and the mean per run are both
+    lower) and gives the plain counts otherwise, and it claims nothing of a wrong run that was not analysed.
+  - **How it was decided:** two cold readers, one as an instructor and one as a sceptic, judged a first version. Taken
+    from them: the vocabulary above, the check of the mean beside the median behind "fewer tokens", the questions
+    asked on the closing slide, a darker outline for an empty circle, and the prepared answers. Kept against them:
+    topic titles with the finding under them, the task grid, and the rings by cause. Howie then said no further
+    workflow was needed, so the last check was this session's own: every number against the fill sheet, a read of
+    all visible text and notes, the notes' length, and each file's sha256 against the live deck.
+  - **Published** in patch mode over the live deck, after her five slides were read back and found unchanged
+    (sha256): `1796612629-116e` (the stylesheet and our nine slides), then `1796613750-a205` (two files: the grid's
+    label "One column per task", and the errors chart's accessible label, which had lower-cased "MIMIC-IV"). Her
+    slides were not sent; they are in the repo byte for byte (`9b5100d`).
+  - **Tests:** the fill tool's tests rewritten for these slides, with a test for every sentence function and for
+    the three charts (64 in `tests/eval/test_slides.py`; 1574 pass in all). A refill of the repo's deck from the
+    results folder changes no file.
+  - **Commits:** `9b5100d` (her later edits), `92361e9` (the fill tool, its tests, the stylesheet, our nine slides
+    and the outline). At `92361e9` the 16 deck files equal live version `1796613750-a205` by sha256.
+  - **Dec 6, 23:13, after Howie's check in the viewer (live `1796616796-e215`; only `deck.css`, `correctness.html`,
+    `auditor.html` and `takeaways.html` sent, her slides unchanged since `1796613750-a205` by sha256).** (1) The
+    task grid's counts: "of 15" was a smaller phrase inside the count's line, and the viewer keeps only colour and
+    weight on a phrase, so "10 of 15" was drawn at 60 px, wrapped, and ran into the circles. Now one size (40 px)
+    in a 200-px column with the circles kept 24 px clear of it. (2) The viewer drops `text-wrap`, so slide 13's
+    sentence broke before "10 was.": reworded to fit one line ("lacked a must-ask answer; ... 10 did."). (3) The
+    closing slide (Howie: its auditor line read oddly, "all 10 passed every test patient it wrote" sounds like
+    good news): the answer is one line ("The systems with specialty agents got 10 tasks exactly right against 8,
+    and used fewer tokens."), and the three rows answer H2, H3 and H1 in plain words: the must-ask answers
+    received (the questions asked are slide 12's), the adaptive graph's routing, and "The auditor's test patients
+    caught none of the errors left: most show only on full MIMIC-IV, which no agent sees." (new key `find.left`,
+    said only when the counts hold; else the auditor's own sentence). Slide 13 says "The auditor's test patients
+    caught none of the 10 wrong multi-agent runs." Notes of slides 13 and 14 follow (721 spoken words). Checked in
+    the viewer, slides 1 to 3 and 9 to 14.
+  - **Dec 6, 23:26 (Howie: the auditor's result is unfavourable; should it go?), live `1796617570-9754`.** Taken off
+    the closing slide, kept on slide 13. The closing slide answers P (the answer line), H2 and H3 (two rows); its
+    limits line still says that none of the four hypotheses is statistically confirmed, and its Q&A notes keep the
+    answer on the auditor. Not dropped from slide 13, because H1 is on the hypotheses slide, the auditor is a
+    commitment of the proposal and part of the demo, and the report gives it in full: a talk that never says what
+    the auditor did invites the question with no slide to answer it. Slide 13 now gives both halves, in this order:
+    "The auditor broke none of the 20 correct multi-agent runs, and its test patients caught none of the 10 wrong
+    ones." `find.left` stays in the fill sheet for the report. About 700 spoken words now.
+  - **Dec 7, about 11:00 (Howie: "only what is needed"; the 15 tasks are never explained), live `1796658250-4d86`.**
+    (1) Closing slide: the next step left it (the report gives it); the limits line is one clause, "15 tasks, one
+    run each: too few for statistical confirmation; the tasks guided our final fixes". `find_confirmed` says "too
+    few for statistical confirmation" only when every test fell short (not testable or not rejected) and counts
+    otherwise, so a test that went against a claim is never called a shortage of tasks. Its notes keep an 82-word
+    close and seven one-line prepared answers; the full answers moved to the outline. (2) The limits are said once:
+    the line under the task grid (`find.gap`, now fill sheet only) and the matching sentence of slide 10's notes
+    are gone. (3) Slide 8's notes lose the stage direction on what not to say in the demo (the runbook and the
+    outline keep it). (4) Slide 9 says where the tasks come from: "15 tasks, written by a separate Claude session
+    before any system ran on them; Gemini wrote each reference a second time as a check." Howie remembered a human
+    review step; this file records none (12-04, "Held-out set reviewed independently": three reviewer agents, and
+    Howie did not read the tasks), so the slide named no person until Howie confirmed the review (next entry). The deck's word
+    ban keeps "frozen" and "held-out" off our slides, hence "before any system ran on them". Slide 9's gap went from
+    36 to 30 px so that the two-line sentence fits. 695 spoken words (slide 9's notes grew by one sentence).
+  - **Dec 7, about 11:20 (Howie: "there was a human review"), live `1796660343-221d`.** Asked whether he had
+    reviewed the 15 tasks himself before the freeze, Howie answered that the tasks had been reviewed by hand. The
+    brief's authoring procedure has that step (step 6: Howie reviews one table of each task's decision points and
+    intended answers), and the report draft describes it (`setup.tex`, "Keeping the Test Set Separate"); this file,
+    the analysis plan and ROADMAP W4 had recorded for Dec 4 that he did not read the tasks. Slide 9's line now reads
+    "15 tasks, written by a separate Claude session and reviewed by hand before any system ran on them; Gemini wrote
+    each reference a second time as a check.", and its notes say the same. Also changed: the prepared answer in the
+    outline, the plan's §1 with an amendment (§16, Dec 7), and pointers in the 12-04 entry and ROADMAP W4. Checked:
+    the render (two lines, nothing over) and the viewer; only `evaluation.html` was sent, over the teammate's save
+    `1796658855-ea05`, which had left our files as they were. 701 spoken words.
+
+- **Demo on Gemini and a new demo page (Dec 7, about 13:25; Howie: the page looked dated, the wait for the agents
+  was long, and the demo should not draw on the Claude subscription).** On main (`aab5af2`, branch `demo-polish`
+  fast-forwarded): (1) The demo's model is chosen in the sidebar; the default is Gemini 3.8 Flash on Vertex AI
+  (thinking low), billed to the education credit, and Claude Sonnet 5.5 through the Claude CLI is one click away
+  (`--provider`, `CLINFORMA_DEMO_PROVIDER`; preflight takes `--provider` too). The evaluation stays on Claude Sonnet
+  5.5, and the runbook has Howie say so once. (2) The waiting is shown, not hidden: a map of the agents lights the
+  one at work and strikes out the specialists triage skipped, a feed lists each model and tool call, a card explains
+  the step, and counters run; the pending question sits under the map with its example patient on a timeline
+  (exact gaps; whole-day gaps in red). (3) The finished run's time is split into agent time and the wait for the
+  answers. The HTML builders are in `src/clinforma/demo_ui.py` (tests `tests/test_demo_ui.py`). Four Gemini runs of
+  the heart-failure request on Dec 7: three passed the audit (two in round 1, one in round 2 after the auditor corrected two of its
+  expected rows), one stopped at the repair cap; agent time 43 to 104 s, against about 75 s of model time for the Claude replay of Dec 5 and
+  224 s for Howie's Claude run with his answers. The run through the page is the fallback replay (not scored
+  against a reference); `hf_adaptive_final` (Claude) stays.
+
+- **A plainer demo page and a replay to present from (Dec 7, about 13:55; Howie: the page looked too much like
+  Claude's own style, some texts overflowed their boxes, and he may present from the replay).** On main (`b33928c`,
+  runbook `db4f7b9`): (1) The look of clinical software rather than a generated page: Atkinson Hyperlegible Next
+  (a typeface designed for legibility), white and slate blue with amber for "your turn", square status marks on the
+  agent map, the model and limits in one banner bar, no cream paper, serif, gradients, grid or dots. The grid was
+  dropped on Howie's question: it measured nothing, and the timeline is not drawn to scale. (2) Shorter copy
+  (tagline, node captions, phase texts, example-request labels), so nothing is cut or overflows. (3) The replay
+  plays at 1x and stops at each question until "Show the recorded answer"; its clock, activity feed and final banner
+  show agent time (the recorded waits for the answers taken out), so it ends at 1:43 like its result. The runbook has
+  a "Presenting from the replay" section. 1508 passed, 3 skipped; checked in Chrome (live idle page, the replay from
+  Play through the questions to Show all). (4) About 14:15 (Howie: make the title look high-end): a product mark
+  beside the name, also the page icon, drawing the tool's idea (a timeline, the prediction time, the target window
+  with its end boundary in amber); the name semibold with tight spacing in the ink of the mark; a plain replay icon
+  (`572ca4e`; 1509 passed, 3 skipped). The demo servers (8501 live, 8502 replay) were restarted on it and the replay
+  checked again from Play to the end.
+
 ## Gotchas
 
+- An LLM's yes/no judgment of whether a spec field keeps a qualifier of the request (r5's first check, `kept`) reads
+  the request's meaning into the field: it said `kept` for a field that had dropped "after the prediction". Asking
+  for the row one test patient gets did not help while the model put the patient inside the limit, or read "without
+  the qualifier" as "without the criterion". What works: code writes the reading without the qualifier (it deletes
+  the qualifier's words from the quote), requires the patient's rows with and without it to differ, and compares the
+  spec's row with the words' row itself (`critique.py`).
+- An `expectation_error` verdict writes the auditor's corrected rows into the test patient with `model_copy`, which
+  does not validate. When the config gives one row twice (two trigger events in one minute), the corrected rows
+  repeat it, the audit (a multiset comparison) passes, and the run saves its state; `RunState.load` then refused
+  the patient ("expected rows must have distinct prediction times"), and `rescore` of a held-out batch stopped
+  with a bare `ValidationError`. `RunState.load` now validates with the context key `saved_state`, which skips that
+  check (`800b3f0`). To find such a failure in a held-out batch without reading a task: catch the exception per row
+  and print only the system label, the step, the pydantic field path and error type, and the code frames.
+- `python -m clinforma.eval.errors <held-out folder> --per-run` prints every wrong run (task pseudonym, failing
+  decision points, banded full-data row differences) as well as writing it into `logs/`. Leave `--per-run` out in a
+  session that keeps to held-out aggregates; to write the file for Howie, send its standard output to /dev/null.
 - A batch replayed from the response cache measures no model time: a run's `seconds` leave out every call it replayed from another run (`calls_cached_cross_run`), so a replayed run takes about a second. Tables built before Dec 6 counted such rows (heldout-rev3's single at 0.8 s, heldout-rev2's fixed and adaptive at about 30 s, every system of heldout-rev4 at about 1 s). `report.py` now leaves them out of the time columns (`rows_replayed`), and the slides take a replayed adaptive run's time from its source batch (`slides --seconds-from`). Rebuild a table (`evaluate.py --table`) before citing a time from an older one; `describe.json`'s time quantiles still include replayed rows.
 - `meds-extract-run` fails with `MEDS_transform-stage: command not found` unless `.venv-etl/bin` is on PATH: activate the ETL venv first (`scripts/build_demo_data.sh` does).
 - ACES Python API: `label` is the **count** of label-predicate events in the label window, not a boolean (e.g. MEDS-DEV anemia: 15 rows, label sum 50). The CLI casts it to bool; our `run_aces` does `label > 0`.
@@ -506,6 +908,50 @@ Answers to the M1 questions (sent Dec 3):
   no longer took the filled slot, and a refill kept the old chart without a word (found by a test with other
   numbers). `fill_html` now refuses a slot it cannot take, by key.
 
+- **A cache-only replay can take another cached path (Dec 6, r6).** heldout-rev6a made no call for the single
+  agent, yet one single run replayed 14 cached calls along a path that leaves heldout-rev4's at its 9th step
+  (metered tokens 457k against 389k; same status; the replies came from an earlier batch). So "replayed from the
+  cache" means no new call, not the same run: compare statuses (here 30 of 30 identical for single and fixed),
+  and expect a single agent's cost to move a little between replays.
+
+- **A new git worktree has no demo data (Dec 6, r6).** `data/` (except `data/README.md`) and `third_party/` are
+  gitignored, so a fresh worktree fails every demo-data test with "Vocabulary not found". Link them from the main
+  checkout, as `ClinForma-r5` does: `data/meds`, `data/raw`, `data/etl_demo.log` (to `../../ClinForma/data/...`)
+  and `third_party` (to `../ClinForma/third_party`).
+
+- **The live deck is co-edited (Dec 6).** A save in the slide editor makes a new live version at once. `publish_files`
+  with an older `base_version` is refused (HTTP 409, with the live version) and publishes nothing: list the files
+  again, compare the sha256 of each file you send with the copy you edited from, and resend only those files, in patch
+  mode, with the new version; never send the whole deck. Ask the editor to reload the page after your save. The repo's
+  deck is a snapshot: before a commit that touches it, take the editor's changes in (read each changed file, check its
+  sha256).
+
+- **A hidden slide in the Slides viewer (Dec 7).** Present mode skips it: its counter and the speaker notes
+  window count the visible slides only (System Overview is 8 / 13), but the page number a slide's footer shows
+  (`.pn`) still counts the hidden one (9), and the editor's thumbnails show it numbered. Slide numbers in the
+  runbook and the outline follow Present mode's counter.
+- **The Slides viewer's text rules (Dec 6, 23:10; the type's `reference/format.md`).** The viewer, not the browser,
+  lays out a slide's text: a phrase inside a line (`<span>`) keeps only colour, bold, italic and underline, so a
+  size, face or padding there is dropped; `text-wrap`, `word-break`, `hyphens` and `text-overflow` are dropped; text
+  wraps only at spaces. A slide rendered in a plain browser can look right and still break in the viewer. The
+  scratch renderer now applies these rules and reports text that overlaps a chart mark or another label, and
+  one-line labels and sentences that wrap; `tests/eval/test_slides.py` checks the stylesheet for the dropped
+  properties and for sized phrases. Look at the slides in the viewer itself before saying they are done.
+
+- **`text-wrap: balance` breaks a hyphenated word (Dec 6, the lean slides).** A sentence at 38 px ended a line on
+  "must-". The fill tool puts a word joiner (U+2060) after a hyphen between two letters in every value and chart
+  label it writes (`slides._whole`), so a test that compares slide text with a plain string strips the joiner first.
+  Text written into a slide by hand has no such guard.
+
+- **The fill sheet prints the source of every value key, and must not say "recall" (plan §14).** A `KEYS` source of
+  a value key that names the JSON field `secondary.recall` fails the fill-sheet test: write "the must-ask answers
+  received (key-matched)" there. The sources of chart and table keys are not printed in the sheet.
+
+- **A partly replayed run has no time of its own for the calls it replays (Dec 6, r6a).** An r6a adaptive run that
+  changed made calls of its own and replayed the others, so its `seconds` cover its own calls only. `slides
+  --seconds-from` gives such a run the time of the run it replays plus its own and writes the median as "at most N s";
+  a run with calls of its own but no time, or a source run with fewer calls than were replayed, is refused.
+
 ## Spend (API-list-price equivalent)
 
 | Milestone | USD | Notes |
@@ -523,3 +969,7 @@ Answers to the M1 questions (sent Dec 3):
 | `single-aligned` arm (Dec 5) | 1.84 (CLI, not billed) | three live dev smoke runs (hf_readmission_30d twice, meds_dev_hyponatremia once; 39 calls, 1.09M tokens); the cache-only replay of single, fixed and adaptive made no call |
 | r4 replays and scoring (Dec 6) | 0.00 (no model call) | dev-r4 and heldout-rev4 (45 cells each) replayed dev-r3c and heldout-rev3 from the response cache; C2B2 jobs 1980354 and 1980355 |
 | `single-aligned` held-out batch (Dec 5) | 8.01 (CLI, not billed) | 15 single-aligned runs: 167 calls, 4.65M fresh tokens; the 45 single, fixed and adaptive cells replayed heldout-rev3 from the cache (no call); C2B2 jobs 1980240 and 1980241 |
+| Adaptive r5 (Dec 6) | 8.37 (CLI, not billed) | 10 live development runs outside any batch: 31 fresh calls, 375k tokens, $1.45; dev-r5: 74 calls, 915k tokens, $2.82; dev-r5b: 9 calls, 137k tokens, $0.42; heldout-rev5: 68 calls, 991k tokens, $3.68; single and fixed replayed from the cache (no call); C2B2 jobs 1980554/1980555, 1980580/1980581, 1980606/1980607 |
+| r5 review of the dev failures (Dec 6) | 0 billed | one workflow: 7 Opus analysts and 1 Fable decision (about 2.3M tokens, subscription) |
+| Adaptive r6 (Dec 6) | 1.72 (CLI, not billed) | no development run; heldout-rev6a: adaptive 17 fresh calls, 243k tokens, $0.75; heldout-rev6b: adaptive 31 calls, 530k tokens, $0.97; single and fixed replayed from the cache (no call); C2B2 jobs 1980634/1980635 and 1980653/1980654 |
+| Demo on Gemini (Dec 7) | about 0.96 billed (Gemini) | four live heart-failure runs (three from the CLI, one through the page) and the preflight calls; the ledger `.cache/spend.json` reads 9.79 in all, against a $15 budget |

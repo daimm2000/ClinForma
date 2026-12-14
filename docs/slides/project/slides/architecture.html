@@ -4,7 +4,7 @@
 <div class="legend">
 <div class="legend-item"><div class="sw sw-agent"></div><p class="legend-text">LLM agent</p></div>
 <div class="legend-item"><div class="sw sw-code"></div><p class="legend-text">plain code</p></div>
-<div class="legend-item"><div class="sw sw-route"></div><p class="legend-text">repair route, chosen by code</p></div>
+<div class="legend-item"><div class="sw sw-route"></div><p class="legend-text">repair route</p></div>
 </div>
 </div>
 <!-- nodes (canvas px, 220x140 each): request 128,300 | triage 417,300 | planner 706,300 | spec 995,300 | ask_user 1284,300 | user 1572,300 | implementer 706,530 | audit run 995,530 | auditor 1284,530 | review 995,760 | mcp 1572,760 -->
@@ -13,7 +13,7 @@
 <div class="node node-agent" style="left:706px; top:300px; width:220px; height:140px"><p class="node-t">Planner + specialists</p><p class="node-s">propose fields</p></div>
 <div class="node node-code" style="left:995px; top:300px; width:220px; height:140px"><p class="node-t">Task spec</p><p class="node-s">who decided what</p></div>
 <div class="node node-code" style="left:1284px; top:300px; width:220px; height:140px"><p class="node-t">ask_user</p><p class="node-s">two options and a patient</p></div>
-<div class="node node-io" style="left:1572px; top:300px; width:220px; height:140px"><p class="node-t">User</p><p class="node-s">simulated in the evaluation</p></div>
+<div class="node node-io" style="left:1572px; top:300px; width:220px; height:140px"><p class="node-t">User</p></div>
 <div class="node node-agent" style="left:706px; top:530px; width:220px; height:140px"><p class="node-t">Implementer</p><p class="node-s">writes the ACES config</p></div>
 <div class="node node-code" style="left:995px; top:530px; width:220px; height:140px"><p class="node-t">Audit run</p><p class="node-s">compares rows per patient</p></div>
 <div class="node node-agent" style="left:1284px; top:530px; width:220px; height:140px"><p class="node-t">Auditor</p><p class="node-s">test patients from the spec</p></div>
@@ -41,14 +41,12 @@
 <p class="edge" style="left:1117px; top:700px; width:120px">failures</p>
 <p class="edge-route" style="left:828px; top:812px; width:150px">config bug</p>
 <p class="edge-route" style="left:1227px; top:812px; width:240px">expectation error</p>
-<p class="edge-route" style="left:345px; top:468px; width:306px; text-align:right">spec ambiguity → the field’s owner revises it and may ask the user</p>
+<p class="edge-route" style="left:345px; top:468px; width:306px; text-align:right">spec ambiguity</p>
 </div>
 <div class="principles" style="left:128px; top:612px; width:500px">
-<p class="principle">For each kind of task, code keeps a checklist of the decisions that change labels; each must be settled by the request or by a question.</p>
+<p class="principle">Code keeps a checklist of the decisions that change labels; each must be settled by the request or by a question.</p>
 <p class="principle">Code, not the agents, decides routing, budgets, pass or fail, and retries.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>Here is the system. The tinted boxes are language-model agents; the others are plain code. Triage reads the request, works out what kind of task it is, and picks the specialists it needs, for example cardiology for heart failure. For each kind of task, code keeps a checklist of the decisions that change labels, and each one must be settled, either by the request’s own words or by a question to the user. The planner and the specialists fill in fields of a shared task spec, and every field records who decided it. Questions go through ask_user: each must show a concrete patient whose label differs between the two options, and there are at most four.
-
-Then the implementer writes the ACES config while, independently, the auditor writes test patients from the spec without seeing the config. Code runs the config on those patients and compares the rows. When a patient fails, a review labels the failure and code routes the repair: a config bug to the implementer, a wrong expectation back to the auditor, an ambiguous spec to the field’s owner, who may ask the user; after the audit, only the user’s answer changes the spec. The tools are served over MCP. Now let me show you the same request live.</aside>
+<aside>Tinted boxes are agents, white ones plain code. Triage picks the specialists, and they fill in a shared task spec. Code keeps a checklist of the decisions that change labels. Each must be settled by the request or by a question to the user, and a question has to show a patient whose label differs between the two options. The implementer writes the ACES config while the auditor, without seeing it, writes test patients from the spec. Code runs the config on those patients, and if one fails, code routes the repair by the kind of failure. Now the same request, live.</aside>
 </section>

@@ -1,0 +1,28 @@
+# r5 as it goes to the held-out set, on the development tasks: dev-r5 plus three code-only changes to the adaptive
+# graph (Decisions 12-06, r5: L5, code settles the stay-end flag; no retry for a criterion that quotes a 'no
+# preference' answer; no test patient needed for the input window):
+#   python experiments/evaluate.py --config experiments/dev_r5b.yaml
+#
+# No prompt changed since dev-r5, so the single agent and the fixed workflow replay dev-r5 (itself dev-r4), and the
+# adaptive graph should replay too, apart from a call whose prompt shows a config that L5 edited.
+# Development numbers never go on the slides.
+
+name: dev-r5b
+task_set: dev
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

@@ -3,9 +3,11 @@
 The fixture is a held-out folder scored on the full data, on which ``confirm --interim``, ``describe``, the report
 and ``errors`` ran as they do after ``fullscore apply``; the tests read only keys those tools write today.
 """
+import itertools
 import json
 import re
 import shutil
+from collections import Counter
 from html import escape
 from pathlib import Path
 
@@ -14,20 +16,27 @@ import pytest
 from clinforma.eval import confirm, describe, errors, fulldata
 from clinforma.eval.report import write_report
 from clinforma.eval.rows import load_rows
-from clinforma.eval.slides import (BANNED, BAR, BY_HAND, CELL_PAD, ERRORS_HEAD, KEYS, MAX_PINNED, SHEET_ONLY,
-                                   TREND_KEYS, WORD_JOINER, Inputs, SlidesError, Version, _bar, _nice, _trend_counts,
-                                   _wrong, chart_correctness, chart_questions_cost, chart_trend, ci, claim_row, clean,
-                                   correctness_row, errors_line, errors_rows, fill_html, fill_sheet, main, ni_shown,
-                                   p_short, parse_version, placeholders, questions_cost_rows, read_inputs, say_h1, say_h2,
-                                   say_p, series, split_key, system_failures_line, table_claims, table_errors, trend_questions,
-                                   unmatched_counts, values, version_label, write_into, claim_rows)
+from clinforma.eval.slides import (COUNT_W, BANNED, BAR, BY_HAND, CELL_PAD, CHARTS, ERRORS_HEAD, FULL, GRID_GROUPS, KEYS,
+                                   MAX_PINNED, SHEET_ONLY, SYSTEMS, TREND_KEYS, WORD_JOINER, Inputs, SlidesError,
+                                   Version, _asked_per_task, _bar, _fewer_tokens, _trend_counts, _whole, _wrong,
+                                   chart_correctness, chart_errors, chart_questions_cost, chart_trend, charts, ci,
+                                   claim_row, claim_rows, clean, correctness_row, counts_right, error_causes,
+                                   errors_line, errors_rows, fill_html, fill_sheet, find_adaptive, find_answer,
+                                   find_asked, find_asking, find_auditor, find_confirmed, find_correct, find_errors, find_left,
+                                   find_fullonly, find_gap, find_questions, main, must_ask_line, ni_shown, p_short,
+                                   parse_version, patterns_line, placeholders, price_line, questions_cost_rows,
+                                   read_inputs, say_h1, say_h2, say_p, series, split_key, system_failures_line,
+                                   table_claims, table_errors, task_patterns, trend_questions, unmatched_counts,
+                                   values, version_label, write_into)
 from clinforma.paths import REPO_ROOT
 
 DECK = REPO_ROOT / "docs" / "slides" / "project"
 FILLED = ("evaluation", "correctness", "questions-cost", "auditor", "takeaways")
-ORDER = ("cover", "patients", "question", "architecture", "evaluation", "correctness", "questions-cost", "auditor",
-         "takeaways")                                       # the deck of Dec 5: the final systems, no backup slide
-LIMITS = "the tasks also guided our final fixes, so fresh tasks are needed to confirm these results"
+ORDER = ("cover", "patients", "question", "f01cdc5b", "49059c5a", "7471a5e6", "be184f37", "c514aa1b", "architecture",
+         "evaluation", "correctness", "questions-cost", "auditor", "takeaways")
+# the deck of Dec 5 (the final systems, no backup slide) with the teammate's five SQL-study slides after the question,
+# written in the slide editor (Dec 6) and taken into the repo as the live deck holds them
+LIMITS = "the tasks guided our final fixes"
 RIGHT = f' style="padding:{CELL_PAD}; text-align:right"'   # a count of the errors table
 PAD = f' style="padding:{CELL_PAD}"'            # every table cell sets its padding (Slides' default is another)
 
@@ -164,7 +173,8 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
             "8 tasks count.") in md
     # the four claims (plan §14: estimate, interval, split, p or "not testable" with its k, the verdict); H3 in two
     # rows: the token test, and the correctness difference with its non-inferiority check, read off the interval
-    assert "## The four claims (fill sheet only)" in md and "## Accuracy per system (correctness)" in md
+    # since the lean deck of Dec 6 the claims and the tables per system are in the sheet only, for the report
+    assert "## The four claims (fill sheet only)" in md and "## Accuracy per system (fill sheet only)" in md
     assert "| Claim | Estimate (95% interval) | Split | Test | Verdict |" in md
     for line in (
             "| P (primary) · correct: adaptive − single | +50 points (+2 to +75) | 4–0 | k = 4; 6 needed "
@@ -193,14 +203,38 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     assert "| Adaptive graph | 100% (57–100%) | 0 of 16 | 124k | $0.12 |" in md
     # values by key, each with its source
     for line in ("| tasks.total | 8 | evaluation, takeaways | confirm_interim.json: n_tasks + n_left_out |",
-                 "| h1.before.rbw | 5 | auditor |", "| h1.after.rbw | 4 | auditor |", "| h1.runs | 16 | auditor |",
-                 "| gate.repaired | 1 of 5 | auditor, takeaways |", "| gate.regressed | 0 of 11 | auditor |",
+                 "| h1.before.rbw | 5 | (fill sheet only) |", "| h1.after.rbw | 4 | (fill sheet only) |",
+                 "| h1.runs | 16 | (fill sheet only) |", "| gate.repaired | 1 of 5 | (fill sheet only) |",
+                 "| gate.regressed | 0 of 11 | (fill sheet only) |",
                  "| ma.runs | 16 | (fill sheet only) |", "| ma.correct | 12 |", "| ma.wrong | 4 |",
                  "| acc.adaptive | 75% |", "| acc.adaptive.interval | 41–93% |",
-                 "| use.tokens | 124k | (fill sheet only) |", "| use.usd | $0.12 | questions-cost | describe.json:",
-                 "| use.seconds | 64 s | questions-cost | summary.json: adaptive seconds_p50 (first attempts; a run "
-                 "replayed from the cache takes the time of the run it replays, --seconds-from) |",
+                 "| use.tokens | 124k | (fill sheet only) |", "| use.usd | $0.12 | (fill sheet only) | describe.json:",
+                 "| use.seconds | 64 s | (fill sheet only) | summary.json: adaptive seconds_p50 (first attempts; a "
+                 "run replayed from the cache takes the time of the run it replays, --seconds-from; one that also "
+                 "made calls of its own, at most that time plus its own) |",
                  "| tasks.counting | 8 tasks count | (fill sheet only) |"):
+        assert line in md, line
+    # the sentences of the talk (the find.* keys), worded from the same numbers; the fixed workflow used more tokens
+    # than the single agent here, so no sentence says "fewer tokens" of both, and no wrong run has a saved state
+    for line in ("| find.correct | Both multi-agent systems got every task the single agent got right, and four more "
+                 "each. | correctness |",
+                 "| find.gap | 8 tasks, one run each: a four-task gap is too small for a significance test. | "
+                 "(fill sheet only) |",
+                 "| find.questions | The multi-agent systems received more of the must-ask answers. | questions-cost |",
+                 "| find.asked | Each system asked about two questions per task. | questions-cost |",
+                 "| find.errors | Wrong runs missing a must-ask answer: single agent 0 of 6, multi-agent systems 0 of "
+                 "4; 10 not analysed. | auditor |",
+                 "| find.fullonly | None of the four wrong multi-agent runs differ from the reference only on full "
+                 "MIMIC-IV, which no agent sees; four were not analysed. | auditor |",
+                 "| find.auditor | The auditor repaired 1 of the 5 multi-agent runs that were wrong before it and "
+                 "broke 0 of the 11 correct ones. | auditor |",
+                 "| find.answer | The systems with specialty agents got 6 tasks exactly right against 2. | takeaways |",
+                 "| find.asking | They received 100% of the must-ask answers, the single agent 50%. | takeaways |",
+                 "| find.adaptive | The adaptive graph called one specialist per task, and used the fewest tokens. | "
+                 "takeaways |",
+                 "| find.confirmed | one of our four hypotheses statistically confirmed | takeaways |",
+                 "| patterns.line | all three 2 · fixed and adaptive only 3 · fixed only 1 · adaptive only 1 · none 1 "
+                 "| (fill sheet only) |"):
         assert line in md, line
     # H3 as plan §14 words it for the talk
     assert ("| say.H3 | 0.41 of the tokens (95% interval 0.40 to 0.41); correctness difference 0 points (95% interval "
@@ -210,15 +244,15 @@ def test_the_fill_sheet_gives_the_values_of_a_full_data_folder(full, capsys):
     # plan §14: the questions under an unmatched key beside the must-ask answers received, on every slide with H2
     assert ("| say.H2 | fixed minus single +50 points on every task, split 5–0; adaptive minus single +50 points on "
             "every task, split 5–0; 5 and 5 tasks with a difference, fewer than 6 cannot be tested; questions under an "
-            "unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0 | questions-cost | "
+            "unmatched key in the runs H2 compares: single 5, fixed 0, adaptive 0 | (fill sheet only) | "
             "confirm_interim.json: "
             "hypotheses.H2, and unmatched_questions per system |") in md
     assert "- H3: interim, run 1 of 3: 0.41 of the tokens" in md          # confirm's own sentences, for the speaker
     assert 'as confirm words them (its "interim, run 1 of 3" predates the Dec 5 amendment' in md
     assert "## Versions" not in md                                        # no --version: run 0 alone
     assert "| errors.line | 10 wrong runs: run failed 0 · " in md and "not analysed (no saved state) 10" in md
-    # why the wrong runs are wrong (the auditor slide): no saved state here, so every wrong run is "not analysed"
-    assert ("## Why the wrong runs are wrong (auditor)\n\n| Why the run is wrong | Single | Fixed | Adaptive |\n"
+    # why the wrong runs are wrong (the table): no saved state here, so every wrong run is "not analysed"
+    assert ("## Why the wrong runs are wrong (fill sheet only)\n\n| Why the run is wrong | Single | Fixed | Adaptive |\n"
             "|---|---:|---:|---:|\n| Not analysed | 6 | 2 | 2 |\n| All wrong runs | 6 | 2 | 2 |\n") in md
     assert "recall" not in md.lower() and not BANNED.search(md)
     assert not re.search(r"\bh0\d\b", md)                                  # held-out: no task id
@@ -297,32 +331,47 @@ def test_a_short_row_spans_the_columns_left_and_a_split_is_not_broken(inp):
     assert "<td" + PAD + ">8–" + WORD_JOINER + "0</td>" in html
 
 
-def test_without_error_counts_the_errors_table_is_a_marked_placeholder_with_a_warning(full, inp, tmp_path, capsys):
-    # like the error lines (Howie, Dec 4): written, marked (class="cell-ph" on its one cell) and warned of
+def test_without_error_counts_what_the_errors_give_is_a_marked_placeholder_with_a_warning(full, inp, tmp_path, capsys):
+    # like the error lines (Howie, Dec 4): written, marked (class="ph" on a sentence, class="cell-ph" on the table's
+    # one cell) and warned of. The auditor slide's two sentences from the counts and its chart, and the table of the
+    # report, which a slide may still hold
     copy = tmp_path / "heldout-full"
     shutil.copytree(full, copy)
     (copy / errors.COUNTS_JSON).unlink()
     slides = tmp_path / "slides"
     slides.mkdir()
-    slot = '<table class="tbl" data-fill="table.errors" style="table-layout:fixed"></table>'
+    slot = ('<h3 class="find"><span data-fill="find.errors">n/a</span></h3>\n'
+            '<div class="chart-col chart-wide" data-fill="chart.errors">\n<div class="chart"></div>\n</div>\n'
+            '<p class="text"><span data-fill="find.auditor">n/a</span> <span data-fill="find.fullonly">n/a</span></p>\n'
+            '<table class="tbl" data-fill="table.errors" style="table-layout:fixed"></table>')
     (slides / "auditor.html").write_text(f'<section id="auditor">\n{slot}\n<aside class="notes">n</aside>\n</section>\n')
     assert main([str(copy), "--into", str(slides)]) == 0
     printed = capsys.readouterr()
     assert (f"warning: heldout-full has no {errors.COUNTS_JSON}: the error categories stay marked placeholders; run "
             f"python -m clinforma.eval.errors {copy}") in printed.err
-    assert "## Why the wrong runs are wrong (auditor)" in printed.out and "| n/a (run python -m clinforma.eval.errors" \
-        in printed.out
-    text = (slides / "auditor.html").read_text()
-    assert ('<tr><td class="cell-ph" data-fill="table.errors" colspan="4"' + PAD + '>n/a (run python -m '
-            f'clinforma.eval.errors {copy})</td></tr>\n</table>') in text
+    assert "## Why the wrong runs are wrong (fill sheet only)" in printed.out
+    assert "| n/a (run python -m clinforma.eval.errors" in printed.out
+    how = f"n/a (run python -m clinforma.eval.errors {copy})"
+    text = (slides / "auditor.html").read_text().replace(WORD_JOINER, "")
+    assert f'<span class="ph" data-fill="find.errors">{how}</span>' in text
+    assert f'<span class="ph" data-fill="find.fullonly">{how}</span>' in text
+    assert '<span data-fill="find.auditor">The auditor repaired 1 of the 5' in text      # the gate: describe.json
+    assert ('<div class="chart-col chart-wide" data-fill="chart.errors">\n<div class="chart" style="width:1664px; '
+            'height:60px">\n<svg aria-label="Wrong runs by cause: not counted."') in text
+    assert f'<p class="chart-title" style="position:absolute; left:0px; top:0px; width:1664px">{how}</p>' in text
+    assert "<circle" not in text
+    assert ('<tr><td class="cell-ph" data-fill="table.errors" colspan="4"' + PAD + f'>{how}</td></tr>\n</table>') in text
     assert text.count("<tr") == 2 and "Why the run is wrong" in text         # the head, then the one marked cell
     assert placeholders(Inputs(inp.folder, inp.conf, inp.desc, inp.summary, None)) == {
-        "errors.line", "errors.systems", "table.errors"}
+        "errors.line", "errors.systems", "table.errors", "find.errors", "find.fullonly"}
     assert placeholders(inp) == set()
-    write_into(slides, inp)                                  # with the counts, the table replaces the placeholder
-    text = (slides / "auditor.html").read_text()
-    assert "cell-ph" not in text and '<td class="rowh"' + PAD + '>All wrong runs</td>' in text
-    assert text.count("<table") == 1 and text.endswith("</aside>\n</section>\n")
+    write_into(slides, inp)                                  # with the counts, they replace the placeholders
+    text = (slides / "auditor.html").read_text().replace(WORD_JOINER, "")
+    assert 'class="ph"' not in text and "cell-ph" not in text
+    assert '<span data-fill="find.errors">Wrong runs missing a must-ask answer: single agent 0 of 6' in text
+    assert text.count("<circle") == 10 and "One ring per wrong run" in text          # a ring per wrong run
+    assert '<td class="rowh"' + PAD + '>All wrong runs</td>' in text
+    assert text.count("<table") == 1 and text.count("<svg") == 1 and text.endswith("</aside>\n</section>\n")
 
 
 def test_the_slides_read_the_error_counts_and_no_per_run_file_of_a_heldout_folder(full):
@@ -419,6 +468,319 @@ def test_non_inferiority_is_read_off_the_interval_when_confirm_gives_no_verdict(
     assert row[1:] == ["0 points on every task", "0–0", "non-inferiority", "shown"]
 
 
+# ------------------------------------------------------------- the sentences of the talk (the find.* keys)
+
+def _talk(inp, right=(8, 10, 10), splits=((2, 0), (2, 0)), received=(0.62, 0.90, 0.92),
+          medians=(212_223, 170_638, 156_432), means=(204_058, 184_762, 159_350), questions=(19, 43, 45),
+          specialists=((1, 1), (5, 5), (1, 3)), n=15, under=10, k=2):
+    """The fixture's analysis with the talk's numbers in the places the sentences read: per system (single, fixed,
+    adaptive) the tasks right, the must-ask answers received, the median and mean tokens, the questions and the
+    fewest and most specialists per task; the splits of fixed and of adaptive against single; the tasks, the
+    underspecified ones, and the tasks on which adaptive and single differ. Aggregates only."""
+    conf, desc = json.loads(json.dumps(inp.conf)), json.loads(json.dumps(inp.desc))
+    conf["n_tasks"] = n
+    conf["hypotheses"]["P"]["k"] = k
+    sec = conf["secondary"]
+    sec["recall"]["n_tasks"] = under
+    for s, split in zip(("fixed", "adaptive"), splits):
+        sec["differences"][f"{s} vs single"]["split"] = list(split)
+    for i, s in enumerate(SYSTEMS):
+        sec["accuracy"][s]["correct"] = right[i]
+        sec["recall"]["systems"][s]["mean"] = received[i]
+        sec["tokens"]["systems"][s]["median"] = medians[i]
+        desc["cost"][s]["tokens"]["mean"] = means[i]
+        desc["clarification"][s]["questions"] = questions[i]
+        desc["cost"][s]["specialists_per_task"].update(min=specialists[i][0], max=specialists[i][1])
+    return conf, desc
+
+
+def test_the_correctness_sentence_says_every_task_only_when_the_splits_say_so(inp):
+    conf, _ = _talk(inp)
+    assert find_correct(conf) == ("Both multi-agent systems got every task the single agent got right, and two more "
+                                  "each.")
+    conf, _ = _talk(inp, right=(8, 11, 10), splits=((3, 0), (2, 0)))
+    assert find_correct(conf).endswith("got every task the single agent got right, and three and two more.")
+    # a task the single agent got right and the adaptive graph did not: the plain counts
+    conf, _ = _talk(inp, right=(8, 10, 9), splits=((2, 0), (2, 1)))
+    assert find_correct(conf) == counts_right(conf) == ("Tasks right, of 15: single agent 8, fixed workflow 10, "
+                                                        "adaptive graph 9.")
+    conf, _ = _talk(inp, right=(8, 8, 8), splits=((0, 0), (0, 0)))         # no task more: the counts
+    assert find_correct(conf) == "Tasks right, of 15: single agent 8, fixed workflow 8, adaptive graph 8."
+    del conf["secondary"]["differences"]                                  # no splits: the counts
+    assert find_correct(conf).startswith("Tasks right, of 15: ")
+
+
+def test_the_gap_is_called_too_small_only_when_too_few_tasks_differ_for_a_test(inp):
+    conf, _ = _talk(inp)
+    assert find_gap(conf) == "15 tasks, one run each: a two-task gap is too small for a significance test."
+    conf, _ = _talk(inp, right=(8, 10, 9), k=1)
+    assert find_gap(conf) == "15 tasks, one run each: a one-task gap is too small for a significance test."
+    conf, _ = _talk(inp, right=(8, 10, 14), k=6)                           # six tasks differ: plan §5 tests it
+    assert find_gap(conf) == "15 tasks, one run each."
+    conf, _ = _talk(inp, right=(8, 10, 8), k=2)                            # no gap to speak of
+    assert find_gap(conf) == "15 tasks, one run each."
+    conf, _ = _talk(inp, right=(8, 10, 7), k=3)                            # the single agent ahead: no such line
+    assert find_gap(conf) == "15 tasks, one run each."
+
+
+def test_fewer_tokens_is_said_plainly_only_when_median_and_mean_agree(inp):
+    conf, desc = _talk(inp)
+    assert _fewer_tokens(conf, desc) == "used fewer tokens"
+    assert find_questions(conf, desc) == ("The multi-agent systems received more of the must-ask answers, and used "
+                                          "fewer tokens.")
+    conf, desc = _talk(inp, means=(204_058, 210_000, 159_350))             # the fixed workflow's mean is higher
+    assert _fewer_tokens(conf, desc) == "used fewer tokens in a typical run"
+    assert find_questions(conf, desc).endswith("must-ask answers, and used fewer tokens in a typical run.")
+    del desc["cost"]["fixed"]["tokens"]["mean"]                            # a mean that is missing does not agree
+    assert _fewer_tokens(conf, desc) == "used fewer tokens in a typical run"
+    conf, desc = _talk(inp, medians=(212_223, 220_000, 156_432))           # one median is higher: nothing on tokens
+    assert _fewer_tokens(conf, desc) == ""
+    assert find_questions(conf, desc) == "The multi-agent systems received more of the must-ask answers."
+    conf, desc = _talk(inp, received=(0.62, 0.62, 0.92))                   # not both received more: what the chart is
+    assert find_questions(conf, desc) == "Must-ask answers received and tokens per run, by system."
+
+
+def test_the_questions_per_task_are_every_question_over_every_task(inp):
+    conf, desc = _talk(inp)
+    assert _asked_per_task(conf, desc) == {"single": 1, "fixed": 3, "adaptive": 3}      # 19, 43 and 45 over 15 tasks
+    assert find_asked(conf, desc) == ("The multi-agent systems asked about three questions per task, the single "
+                                      "agent about one.")
+    conf, desc = _talk(inp, questions=(19, 30, 45))
+    assert find_asked(conf, desc) == ("The fixed workflow asked about two questions per task and the adaptive graph "
+                                      "about three, the single agent about one.")
+    conf, desc = _talk(inp, questions=(3, 43, 45))
+    assert find_asked(conf, desc).endswith("about three questions per task, the single agent less than one.")
+    conf, desc = _talk(inp, questions=(15, 15, 15))
+    assert find_asked(conf, desc) == "Each system asked about one question per task."
+    conf, desc = _talk(inp, questions=(19, None, 45))                      # a count that is missing: no sentence
+    assert _asked_per_task(conf, desc) is None and find_asked(conf, desc) == "n/a"
+    assert _asked_per_task(dict(conf, n_tasks=0), _talk(inp)[1]) is None
+
+
+def _counted(**by_system) -> dict:
+    """``error_counts.json`` with the wrong runs of run 0 per system and category."""
+    return {"counts": {"0": by_system}}
+
+
+TALK_ERRORS = _counted(single={"missed_question": 5, "asked_unmatched": 1, "other": 1},
+                       fixed={errors.FULL_ONLY: 2, "asked_unmatched": 1, "settled_wrong": 1, "other": 1},
+                       adaptive={errors.FULL_ONLY: 4, "settled_wrong": 1})
+
+
+def test_the_errors_sentence_counts_the_wrong_runs_without_a_must_ask_answer(tmp_path):
+    assert find_errors(TALK_ERRORS, tmp_path) == ("6 of the single agent’s 7 wrong runs lacked a must-ask answer; 1 "
+                                                  "of the multi-agent systems’ 10 did.")
+    none = _counted(single={"other": 7}, fixed={"missed_question": 2, "other": 3}, adaptive={"other": 5})
+    assert find_errors(none, tmp_path) == ("None of the single agent’s 7 wrong runs lacked a must-ask answer; 2 of the "
+                                           "multi-agent systems’ 10 did.")
+    one = _counted(single={"missed_question": 1}, fixed={"other": 1}, adaptive={})
+    assert find_errors(one, tmp_path) == ("1 of the single agent’s 1 wrong run lacked a must-ask answer; none of the "
+                                          "multi-agent systems’ 1 did.")
+    # a side with no wrong run, or a wrong run that was not analysed: the plain counts, and nothing claimed of it
+    assert find_errors(_counted(fixed={"missed_question": 1, "other": 9}), tmp_path) == (
+        "Wrong runs missing a must-ask answer: single agent 0 of 0, multi-agent systems 1 of 10.")
+    lost = _counted(single={"missed_question": 2, errors.NO_STATE: 1}, fixed={errors.NO_STATE: 1, "other": 1})
+    assert find_errors(lost, tmp_path) == ("Wrong runs missing a must-ask answer: single agent 2 of 3, multi-agent "
+                                           "systems 0 of 2; 2 not analysed.")
+    assert find_errors(None, tmp_path) == f"n/a (run python -m clinforma.eval.errors {tmp_path})"
+
+
+def _gate(wrong_before, right_before, repaired=0, regressed=0, passed=0, unknown=0) -> dict:
+    """One system's gate of the auditor, as ``describe.json`` gives it."""
+    kept = wrong_before - repaired
+    return {"before_after": {"correct": {"correct": right_before - regressed, "runs_but_wrong": regressed, "failed": 0},
+                             "runs_but_wrong": {"correct": repaired, "runs_but_wrong": kept, "failed": 0},
+                             "failed": {"correct": 0, "runs_but_wrong": 0, "failed": 0}},
+            "repaired": repaired, "regressed": regressed, "wrong_final": kept + regressed,
+            "wrong_final_passed": passed, "wrong_final_unknown": unknown}
+
+
+def _audited(inp, fixed: dict, adaptive: dict, **kw) -> Inputs:
+    return _with(inp, desc=dict(inp.desc, gate={"fixed": fixed, "adaptive": adaptive}), **kw)
+
+
+def test_the_auditor_sentence_names_the_wrong_runs_once_when_the_audit_changed_nothing(inp):
+    talk = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5))
+    assert find_auditor(talk) == ("The auditor broke none of the 20 correct multi-agent runs, and its test patients "
+                                  "caught none of the 10 wrong ones.")
+    assert find_auditor(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=4))) == (
+        "The auditor broke none of the 20 correct multi-agent runs, and its test patients caught one of the 10 wrong "
+        "ones, but it repaired none of them.")
+    assert find_auditor(_audited(inp, _gate(2, 13, passed=2), _gate(1, 14, passed=1))) == (
+        "The auditor broke none of the 27 correct multi-agent runs, and its test patients caught none of the three "
+        "wrong ones.")
+    assert find_auditor(_audited(inp, _gate(5, 0, passed=5), _gate(5, 0, passed=5))) == (   # no correct run to break
+        "The auditor’s test patients caught none of the 10 wrong multi-agent runs.")
+    assert find_auditor(_audited(inp, _gate(0, 15), _gate(0, 15))) == ("No multi-agent run was wrong before the "
+                                                                       "audit or after it.")
+    # a repair, a broken run, or a wrong final config whose audit is not known: the counts of each, in digits
+    assert find_auditor(_audited(inp, _gate(5, 10, repaired=1, passed=3), _gate(5, 10, regressed=1, passed=5))) == (
+        "The auditor repaired 1 of the 10 multi-agent runs that were wrong before it and broke 1 of the 20 correct "
+        "ones; 8 of the 10 wrong final configs passed every test patient it wrote.")
+    assert find_auditor(_audited(inp, _gate(5, 10, passed=3, unknown=2), _gate(5, 10, passed=5))) == (
+        "The auditor repaired 0 of the 10 multi-agent runs that were wrong before it and broke 0 of the 20 correct "
+        "ones; 8 of the 8 wrong final configs passed every test patient it wrote.")
+    assert find_auditor(inp) == ("The auditor repaired 1 of the 5 multi-agent runs that were wrong before it and "
+                                 "broke 0 of the 11 correct ones.")     # the fixture: no audit of a wrong one is known
+
+
+def test_the_full_data_sentence_says_them_only_after_the_sentence_that_names_the_wrong_runs(inp):
+    talk = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=TALK_ERRORS)
+    assert find_fullonly(talk) == "Six of them differ from the reference only on full MIMIC-IV, which no agent sees."
+    one = _counted(fixed={errors.FULL_ONLY: 1, "other": 4}, adaptive={"other": 5})
+    assert find_fullonly(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=one)) == (
+        "One of them differs from the reference only on full MIMIC-IV, which no agent sees.")
+    # the auditor repaired a run, so its sentence names other runs: this one names its own
+    repaired = _audited(inp, _gate(6, 9, repaired=1, passed=5), _gate(5, 10, passed=5), errors=TALK_ERRORS)
+    assert find_fullonly(repaired) == ("Six of the 10 wrong multi-agent runs differ from the reference only on full "
+                                       "MIMIC-IV, which no agent sees.")
+    fewer = _audited(inp, _gate(5, 10, passed=5), _gate(4, 11, passed=4), errors=TALK_ERRORS)   # 9 runs there, 10 here
+    assert find_fullonly(fewer).startswith("Six of the 10 wrong multi-agent runs differ ")
+    # a demo preview has no full data; a run that was not analysed is said; no wrong run; no counts
+    demo = _counted(fixed={"demo_only": 2, errors.FULL_ONLY: 1}, adaptive={"other": 1})
+    preview = _audited(inp, _gate(3, 12, passed=3), _gate(1, 14, passed=1), errors=demo, stamp=fulldata.PREVIEW_STAMP)
+    assert find_fullonly(preview) == "Two of them differ from the reference only on the demo rows."
+    lost = _counted(fixed={errors.FULL_ONLY: 2, errors.NO_STATE: 1}, adaptive={"other": 1})
+    assert find_fullonly(_audited(inp, _gate(3, 12, passed=3), _gate(1, 14, passed=1), errors=lost)) == (
+        "Two of them differ from the reference only on full MIMIC-IV, which no agent sees; one was not analysed.")
+    assert find_fullonly(_with(inp, errors=_counted(single={"other": 3}))) == "No multi-agent run was wrong."
+    assert find_fullonly(_with(inp, errors=None)).startswith("n/a (run python -m clinforma.eval.errors")
+
+
+def test_the_closing_line_on_the_auditor_says_where_the_errors_left_show_only_when_the_counts_hold(inp):
+    talk = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=TALK_ERRORS)
+    assert find_left(talk) == ("The auditor’s test patients caught none of the errors left: most show only on full "
+                               "MIMIC-IV, which no agent sees.")
+    every = _counted(single={"other": 2}, fixed={errors.FULL_ONLY: 5}, adaptive={errors.FULL_ONLY: 5})
+    assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=every)).endswith(
+        ": all show only on full MIMIC-IV, which no agent sees.")
+    half = _counted(fixed={errors.FULL_ONLY: 5}, adaptive={"other": 5})          # not more than half: no "most"
+    assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=half)) == (
+        "The auditor’s test patients caught none of the errors left.")
+    preview = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), stamp="DEMO PREVIEW",
+                       errors=_counted(fixed={"demo_only": 5}, adaptive={"demo_only": 4, "other": 1}))
+    assert find_left(preview).endswith(": most show only on the demo rows.")
+    # a run caught, a repair, a wrong run not analysed, or no error counts: the auditor's own sentence
+    caught = _audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=4), errors=TALK_ERRORS)
+    assert find_left(caught) == find_auditor(caught)
+    lost = _counted(fixed={errors.FULL_ONLY: 4, errors.NO_STATE: 1}, adaptive={errors.FULL_ONLY: 5})
+    assert find_left(_audited(inp, _gate(5, 10, passed=5), _gate(5, 10, passed=5), errors=lost)) == (
+        "The auditor broke none of the 20 correct multi-agent runs, and its test patients caught none of the 10 wrong "
+        "ones.")
+    assert find_left(_with(talk, errors=None)) == find_auditor(talk)
+    assert find_left(inp) == find_auditor(inp)
+
+
+def test_the_answer_gives_the_counts_and_the_tokens_only_where_they_hold(inp):
+    conf, desc = _talk(inp)
+    assert find_answer(conf, desc) == ("The systems with specialty agents got 10 tasks exactly right against 8, and "
+                                       "used fewer tokens.")
+    conf, desc = _talk(inp, right=(8, 11, 10))
+    assert find_answer(conf, desc).endswith("got 11 and 10 tasks exactly right against 8, and used fewer tokens.")
+    conf, desc = _talk(inp, means=(204_058, 210_000, 159_350))
+    assert find_answer(conf, desc).endswith("right against 8, and used fewer tokens in a typical run.")
+    conf, desc = _talk(inp, medians=(150_000, 170_638, 156_432))
+    assert find_answer(conf, desc).endswith("got 10 tasks exactly right against 8.")
+    conf, desc = _talk(inp, right=(8, 10, 8))                              # not both ahead: the counts
+    assert find_answer(conf, desc) == "Tasks right, of 15: single agent 8, fixed workflow 10, adaptive graph 8."
+
+
+def test_what_the_questions_bought_is_said_in_tenths(inp):
+    conf, desc = _talk(inp)
+    assert find_asking(conf, desc) == ("They received about nine in ten of the must-ask answers, the single agent "
+                                       "about six in ten.")
+    conf, desc = _talk(inp, received=(0.62, 0.80, 0.92))
+    assert "received about eight and nine in ten of the must-ask answers," in find_asking(conf, desc)
+    conf, desc = _talk(inp, questions=(19, 30, 45))                        # the questions asked are slide 12's
+    assert find_asking(conf, desc) == ("They received about nine in ten of the must-ask answers, the single agent "
+                                       "about six in ten.")
+    conf, desc = _talk(inp, received=(0.5, 1.0, 0.96))                     # a share that rounds to all: percentages
+    assert find_asking(conf, desc) == "They received 100% and 96% of the must-ask answers, the single agent 50%."
+    conf, desc = _talk(inp, received=(0.04, 0.9, 0.9))                     # or to none
+    assert find_asking(conf, desc).endswith("received 90% of the must-ask answers, the single agent 4%.")
+    conf, desc = _talk(inp, received=(0.62, None, 0.92))
+    assert find_asking(conf, desc) == "n/a"
+
+
+def test_the_adaptive_sentence_gives_the_specialists_called_and_the_tokens_only_where_lowest(inp):
+    conf, desc = _talk(inp)
+    assert find_adaptive(conf, desc) == ("The adaptive graph called one to three specialists per task, not all five, "
+                                         "and used the fewest tokens.")
+    conf, desc = _talk(inp, means=(150_000, 184_762, 159_350))             # the single agent's mean is lower
+    assert find_adaptive(conf, desc).endswith("not all five, and used the fewest tokens in a typical run.")
+    conf, desc = _talk(inp, medians=(150_000, 170_638, 156_432), means=(150_000, 184_762, 159_350))
+    assert find_adaptive(conf, desc).endswith("not all five, and used fewer tokens than the fixed workflow.")
+    conf, desc = _talk(inp, medians=(150_000, 170_638, 156_432), means=(150_000, 150_000, 159_350))
+    assert find_adaptive(conf, desc).endswith("and used fewer tokens than the fixed workflow in a typical run.")
+    conf, desc = _talk(inp, medians=(212_223, 150_000, 156_432))           # not below the fixed workflow: no clause
+    assert find_adaptive(conf, desc) == "The adaptive graph called one to three specialists per task, not all five."
+    conf, desc = _talk(inp, specialists=((1, 1), (5, 5), (2, 2)))
+    assert find_adaptive(conf, desc).startswith("The adaptive graph called two specialists per task, not all five,")
+    conf, desc = _talk(inp, specialists=((1, 1), (5, 5), (1, 5)))          # it called all of them on some task
+    assert find_adaptive(conf, desc).startswith("The adaptive graph called one to five specialists per task, and ")
+    conf, desc = _talk(inp, specialists=((1, 1), (4, 5), (1, 3)))          # the fixed workflow's count is not fixed
+    assert find_adaptive(conf, desc) == "n/a"
+
+
+def test_the_limits_line_counts_the_claims_the_tests_bear_out(inp):
+    def conf(*borne_out):
+        return {"hypotheses": {m: {"verdict": "rejected in the claimed direction" if m in borne_out else
+                                   "not testable"} for m in ("P", "H1", "H2", "H3")}}
+
+    # Howie, Dec 7: when the tests only fell short, the limits line says so plainly
+    assert find_confirmed(conf()) == "too few for statistical confirmation"
+    short = conf()
+    short["hypotheses"]["H2"]["verdict"] = "not rejected"
+    assert find_confirmed(short) == "too few for statistical confirmation"
+    for verdict in ("contradicted", "rejected, condition not met", "rejected, condition not computed"):
+        against = conf()                      # a test that went against a claim is no shortage of tasks
+        against["hypotheses"]["H3"]["verdict"] = verdict
+        assert find_confirmed(against) == "none of our four hypotheses statistically confirmed", verdict
+    assert find_confirmed(conf("H3")) == "one of our four hypotheses statistically confirmed"
+    assert find_confirmed(conf("H2", "H3")) == "two of our four hypotheses statistically confirmed"
+    assert find_confirmed(conf("P", "H1", "H2", "H3")) == "all four of our hypotheses statistically confirmed"
+    assert find_confirmed(inp.conf) == "one of our four hypotheses statistically confirmed"     # the fixture: H3
+
+
+def test_the_task_patterns_count_tasks_by_which_systems_are_right():
+    labels = ["single", "fixed", "adaptive"]
+    pats = task_patterns(rows(), labels)
+    assert pats == Counter(tuple(bool(c) for c in cs) for cs in PATTERN.values()) and sum(pats.values()) == 8
+    assert patterns_line(pats) == "all three 2 · fixed and adaptive only 3 · fixed only 1 · adaptive only 1 · none 1"
+    # plan §9: a run that ended in a system failure is wrong, whatever its config earned; a cell that is not there
+    # is not right; a row of another label is not counted
+    rs = [dict(r, failure_class="system_error") if (r["label"], r["task_id"]) == ("fixed", "h03") else r
+          for r in rows() if (r["label"], r["task_id"]) != ("adaptive", "h06")]
+    rs.append(dict(rows()[0], label="single+notes", system="single", correct=True, status="correct"))
+    pats = task_patterns(rs, labels)
+    assert pats[(True, True, True)] == 0 and pats[(True, False, True)] == 1 and pats[(True, True, False)] == 1
+    assert "single and adaptive only 1" in patterns_line(pats) and "single and fixed only 1" in patterns_line(pats)
+    assert patterns_line(Counter()) == "n/a"
+
+
+def test_the_price_line_rounds_to_five_cents_only_when_the_three_means_are_close(inp):
+    labels = inp.conf["labels"]
+
+    def desc(*usd):
+        return {"cost": {s: {"usd_list": {"mean": u}} for s, u in zip(SYSTEMS, usd)}}
+
+    assert price_line(desc(0.363, 0.356, 0.335), labels) == "About 35 cents a run for each system, at list price."
+    assert price_line(desc(0.363, 0.356, 0.31), labels) == "A run costs $0.36, $0.36 and $0.31, at list price."
+    assert price_line(desc(0.012, 0.014, 0.011), labels) == "A run costs $0.01, $0.01 and $0.01, at list price."
+    assert price_line(desc(0.363, None, 0.335), labels) is None and price_line({}, labels) is None
+    conf, _ = _talk(inp)
+    assert must_ask_line(conf) == ("A must-ask answer settles a label-changing choice the request leaves open. Of "
+                                   "the 15 tasks, 10 have such a choice.")
+
+
+def test_a_hyphenated_word_is_not_broken_and_text_is_escaped():
+    j = WORD_JOINER
+    assert _whole("must-ask, label-changing") == f"must-{j}ask, label-{j}changing"
+    assert _whole("full MIMIC-IV & <b>") == f"full MIMIC-{j}IV &amp; &lt;b&gt;"
+    assert _whole("a - b, 8-0, 30-day, -m") == "a - b, 8-0, 30-day, -m"       # only between two letters
+    assert _whole("the single agent’s \"runs\"") == "the single agent’s \"runs\""
+
+
 def test_the_task_count_gives_the_reason_a_task_is_left_out(inp):
     # plan §9: an unresolved cell is settled, and its task and run index are dropped for all three systems (a cell
     # of a system failure is kept, as an incorrect run)
@@ -469,11 +831,27 @@ def test_adaptive_runs_that_replay_another_batch_are_timed_by_its_runs(full, tmp
     short = [dict(r, calls=1) if (r["label"], r["task_id"]) == ("adaptive", "h01") else r for r in src]
     with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
         read_inputs(d, load_rows(d), None, heldout=True, seconds_from=(full.name, short))
-    mixed = [dict(r, calls_cached=r["calls"] - 1) if (r["label"], r["task_id"]) == ("adaptive", "h02") else r
-             for r in replay]                         # one call of its own: neither measured nor its source's time
+    # a run that left the replayed path part of the way (heldout-rev6a, Dec 6): it replayed 9 of the source run's
+    # calls and made 3 of its own in 20 s, so it takes at most the source run's time plus its own, 61 + 20 = 81 s
+    mixed = [dict(r, calls=12, calls_cached=9, calls_cached_cross_run=9, seconds=20.0)
+             if (r["label"], r["task_id"]) == ("adaptive", "h02") else r for r in replay]
     m = analysed(tmp_path / "heldout-rev8-full", mixed)
+    inp_m = read_inputs(m, load_rows(m), None, heldout=True, seconds_from=(full.name, src))
+    assert values(inp_m)["use.seconds"] == "at most 64 s"     # 60, 62 to 67 and 81 s: median 64.5, an upper bound
+    assert inp_m.seconds_bounded == 1 and values(inp)["use.seconds"] == "64 s" and inp.seconds_bounded == 0
+    assert ("1 makes fewer calls than the run it replays and takes at most that long. 1 of them also made calls of "
+            "their own: each takes at most the time of the run it replays plus its own, so the median is an upper "
+            "bound.") in inp_m.notes[-1]
+    untimed = [dict(r, seconds=None) if (r["label"], r["task_id"]) == ("adaptive", "h02") else r for r in mixed]
+    u = analysed(tmp_path / "heldout-rev7-full", untimed)     # calls of its own and no time of its own: refused
     with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
-        read_inputs(m, load_rows(m), None, heldout=True, seconds_from=(full.name, src))
+        read_inputs(u, load_rows(u), None, heldout=True, seconds_from=(full.name, src))
+    more = [dict(r, calls=10, calls_cached=9) if (r["label"], r["task_id"]) == ("adaptive", "h01") else r
+            for r in src]                             # the replayed path made fewer calls than the run replays
+    with pytest.raises(SlidesError, match="1 of the adaptive runs that replay calls another run made cannot take"):
+        read_inputs(m, load_rows(m), None, heldout=True,
+                    seconds_from=(full.name, [dict(r, calls=8) if (r["label"], r["task_id"]) == ("adaptive", "h02")
+                                              else r for r in src]))
     assert main([str(d), "--seconds-from", str(full)]) == 0
     printed = capsys.readouterr()
     assert "| use.seconds | 64 s |" in printed.out and "use.seconds: 8 of the adaptive runs" in printed.out
@@ -510,7 +888,8 @@ def test_the_guard_warns_of_a_banned_word_and_keeps_the_text():
 # ------------------------------------------------------------------------------------- writing into the slides
 
 def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, tmp_path, capsys):
-    # the deck of Dec 5: the final systems from one folder, with no --version and no prefixed key
+    # the lean deck of Dec 6: the final systems from one folder, with no --version and no prefixed key; each result
+    # slide holds one sentence at 38 px, one chart across the slide and one line under it
     slides = deck_copy(tmp_path)
     args = [str(full), "--into", str(slides)]
     assert main(args) == 0
@@ -522,10 +901,9 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
         assert not re.search(r'class="(?:ph|ph-dark|cell-ph)" data-fill=', text), name
         assert 'data-fill="preview"' not in text and "DEMO PREVIEW" not in text, name
         assert not BANNED.search(text), name
-        assert re.search(r"</aside>\s*</section>\s*$", text), name
-        for table in re.findall(r'<table class="tbl" data-fill=.*?</table>', text, re.S):   # the tool's tables
-            cells = re.findall(r"<t[dh](?: [^>]*)?>", table)
-            assert cells and all(f"padding:{CELL_PAD}" in c for c in cells), name               # each its padding
+        # our slides end with their speaker notes; a flat slide (data-flat) was written by a person in the slide
+        # editor, as the teammate's SQL study was (Dec 6), and keeps what that person gave it
+        assert "data-flat" in text or re.search(r"</aside>\s*</section>\s*$", text), name
     v = values(inp)
 
     def spans(text: str, *keys: str) -> None:
@@ -533,36 +911,41 @@ def test_every_value_reaches_the_slides_and_a_rerun_changes_nothing(full, inp, t
             assert f'<span data-fill="{key}">{escape(v[key], quote=False)}</span>' in text, key
 
     ev, cor, qc, aud, take = (first[f"{sid}.html"].replace(WORD_JOINER, "") for sid in FILLED)
-    # correctness: the chart and the accuracy table side by side, P and fixed against single under them
-    assert cor.count('<div class="chart"') == 1 and cor.count("<table") == 1
-    assert ('<div class="res-chart chart-col" data-fill="chart.correctness">\n<div class="chart" style="width:856px; '
-            'height:214px">') in cor
-    assert ('<tr><td class="rowh"' + PAD + '>Fixed workflow</td><td' + PAD + '>75% (6 of 8)</td><td' + PAD
-            + '>41–93%</td>') in cor
-    assert '<span data-fill="say.P">adaptive minus single +50 points' in cor
-    assert '<span data-fill="cmp.fixed">fixed minus single +50 points' in cor
-    spans(cor, "say.P", "cmp.fixed")
-    # questions and cost: the chart, the table, H2 and H3, and the time and dollars of an adaptive run
-    assert qc.count('<div class="chart"') == 1 and qc.count("<table") == 1
-    assert ('<tr><td class="rowh"' + PAD + '>Single agent</td><td' + PAD + '>50% (17–83%)</td><td' + PAD
-            + '>8 of 16</td><td' + PAD + '>154k</td><td' + PAD + '>$0.15</td>') in qc
-    assert '<span data-fill="use.seconds">64 s</span>' in qc and '<span data-fill="use.usd">$0.12</span>' in qc
-    spans(qc, "say.H2", "say.H3")
-    # the auditor: before and after the audit, the gate, H1, and why the wrong runs are wrong
-    assert '<span data-fill="h1.before.rbw">5</span>' in aud and '<span data-fill="h1.after.rbw">4</span>' in aud
-    assert '<span data-fill="gate.repaired">1 of 5</span>' in aud
-    spans(aud, "h1.runs", "h1.before.correct", "h1.before.rbw", "h1.before.failed", "h1.after.correct",
-          "h1.after.rbw", "h1.after.failed", "gate.repaired", "gate.regressed", "gate.passed", "say.H1")
-    assert aud.count("<table") == 1 and '<div class="chart"' not in aud
-    assert ('<table class="tbl" data-fill="table.errors" style="table-layout:fixed">\n<tr class="tbl-hd"><th style='
-            '"width:52%; padding:8px">Why the run is wrong</th>') in aud
-    assert ('<tr><td class="rowh"' + PAD + '>Not analysed</td><td' + RIGHT + '>6</td><td' + RIGHT + '>2</td><td' + RIGHT
-            + '>2</td></tr>\n<tr><td class="rowh"' + PAD + '>All wrong runs</td><td' + RIGHT + '>6</td><td' + RIGHT
-            + '>2</td><td' + RIGHT + '>2</td></tr>\n</table>') in aud
+    for sid, text, key, finding in (("correctness", cor, "chart.correctness", "find.correct"),
+                                    ("questions-cost", qc, "chart.questions-cost", "find.questions"),
+                                    ("auditor", aud, "chart.errors", "find.errors")):
+        # one sentence in the slide's heading, one chart across the slide, no table
+        assert text.count('<h3 class="find">') == 1 and f'<h3 class="find"><span data-fill="{finding}">' in text, sid
+        assert text.count('<div class="chart"') == 1 and text.count("<svg") == 1 and "<table" not in text, sid
+        assert f'<div class="chart-col chart-wide" data-fill="{key}">\n<div class="chart" style="width:1664px; ' in text
+    # correctness: the sentence, the task grid with each system's count at the end of its row, the line on the gap
+    spans(cor, "find.correct")
+    assert 'data-fill="find.gap"' not in cor          # Howie, Dec 7: the limits are said once, on the closing slide
+    assert ('<span data-fill="find.correct">Both multi-agent systems got every task the single agent got right, and '
+            'four more each.</span>') in cor
+    assert '>6 <span class="grid-of">of 8</span></p>' in cor and ">One column per task</p>" in cor
+    # questions and cost: the sentence, the two panels with their values at the bars, the questions asked per task
+    spans(qc, "find.questions", "find.asked")
+    assert '<p class="text"><span data-fill="find.asked">Each system asked about two questions per task.</span> The ' \
+           'cap is four.</p>' in qc
+    assert [x for x in re.findall(r'class="bar-n"[^>]*>([^<]+)<', qc)] == ["50%", "154k", "100%", "304k", "100%", "124k"]
+    # the auditor: the wrong runs by cause, then what the auditor did and the runs that differ only on the full data
+    spans(aud, "find.errors", "find.auditor", "find.fullonly")
+    assert ('<p class="text"><span data-fill="find.auditor">The auditor repaired 1 of the 5 multi-agent runs that were '
+            'wrong before it and broke 0 of the 11 correct ones.</span> <span data-fill="find.fullonly">') in aud
+    assert ">One ring per wrong run</p>" in aud and aud.count("<circle") == 10
     # the closing slide and the evaluation setup
-    spans(take, "counts.correct", "p.short", "h2.short", "h3.short", "gate.repaired", "gate.passed", "tasks.total")
-    assert '<span data-fill="h3.short">0.41 of the tokens (p = 0.0078); correctness 0 points' in take
-    assert '<span data-fill="tasks.total">8</span>' in ev and '<span data-fill="tasks.total">8</span>' in take
+    spans(take, "find.answer", "find.asking", "find.adaptive", "find.confirmed", "tasks.total")
+    assert "find.left" not in take and take.count('class="take-row"') == 2      # the auditor is slide 13's
+    assert ('one run each: <span data-fill="find.confirmed">one of our four hypotheses statistically confirmed</span>; '
+            + LIMITS + ".</p>") in " ".join(take.split())
+    assert "<b>Next:</b>" not in take
+    assert ('<span data-fill="tasks.total">8</span> tasks, written by a separate Claude session and reviewed by hand '
+            'before any system ran on them; Gemini wrote each reference a second time as a check.') in ev  # Howie, Dec 7
+    assert 'and they were reviewed by hand before any system ran on them. Gemini also wrote every reference' in ev
+    assert '<span data-fill="tasks.total">8</span> tasks, one run each' in take
+    # a hyphenated word is not broken at its hyphen (a sentence at 38 px must not end a line on "must-")
+    assert "must-" + WORD_JOINER + "ask answers" in first["questions-cost.html"]
     assert main(args) == 0                                              # a re-run replaces, it does not stack
     assert {p.name: p.read_text() for p in slides.glob("*.html")} == first
     for sid in set(ORDER) - set(FILLED):                                 # slides without values stay as they are
@@ -597,11 +980,12 @@ def test_a_prefixed_key_needs_its_version_and_one_not_given_is_refused(full, rev
     assert '<span data-fill="rev3:say.P">adaptive minus single +62 points' in filled["b.html"]
     assert ('<tr><td class="rowh"' + PAD + '>Fixed workflow</td><td' + PAD + '>100% (8 of 8)</td>'
             in filled["b.html"])                                         # the version's table
-    assert ('<div class="res-chart chart-col" data-fill="rev3:chart.questions-cost">\n<div class="chart" '
-            in filled["b.html"] and '<p class="chart-note">' in filled["b.html"])
+    # the version's chart: drawn across the slide, so a slot beside a table becomes one across the slide
+    assert ('<div class="chart-col chart-wide" data-fill="rev3:chart.questions-cost">\n<div class="chart" style='
+            '"width:1664px; ' in filled["b.html"] and ">Tokens per run (median)</p>" in filled["b.html"])
     assert '<p class="chart-title">Tasks correct of 8, by version</p>' in filled["c.html"]
     assert ('<span data-fill="trend.questions">From run 0 to rev 3, must-ask answers received (key-matched): '
-            in filled["c.html"])
+            in filled["c.html"].replace(WORD_JOINER, ""))
     assert main(args) == 0                                              # a re-run replaces, it does not stack
     capsys.readouterr()
     assert {p.name: p.read_text() for p in slides.glob("*.html")} == filled
@@ -668,7 +1052,7 @@ def test_the_trend_chart_draws_every_version_in_order_within_the_pinned_limit(in
     assert host.count("<svg") == 1 and len(re.findall(r"position:absolute", host)) <= MAX_PINNED
     assert set(re.findall(r'<p class="([^"]+)" style="position:absolute', host)) == {"chart-tick", "chart-x"}
     assert re.findall(r'class="chart-x"[^>]*>([^<]+)<', host) == ["Run 0", "Rev 3"]
-    ticks = re.findall(r'class="chart-tick"[^>]*>([^<]+)<', host)
+    ticks = [x.replace(WORD_JOINER, "") for x in re.findall(r'class="chart-tick"[^>]*>([^<]+)<', host)]
     assert ticks[:5] == ["0", "2", "4", "6", "8"]                           # the axis, 0 to the number of tasks
     assert ticks[5:] == ["2", "6", "6", "1", "8", "6", "frozen systems", "revised after run 0 (post-hoc)"]
     assert 'aria-label="Tasks correct of 8 per system and version: Run 0: single 2, fixed 6, adaptive 6; Rev 3: ' \
@@ -697,7 +1081,7 @@ def test_a_value_with_a_banned_word_is_written_with_a_warning_that_names_the_sli
                                                                                        capsys):
     slides = deck_copy(tmp_path)
     import clinforma.eval.slides as sl
-    monkeypatch.setattr(sl, "say_p", lambda h: "the claim is supported")
+    monkeypatch.setattr(sl, "find_correct", lambda conf: "the claim is supported")     # the correctness slide's sentence
     assert main([str(full), "--version", f"rev3={rev3}", "--into", str(slides)]) == 0
     printed = capsys.readouterr()
     assert "the claim is supported" in (slides / "correctness.html").read_text()
@@ -711,36 +1095,121 @@ def test_an_unknown_key_is_refused(inp):
         fill_html('<section id="a">\n<span class="ph" data-fill="x.y">[n]</span>\n</section>\n', inp)
 
 
-def test_charts_are_one_svg_with_few_pinned_labels_and_bars_that_follow_the_values(inp):
-    for html in (chart_correctness(inp.conf), chart_questions_cost(inp.conf)):
-        assert html.count("<svg") == 1 and html.startswith('<div class="chart" style="width:856px;')
+def _with(inp, **kw) -> Inputs:
+    """The fixture's inputs with some of them replaced (``errors=``, ``patterns=``, ``stamp=``, ``conf=``, ``desc=``)."""
+    base = dict(folder=inp.folder, conf=inp.conf, desc=inp.desc, summary=inp.summary, errors=inp.errors,
+                stamp=inp.stamp, patterns=inp.patterns)
+    return Inputs(**{**base, **kw})
+
+
+def _plain(html: str) -> str:
+    return html.replace(WORD_JOINER, "")
+
+
+def test_the_three_charts_are_one_svg_across_the_slide_with_few_pinned_labels(inp):
+    drawn = charts(inp)
+    assert list(drawn) == list(CHARTS) == ["chart.correctness", "chart.questions-cost", "chart.errors"]
+    for key, html in drawn.items():
+        assert html.startswith(f'<div class="chart" style="width:{FULL}px; height:'), key
+        assert html.count("<svg") == 1 and html.count("<div") == 1, key       # a host holds no other div
         pins = re.findall(r'<p class="([^"]+)" style="position:absolute', html)
-        assert 0 < len(pins) <= 24                     # Slides keeps at most 24 pinned children per div
-        assert set(pins) <= {"chart-cat", "chart-tick", "chart-title"}
+        assert pins and len(re.findall(r"position:absolute", html)) <= MAX_PINNED, key   # the svg is pinned too
+        assert set(pins) <= {"grid-sys", "grid-n", "grid-cap", "grid-lab", "bar-n", "chart-title"}, key
+        assert "chart-tick" not in html, key                                 # no axis: each value is at its mark
         for name in ("Single agent", "Fixed workflow", "Adaptive graph"):
-            assert f">{name}</p>" in html
-        assert "#257DE0" in html and "#F47230" in html and "#00B894" in html
-    cor = chart_correctness(inp.conf)
-    # single 25% -> 246 + 580/4 = 391; fixed and adaptive 75% -> 681 (bar end; the rounded corner starts 4 px before)
-    assert cor.count("H387.0 Q391.0") == 1 and cor.count("H677.0 Q681.0") == 2
-    assert ">Share of tasks correct (95% interval)</p>" in cor and 'height:214px"' in cor   # 3 rows at a 44-px pitch
-    qc = chart_questions_cost(inp.conf)
-    assert qc.count("H347.0 Q351.0") == 1 and qc.count("H482.0 Q486.0") == 2      # received 50% and 100%
-    assert [t for t in re.findall(r'class="chart-tick"[^>]*>([^<]+)<', qc) if t.endswith("k")] == ["200k", "400k"]
-    assert ">Received (key-matched)</p>" in qc and 'aria-label="Must-ask answers received (key-matched)' in qc
-    assert "recall" not in (cor + qc).lower()
+            assert f">{name}</p>" in html, key
+        assert "recall" not in html.lower() and not BANNED.search(html), key
+        assert not re.search(r"\bh0\d\b", html), key                         # counts only: no task
+
+
+def test_the_task_grid_draws_a_column_per_task_in_the_order_of_the_patterns(inp):
+    # 8 tasks: all three right on 2, fixed and adaptive only on 3, fixed only on 1, adaptive only on 1, none on 1
+    assert inp.patterns == Counter({(False, True, True): 3, (True, True, True): 2, (False, False, True): 1,
+                                    (False, True, False): 1, (False, False, False): 1})
+    cor = _plain(chart_correctness(inp))
+    circles = re.findall(r'<circle cx="(\d+)" cy="(\d+)" r="[\d.]+" fill="([^"]+)"', cor)
+    assert len(circles) == 24                                              # a circle per system and task
+    xs = sorted({int(x) for x, _, _ in circles})
+    assert xs == [350, 422, 534, 606, 678, 750, 822, 934]                  # 72 px apart, 40 px more between groups
+    by_row = {y: [fill for x, yy, fill in sorted(circles, key=lambda c: int(c[0])) if yy == y] for y in ("86", "190", "294")}
+    ring = "none"
+    assert by_row["86"] == ["#257DE0"] * 2 + [ring] * 6                    # the single agent: the first group only
+    assert by_row["190"] == ["#F47230"] * 6 + [ring, ring]                 # fixed: not adaptive-only, not the last
+    assert by_row["294"] == ["#00B894"] * 5 + [ring, "#00B894", ring]
+    assert cor.count('fill="none" stroke="#9C978C" stroke-width="3"') == 10       # a ring where a system was wrong
+    assert re.findall(r'class="grid-cap"[^>]*>([^<]+)<', cor) == ["All three systems", "Multi-agent only", "No system"]
+    assert cor.count("<path") == 3                                         # a bracket under each group drawn
+    assert re.findall(r'class="grid-n"[^>]*>(\d+) <span class="grid-of">of (\d+)</span>', cor) == [
+        ("2", "8"), ("6", "8"), ("6", "8")]
+    assert ">One column per task</p>" in cor and ">Right for</p>" in cor
+    assert 'aria-label="Tasks right per system: Single agent 2 of 8; Fixed workflow 6 of 8; Adaptive graph 6 of 8."' in cor
+    # every combination of right and wrong belongs to one group; a task the single agent alone got right has its own
+    assert sorted(pat for _, group in GRID_GROUPS for pat in group) == sorted(itertools.product((False, True), repeat=3))
+    alone = _plain(chart_correctness(_with(inp, patterns=Counter({(True, False, False): 1, (True, True, True): 14}))))
+    assert re.findall(r'class="grid-cap"[^>]*>([^<]+)<', alone) == ["All three systems",
+                                                                    "Single agent, not both others"]
+    assert alone.count("<circle") == 45 and alone.count('<span class="grid-of">of 15</span>') == 3
+    assert max(int(x) for x in re.findall(r'<circle cx="(\d+)"', alone)) + 25 <= FULL - COUNT_W - 24  # clear of counts
+
+
+def test_the_answers_and_tokens_chart_writes_each_value_at_its_bar(inp):
+    qc = _plain(chart_questions_cost(inp))
+    # must-ask answers received 50%, 100%, 100% of a 520-px track from 325; a bar ends 6 px after its corner starts
+    assert qc.count('width="520" height="44" rx="6" fill="#F1EEE7"') == 3
+    assert qc.count("H579.0 Q585.0") == 1 and qc.count("H839.0 Q845.0") == 2
+    # median tokens 153.5k, 303.5k, 123.5k from a common zero at 1085; the largest is 430 px long
+    assert qc.count("H1509.0 Q1515.0") == 1 and "H1296.5 Q1302.5" in qc and "H1254.0 Q1260.0" in qc
+    assert re.findall(r'class="bar-n"[^>]*>([^<]+)<', qc) == ["50%", "154k", "100%", "304k", "100%", "124k"]
+    assert re.findall(r'class="chart-title"[^>]*>([^<]+)<', qc) == ["Must-ask answers received",
+                                                                   "Tokens per run (median)"]
+    assert (">A must-ask answer settles a label-changing choice the request leaves open. Of the 8 tasks, 5 have such "
+            "a choice.</p>") in qc
+    assert ">A run costs $0.15, $0.30 and $0.12, at list price.</p>" in qc
+    assert ('aria-label="Single agent: 50% of the must-ask answers received, median 154k tokens per run; Fixed '
+            'workflow: 100%') in qc
     zero = json.loads(json.dumps(inp.conf))
-    zero["secondary"]["accuracy"]["single"].update(mean=0.0)
-    assert 'fill="#257DE0"' not in chart_correctness(zero)                     # a zero share draws no bar
+    zero["secondary"]["recall"]["systems"]["single"].update(mean=0.0)
+    none = chart_questions_cost(_with(inp, conf=zero))
+    assert none.count('fill="#257DE0"') == 1 and ">0%</p>" in none          # no answers bar: its track and its value
 
 
-def test_bar_shape_axis_and_interval_format():
+def test_the_errors_chart_draws_a_ring_per_wrong_run_by_cause(inp):
+    counted = _errors_counted()
+    e = _with(inp, errors=counted)
+    assert error_causes(e) == [("Missing a must-ask answer", {"single": 3, "fixed": 0, "adaptive": 0}),
+                               ("Differs only on full MIMIC-IV", {"single": 0, "fixed": 2, "adaptive": 1}),
+                               ("Other", {"single": 2, "fixed": 2, "adaptive": 2})]   # run index 1 is not counted
+    html = _plain(chart_errors(e))
+    assert re.findall(r'class="chart-title"[^>]*>([^<]+)<', html) == ["Missing a must-ask answer",
+                                                                     "Differs only on full MIMIC-IV", "Other"]
+    rings = Counter(re.findall(r'<circle [^>]*stroke="(#[0-9A-F]{6})" stroke-width="5"/>', html))
+    assert rings == {"#257DE0": 5, "#F47230": 4, "#00B894": 3}             # a ring per wrong run, in its system's colour
+    assert html.count('stroke-linecap="round"') == 3                       # a dash where a system has no such run
+    assert ">One ring per wrong run</p>" in html
+    assert ('aria-label="Wrong runs by cause. Missing a must-ask answer: single agent 3, fixed workflow 0, adaptive '
+            'graph 0. Differs only on full MIMIC-IV: single agent 0, fixed workflow 2, adaptive graph 1. Other: '
+            'single agent 2, fixed workflow 2, adaptive graph 2."') in html
+    # the rings of a full column close up and stay inside it (the next column starts at 825)
+    many = {"counts": {"0": {"single": {"missed_question": 12}}}}
+    xs = [float(x) for x in re.findall(r'<circle cx="([\d.]+)"', chart_errors(_with(inp, errors=many)))]
+    assert len(xs) == 12 and xs[0] == 345.0 and max(xs) + 20 <= 825 - 20 and xs == sorted(xs)
+    # a demo preview has no full data: the runs that pass every hidden patient differ on the demo rows
+    demo = {"counts": {"0": {"fixed": {"demo_only": 2, errors.FULL_ONLY: 5}}}}
+    preview = _with(inp, errors=demo, stamp=fulldata.PREVIEW_STAMP)
+    assert error_causes(preview)[1] == ("Differs only on the demo rows", {"single": 0, "fixed": 2, "adaptive": 0})
+    assert error_causes(preview)[2] == ("Other", {"single": 0, "fixed": 5, "adaptive": 0})
+    # without error_counts.json: one line that says how to make it
+    assert error_causes(_with(inp, errors=None)) is None
+    missing = chart_errors(_with(inp, errors=None))
+    assert 'height:60px' in missing and "<circle" not in missing and "n/a (run python -m clinforma.eval.errors" in missing
+
+
+def test_bar_shape_and_interval_format():
     path = _bar(100, 200, 50, "#000000")
     assert path.startswith(f'<path d="M100.0,{50 - BAR / 2:.1f} H196.0 Q200.0') and path.endswith('fill="#000000"/>')
     assert _bar(100, 100, 50, "#000000") == ""
-    assert _nice(213_000) == (100_000.0, 300_000.0) and _nice(60_000) == (25_000.0, 75_000.0)
-    assert _nice(600_000) == (200_000.0, 600_000.0)
-    assert _nice(304_000, most=2) == (200_000.0, 400_000.0) and _nice(90_000, most=2) == (50_000.0, 100_000.0)
+    thick = _bar(0, 100, 50, "#000000", 44, 6.0)                        # the talk's bars: 44 px thick, 6-px corners
+    assert thick.startswith('<path d="M0.0,28.0 H94.0 Q100.0,28.0 100.0,34.0 V66.0')
     assert ci(0.2152, 0.7848) == "22–78%" and ci(float("nan"), 0.5) == "n/a" and ci(None, 0.5) == "n/a"
 
 
@@ -862,17 +1331,18 @@ def test_the_inputs_must_be_the_interim_analysis_of_this_folder_as_it_is_now(ful
     assert main([str(d), *into]) == 0                                   # Howie, Dec 4: written, marked, and warned
     printed = capsys.readouterr()
     assert "warning: heldout-full has no error_counts.json" in printed.err
-    auditor = (slides / "auditor.html").read_text()                     # still a placeholder, filled by a re-run
-    assert ('<td class="cell-ph" data-fill="table.errors" colspan="4"' + PAD + '>n/a (run python -m '
-            'clinforma.eval.errors') in auditor
-    assert '<span data-fill="h1.runs">16</span>' in auditor
+    auditor = _plain((slides / "auditor.html").read_text())             # still placeholders, filled by a re-run
+    for key in ("find.errors", "find.fullonly"):
+        assert f'<span class="ph" data-fill="{key}">n/a (run python -m clinforma.eval.errors' in auditor, key
+    assert 'aria-label="Wrong runs by cause: not counted."' in auditor and "<circle" not in auditor
+    assert '<span data-fill="find.auditor">The auditor repaired 1 of the 5' in auditor   # the gate: describe.json
     version = (slides / "zz.html").read_text()                          # the version has its counts
     assert "cell-ph" not in version and '<td class="rowh"' + PAD + '>All wrong runs</td>' in version
     shutil.copy(full / "error_counts.json", d / "error_counts.json")
     assert main([str(d), *into]) == 0
     assert "warning" not in capsys.readouterr().err
     auditor = (slides / "auditor.html").read_text()
-    assert "cell-ph" not in auditor and '<td class="rowh"' + PAD + '>All wrong runs</td>' in auditor
+    assert 'class="ph"' not in auditor and auditor.count("<circle") == 10 and "One ring per wrong run" in auditor
 
 
 def _rescored(folder, changes: dict) -> None:
@@ -1092,16 +1562,32 @@ def test_the_deck_has_no_banned_word_no_old_name_and_no_development_number():
 def test_the_deck_says_nothing_about_earlier_versions_and_keeps_the_limits_clause():
     # Howie, Dec 5: the final systems only; the closing slide's limits line says the tasks guided the final fixes
     for slide in (DECK / "slides").glob("*.html"):
+        if "data-flat" in slide.read_text():          # a person's slide from the editor: the SQL study's own revision
+            continue
         words = " ".join(re.sub(r"<[^>]+>", " ", slide.read_text()).split())          # the text, notes included
         assert not re.search(r"\b(post[- ]hoc|revisions?|rev\s?\d*|run 0|versions?|frozen|held-?out)\b", words,
                              re.I), slide.name
     assert LIMITS in " ".join((DECK / "slides" / "takeaways.html").read_text().split())
 
 
-def test_deck_styles_the_charts_and_keeps_text_at_24px_or_more():
+def test_deck_styles_the_charts_and_keeps_text_at_24px_or_more(inp):
     css = (DECK / "deck.css").read_text()
-    for cls in ("chart", "chart-col", "chart-cat", "chart-tick", "chart-title", "chart-note"):
+    for cls in ("chart", "chart-col", "chart-cat", "chart-tick", "chart-title", "chart-note",
+                "find", "chart-wide", "grid-sys", "grid-n", "grid-of", "grid-cap", "grid-lab", "bar-n", "rq-line"):
         assert re.search(rf"^\.{cls} \{{", css, re.M), cls
+    pinned = {c for html in charts(_with(inp, errors=_errors_counted())).values()
+              for c in re.findall(r'<(?:p|span) class="([^"]+)"', html)}
+    assert pinned == {"grid-sys", "grid-n", "grid-of", "grid-cap", "grid-lab", "bar-n", "chart-title"}
+    for cls in pinned:                                   # a label the tool pins has its style in the deck
+        assert re.search(rf"^\.{cls} \{{", css, re.M), cls
+    assert not re.search(r"\b(text-wrap|word-break|hyphens|text-overflow)\s*:", css)      # dropped by the viewer
+    phrase = {c for html in charts(_with(inp, errors=_errors_counted())).values()
+              for c in re.findall(r'<span class="([^"]+)"', html)}
+    for slide in (DECK / "slides").glob("*.html"):
+        phrase |= set(re.findall(r'<span class="([^"]+)"', slide.read_text())) - {"ph"}
+    for cls in phrase:                       # a phrase inside a line: a size, face or padding would be dropped there
+        rule = re.search(rf"^\.{cls} \{{([^}}]*)\}}", css, re.M)
+        assert rule and not re.search(r"font-size|font-family|padding|background", rule.group(1)), cls
     sizes = [int(x) for x in re.findall(r"font-size: *(\d+)px", css)]
     for slide in (DECK / "slides").glob("*.html"):
         sizes += [int(x) for x in re.findall(r"font-size: *(\d+)px", slide.read_text())]
@@ -1116,8 +1602,36 @@ def test_deck_order_matches_the_slide_files_and_holds_no_backup():
     for sid in deck["order"]:
         html = (DECK / "slides" / f"{sid}.html").read_text()
         assert html.count("<section") == 1 and f'<section id="{sid}"' in html
-        assert re.search(r"</aside>\s*</section>\s*$", html), f"{sid}: speaker notes must be the last child"
+        assert "data-flat" in html or re.search(r"</aside>\s*</section>\s*$", html), \
+            f"{sid}: speaker notes must be the last child"
         assert not re.search(r"\bbackup\b", html, re.I), sid
+
+
+def test_each_result_slide_of_the_deck_holds_one_sentence_one_chart_and_one_line():
+    # Howie, Dec 6: the result slides say less, so that the main line is clear (analysis plan §16, Dec 6)
+    for sid, chart in (("correctness", "chart.correctness"), ("questions-cost", "chart.questions-cost"),
+                       ("auditor", "chart.errors")):
+        text = (DECK / "slides" / f"{sid}.html").read_text()
+        body = text[:text.index("<aside>")]
+        assert body.count('<h3 class="find">') == 1 and body.count("<svg") == 1, sid
+        assert f'<div class="chart-col chart-wide" data-fill="{chart}">' in body, sid
+        lines = 0 if sid == "correctness" else 1       # Howie, Dec 7: no line under the task grid
+        assert "<table" not in body and body.count('<p class="text">') == lines, sid
+        assert not re.search(r"\d+(?:\.\d+)?–\d+(?:\.\d+)?%|p = 0\.\d|95% interval|split \d", body), sid   # sheet only
+    closing = (DECK / "slides" / "takeaways.html").read_text()
+    body = " ".join(closing[:closing.index("<aside>")].split())
+    assert ('<p class="rq-line">Does involving relevant specialty agents help us answer clinical research questions '
+            'more accurately and efficiently?</p>') in body
+    assert body.count('<h3 class="find">') == 1 and body.count('<div class="take-row">') == 2   # H2, H3
+    # Howie, Dec 7: only what is needed: the answer, two rows and one short limits line, no next step
+    assert "<b>Limits:</b>" in body and "; " + LIMITS + ".</p>" in body and "<b>Next:</b>" not in body
+    assert body.count('<p class="text">') == 1
+
+
+def test_the_notes_of_every_slide_fit_the_slides_limit():
+    for slide in (DECK / "slides").glob("*.html"):
+        for notes in re.findall(r"<aside[^>]*>(.*?)</aside>", slide.read_text(), re.S):
+            assert len(notes) <= 4000, slide.name               # Slides keeps at most 4,000 characters of notes
 
 
 def test_values_cover_every_value_key(inp):
@@ -1138,7 +1652,10 @@ def test_the_outline_gives_every_key_its_slides_and_source_and_the_command():
         assert f"| `{key}` | {', '.join(slides) or SHEET_ONLY} | {source} |" in outline, key
     for sid, what, rule in BY_HAND:
         assert f"| {what} | {sid} | {rule} |" in outline, what
-    assert ("python -m clinforma.eval.slides results/eval/heldout-rev4-full --seconds-from "
+    assert ("python -m clinforma.eval.slides results/eval/heldout-rev6a-full --seconds-from "
             "results/eval/heldout-rev3-full --into docs/slides/project/slides") in outline
+    assert "heldout-rev4-full" not in outline                              # the folder before the last revision
+    for sid in ORDER:                                                      # every slide has its place in the order
+        assert f"`{sid}`" in outline, sid
     assert LIMITS in " ".join(outline.split())
     assert "clarification recall" not in outline.lower()

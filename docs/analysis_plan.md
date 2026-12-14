@@ -33,7 +33,7 @@ on correctness 43 times in 45.
 **Estimand.** For each system: the expected share of correct runs on a task, averaged over the tasks that
 this authoring procedure produces (five task types, three variants each, written against the public
 MIMIC-IV demo vocabulary by one authoring model that follows `docs/task_authoring.md`, reviewed before the
-freeze by three independent reviewer agents of that model in fresh contexts; no person read them). The held-out tasks are treated as a sample of such tasks.
+freeze by three independent reviewer agents of that model in fresh contexts and by hand; §16, Dec 7). The held-out tasks are treated as a sample of such tasks.
 
 **Scope.** Every result is conditional on one model (`claude-sonnet-5-5`, effort low), one rule-based
 simulated user, the shared caps (600,000 tokens, 4 questions, 3 repair rounds) and this data. Nothing is
@@ -792,6 +792,49 @@ departs from earlier project documents.
   fixes; the report keeps the full account, r4 labelled post hoc like r3. The time of an adaptive run comes from
   rev3's measured runs, whose calls r4's runs replay (`slides --seconds-from`); the batch tables now leave runs
   that replay another run's calls out of their time columns. Seen before this entry: the same aggregate outputs.
+
+- Dec 6, about 19:50, after the eight versions (run 0 to r6b) and the two ablation arms had been scored on the full
+  data (Howie's suggestion: delete the tasks that no system has got right, or analyse them apart): no task is removed
+  (§13). Beside the tables on every task the report gives a post hoc view without the tasks that no row of those ten
+  folders got right (three tasks), and a profile of the runs on them (`python -m clinforma.eval.unsolved`, aggregates
+  only). It changes no verdict of §5. Those tasks have the value 0 in every comparison of correctness, so P and the
+  paired splits are the same without them; on recall (H2) and tokens (H3), where they still count, the view without them
+  is descriptive, and its p-values decide nothing. Seen before this entry: the aggregate outputs of `confirm --interim`
+  on the eight folders and the counts of right and wrong runs by task group.
+
+- Dec 6, about 20:45 (Howie's decision; supersedes the Dec 6, evening entry where they differ): the talk shows the
+  final systems with r6a (the adaptive graph's step A: a question about a code set that the usual definitions settle
+  is asked last; post hoc, with no held-out result of its own), from `results/eval/heldout-rev6a-full`, with no
+  version label. On the slides P is adaptive minus single +13 points (2 tasks differ, split 2-0, not testable), H1 0
+  points (no task differs), H2 not rejected (fixed p = 0.031, adaptive p = 0.094) and H3 0.87 of the tokens with
+  correctness 0 points (non-inferiority not shown). The correctness slide adds the view without the tasks that no run
+  got right (the previous entry), and its notes say that it was added after the results. Single and fixed replayed r4,
+  and so rev3, from the cache; the time of an adaptive run is at most the time of the run it replays plus its own
+  (`slides --seconds-from`). Main keeps r4 until after the talk. Seen before this entry: the same aggregate outputs.
+
+- Dec 6, about 22:15 (Howie's decision: the result slides held more words and numbers than the audience can take
+  in, some of them redundant, and the main line and the conclusion were hard to see; for the talk only, this
+  supersedes §14's "The talk, Dec 7" and what the Dec 5 and Dec 6 entries put on the slides): the talk summarises,
+  and the report keeps the full statistics. Each result slide holds one sentence worded from the counts, one chart
+  and one line (`docs/slides_outline.md`): the tasks each system got right, as counts (8, 10 and 10 of 15) and as a
+  grid of tasks; the must-ask answers received as shares beside the median tokens per run and the list price of a
+  run; the wrong runs by cause, with what the auditor did. The slides give no interval, no split, no p-value and no
+  table of the four claims. In their place the correctness slide says "15 tasks, one run each: a two-task gap is too
+  small for a significance test", and the closing slide says that none of the four hypotheses is statistically
+  confirmed and keeps the clause that the tasks also guided the final fixes. The sentences are descriptive. None says
+  "significant", none uses a word §14 bans, and "more" or "fewer" is said of both multi-agent systems against the
+  single agent only where the counts say so (for tokens: where the median and the mean per run are both lower); the
+  fill tool words them by these rules (`slides.py`, the `find.*` keys) and falls back to the plain counts. The
+  estimates, intervals, splits, tests and verdicts that §5 and §6 give on these runs are unchanged: they are in the
+  fill sheet, in the closing slide's notes for questions, and in the report, worded by §14. Also off the slides and
+  in those places: the questions under an unmatched key that §14 puts beside H2, the runs before and after the
+  audit, the time of a run, and the view without the three tasks that no run got right (the Dec 6, 19:50 entry).
+  Seen before this entry: the same aggregate outputs.
+
+- Dec 7, about 11:20, a correction of the record (Howie): asked whether he had reviewed the 15 tasks himself before
+  the freeze, Howie answered that the tasks had been reviewed by hand. The Dec 4 entry above ("Howie did not read the
+  held-out tasks") and §1 ("no person read them") had recorded otherwise; §1 now says "and by hand". No rule,
+  analysis or result changes.
 
 ## 17. Limits known in advance
 

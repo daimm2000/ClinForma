@@ -1,0 +1,27 @@
+# r5 on the 15 held-out tasks: r4 plus the auditor's review of the spec against the request's words, before the
+# config and the test patients are written (adaptive graph only; Decisions 12-06, r5). Designed on the development
+# tasks after seeing held-out aggregates of r3 and r4, so its numbers are post hoc and labelled so.
+#   python experiments/evaluate.py --config experiments/rev5.yaml
+#
+# The single agent and the fixed workflow are unchanged, so their calls replay from the response cache of
+# heldout-rev4 (itself heldout-rev3's); the adaptive graph replays every call up to the review and runs the rest.
+
+name: heldout-rev5
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

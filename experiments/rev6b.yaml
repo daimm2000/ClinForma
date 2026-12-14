@@ -1,0 +1,32 @@
+# r6, step B, on the 15 held-out tasks (Howie, Dec 6, evening: learn from the teammate's SQL_multiagent and run
+# experiments on the held-out set directly). Step A (rev6a.yaml) plus, in the adaptive graph only, the review of
+# the final config after the teammate's B2 design (workflow.config_review_round, agents/config_review.py): two
+# reviewers with distinct lenses (meaning; ACES semantics) review the config the audit leaves, each independently,
+# with at most three issues that quote a citable source verbatim and carry a synthetic patient; code drops an issue
+# whose patient the config already gets right; the implementer judges the rest as fallible proposals and revises
+# once; code keeps the revision only if it runs on the demo data, loses no auditor's test patient and gives the
+# quoted rows to an applied issue's patient. Designed after seeing the held-out results of r3 to r6a (aggregates,
+# process records and one per-run error table), so post hoc.
+#   python experiments/evaluate.py --config experiments/rev6b.yaml
+#
+# Single and fixed replay heldout-rev6a from the response cache, and so does every adaptive call before the review.
+
+name: heldout-rev6b
+task_set: heldout
+runs: 1
+workers: 4
+
+llm:
+  provider: claude_code
+  model: null
+  effort: null
+caps:
+  token_cap: 600000
+  max_questions: 4
+  max_repair_rounds: 3
+tools: mcp
+
+systems:
+  - single
+  - fixed
+  - adaptive

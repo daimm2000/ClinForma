@@ -64,6 +64,12 @@ class Scripted:
                                   "explanation": "day 30 should count"} for i in idx]}
         if title == "ReviewOut":
             return {"issues": []}
+        if title == "CriteriaOut":  # r5: the auditor's reading lists nothing (r5's own tests: tests/agents/test_critique)
+            return {"criteria": []}
+        if title == "CritiqueOut":  # r5: so its check finds nothing
+            return {"checks": [], "findings": []}
+        if title == "ConfigReviewOut":  # r6 step B: the reviewers find nothing (own tests: tests/agents/test_config_review)
+            return {"issues": []}
         raise AssertionError(f"unexpected call {title} {role}")
 
 
@@ -103,7 +109,7 @@ def test_adaptive_repairs_a_config_bug(task, wrong, tmp_path):
     s = score_run(task, state)
     assert s.status == "correct" and s.repaired is True and s.audit_agree == 1.0
     nodes = [n.node for n in state.nodes]
-    assert nodes[:4] == ["triage", "proposals", "questions", "implement+audit"] and "repair 1" in nodes
+    assert nodes[:4] == ["triage", "proposals", "questions", "implement+audit"] and "repair 1" in nodes  # r6: no r5 review
     reviews = [r for r in read_trace(tmp_path / "adaptive") if r["kind"] == "review"]
     assert len(reviews) == 1 and reviews[0]["round"] == 1
     assert {v["category"] for v in reviews[0]["verdicts"]} == {"config_bug"}
@@ -514,3 +520,72 @@ def test_the_question_round_asks_by_tier_then_round_robin(monkeypatch):
     assert workflow.ask_round(ctx, [("planner", planner), ("lab", lab)]) == 4
     assert asked == [("lab", "codes.sodium"), ("lab", "cohort.inclusion.sodium_measured"),
                      ("lab", "cohort.exclusion.prior_hyponatremia"), ("planner", "outcome.boundary")]
+
+
+@pytest.mark.demo_data
+def test_r5s_review_of_the_spec_runs_only_when_switched_on(task, wrong, tmp_path, monkeypatch):
+    from clinforma.agents import workflow
+    monkeypatch.setattr(workflow, "REVIEW_SPEC", True)
+    state, _ = run("adaptive", task, wrong, tmp_path)
+    assert [n.node for n in state.nodes][:5] == ["triage", "proposals", "questions", "critique", "implement+audit"]
+
+
+def _desk_round(monkeypatch, system, proposals):
+    from types import SimpleNamespace
+
+    from clinforma.agents import workflow
+    asked = []
+
+    class Desk:
+        remaining = 4
+
+        def ask(self, draft, by):
+            asked.append(draft.key)
+            self.remaining -= 1
+            return "an answer", None
+
+    import threading
+    ctx = SimpleNamespace(desk=Desk(), sync=lambda: None, lock=threading.Lock(),
+                          state=SimpleNamespace(system=system, meta={}, spec=SimpleNamespace(get=lambda key: None)))
+    monkeypatch.setattr(workflow, "apply_answer", lambda *a, **k: None)
+    workflow.ask_round(ctx, proposals)
+    return asked
+
+
+def test_r6_the_icu_code_set_question_is_asked_last_in_the_adaptive_graph_only(monkeypatch):
+    """heldout-rev4: `codes.icu` (settled by the usual definition, every ICU care unit) was asked first and the
+    transfer exclusion, a must-ask decision, found no slot. The adaptive graph now asks it only when a slot is left;
+    the fixed workflow keeps r4's order."""
+    from clinforma.agents import workflow
+    from clinforma.agents.schemas import ProposalOut, QuestionDraft
+
+    def q(key):
+        return QuestionDraft.model_validate({**QUESTION, "key": key})
+
+    proposals = [("critical_care", ProposalOut(questions=[q("codes.icu")])),
+                 ("planner", ProposalOut(questions=[q("outcome.event"), q("cohort.exclusion.in_hospital_death"),
+                                                    q("cohort.exclusion.hospice"), q("cohort.exclusion.transfer")]))]
+    assert _desk_round(monkeypatch, "fixed", proposals) == [
+        "codes.icu", "outcome.event", "cohort.exclusion.in_hospital_death", "cohort.exclusion.hospice"]
+    assert _desk_round(monkeypatch, "adaptive", proposals) == [   # the transfer exclusion gets the slot
+        "outcome.event", "cohort.exclusion.in_hospital_death", "cohort.exclusion.hospice", "cohort.exclusion.transfer"]
+    monkeypatch.setattr(workflow, "ASK_SETTLED_LAST", False)
+    assert _desk_round(monkeypatch, "adaptive", proposals)[0] == "codes.icu"
+    few = [("critical_care", ProposalOut(questions=[q("codes.icu")])),
+           ("planner", ProposalOut(questions=[q("outcome.event")]))]
+    monkeypatch.setattr(workflow, "ASK_SETTLED_LAST", True)
+    assert _desk_round(monkeypatch, "adaptive", few) == ["outcome.event", "codes.icu"]   # still asked if a slot is left
+
+
+def test_r6_question_queue_moves_only_the_named_keys_to_the_end():
+    from clinforma.agents.schemas import ProposalOut, QuestionDraft
+    from clinforma.agents.workflow import question_queue
+
+    def q(key):
+        return QuestionDraft.model_validate({**QUESTION, "key": key})
+
+    proposals = [("a", ProposalOut(questions=[q("codes.icu"), q("outcome.event")])),
+                 ("b", ProposalOut(questions=[q("cohort.sampling")]))]
+    plain = [d.key for _, d, _ in question_queue(proposals)]
+    moved = [d.key for _, d, _ in question_queue(proposals, frozenset({"codes.icu"}))]
+    assert plain[0] == "codes.icu" and moved == [k for k in plain if k != "codes.icu"] + ["codes.icu"]

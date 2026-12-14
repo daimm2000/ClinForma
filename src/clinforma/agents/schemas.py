@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from clinforma.spec import FIXED_KEYS, parse_dt, parse_key
+
+SAVED_STATE = "saved_state"  # validation context key: the object is a run's saved state, loaded as the run kept it
 
 Outcome = Literal["positive", "negative", "excluded"]
 Source = Literal["request", "user", "default", "agent"]
@@ -73,7 +75,11 @@ class AuditPatient(BaseModel):
 
     @field_validator("expected")
     @classmethod
-    def _unique(cls, v: list[ExpectedLabel]) -> list[ExpectedLabel]:
+    def _unique(cls, v: list[ExpectedLabel], info: ValidationInfo) -> list[ExpectedLabel]:
+        # A saved run state is loaded as the run kept it (``RunState.load``): an auditor's corrected rows
+        # (expectation_error) are stored unvalidated and may repeat a row that the config itself gives twice.
+        if (info.context or {}).get(SAVED_STATE):
+            return v
         times = [parse_dt(r.prediction_time) for r in v]
         if len(times) != len(set(times)):
             raise ValueError("expected rows must have distinct prediction times")
@@ -321,3 +327,160 @@ class SingleAlignedFinal(SingleAgentFinal):
     kept: list[KeptCheck] = Field(default_factory=list,
                                   description="Code checks of your config that you leave as they are, each with the "
                                               "words of the request or of an answer that require it")
+
+
+# ---------------------------------------------------------------------------
+# r5 (adaptive graph only): the auditor's review of the spec against the request's own words, before the config is
+# written and before the test patients (agents/critique.py). The schemas above, which the single agent and the
+# fixed workflow use, are unchanged.
+# ---------------------------------------------------------------------------
+
+CritiqueKind = Literal["misread", "wrong_concept", "unsupported_addition", "proxy", "missing"]
+
+
+class CriterionWords(BaseModel):
+    """One criterion of the request or of a user's answer, in its own words, with the parts that limit it."""
+    model_config = ConfigDict(extra="forbid")
+    quote: str = Field(description="The exact words of the request or of one answer, copied (not paraphrased): one "
+                                   "criterion with its qualifiers")
+    qualifiers: list[str] = Field(default_factory=list,
+                                  description="Each part of the quote that limits it, copied exactly: a time bound "
+                                              "and what it is measured from, after or before, more than, at least, "
+                                              "only, any, every, including or excluding, a number with its unit, a "
+                                              "pointing phrase; [] if nothing limits it")
+
+
+class CriteriaOut(BaseModel):
+    """The auditor's own reading of the request and the answers, before it sees the spec."""
+    model_config = ConfigDict(extra="forbid")
+    criteria: list[CriterionWords] = Field(max_length=14, description="The criteria of the request and of the "
+                                                                      "answers, clause by clause, in their words")
+
+
+WordsRow = Literal["no row", "label 0", "label 1"]
+SpecRow = Literal["no row", "label 0", "label 1", "a row at another time"]
+
+
+class QualifierTest(BaseModel):
+    """One patient that tells keeping a qualifier from dropping it, and the row its prediction gets each way."""
+    model_config = ConfigDict(extra="forbid")
+    patient: str = Field(description="One sentence with times: a patient just past the qualifier's limit, on the "
+                                     "side where leaving the qualifier out changes the row")
+    words: WordsRow = Field(description="The row the words, the qualifier included, give the prediction it decides")
+    without: SpecRow = Field(description="The row that prediction gets from the criterion's words with only this "
+                                         "qualifier taken out (`without (j)` under the criterion); it must differ "
+                                         "from `words`")
+    spec: SpecRow = Field(description="The row the spec's fields give it, read literally, as the implementer reads "
+                                      "them without the request")
+
+
+class CriterionCheck(BaseModel):
+    """How the spec's fields implement one criterion, qualifier by qualifier."""
+    model_config = ConfigDict(extra="forbid")
+    criterion: int = Field(description="The criterion's number (C1 is 1)")
+    keys: list[str] = Field(default_factory=list, description="The spec fields that implement it ([] if none)")
+    tests: list[QualifierTest] = Field(default_factory=list,
+                                       description="One per qualifier of the criterion, in order")
+    how: str = Field(description="One sentence: where the fields keep the qualifiers, or which one they drop, "
+                                 "measure from another point, widen or narrow")
+
+
+class CritiqueFinding(BaseModel):
+    """A spec field that does not follow the request's or an answer's words."""
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(description="The spec field at fault (for `missing`: the key that should hold the criterion)")
+    kind: CritiqueKind
+    quote: str = Field(description="unsupported_addition: the field's own words that add it; any other kind: the "
+                                   "exact words of the request or of an answer that the field contradicts, drops or "
+                                   "replaces")
+    problem: str = Field(description="One sentence: which patient gets other rows than the words imply, and why")
+    fix: str = Field(description="The value the words imply, as precise as the field (anchor, duration, whether "
+                                 "each bound is inclusive); for an unsupported addition, the usual definition")
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, v: str) -> str:
+        parse_key(v)
+        return v
+
+
+class CritiqueOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    checks: list[CriterionCheck] = Field(description="One check per criterion, C1 first")
+    findings: list[CritiqueFinding] = Field(default_factory=list,
+                                            description="Spec fields that do not follow the words; [] if none")
+
+
+class KeptField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(description="A field named in the review that you keep as it is")
+    reason: str = Field(description="The words of the request or of an answer that support the field as it is, or "
+                                    "why the review's reading does not hold")
+
+
+class RevisionOut(BaseModel):
+    """An owner's reply to the auditor's review of its fields."""
+    model_config = ConfigDict(extra="forbid")
+    fields: list[FieldValue] = Field(default_factory=list,
+                                     description="Each reviewed field you revise, with its whole new value")
+    kept: list[KeptField] = Field(default_factory=list, description="Each reviewed field you keep, with the reason")
+    questions: list[QuestionDraft] = Field(
+        default_factory=list, description="Only where the request and the answers leave both readings open and the "
+                                          "rows differ: a question about that field (code asks one only if a slot "
+                                          "is left)")
+
+
+class AuditPatientR5(AuditPatient):
+    """A test patient that also names the criteria from the review that it tests."""
+    criteria: list[int] = Field(default_factory=list,
+                                description="The numbers of the review's criteria this patient tests")
+
+
+class AuditorOutR5(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patients: list[AuditPatientR5] = Field(min_length=4, max_length=16)
+
+
+# ---------------------------------------------------------------------------
+# r6 step B: two independent reviews of the final config and one revision the implementer judges (adaptive graph
+# only; agents/config_review.py), after the B2 design of the teammate's SQL_multiagent.
+# ---------------------------------------------------------------------------
+
+ReviewSource = Literal["request", "answer", "spec", "conventions", "guide"]
+
+
+class ConfigIssue(BaseModel):
+    """A defect a reviewer can show: a synthetic patient on whom the current config gives other rows than words of
+    a citable source imply."""
+    model_config = ConfigDict(extra="forbid")
+    issue: str = Field(description="Why the CURRENT config gives the patient other rows than the quoted words imply")
+    source: ReviewSource = Field(description="Where the quote is: request, answer (a user's answer), spec, "
+                                             "conventions (the team conventions) or guide (the ACES and data "
+                                             "references)")
+    quote: str = Field(description="Words of that source that the current config violates, copied exactly "
+                                   "(at least three words)")
+    proposed_action: str = Field(description="The change to the config, in one sentence (no YAML)")
+    patient: AuditPatient = Field(description="A short synthetic patient on whom the current config and the quoted "
+                                              "words disagree; `expected`: the rows the quoted words imply")
+
+
+class ConfigReviewOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issues: list[ConfigIssue] = Field(default_factory=list, max_length=3,
+                                      description="At most three demonstrated defects, the most consequential "
+                                                  "first; [] if the config follows its sources")
+
+
+class IssueDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue: int = Field(description="The issue's number")
+    decision: Literal["applied", "rejected"]
+    reason: str = Field(description="One sentence: the words that require the change, or why the issue does not hold")
+
+
+class ConfigRevisionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decisions: list[IssueDecision] = Field(description="One decision per issue")
+    config_yaml: str = Field(description="The complete ACES task config: revised for the applied issues only, or "
+                                         "unchanged when every issue is rejected")
+    notes: str = Field(default="", description="What changed and why")

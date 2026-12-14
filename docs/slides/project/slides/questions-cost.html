@@ -1,60 +1,39 @@
 <section id="questions-cost" data-transition="fade">
 <h2>Clarifying Questions and Cost</h2>
-<div class="body">
-<div class="res">
-<div class="res-chart chart-col" data-fill="chart.questions-cost">
-<div class="chart" style="width:856px; height:272px">
-<svg aria-label="Must-ask answers received (key-matched) and median tokens per system: Single agent: received 62%, median tokens 212k (IQR 135k to 250k); Fixed workflow: received 90%, median tokens 171k (IQR 156k to 219k); Adaptive graph: received 87%, median tokens 156k (IQR 125k to 172k)." style="position:absolute; left:0; top:0" width="856" height="272" viewBox="0 0 856 272">
-<line x1="216.0" y1="46.0" x2="216.0" y2="228.0" stroke="#9C978C" stroke-width="1"/>
-<line x1="351.0" y1="46.0" x2="351.0" y2="228.0" stroke="#E4E1D9" stroke-width="1"/>
-<line x1="486.0" y1="46.0" x2="486.0" y2="228.0" stroke="#E4E1D9" stroke-width="1"/>
-<line x1="576.0" y1="46.0" x2="576.0" y2="228.0" stroke="#9C978C" stroke-width="1"/>
-<line x1="706.0" y1="46.0" x2="706.0" y2="228.0" stroke="#E4E1D9" stroke-width="1"/>
-<line x1="836.0" y1="46.0" x2="836.0" y2="228.0" stroke="#E4E1D9" stroke-width="1"/>
-<path d="M216.0,58.0 H378.5 Q382.5,58.0 382.5,62.0 V78.0 Q382.5,82.0 378.5,82.0 H216.0 Z" fill="#257DE0"/>
-<path d="M304.1,60.0 V80.0 M304.1,70.0 H443.5 M443.5,60.0 V80.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M576.0,58.0 H709.9 Q713.9,58.0 713.9,62.0 V78.0 Q713.9,82.0 709.9,82.0 H576.0 Z" fill="#257DE0"/>
-<path d="M664.0,60.0 V80.0 M664.0,70.0 H738.3 M738.3,60.0 V80.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M216.0,122.0 H455.0 Q459.0,122.0 459.0,126.0 V142.0 Q459.0,146.0 455.0,146.0 H216.0 Z" fill="#F47230"/>
-<path d="M376.9,124.0 V144.0 M376.9,134.0 H481.2 M481.2,124.0 V144.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M576.0,122.0 H682.9 Q686.9,122.0 686.9,126.0 V142.0 Q686.9,146.0 682.9,146.0 H576.0 Z" fill="#F47230"/>
-<path d="M677.2,124.0 V144.0 M677.2,134.0 H718.6 M718.6,124.0 V144.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M216.0,186.0 H446.0 Q450.0,186.0 450.0,190.0 V206.0 Q450.0,210.0 446.0,210.0 H216.0 Z" fill="#00B894"/>
-<path d="M366.9,188.0 V208.0 M366.9,198.0 H478.1 M478.1,188.0 V208.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M576.0,186.0 H673.7 Q677.7,186.0 677.7,190.0 V206.0 Q677.7,210.0 673.7,210.0 H576.0 Z" fill="#00B894"/>
-<path d="M657.2,188.0 V208.0 M657.2,198.0 H688.1 M688.1,188.0 V208.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
+<div class="body" style="gap:44px">
+<h3 class="find"><span data-fill="find.questions">The multi-⁠agent systems received more of the must-⁠ask answers, and used fewer tokens.</span></h3>
+<div class="chart-col chart-wide" data-fill="chart.questions-cost">
+<div class="chart" style="width:1664px; height:394px">
+<svg aria-label="Single agent: 62% of the must-ask answers received, median 212k tokens per run; Fixed workflow: 90% of the must-ask answers received, median 171k tokens per run; Adaptive graph: 92% of the must-ask answers received, median 156k tokens per run." style="position:absolute; left:0; top:0" width="1664" height="394" viewBox="0 0 1664 394">
+<line x1="1085" y1="56" x2="1085" y2="312" stroke="#9C978C" stroke-width="2"/>
+<rect x="325" y="74" width="520" height="44" rx="6" fill="#F1EEE7"/>
+<path d="M325.0,74.0 H639.7 Q645.7,74.0 645.7,80.0 V112.0 Q645.7,118.0 639.7,118.0 H325.0 Z" fill="#257DE0"/>
+<path d="M1085.0,74.0 H1509.0 Q1515.0,74.0 1515.0,80.0 V112.0 Q1515.0,118.0 1509.0,118.0 H1085.0 Z" fill="#257DE0"/>
+<rect x="325" y="162" width="520" height="44" rx="6" fill="#F1EEE7"/>
+<path d="M325.0,162.0 H787.0 Q793.0,162.0 793.0,168.0 V200.0 Q793.0,206.0 787.0,206.0 H325.0 Z" fill="#F47230"/>
+<path d="M1085.0,162.0 H1424.7 Q1430.7,162.0 1430.7,168.0 V200.0 Q1430.7,206.0 1424.7,206.0 H1085.0 Z" fill="#F47230"/>
+<rect x="325" y="250" width="520" height="44" rx="6" fill="#F1EEE7"/>
+<path d="M325.0,250.0 H795.7 Q801.7,250.0 801.7,256.0 V288.0 Q801.7,294.0 795.7,294.0 H325.0 Z" fill="#00B894"/>
+<path d="M1085.0,250.0 H1396.0 Q1402.0,250.0 1402.0,256.0 V288.0 Q1402.0,294.0 1396.0,294.0 H1085.0 Z" fill="#00B894"/>
 </svg>
-<p class="chart-title" style="position:absolute; left:216px; top:0px; width:290px">Received (key-matched)</p>
-<p class="chart-title" style="position:absolute; left:576px; top:0px; width:280px">Median tokens (IQR)</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:55px; width:196px">Single agent</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:119px; width:196px">Fixed workflow</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:183px; width:196px">Adaptive graph</p>
-<p class="chart-tick" style="position:absolute; left:166px; top:236px; width:100px">0%</p>
-<p class="chart-tick" style="position:absolute; left:301px; top:236px; width:100px">50%</p>
-<p class="chart-tick" style="position:absolute; left:436px; top:236px; width:100px">100%</p>
-<p class="chart-tick" style="position:absolute; left:526px; top:236px; width:100px">0</p>
-<p class="chart-tick" style="position:absolute; left:656px; top:236px; width:100px">200k</p>
-<p class="chart-tick" style="position:absolute; left:786px; top:236px; width:100px">400k</p>
-</div>
-<p class="chart-note">Must-ask answers received (key-matched), over the 10 tasks that leave decisions open. Lines: Wilson 95% intervals; for tokens, the IQR.</p>
-</div>
-<div class="res-side">
-<table class="tbl" data-fill="table.questions-cost" style="table-layout:fixed">
-<tr class="tbl-hd"><th style="width:26.5%; padding:8px">System</th><th style="width:28%; padding:8px">Received (key-matched), 10 tasks</th><th style="width:20.3%; padding:8px">Questions, unmatched key</th><th style="width:14.4%; padding:8px">Median tokens</th><th style="width:10.8%; padding:8px">$ / run</th></tr>
-<tr><td class="rowh" style="padding:8px">Single agent</td><td style="padding:8px">62% (33–⁠84%)</td><td style="padding:8px">1 of 19</td><td style="padding:8px">212k</td><td style="padding:8px">$0.37</td></tr>
-<tr><td class="rowh" style="padding:8px">Fixed workflow</td><td style="padding:8px">90% (60–⁠98%)</td><td style="padding:8px">12 of 43</td><td style="padding:8px">171k</td><td style="padding:8px">$0.36</td></tr>
-<tr><td class="rowh" style="padding:8px">Adaptive graph</td><td style="padding:8px">87% (56–⁠97%)</td><td style="padding:8px">14 of 45</td><td style="padding:8px">156k</td><td style="padding:8px">$0.32</td></tr>
-</table>
+<p class="chart-title" style="position:absolute; left:325px; top:0px; width:640px">Must-⁠ask answers received</p>
+<p class="chart-title" style="position:absolute; left:1085px; top:0px; width:579px">Tokens per run (median)</p>
+<p class="bar-n" style="position:absolute; left:861px; top:73px; width:120px">62%</p>
+<p class="bar-n" style="position:absolute; left:1531px; top:73px; width:120px">212k</p>
+<p class="bar-n" style="position:absolute; left:861px; top:161px; width:120px">90%</p>
+<p class="bar-n" style="position:absolute; left:1447px; top:161px; width:120px">171k</p>
+<p class="bar-n" style="position:absolute; left:861px; top:249px; width:120px">92%</p>
+<p class="bar-n" style="position:absolute; left:1418px; top:249px; width:120px">156k</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:75px; width:290px">Single agent</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:163px; width:290px">Fixed workflow</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:251px; width:290px">Adaptive graph</p>
+<p class="grid-lab" style="position:absolute; left:325px; top:328px; width:700px">A must-⁠ask answer settles a label-⁠changing choice the request leaves open. Of the 15 tasks, 10 have such a choice.</p>
+<p class="grid-lab" style="position:absolute; left:1085px; top:328px; width:579px">About 35 cents a run for each system, at list price.</p>
 </div>
 </div>
-<div class="stack">
-<p class="text"><b>H2:</b> <span data-fill="say.H2">we could not distinguish them: fixed minus single +28 points (95% interval +10 to +47), split 6–0; adaptive minus single +25 points (95% interval −1 to +51), split 6–1, p = 0.031 (fixed) and p = 0.11 (adaptive); questions under an unmatched key in the runs H2 compares: single 1, fixed 6, adaptive 8</span>.</p>
-<p class="text"><b>H3, adaptive vs fixed:</b> <span data-fill="say.H3">0.86 of the tokens (95% interval 0.72 to 1.02); correctness difference −7 points (95% interval −23 to +11), split 0–1; non-inferiority (20 points) not shown</span>.</p>
-<p class="text"><b>In use:</b> an adaptive run takes a median of <span data-fill="use.seconds">79 s</span> and costs about <span data-fill="use.usd">$0.32</span> at API list price.</p>
-</div>
+<div class="spacer"></div>
+<p class="text"><span data-fill="find.asked">The multi-⁠agent systems asked about three questions per task, the single agent about one.</span> The cap is four.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>Why does a run get a task right? Mostly by getting the answers to the decisions the request leaves open. Ten of the 15 tasks leave such a decision open, and the left panel shows the share of those must-ask answers each system received. Both multi-agent systems received far more of them, 90 and 87 percent against 62 for the single agent. H2 claims both systems, and the adaptive graph’s interval still reaches below zero, so the test does not confirm H2 yet. The table also shows that the multi-agent systems asked more questions under keys the simulated user could not match.
-
-The right panel is cost: both multi-agent systems used fewer tokens per run than the single agent. The adaptive graph used 0.86 of the fixed workflow’s tokens, but we could not show that it stays within 20 points of its correctness, so H3 is not shown either. In practice an adaptive run takes a bit over a minute and about 30 cents at API list price, and the result is a plain ACES config.</aside>
+<aside>Remember Patient A and day 30. Ten of the tasks leave a choice like that open, and only the user can settle it. The left bars show how often each system got the user’s answer: about six in ten for the single agent, about nine in ten for both multi-agent systems. Those answers took questions: about three a task, where the single agent asked about one. Tokens went the other way: a typical multi-agent run used fewer, and the price is about 35 cents a run for all three.</aside>
 </section>

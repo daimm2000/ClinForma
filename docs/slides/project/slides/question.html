@@ -12,9 +12,9 @@
 </div>
 <div class="col" style="flex:1; gap:10px">
 <p class="label">Research question</p>
-<h3 class="rq">Does selectively involving relevant specialty agents improve the correctness and efficiency of translating clinical research requests into executable EHR tasks?</h3>
+<h3 class="rq">Does involving relevant specialty agents help us answer clinical research questions more accurately and efficiently?</h3>
 <p class="label" style="margin-top:22px">Hypotheses</p>
-<div class="hyp"><p class="hyp-id">P (primary)</p><p class="hyp-text">The adaptive graph is correct more often than the single agent.</p></div>
+<div class="hyp"><p class="hyp-id">P (primary)</p><p class="hyp-text">The multi-agentic system with adaptive graph is correct more often than the single agent.</p></div>
 <div class="hyp"><p class="hyp-id">H1</p><p class="hyp-text">The independent auditor lowers the share of configs that run but are wrong.</p></div>
 <div class="hyp"><p class="hyp-id">H2</p><p class="hyp-text">Both multi-agent systems receive more must-ask answers than the single agent.</p></div>
 <div class="hyp"><p class="hyp-id">H3</p><p class="hyp-text">The adaptive graph uses fewer tokens than the fixed workflow and is at most 20 points less correct.</p></div>
@@ -23,9 +23,5 @@
 <p class="small"><b>Users:</b> researchers who build labelled cohorts. <b>Scope:</b> ACES configs over MEDS data; the agents see only the 100-patient public MIMIC-IV demo; one model; no fine-tuning.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>Tools exist for parts of this. ACES runs a task config on MEDS data, but someone still has to write the config. ClinQueryAgent turns population-health questions into database queries. SCARE finds that spotting ambiguous EHR questions is still hard for current models. Language models read clinical language and know the coding systems, so they fit the job, but they fill gaps silently. What is missing is a check that a config encodes the intended task, not only that it runs.
-
-Our research question, from the proposal: does selectively involving relevant specialty agents improve the correctness and efficiency of this translation? We test four hypotheses. The primary comparison, P, is the adaptive graph against a single agent: is it correct more often? H1: the independent auditor reduces configs that run but are wrong. H2: both multi-agent systems get more answers to the questions a task requires. H3: the adaptive graph uses fewer tokens than the fixed workflow and stays within 20 points of its correctness.
-
-Our users are researchers who build labelled cohorts, and the agents only ever see the public 100-patient demo of MIMIC-IV.</aside>
+<aside>ACES will run a task config, but someone has to write it, and nothing checks that it encodes the task the user meant. Our question: does involving relevant specialty agents help us answer clinical research questions more accurately and efficiently? We compare a single agent with two multi-agent systems: a fixed workflow that calls every specialist, and an adaptive graph that calls only the relevant ones. The four hypotheses are on the right. First, a small study on SQL.</aside>
 </section>

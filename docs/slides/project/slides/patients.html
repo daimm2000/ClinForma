@@ -1,9 +1,8 @@
 <section id="patients" data-transition="fade">
-<h2>Motivating Example</h2>
+<h2>Motivation</h2>
 <div class="body" style="gap:24px">
 <div class="stack">
 <h3 class="request">“Predict 30-day readmission among adults with heart failure.”</h3>
-<p class="text"><b>Left open by the request:</b> which codes mean heart failure; every admission or only each patient’s first; a readmission on exactly day 30; a death at home before day 30; stays that end in death.</p>
 </div>
 <div class="diagram" style="height:294px">
 <svg aria-label="Two patient timelines on a shared day axis. Patient A is discharged on day 0 and readmitted on exactly day 30. Patient B is discharged on day 0 and dies at home on day 10; the dashed line after that marks a record with no further events. A shaded band marks the 30-day outcome window after discharge." style="position:absolute; left:0; top:0" width="1664" height="294" viewBox="0 0 1664 294">
@@ -51,9 +50,5 @@
 </div>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>Here is a typical request: predict 30-day readmission among adults with heart failure. It sounds complete, but it leaves at least five choices open: which diagnosis codes mean heart failure, whether every admission is a sample or only each patient’s first, whether a readmission on exactly day 30 counts, what to do with a patient who dies at home before day 30, and whether stays that end in death are included at all.
-
-Each choice changes real labels. Patient A comes back exactly 30 days after discharge: positive if day 30 counts, negative if not. Patient B dies at home on day 10 and is never readmitted: a negative if we keep the sample, no row at all if we drop it. Both readings are reasonable, and the request does not pick one. A config built on a guess still runs without errors, so nobody notices, and a model trained on it learns from the wrong labels.
-
-Four terms I will use: MEDS is the data format, ACES the config language, the cohort is the patients and time points a task uses, and the prediction time is when the model predicts.</aside>
+<aside>One request: predict 30-day readmission among adults with heart failure. It leaves choices open. Patient A comes back on exactly day 30: positive if day 30 counts, negative if not. Patient B dies at home on day 10: negative if we keep the patient, no row at all if we drop them. The request picks neither. A config built on a guess still runs without errors, so nobody notices, and a model learns from wrong labels.</aside>
 </section>

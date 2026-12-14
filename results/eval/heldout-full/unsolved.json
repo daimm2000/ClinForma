@@ -1,0 +1,308 @@
+{
+ "post_hoc": "Post hoc (Howie, Dec 6), chosen after the results had been seen. The primary results keep every task (analysis plan \u00a713: once the batch has started no task is removed); this is a second view beside them.",
+ "batch": "heldout-full",
+ "heldout": true,
+ "versions": [
+  "heldout-full",
+  "heldout-rev1-full",
+  "heldout-rev2-full",
+  "heldout-rev3-full",
+  "heldout-rev4-full",
+  "heldout-rev5-full",
+  "heldout-rev6a-full",
+  "heldout-rev6b-full"
+ ],
+ "also": [
+  "heldout-rev1-notes-full",
+  "heldout-single-aligned-full"
+ ],
+ "n_tasks": 15,
+ "n_unsolved": 3,
+ "views": {
+  "all": {
+   "n_tasks": 15,
+   "n_underspecified": 10,
+   "accuracy": {
+    "single": {
+     "correct": 5,
+     "n_tasks": 15,
+     "share": 0.3333333333333333,
+     "low": 0.1517632443971473,
+     "high": 0.5828645226148023
+    },
+    "fixed": {
+     "correct": 3,
+     "n_tasks": 15,
+     "share": 0.2,
+     "low": 0.07047549346981563,
+     "high": 0.45185448715169363
+    },
+    "adaptive": {
+     "correct": 2,
+     "n_tasks": 15,
+     "share": 0.13333333333333333,
+     "low": 0.03736125910306537,
+     "high": 0.37881982832322364
+    }
+   },
+   "paired": {
+    "adaptive vs single": [
+     0,
+     3
+    ],
+    "fixed vs single": [
+     0,
+     2
+    ],
+    "adaptive vs fixed": [
+     0,
+     1
+    ]
+   },
+   "members": {
+    "P": {
+     "computed": true,
+     "verdict": "not testable",
+     "k": 3,
+     "p": 0.25,
+     "estimate": -0.2,
+     "split": [
+      0,
+      3
+     ]
+    },
+    "H1": {
+     "computed": true,
+     "verdict": "not testable",
+     "k": 0,
+     "p": 1.0,
+     "estimate": 0.0,
+     "split": [
+      0,
+      0
+     ]
+    },
+    "H2": {
+     "computed": true,
+     "verdict": "not testable",
+     "k": 2,
+     "p": 1.0,
+     "estimate": 0.016666666666666666,
+     "splits": {
+      "fixed": [
+       2,
+       0
+      ],
+      "adaptive": [
+       2,
+       1
+      ]
+     }
+    },
+    "H3": {
+     "computed": true,
+     "verdict": "rejected in the claimed direction",
+     "k": 15,
+     "p": 0.000244140625,
+     "estimate": -0.41589863823112777,
+     "ratio": 0.6597471402324562,
+     "split": [
+      13,
+      2
+     ]
+    }
+   }
+  },
+  "without": {
+   "n_tasks": 12,
+   "n_underspecified": 7,
+   "accuracy": {
+    "single": {
+     "correct": 5,
+     "n_tasks": 12,
+     "share": 0.4166666666666667,
+     "low": 0.19326031365875665,
+     "high": 0.6804886874504503
+    },
+    "fixed": {
+     "correct": 3,
+     "n_tasks": 12,
+     "share": 0.25,
+     "low": 0.08894166839405471,
+     "high": 0.5323053349335657
+    },
+    "adaptive": {
+     "correct": 2,
+     "n_tasks": 12,
+     "share": 0.16666666666666666,
+     "low": 0.04696514218385378,
+     "high": 0.4480308622529734
+    }
+   },
+   "paired": {
+    "adaptive vs single": [
+     0,
+     3
+    ],
+    "fixed vs single": [
+     0,
+     2
+    ],
+    "adaptive vs fixed": [
+     0,
+     1
+    ]
+   },
+   "members": {
+    "P": {
+     "computed": true,
+     "verdict": "not testable",
+     "k": 3,
+     "p": 0.25,
+     "estimate": -0.25,
+     "split": [
+      0,
+      3
+     ]
+    },
+    "H1": {
+     "computed": true,
+     "verdict": "not testable",
+     "k": 0,
+     "p": 1.0,
+     "estimate": 0.0,
+     "split": [
+      0,
+      0
+     ]
+    },
+    "H2": {
+     "computed": true,
+     "verdict": "not testable",
+     "k": 2,
+     "p": 0.5,
+     "estimate": 0.09523809523809523,
+     "splits": {
+      "fixed": [
+       2,
+       0
+      ],
+      "adaptive": [
+       2,
+       0
+      ]
+     }
+    },
+    "H3": {
+     "computed": true,
+     "verdict": "rejected in the claimed direction",
+     "k": 12,
+     "p": 0.001953125,
+     "estimate": -0.3833083512242815,
+     "ratio": 0.6816026938539815,
+     "split": [
+      10,
+      2
+     ]
+    }
+   }
+  }
+ },
+ "profile": {
+  "batch": {
+   "runs": 9,
+   "correct": 0,
+   "runs_but_wrong": 9,
+   "failed": 0,
+   "demo_equal": 3,
+   "hidden_pass": 3,
+   "full_data_only": 3,
+   "alternative": 0,
+   "right_under_s1": 0,
+   "jaccard_median": 0.977,
+   "label_agreement_median": 0.998
+  },
+  "versions": {
+   "single": {
+    "runs": 24,
+    "correct": 0,
+    "runs_but_wrong": 24,
+    "failed": 0,
+    "demo_equal": 2,
+    "hidden_pass": 2,
+    "full_data_only": 2,
+    "alternative": 0,
+    "right_under_s1": 0,
+    "jaccard_median": 0.956,
+    "label_agreement_median": 0.998
+   },
+   "fixed": {
+    "runs": 24,
+    "correct": 0,
+    "runs_but_wrong": 24,
+    "failed": 0,
+    "demo_equal": 9,
+    "hidden_pass": 9,
+    "full_data_only": 9,
+    "alternative": 0,
+    "right_under_s1": 0,
+    "jaccard_median": 0.995,
+    "label_agreement_median": 1.0
+   },
+   "adaptive": {
+    "runs": 24,
+    "correct": 0,
+    "runs_but_wrong": 24,
+    "failed": 0,
+    "demo_equal": 17,
+    "hidden_pass": 14,
+    "full_data_only": 14,
+    "alternative": 0,
+    "right_under_s1": 0,
+    "jaccard_median": 0.9964999999999999,
+    "label_agreement_median": 0.9995
+   },
+   "all": {
+    "runs": 72,
+    "correct": 0,
+    "runs_but_wrong": 72,
+    "failed": 0,
+    "demo_equal": 28,
+    "hidden_pass": 25,
+    "full_data_only": 25,
+    "alternative": 0,
+    "right_under_s1": 0,
+    "jaccard_median": 0.992,
+    "label_agreement_median": 0.999
+   }
+  },
+  "versions_wrong_other": {
+   "runs": 100,
+   "correct": 0,
+   "runs_but_wrong": 99,
+   "failed": 1,
+   "demo_equal": 62,
+   "hidden_pass": 27,
+   "full_data_only": 27,
+   "alternative": 36,
+   "right_under_s1": 10,
+   "jaccard_median": 0.978,
+   "label_agreement_median": 1.0
+  }
+ },
+ "tokens": {
+  "single": {
+   "unsolved": 188628.0,
+   "other": 117929.0
+  },
+  "fixed": {
+   "unsolved": 213990.0,
+   "other": 123503.0
+  },
+  "adaptive": {
+   "unsolved": 97581.0,
+   "other": 88155.0
+  }
+ },
+ "previews": {}
+}

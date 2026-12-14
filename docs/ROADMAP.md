@@ -205,7 +205,8 @@ relates to the full-data status. Needs W1 and W2b (not W2c).
 
 ### W4. Held-out round and freeze (Howie and the authoring session; this session prepares)
 
-**Done Dec 4, about 17:20, as changed.** Howie did not read the tasks (step 2). An independent review inside
+**Done Dec 4, about 17:20, as changed.** Howie did not read the tasks (step 2) (Dec 7: Howie says there was a human
+review; PROGRESS, Decisions, Dec 7). An independent review inside
 the authoring session replaced his reading (three fresh-context reviewer subagents, each blocker verified by a
 fresh subagent, the checks run again), then the freeze (`$OUT/heldout_review_and_freeze_message.md`). Howie
 relayed five lines: commit `0b0854a`, manifest sha256 and 175 lines, 15 task folders, kit `d546941`,

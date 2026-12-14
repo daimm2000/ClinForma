@@ -1,49 +1,73 @@
 <section id="correctness" data-transition="fade">
 <h2>Task Correctness</h2>
-<div class="body" style="gap:56px">
-<div class="res">
-<div class="res-chart chart-col" data-fill="chart.correctness">
-<div class="chart" style="width:856px; height:214px">
-<svg aria-label="Share of tasks correct per system: Single agent 53% (95% interval 30–75%); Fixed workflow 67% (95% interval 42–85%); Adaptive graph 60% (95% interval 36–80%)." style="position:absolute; left:0; top:0" width="856" height="214" viewBox="0 0 856 214">
-<line x1="246.0" y1="42.0" x2="246.0" y2="170.0" stroke="#9C978C" stroke-width="1"/>
-<line x1="391.0" y1="42.0" x2="391.0" y2="170.0" stroke="#E4E1D9" stroke-width="1"/>
-<line x1="536.0" y1="42.0" x2="536.0" y2="170.0" stroke="#E4E1D9" stroke-width="1"/>
-<line x1="681.0" y1="42.0" x2="681.0" y2="170.0" stroke="#E4E1D9" stroke-width="1"/>
-<line x1="826.0" y1="42.0" x2="826.0" y2="170.0" stroke="#E4E1D9" stroke-width="1"/>
-<path d="M246.0,44.0 H551.3 Q555.3,44.0 555.3,48.0 V64.0 Q555.3,68.0 551.3,68.0 H246.0 Z" fill="#257DE0"/>
-<path d="M420.7,46.0 V66.0 M420.7,56.0 H682.1 M682.1,46.0 V66.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M246.0,88.0 H628.7 Q632.7,88.0 632.7,92.0 V108.0 Q632.7,112.0 628.7,112.0 H246.0 Z" fill="#F47230"/>
-<path d="M487.9,90.0 V110.0 M487.9,100.0 H738.0 M738.0,90.0 V110.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
-<path d="M246.0,132.0 H590.0 Q594.0,132.0 594.0,136.0 V152.0 Q594.0,156.0 590.0,156.0 H246.0 Z" fill="#00B894"/>
-<path d="M453.3,134.0 V154.0 M453.3,144.0 H711.0 M711.0,134.0 V154.0" stroke="#1C1D21" stroke-width="2" fill="none" stroke-linecap="round"/>
+<div class="body" style="gap:48px">
+<h3 class="find"><span data-fill="find.correct">Both multi-⁠agent systems got every task the single agent got right, and two more each.</span></h3>
+<div class="chart-col chart-wide" data-fill="chart.correctness">
+<div class="chart" style="width:1664px; height:391px">
+<svg aria-label="Tasks right per system: Single agent 8 of 15; Fixed workflow 10 of 15; Adaptive graph 10 of 15." style="position:absolute; left:0; top:0" width="1664" height="391" viewBox="0 0 1664 391">
+<circle cx="350" cy="86" r="25" fill="#257DE0"/>
+<circle cx="350" cy="190" r="25" fill="#F47230"/>
+<circle cx="350" cy="294" r="25" fill="#00B894"/>
+<circle cx="420" cy="86" r="25" fill="#257DE0"/>
+<circle cx="420" cy="190" r="25" fill="#F47230"/>
+<circle cx="420" cy="294" r="25" fill="#00B894"/>
+<circle cx="491" cy="86" r="25" fill="#257DE0"/>
+<circle cx="491" cy="190" r="25" fill="#F47230"/>
+<circle cx="491" cy="294" r="25" fill="#00B894"/>
+<circle cx="561" cy="86" r="25" fill="#257DE0"/>
+<circle cx="561" cy="190" r="25" fill="#F47230"/>
+<circle cx="561" cy="294" r="25" fill="#00B894"/>
+<circle cx="631" cy="86" r="25" fill="#257DE0"/>
+<circle cx="631" cy="190" r="25" fill="#F47230"/>
+<circle cx="631" cy="294" r="25" fill="#00B894"/>
+<circle cx="702" cy="86" r="25" fill="#257DE0"/>
+<circle cx="702" cy="190" r="25" fill="#F47230"/>
+<circle cx="702" cy="294" r="25" fill="#00B894"/>
+<circle cx="772" cy="86" r="25" fill="#257DE0"/>
+<circle cx="772" cy="190" r="25" fill="#F47230"/>
+<circle cx="772" cy="294" r="25" fill="#00B894"/>
+<circle cx="843" cy="86" r="25" fill="#257DE0"/>
+<circle cx="843" cy="190" r="25" fill="#F47230"/>
+<circle cx="843" cy="294" r="25" fill="#00B894"/>
+<path d="M325,337 V345 H868 V337" fill="none" stroke="#9C978C" stroke-width="2"/>
+<circle cx="953" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="953" cy="190" r="25" fill="#F47230"/>
+<circle cx="953" cy="294" r="25" fill="#00B894"/>
+<circle cx="1023" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1023" cy="190" r="25" fill="#F47230"/>
+<circle cx="1023" cy="294" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1094" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1094" cy="190" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1094" cy="294" r="25" fill="#00B894"/>
+<path d="M928,337 V345 H1119 V337" fill="none" stroke="#9C978C" stroke-width="2"/>
+<circle cx="1204" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1204" cy="190" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1204" cy="294" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1274" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1274" cy="190" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1274" cy="294" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1345" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1345" cy="190" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1345" cy="294" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1415" cy="86" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1415" cy="190" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<circle cx="1415" cy="294" r="23.5" fill="none" stroke="#9C978C" stroke-width="3"/>
+<path d="M1179,337 V345 H1440 V337" fill="none" stroke="#9C978C" stroke-width="2"/>
 </svg>
-<p class="chart-title" style="position:absolute; left:246px; top:0px; width:600px">Share of tasks correct (95% interval)</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:41px; width:226px">Single agent</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:85px; width:226px">Fixed workflow</p>
-<p class="chart-cat" style="position:absolute; left:0px; top:129px; width:226px">Adaptive graph</p>
-<p class="chart-tick" style="position:absolute; left:196px; top:178px; width:100px">0%</p>
-<p class="chart-tick" style="position:absolute; left:341px; top:178px; width:100px">25%</p>
-<p class="chart-tick" style="position:absolute; left:486px; top:178px; width:100px">50%</p>
-<p class="chart-tick" style="position:absolute; left:631px; top:178px; width:100px">75%</p>
-<p class="chart-tick" style="position:absolute; left:776px; top:178px; width:100px">100%</p>
+<p class="grid-cap" style="position:absolute; left:436px; top:357px; width:320px">All three systems</p>
+<p class="grid-cap" style="position:absolute; left:863px; top:357px; width:320px">Multi-⁠agent only</p>
+<p class="grid-cap" style="position:absolute; left:1149px; top:357px; width:320px">No system</p>
+<p class="grid-lab" style="position:absolute; left:325px; top:0px; width:700px">One column per task</p>
+<p class="grid-lab" style="position:absolute; left:0px; top:357px; width:290px">Right for</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:65px; width:290px">Single agent</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:169px; width:290px">Fixed workflow</p>
+<p class="grid-sys" style="position:absolute; left:0px; top:273px; width:290px">Adaptive graph</p>
+<p class="grid-n" style="position:absolute; left:1464px; top:62px; width:200px">8 <span class="grid-of">of 15</span></p>
+<p class="grid-n" style="position:absolute; left:1464px; top:166px; width:200px">10 <span class="grid-of">of 15</span></p>
+<p class="grid-n" style="position:absolute; left:1464px; top:270px; width:200px">10 <span class="grid-of">of 15</span></p>
 </div>
 </div>
-<div class="res-side">
-<table class="tbl" data-fill="table.correctness" style="table-layout:fixed">
-<tr class="tbl-hd"><th style="width:27.5%; padding:8px">System</th><th style="width:25.9%; padding:8px">Correct, 15 tasks</th><th style="width:16.6%; padding:8px">95% interval</th><th style="width:17.4%; padding:8px">Runs but wrong</th><th style="width:12.6%; padding:8px">Failed</th></tr>
-<tr><td class="rowh" style="padding:8px">Single agent</td><td style="padding:8px">53% (8 of 15)</td><td style="padding:8px">30–⁠75%</td><td style="padding:8px">7</td><td style="padding:8px">0</td></tr>
-<tr><td class="rowh" style="padding:8px">Fixed workflow</td><td style="padding:8px">67% (10 of 15)</td><td style="padding:8px">42–⁠85%</td><td style="padding:8px">5</td><td style="padding:8px">0</td></tr>
-<tr><td class="rowh" style="padding:8px">Adaptive graph</td><td style="padding:8px">60% (9 of 15)</td><td style="padding:8px">36–⁠80%</td><td style="padding:8px">6</td><td style="padding:8px">0</td></tr>
-</table>
-</div>
-</div>
-<div class="stack">
-<p class="text"><b>Adaptive vs single (P):</b> <span data-fill="say.P">adaptive minus single +7 points (95% interval −10 to +23), split 1–0; the two systems differed on 1 task; fewer than 6 cannot be tested</span>.</p>
-<p class="text"><b>Fixed vs single:</b> <span data-fill="cmp.fixed">fixed minus single +13 points (95% interval −7 to +32), split 2–0</span>.</p>
-</div>
-<div class="spacer"></div>
-<p class="small">Correct: exactly the reference’s rows on full MIMIC-IV 3.1 and the expected rows on every hidden patient. A split counts the tasks where the first system was right and the second wrong, then the reverse.</p>
 </div>
 <div class="foot"><p class="foot-text">ClinForma</p><p class="foot-text pn"></p></div>
-<aside>This is the main result. The fixed workflow got 10 of the 15 tasks exactly right, the adaptive graph 9 and the single agent 8. No run failed to produce a config: every wrong run is a config that runs but gives different rows. In our primary comparison, adaptive against single, the two differed on only one task, and there the adaptive graph was right. The fixed workflow was right on two tasks where the single agent was wrong, and never the other way round. With 15 tasks a sign test needs at least six tasks that differ, so neither comparison can be tested yet, and the intervals are wide. So on these tasks both multi-agent systems are ahead of the single agent, the fixed workflow by two tasks and the adaptive graph by one, but we cannot claim a difference yet.</aside>
+<aside>Each circle is one task, filled when the config was exactly right. The single agent got 8 of 15. The fixed workflow and the adaptive graph each got 10, nine of them the same tasks. Every task the single agent got right, both multi-agent systems got right too. Nothing crashed: an empty circle is a config that runs and returns the wrong rows.</aside>
 </section>

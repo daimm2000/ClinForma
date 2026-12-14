@@ -27,21 +27,31 @@ from clinforma.agents.profiles import Profile, load_profiles, roster_text
 from clinforma.agents.questions import NO_PREFERENCE, coverage_problems, question_problems, user_source_problems
 from clinforma.agents.schemas import (
     AuditorOut,
+    AuditorOutR5,
     AuditPatient,
     AuditReviewOut,
     Concept,
+    ConfigIssue,
+    ConfigReviewOut,
+    ConfigRevisionOut,
+    CriteriaOut,
+    CriterionWords,
+    CritiqueFinding,
+    CritiqueOut,
     ExpectedLabel,
     ImplementerOut,
     ProposalOut,
     QuestionDraft,
     ResolveOut,
     ReviewOut,
+    RevisionOut,
+    TeamQuestionDraft,
     TriageOut,
 )
-from clinforma.agents import catalogue, codesets, grounding, team_checks
+from clinforma.agents import catalogue, codesets, config_review, critique, grounding, team_checks
 from clinforma.agents.toolkit import Context, lookup_tool, run_on_demo
-from clinforma.audit import AuditReport, run_audit
-from clinforma.llm import LLMValidationError
+from clinforma.audit import AuditReport, PatientResult, run_audit
+from clinforma.llm import BudgetExceeded, LLMValidationError
 from clinforma.spec import FIXED_KEYS, FieldSource, FieldStatus, TaskSpec, match_key
 from clinforma.tools.lookup_codes import known_codes
 
@@ -52,7 +62,9 @@ SPECIALIST_STEPS = 6
 IMPLEMENT_ATTEMPTS = 3
 RESOLVE_STEPS = 6
 PROMPTS = ["team", "triage", "planner", "specialist", "resolve", "implementer", "implementer_fix", "auditor",
-           "auditor_review", "reviewer", "data_guide", "aces_guide"]
+           "auditor_review", "reviewer", "data_guide", "aces_guide", "criteria", "critique", "revise", "config_review",
+           "implementer_review"]
+PLANNER_DOMAIN = "the cohort structure and timing, and the criteria that are not tied to a clinical concept"
 
 
 def all_prompt_names() -> list[str]:
@@ -269,7 +281,17 @@ def question_tier(key: str) -> int:
     return 1
 
 
-def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, QuestionDraft, dict | None]]:
+# r6 (adaptive graph only): a question about a code set that the team's usual definitions settle ("every ICU care
+# unit counts", aces_guide section 5) goes after every other question, so that it is asked only when a slot is left.
+# On the held-out set, r4, `codes.icu` was asked in 11 runs and answered "no preference" in 9 of them, and in one run
+# it took the slot of a must-ask exclusion. Borrowed from the SQL multi-agent workflow (SQL_multiagent/workflow.py,
+# PLAN): a clarification is for a consequential decision that nothing settles, not for one a convention covers.
+ASK_SETTLED_LAST = True
+SETTLED_BY_USUAL = frozenset({"codes.icu"})
+
+
+def question_queue(proposals: list[tuple[str, ProposalOut]],
+                   last: frozenset[str] = frozenset()) -> list[tuple[str, QuestionDraft, dict | None]]:
     """The proposers' questions in asking order. Each comes as the plain QuestionDraft the user sees, with its mark
     (``item``, ``key``, ``tier``, ``extra``; None for an unmarked draft among a proposer's first drafts).
 
@@ -277,7 +299,8 @@ def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, 
     (``question_tier``), round-robin by each proposer's ranking within a tier. The extra drafts (r3: beyond a
     proposer's first drafts, only for catalogue items) all come after them, so that no extra draft can displace a
     proposer's first draft, whatever its key's tier: position decides, not key. The extras keep the same order among
-    themselves, except that the death record goes ahead of the readmission definition (``catalogue.reserve_rank``)."""
+    themselves, except that the death record goes ahead of the readmission definition (``catalogue.reserve_rank``).
+    r6: the drafts whose key is in ``last`` then go to the end, in the same order among themselves."""
     first, extra = [], []
     depth = max((len(p.questions) for _, p in proposals), default=0)
     for rank in range(depth):
@@ -296,7 +319,8 @@ def question_queue(proposals: list[tuple[str, ProposalOut]]) -> list[tuple[str, 
     at = [i for i, r in enumerate(extra) if catalogue.reserve_rank(r[2]["item"]) is not None]
     for i, r in zip(at, sorted((extra[i] for i in at), key=lambda r: catalogue.reserve_rank(r[2]["item"]))):
         extra[i] = r
-    return first + extra
+    queue = first + extra
+    return [r for r in queue if r[1].key not in last] + [r for r in queue if r[1].key in last]
 
 
 def _extras_full(ctx: Context, mark: dict | None) -> bool:
@@ -317,7 +341,9 @@ def ask_round(ctx: Context, proposals: list[tuple[str, ProposalOut]]) -> int:
     """Ask the proposers' questions in ``question_queue`` order until the shared cap is used up; at most
     MAX_EXTRA_ASKED extra drafts per run, reserve items or not (counted in ``state.meta``)."""
     n = 0
-    for by, q, mark in question_queue(proposals):
+    adaptive = getattr(ctx.state, "system", None) == "adaptive"
+    last = SETTLED_BY_USUAL if ASK_SETTLED_LAST and adaptive else frozenset()
+    for by, q, mark in question_queue(proposals, last):
         if ctx.desk.remaining <= 0:
             break
         if _extras_full(ctx, mark):
@@ -756,13 +782,38 @@ def settle_bounds(ctx: Context, config: str) -> str:
     return stripped
 
 
+SETTLE_STAY_END = False  # r5 (L5), adaptive graph only; off from r6: on heldout-rev5 it edited 2 configs and turned
+# one right run wrong (that task's reference counts the trigger's own minute), and it gained nothing on the full data
+
+
+def settle_stay_end(ctx: Context, config: str) -> str:
+    """L5 (r5, adaptive graph only): a window that runs a fixed time from the trigger and forbids only the end of the
+    trigger's own kind of stay leaves the trigger's own minute out, since a discharge in that minute ends the previous
+    stay (``team_checks.stay_end_windows``). Code sets that one flag (a config edit of its own, traced
+    ``stay_end_settled``) if the config still runs; the audit then runs on the edited config. The single agent and
+    the fixed workflow do not get it."""
+    if not SETTLE_STAY_END or ctx.state.system != "adaptive":
+        return config
+    names = team_checks.stay_end_windows(config)
+    if not names:
+        return config
+    edited = team_checks.open_start(config, names)
+    demo = run_on_demo(ctx, edited, "code", "the trigger's own minute left out of a stay-end window")
+    if not demo.get("ok"):
+        return config
+    ctx.trace.event("stay_end_settled", by="code", version=len(ctx.state.configs), windows=names)
+    ctx.sync()
+    return edited
+
+
 def node_implement(ctx: Context, problem: str | None = None, prev: str | None = None) -> str | None:
     """Write (or repair) the config; retry until it runs on the demo data (at most IMPLEMENT_ATTEMPTS calls).
 
     A config that runs is checked by code (``config_checks``). Each check is shown once per run (kept in
     ``state.meta``), after the problem being repaired; a strict check kept without words of the request or an answer
     is shown once more. If a rewrite made after a check does not run, the last config that ran is returned (trace
-    ``lint_reverted``). The config returned passes through ``settle_bounds``."""
+    ``lint_reverted``). The config returned passes through ``settle_bounds`` and, in the adaptive graph,
+    ``settle_stay_end``."""
     config, last_ok, linted = prev, None, False
     task = problem
     with ctx.lock:
@@ -786,7 +837,7 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
             new = [p for p in advice + strict if p not in shown]
             again = [p for p in strict if p in shown and p not in reshown]
             if not (new or again) or attempt == IMPLEMENT_ATTEMPTS - 1:
-                return settle_bounds(ctx, config)
+                return settle_stay_end(ctx, settle_bounds(ctx, config))
             with ctx.lock:
                 shown.extend(new)
                 reshown.extend(again)
@@ -809,7 +860,7 @@ def node_implement(ctx: Context, problem: str | None = None, prev: str | None = 
             problem += f"\n\nThe problem this config was meant to fix:\n{task}"
     if linted and last_ok is not None and last_ok != config:
         ctx.trace.event("lint_reverted", by="code", version=len(ctx.state.configs))
-        return settle_bounds(ctx, last_ok)
+        return settle_stay_end(ctx, settle_bounds(ctx, last_ok))
     return config
 
 
@@ -823,8 +874,18 @@ def drop_unknown_static(patients: list[AuditPatient], kc: frozenset[str]) -> tup
     return out, sorted(set(dropped))
 
 
+def review_criteria(ctx: Context) -> tuple[list[CriterionWords], dict[int, list[str]]]:
+    """The criteria of the auditor's review of the spec (r5, adaptive graph only) and, by number, the fields that
+    implement each; ([], {}) when no review ran."""
+    rev = ctx.state.meta.get("critique") or {}
+    return ([CriterionWords.model_validate(c) for c in rev.get("criteria", [])],
+            {c["criterion"]: c["keys"] for c in rev.get("checks", [])})
+
+
 def node_audit_write(ctx: Context) -> list[AuditPatient]:
     kc = known_codes()
+    crit, crit_keys = review_criteria(ctx)  # r5: only the adaptive graph reviews the spec; else nothing changes
+    schema = AuditorOutR5 if crit else AuditorOut
 
     def bad(p: AuditPatient) -> list[str]:
         return sorted({e.code for e in p.events if e.code not in kc and e.time is not None})
@@ -834,19 +895,30 @@ def node_audit_write(ctx: Context) -> list[AuditPatient]:
                 for i, p in enumerate(o.patients) if bad(p)]
         if errs:
             raise ValueError("; ".join(errs) + ". Use exact codes from the spec's evidence or the data reference.")
+        if crit:
+            _raise(critique.coverage_problems(o.patients, len(crit), crit_keys))
 
     system, prompt = sys_prompt("auditor"), base_prompt(ctx, "Spec")
     examples = answered_examples_text(ctx)
     if examples:
         prompt += ("\n\n# Answered questions and their example patients (make each a test patient with the rows "
                    "its answer implies)\n" + examples)
+    if crit:
+        prompt += ("\n\n# The criteria from your review of the spec (the request's and the answers' own words)\n"
+                   + critique.criteria_text(crit, crit_keys) + "\n\n" + critique.COVERAGE_NOTE)
     try:
-        out = ctx.llm.structured("auditor", system, prompt, AuditorOut, check=check)
+        out = ctx.llm.structured("auditor", system, prompt, schema, check=check)
         patients = out.patients
     except LLMValidationError:
-        out = ctx.llm.structured("auditor", system, prompt, AuditorOut)
+        out = ctx.llm.structured("auditor", system, prompt, schema)
         patients = [p for p in out.patients if not bad(p)]
         ctx.trace.event("audit_patients_dropped", n=len(out.patients) - len(patients))
+    if crit:  # back to plain test patients, each note naming the words it tests (for the review of a failure)
+        ctx.trace.event("audit_criteria", by="auditor", tested=[p.criteria for p in patients],
+                        untested=critique.uncovered(patients, len(crit), crit_keys))
+        patients = [AuditPatient.model_validate({**p.model_dump(exclude={"criteria"}),
+                                                 "note": critique.tag_note(p.note, p.criteria, crit)})
+                    for p in patients]
     patients, dropped = drop_unknown_static(patients, kc)
     if dropped:
         ctx.trace.event("audit_static_codes_dropped", codes=dropped)
@@ -1043,8 +1115,264 @@ def rows_as_expected(actual: list[tuple[str, bool]]) -> list[ExpectedLabel] | No
     return [ExpectedLabel(prediction_time=t, label=lab) for t, lab in actual]
 
 
+# ---------------------------------------------------------------------------
+# r5 (adaptive graph only): the auditor reviews the spec against the request's words before the config and the test
+# patients are written (agents/critique.py)
+# ---------------------------------------------------------------------------
+
+def node_criteria(ctx: Context) -> CriteriaOut:
+    """The reading step: the request and the answers only, no spec. Code keeps the criteria whose quotes it finds and
+    the qualifiers that are words of their criterion (``critique.criteria_problems``)."""
+    texts = critique.user_texts(ctx.state.request, ctx.desk.asked)
+    dropped: list[str] = []
+
+    def fallback(o: CriteriaOut, _error: str) -> CriteriaOut:
+        errs, kept = critique.criteria_problems(o, texts)
+        dropped.extend(errs)
+        return kept
+
+    out = ctx.llm.structured("auditor", critique.reading_system(),
+                             critique.reading_prompt(ctx.state.request, ctx.desk.asked), CriteriaOut,
+                             check=lambda o: _raise(critique.criteria_problems(o, texts)[0]), fallback=fallback)
+    if dropped:
+        ctx.trace.event("criteria_dropped", by="code", problems=dropped)
+    return out
+
+
+def node_critique(ctx: Context, criteria: list[CriterionWords]) -> CritiqueOut:
+    """The check, with a filtered context (the request, the answers, the criteria and each field's value); code keeps
+    only the findings whose quotes it finds, and asks for a finding wherever a qualifier is not kept
+    (``critique.critique_problems``)."""
+    spec, texts = ctx.state.spec, critique.user_texts(ctx.state.request, ctx.desk.asked)
+    dropped: list[str] = []
+
+    def fallback(o: CritiqueOut, _error: str) -> CritiqueOut:
+        errs, kept = critique.critique_problems(o, spec, texts, criteria)
+        dropped.extend(errs)
+        return kept
+
+    prompt = (critique.reading_prompt(ctx.state.request, ctx.desk.asked)
+              + f"\n\n# Your criteria (from the words alone)\n{critique.criteria_list_text(criteria)}"
+              + f"\n\n# The spec (each field's value)\n{critique.spec_values_text(spec, resolved_codes(ctx), _key_order)}")
+    out = ctx.llm.structured("auditor", critique.critique_system(), prompt, CritiqueOut,
+                             check=lambda o: _raise(critique.critique_problems(o, spec, texts, criteria)[0]),
+                             fallback=fallback)
+    if dropped:
+        ctx.trace.event("critique_dropped", by="code", problems=dropped)
+    return critique.critique_problems(out, spec, texts, criteria)[1]  # also drops invalid keys from the checks
+
+
+def node_revise(ctx: Context, by: str, profiles: dict[str, Profile], findings: list[CritiqueFinding]) -> RevisionOut:
+    """The owner of the reviewed fields revises each one or keeps it, with the words that support it."""
+    keys = {f.key for f in findings}
+    if by == PLANNER:
+        role, repl = PLANNER, {"{title}": "planner", "{domain}": PLANNER_DOMAIN, "{profile}": ""}
+    else:
+        prof = profiles[by]
+        role, repl = prof.role, {"{title}": prof.title, "{domain}": prof.domain, "{profile}": prof.notes}
+    prompt = base_prompt(ctx, "Spec") + "\n\n# The auditor's review of your fields\n" + critique.findings_text(findings)
+    return ctx.llm.structured(role, sys_prompt("revise", repl=repl), prompt, RevisionOut,
+                              check=lambda r: _raise(critique.revision_problems(r, keys)),
+                              fallback=lambda r, _e: critique.revision_fallback(r, keys))
+
+
+def critique_round(ctx: Context, profiles: dict[str, Profile]) -> None:
+    """Review the spec, send each finding to the owner of its field, apply what the owners revise (only the reviewed
+    fields), and ask an owner's question if a slot is left. The review's criteria stay in ``state.meta`` for the
+    test patients (``node_audit_write``)."""
+    t0 = time.perf_counter()
+    criteria = node_criteria(ctx).criteria
+    rev = node_critique(ctx, criteria)
+    with ctx.lock:
+        ctx.state.meta["critique"] = {"criteria": [c.model_dump() for c in criteria],
+                                      "checks": [c.model_dump() for c in rev.checks],
+                                      "findings": [f.model_dump() for f in rev.findings]}
+    ctx.trace.event("critique", by="auditor", criteria=[c.model_dump() for c in criteria],
+                    checks=[{**c.model_dump(), "follows": critique.follows(c)} for c in rev.checks],
+                    findings=[f.model_dump() for f in rev.findings])
+    by_owner: dict[str, list[CritiqueFinding]] = defaultdict(list)
+    for f in rev.findings:
+        by_owner[_owner(ctx, f.key)].append(f)
+    props: list[tuple[str, ProposalOut]] = []
+    revised: list[str] = []
+    kept: list[str] = []
+    for by, findings in by_owner.items():
+        keys = {f.key for f in findings}
+        out = node_revise(ctx, by, profiles, findings)
+        p = ProposalOut(fields=[fv for fv in out.fields if fv.key in keys],
+                        questions=[TeamQuestionDraft.model_validate(q.model_dump()) for q in out.questions
+                                   if q.key in keys])
+        before = {k: f.value for k, f in ctx.state.spec.fields.items()}
+        apply_proposal(ctx, p, by)
+        changed = sorted(k for k in keys if ctx.state.spec.get(k) is not None
+                         and ctx.state.spec.get(k).value != before.get(k))
+        revised += changed
+        kept += sorted(k.key for k in out.kept if k.key in keys)
+        props.append((by, p))
+        ctx.trace.event("critique_revision", by=by, revised=changed, kept=[k.model_dump() for k in out.kept],
+                        questions=[q.key for q in p.questions])
+    n_asked = ask_round(ctx, props) if any(p.questions for _, p in props) else 0
+    confirm_all(ctx)
+    if n_asked and answered_code_keys(ctx):
+        node_resolve(ctx, profiles)
+    with ctx.lock:
+        ctx.state.meta["critique"].update({"revised": revised, "kept": kept, "asked": n_asked})
+    ctx.node("critique", f"{len(criteria)} criteria, {len(rev.findings)} findings on the spec; "
+             f"{len(revised)} fields revised, {len(kept)} kept, {n_asked} asked", seconds=time.perf_counter() - t0)
+
+
+# ---------------------------------------------------------------------------
+# r6 step B: two independent reviews of the final config, then one revision the implementer judges (adaptive graph
+# only; agents/config_review.py, after the teammate's B2 design)
+# ---------------------------------------------------------------------------
+
+REVIEW_CONFIG = False  # r6 step B, adaptive graph only; off by default: on heldout-rev6b the reviewers raised 1 issue
+# in 30 reviews, the one revision it led to turned a right run wrong on the demo and hidden patients, and the review
+# costs a median of 30k tokens a run (PROGRESS, Decisions, "Adaptive r6")
+
+
+def review_sources(ctx: Context) -> dict[str, list[str]]:
+    """The texts a reviewer may quote, by source name (``config_review.SOURCES``)."""
+    return {"request": [ctx.state.request], "answer": _answers(ctx), "spec": [render_spec(ctx)],
+            "conventions": [prompts.load("team_conventions")],
+            "guide": [prompts.load("aces_guide"), prompts.load("data_guide")]}
+
+
+def _audit_summary(rep: AuditReport, patients: list[AuditPatient]) -> str:
+    lines = [f"The config passes {rep.n_passed} of the auditor's {rep.n_patients} test patients:"]
+    for r in rep.results:
+        lines.append(f"- {'pass' if r.passed else 'FAIL'} ({', '.join(r.probes) or '-'}): {patients[r.index].note}")
+    return "\n".join(lines)
+
+
+def _demo_counts(ctx: Context, config: str) -> str:
+    demo = next((cv.demo for cv in reversed(ctx.state.configs) if cv.yaml == config and cv.demo), None) or {}
+    if not demo.get("ok"):
+        return "(not recorded)"
+    return (f"{demo.get('rows')} rows, {demo.get('positive')} positive, {demo.get('patients')} patients "
+            "(counts only; no rows are shown)")
+
+
+def node_config_review(ctx: Context, lens: str, config: str, patients: list[AuditPatient],
+                       rep: AuditReport) -> ConfigReviewOut:
+    """One reviewer, one lens (``config_review.LENSES``). Code checks each issue's quote against the source it names
+    and its patient's codes; after the retries, the issues that pass both are kept (none if the reply never
+    parsed)."""
+    title, text = config_review.LENSES[lens]
+    kc = known_codes()
+    srcs = review_sources(ctx)
+
+    def check(o: ConfigReviewOut) -> None:
+        _raise(config_review.quote_problems(o.issues, srcs) + config_review.code_problems(o.issues, kc))
+
+    def keep_valid(o: ConfigReviewOut, error: str) -> ConfigReviewOut:
+        return ConfigReviewOut(issues=config_review.valid_issues(o.issues, srcs, kc))
+
+    system = sys_prompt("config_review", repl={"{lens_title}": title, "{lens}": text})
+    prompt = (base_prompt(ctx, "Spec") + f"\n\n# The team's config\n```yaml\n{config.strip()}\n```"
+              + f"\n\n# The config on the demo data\n{_demo_counts(ctx, config)}"
+              + f"\n\n# The auditor's test patients\n{_audit_summary(rep, patients)}")
+    try:
+        return ctx.llm.structured(config_review.ROLE[lens], system, prompt, ConfigReviewOut, check=check,
+                                  fallback=keep_valid)
+    except LLMValidationError as e:  # a review that never parsed does not erase the config (as in B2)
+        ctx.trace.event("config_review_unavailable", lens=lens, error=str(e)[:500])
+        return ConfigReviewOut(issues=[])
+
+
+def _issues_text(shown: list[tuple[str, ConfigIssue, PatientResult]]) -> str:
+    parts = []
+    for n, (lens, iss, res) in enumerate(shown, 1):
+        produced = [tuple(r) for r in res.actual]
+        parts.append(f"# Issue {n} (reviewer: {config_review.LENSES[lens][0]})\n{iss.issue}\n"
+                     f"  source: {iss.source}; quote: \"{iss.quote}\"\n  proposed action: {iss.proposed_action}\n"
+                     + patient_text(n, iss.patient, produced).replace(f"## Patient #{n}", "  patient", 1))
+    return "\n\n".join(parts)
+
+
+def node_config_revise(ctx: Context, config: str, shown: list[tuple[str, ConfigIssue, PatientResult]]
+                       ) -> ConfigRevisionOut:
+    def check(o: ConfigRevisionOut) -> None:
+        got = sorted(d.issue for d in o.decisions)
+        if got != list(range(1, len(shown) + 1)):
+            _raise([f"give exactly one decision for each issue 1-{len(shown)}"])
+
+    prompt = (base_prompt(ctx, "Spec") + f"\n\n# Your current config\n```yaml\n{config.strip()}\n```\n\n"
+              + _issues_text(shown))
+    return ctx.llm.structured("implementer", sys_prompt("implementer_review"), prompt, ConfigRevisionOut, check=check)
+
+
+def config_review_round(ctx: Context, config: str, patients: list[AuditPatient],
+                        rep: AuditReport) -> tuple[str, AuditReport]:
+    """r6 step B (adaptive graph only): two reviewers, in parallel and independently, each return at most three
+    issues with a quote and a patient; code runs the current config on each patient and keeps the issues it shows
+    (``config_review.classify``); the implementer judges them and revises once; code keeps the revision only if
+    ``config_review.gate_problems`` finds nothing, and then records its audit. Returns the config and its audit."""
+    if not REVIEW_CONFIG or ctx.state.system != "adaptive" or not rep.ok or not patients:
+        return config, rep
+    t0 = time.perf_counter()
+    summary = "no issue shown"
+    try:
+        with ThreadPoolExecutor(max_workers=len(config_review.LENSES)) as ex:
+            futs = {lens: ex.submit(node_config_review, ctx, lens, config, patients, rep)
+                    for lens in config_review.LENSES}
+            outs = {lens: f.result() for lens, f in futs.items()}
+        shown: list[tuple[str, ConfigIssue, PatientResult]] = []
+        record = []
+        for lens, out in outs.items():
+            for iss in out.issues:
+                r = run_audit(config, [iss.patient], ctx.tools, base_id=config_review.REVIEW_ID_BASE)
+                verdict = config_review.classify(r)
+                record.append({"lens": lens, "verdict": verdict, **iss.model_dump(exclude={"patient"}),
+                               "error": r.error})
+                if verdict == "shown":
+                    shown.append((lens, iss, r.results[0]))
+        ctx.trace.event("config_review", by="reviewers", issues=record,
+                        raised={lens: len(o.issues) for lens, o in outs.items()}, shown=len(shown))
+        ctx.sync()
+        if not shown:
+            summary = f"{len(record)} issues raised, none shown on its patient"
+            return config, rep
+        rev = node_config_revise(ctx, config, shown)
+        applied = [shown[d.issue - 1] for d in rev.decisions if d.decision == "applied"]
+        decisions = [d.model_dump() for d in rev.decisions]
+        if not applied or rev.config_yaml.strip() == config.strip():
+            ctx.trace.event("config_revision", by="implementer", decisions=decisions, kept=False,
+                            problems=["no issue applied" if not applied else "the config is unchanged"])
+            ctx.sync()
+            summary = f"{len(shown)} issues shown, none applied"
+            return config, rep
+        demo = run_on_demo(ctx, rev.config_yaml, "implementer", "revision after the config review")
+        after = fixed = None
+        if demo.get("ok"):
+            after = run_audit(rev.config_yaml, patients, ctx.tools)
+            fixed = run_audit(rev.config_yaml, [iss.patient for _, iss, _ in applied], ctx.tools,
+                              base_id=config_review.REVIEW_ID_BASE)
+        problems = config_review.gate_problems(rep, after, fixed, bool(demo.get("ok")))
+        ctx.trace.event("config_revision", by="implementer", decisions=decisions, kept=not problems,
+                        problems=problems, notes=rev.notes, version=len(ctx.state.configs))
+        ctx.sync()
+        if problems:
+            summary = f"{len(shown)} issues shown, {len(applied)} applied; revision refused by code"
+            return config, rep
+        summary = f"{len(shown)} issues shown, {len(applied)} applied; revision kept"
+        return rev.config_yaml, audit_round(ctx, rev.config_yaml, patients)
+    except BudgetExceeded as e:  # the token cap: the config as the audit left it stands
+        ctx.trace.event("config_review_budget", error=str(e)[:500])
+        summary = "stopped at the token cap"
+        return config, rep
+    finally:
+        ctx.node("config review", summary, seconds=time.perf_counter() - t0)
+
+
+REVIEW_SPEC = False  # r5's review of the spec against the request's words; off from r6: on heldout-rev5 it raised
+# findings in 2 of 15 runs, changed no run's status, and raised adaptive's median tokens from 156k to 177k
+
+
 def run_adaptive(ctx: Context) -> None:
     profiles, concepts, _ = _initial(ctx, adaptive=True)
+    if REVIEW_SPEC:
+        critique_round(ctx, profiles)  # r5
     config, patients = _implement_and_audit(ctx)
     if not config or not patients:
         return _finish(ctx, config, "no_audit")
@@ -1052,7 +1380,7 @@ def run_adaptive(ctx: Context) -> None:
     revised: set[int] = set()
     for rnd in range(1, ctx.caps.max_repair_rounds + 1):
         if rep.all_passed:
-            return _finish(ctx, config, "audit_pass")
+            break
         if not rep.ok:  # the config broke on the patients: treat as a config bug
             config = node_implement(ctx, f"The config fails on the test patients: {rep.error}", config)
             ctx.state.repair_rounds = rnd
@@ -1131,6 +1459,7 @@ def run_adaptive(ctx: Context) -> None:
                  + (f", {len(opened)} patients left open (no answer from the user)" if opened else ""),
                  seconds=time.perf_counter() - t0)
         rep = audit_round(ctx, config, patients)
+    config, rep = config_review_round(ctx, config, patients, rep)  # r6 step B
     _finish(ctx, config, "audit_pass" if rep.all_passed else "repair_cap")
 
 

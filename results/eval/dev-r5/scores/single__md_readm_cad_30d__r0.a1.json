@@ -1,0 +1,81 @@
+{
+ "task_id": "md_readm_cad_30d",
+ "system": "single",
+ "run_id": "20261206-160308-single-md_readm_cad_30d-r0-d1da",
+ "run_index": 0,
+ "status": "correct",
+ "correct": true,
+ "runs": true,
+ "demo_equal": true,
+ "hidden_equal": true,
+ "jaccard": 1.0,
+ "demo_rows": 70,
+ "demo_positive": 15,
+ "ref_rows": 70,
+ "ref_positive": 15,
+ "hidden_failed": 0,
+ "hidden_runs": true,
+ "hidden_pass": true,
+ "error": null,
+ "run_error": null,
+ "demo_spans_excluded": 0,
+ "ref_rows_excluded": 0,
+ "demo_rows_excluded": 0,
+ "must_ask": [
+  "codes.coronary_artery_disease",
+  "outcome.event"
+ ],
+ "asked": [
+  "codes.coronary_artery_disease",
+  "outcome.censoring"
+ ],
+ "asked_matched": {
+  "codes.coronary_artery_disease": "codes.coronary_artery_disease",
+  "outcome.censoring": "outcome.censoring"
+ },
+ "n_questions": 2,
+ "n_rejected": 0,
+ "recall": 0.5,
+ "precision": 0.5,
+ "n_unmatched": 0,
+ "asked_received": [
+  "codes.coronary_artery_disease"
+ ],
+ "recall_one_key": 0.5,
+ "n_carrier_credits": 0,
+ "audit_n": 4,
+ "audit_agree": 1.0,
+ "pre_audit_correct": true,
+ "repaired": false,
+ "regressed": false,
+ "repair_rounds": 0,
+ "audited": true,
+ "pre_audit_status": "correct",
+ "pre_audit_hidden_runs": true,
+ "pre_audit_hidden_pass": true,
+ "tokens_in": 242602,
+ "tokens_out": 12391,
+ "tokens": 254993,
+ "calls": 8,
+ "usd_list": 0.356113,
+ "usd_billed": 0.0,
+ "seconds": 0.79,
+ "llm_seconds": 77.37,
+ "stopped": "finish",
+ "tokens_by_role": {
+  "single": 254993
+ },
+ "n_specialists": 0,
+ "calls_cached": 8,
+ "calls_cached_within_run": 0,
+ "calls_cached_cross_run": 8,
+ "tokens_replayed_within_run": 0,
+ "tokens_spent": 254993,
+ "tokens_spent_by_role": {
+  "single": 254993
+ },
+ "calls_spent": 8,
+ "usd_list_spent": 0.356113,
+ "llm_seconds_spent": 77.37,
+ "llm_retries": 0
+}
