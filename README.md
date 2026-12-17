@@ -9,7 +9,7 @@ is accepted.
 
 Video demo: [demo](https://drive.google.com/drive/folders/1wskO-l1cpYrWpTPFqu3DgLoU1D79FX8K)
 
-![Architecture](docs/architecture_v2.png)
+![Architecture](docs/architecture_v2.pdf)
 
 - **MEDS** (Medical Event Data Standard): EHR data as a stream of timestamped events per patient.
 - **ACES** (Automatic Cohort Extraction System): a YAML config language that extracts a cohort, prediction
