@@ -7,7 +7,7 @@ data. Specialty agents propose the parts of the spec they own, the user is asked
 some patient's label, and an independent auditing agent tests the config on synthetic boundary patients before it
 is accepted.
 
-Course project for COMS E6998-007 (Columbia, Fall 2026): Michelle Dai, Mingyang Li, Haoyu (Howie) Gong.
+Video demo: [demo](https://github.com/Medical-Event-Data-Standard/meds](https://drive.google.com/drive/folders/1wskO-l1cpYrWpTPFqu3DgLoU1D79FX8K)
 
 ![Architecture](docs/figures/architecture.png)
 
