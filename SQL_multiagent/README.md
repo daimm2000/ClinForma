@@ -68,7 +68,7 @@ Defaults: `gemini-3-flash-preview`, Vertex AI location `global`, high thinking f
 
 | Metric | 1-single w/o tool | 2-single with tool | 3-multi fixed | 4-multi adaptive |
 |---|---:|---:|---:|---:|
-| Answerability classification | 24/40 | 27/40 | 33/40 | 32/40 |
+| Answerability classification | 24/40 | 25/40 | 33/40 | 32/40 |
 | Repair of incorrect candidate SQL | 5/10 | 7/10 | 8/10 | 8/10 |
 | Preservation of correct candidate SQL | 7/10 | 8/10 | 8/10 | 7/10 |
 | Ambiguous recognition | 2/10 | 2/10 | 8/10 | 8/10 |
